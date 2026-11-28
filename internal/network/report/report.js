@@ -43,6 +43,17 @@
     if (f <= 0.75) return "g5";
     return "g6";
   }
+  // breakable is a tag list ("orderType=standard,carrier=DHL") that may wrap
+  // after its separators, so a narrow column breaks between tags, not inside one.
+  function breakable(s) {
+    var out = [];
+    s.split(/([=,])/).forEach(function (part) {
+      if (part === "") return;
+      out.push(part);
+      if (part === "=" || part === ",") out.push(el("wbr"));
+    });
+    return out;
+  }
   var kindNames = { hub: "Hubs", supplier: "Suppliers", any: "Any source" };
   var kindNoun = { hub: "a hub", supplier: "a supplier", any: "some source" };
 
@@ -148,12 +159,13 @@
 
     var thead = el("tr", null, [el("th", { scope: "col", text: view.decided.peerBy })]);
     view.profiles.forEach(function (p) {
-      thead.appendChild(el("th", { scope: "col" }, [p.name,
+      thead.appendChild(el("th", { scope: "col" }, [el("span", { class: "name" }, breakable(p.name)),
         el("span", { class: "orders", text: p.orders ? num(p.orders) + " orders" : "declared" })]));
     });
     var tbody = el("tbody");
     view.peers.forEach(function (peer, gi) {
-      var row = el("tr", null, [el("th", { scope: "row" }, [peer.key, el("span", { class: "size", text: num(peer.size) })])]);
+      var row = el("tr", null, [el("th", { scope: "row" }, [el("span", { class: "name", text: peer.key }),
+        el("span", { class: "size", text: num(peer.size) + (peer.size === 1 ? " store" : " stores") })])]);
       view.profiles.forEach(function (p, pi) {
         var c = m.cells[gi][pi];
         var missing = peer.size - c.have;
@@ -180,10 +192,11 @@
 
   function legend() {
     var steps = [["", "none"], ["g1", "≤5%"], ["g2", "≤10%"], ["g3", "≤25%"], ["g4", "≤50%"], ["g5", "≤75%"], ["g6", "more"]];
-    var l = el("div", { class: "legend" }, [el("span", { text: "Stores missed:" })]);
+    var ramp = el("span", { class: "ramp" });
     steps.forEach(function (s) {
-      l.appendChild(el("span", { class: "step" }, [el("span", { class: "swatch " + s[0] }), el("span", { text: s[1] })]));
+      ramp.appendChild(el("span", { class: "step" }, [el("span", { class: "swatch " + s[0] }), el("span", { text: s[1] })]));
     });
+    var l = el("div", { class: "legend" }, [el("span", { text: "Stores missed:" }), ramp]);
     l.appendChild(el("span", { class: "gap" }, [el("span", { class: "flag", text: "⚑ n" }), " reported by the check"]));
     return l;
   }
@@ -206,29 +219,70 @@
       "Every store in the group is reached." }));
     if (!missing) return;
 
+    var heads = ["Store", "Name", "Findings", "Why it is not reached"];
     var rows = el("tbody");
     (c.missing || []).forEach(function (label) {
       var f = view.facilities[label] || {};
       var rulesCell = el("td", { class: "rules-cell" });
       (f.rules || []).forEach(function (r) { rulesCell.appendChild(el("code", { text: r })); rulesCell.appendChild(document.createTextNode(" ")); });
-      rows.appendChild(el("tr", null, [el("td", null, [facilityLink(label, state.cell[1])]), el("td", { text: f.name || "" }), rulesCell,
-        el("td", null, [el("code", { text: reachCommand(f, profile) })])]));
+      rows.appendChild(labelled(heads, [el("td", { class: "id" }, [facilityLink(label, state.cell[1])]), el("td", { text: f.name || "" }),
+        rulesCell, el("td", null, [command(f, profile)])]));
     });
-    detail.appendChild(el("table", { class: "list" }, [
-      el("thead", null, [el("tr", null, [el("th", { text: "Store" }), el("th", { text: "Name" }), el("th", { text: "Findings" }),
-        el("th", { text: "Why it is not reached" })])]),
-      rows
-    ]));
+    detail.appendChild(listTable(heads, rows));
     if (c.more) {
       detail.appendChild(el("p", { class: "note", text: "… and " + num(c.more) + " more. 'fft network check -o json' lists them all." }));
     }
   }
 
+  // listTable and labelled build a table whose cells carry their column's name,
+  // so that on a phone, where six columns cannot fit, each row stacks into a
+  // card of "name: value" lines instead of squeezing a word onto every line.
+  function listTable(heads, body) {
+    return el("table", { class: "list" }, [el("thead", null, [el("tr", null, heads.map(function (h) {
+      return el("th", { scope: "col", text: h });
+    }))]), body]);
+  }
+  function labelled(heads, cells) {
+    cells.forEach(function (td, k) { td.setAttribute("data-label", heads[k]); });
+    return el("tr", null, cells);
+  }
+
+  // command shows a shell line with a button that copies it. Each word is kept
+  // whole when the line wraps: a break inside "--to" reads as two flags.
+  function command(facility, profile) {
+    var line = reachCommandLine(facility, profile);
+    var code = el("code", { class: "cmd" });
+    line.split(" ").forEach(function (word, k) {
+      if (k) code.appendChild(document.createTextNode(" "));
+      code.appendChild(el("span", { text: word }));
+    });
+    var box = el("span", { class: "command" }, [code]);
+    if (facility.unportable || profile.unportable) {
+      box.appendChild(el("span", { class: "note", text: "cannot be copied safely" }));
+      return box;
+    }
+    var copy = el("button", { type: "button", class: "copy", text: "Copy", "aria-label": "Copy the command" });
+    copy.addEventListener("click", function () {
+      var done = function () { copy.textContent = "Copied"; setTimeout(function () { copy.textContent = "Copy"; }, 1500); };
+      var select = function () {
+        var range = document.createRange();
+        range.selectNodeContents(code);
+        var sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        copy.textContent = "Selected";
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(line).then(done, select);
+      else select();
+    });
+    box.appendChild(copy);
+    return box;
+  }
+
   // Go quoted every argument (a facility id and a tag value are tenant text, and
   // this line is one a user pastes into a shell); the page only joins them.
-  function reachCommand(facility, profile) {
-    return "fft network reach --to " + facility.reachArg + profile.reachFlags +
-      (facility.unportable || profile.unportable ? "  (cannot be copied safely)" : "");
+  function reachCommandLine(facility, profile) {
+    return "fft network reach --to " + facility.reachArg + profile.reachFlags;
   }
 
   // --- Neighbourhood ----------------------------------------------------------
@@ -273,6 +327,7 @@
 
   function drawNeighbourhood() {
     nb.textContent = "";
+    graph = null;
     var at = parseHash();
     nb.appendChild(el("h2", { text: "Connections into one facility" }));
     if (!neighbourhoods.length) {
@@ -325,10 +380,12 @@
       nb.appendChild(el("p", { class: "note", text: "No connection from an online source could lead here: none names it, and none is a wildcard of its type." }));
       return;
     }
-    nb.appendChild(drawBundles(at.label, bundles));
+    var host = el("div", { class: "nb-graph" });
+    nb.appendChild(host);
+    graph = { host: host, label: at.label, bundles: bundles, width: 0 };
+    drawGraph();
     nb.appendChild(bundleTable(bundles));
-    nb.appendChild(el("p", { class: "note" }, ["Each connection, with its id: ",
-      el("code", { text: reachCommand(f, profile) })]));
+    nb.appendChild(el("p", { class: "note" }, ["Each connection, with its id: ", command(f, profile)]));
   }
 
   function bundleText(b) {
@@ -336,41 +393,92 @@
       (b.count === 1 ? " connection " : " connections ") + b.result;
   }
 
-  function drawBundles(label, bundles) {
-    var rowH = 38, top = 10, width = 980, textX = 0, dotX = 560, nodeX = 860;
-    var height = Math.max(top * 2 + bundles.length * rowH, 80);
-    var mid = height / 2;
-    var root = svg("svg", { viewBox: "0 0 " + width + " " + height, width: "100%", role: "img",
+  // The graph is drawn in pixels at the width it is shown at, and again when
+  // that width changes. Scaling one fixed drawing instead shrinks its text
+  // below reading size on a phone and blows it up on a wide screen.
+  var graph = null;
+  function drawGraph() {
+    if (!graph) return;
+    var width = Math.floor(graph.host.clientWidth) || 980;
+    if (width === graph.width) return;
+    graph.width = width;
+    graph.host.textContent = "";
+    graph.host.appendChild(drawBundles(graph.label, graph.bundles, width));
+    fitText(graph.host);
+  }
+  var resizing = false;
+  window.addEventListener("resize", function () {
+    if (resizing) return;
+    resizing = true;
+    requestAnimationFrame(function () { resizing = false; drawGraph(); });
+  });
+
+  function drawBundles(label, bundles, width) {
+    // Wide: the facility's name sits right of its node. Narrow: in the top
+    // corner above the links, so the bundles keep the width.
+    var wide = width >= 640;
+    var rowH = 38, top = wide ? 10 : 26;
+    var nodeX = wide ? width - Math.min(200, 14 + 8 * label.length) - 12 : width - 12;
+    var dotX = nodeX - (wide ? Math.min(320, width * 0.3) : Math.max(64, width * 0.22));
+    var height = Math.max(top + 10 + bundles.length * rowH, 80);
+    var mid = top + (height - top) / 2;
+    var root = svg("svg", { viewBox: "0 0 " + width + " " + height, width: width, height: height, role: "img",
       "aria-label": "Connections into " + label + ", in bundles; the table below lists them" });
     var maxCount = bundles.reduce(function (m, b) { return Math.max(m, b.count); }, 1);
+    var textMax = dotX - 14;
     bundles.forEach(function (b, k) {
       var y = top + k * rowH + rowH / 2;
       var w = 1.5 + 4.5 * Math.log(1 + b.count) / Math.log(1 + maxCount);
       var tip = bundleText(b) + "\n" + b.reason + "\nFrom: " + b.sources.join(", ") +
         (b.sourceCount > b.sources.length ? " and " + num(b.sourceCount - b.sources.length) + " more" : "");
+      var bend = Math.min(150, (nodeX - dotX) / 2);
       root.appendChild(svg("g", { class: "bundle r-" + b.result }, [
         svg("title", { text: tip }),
-        svg("path", { class: "link", d: "M" + dotX + "," + y + " C" + (dotX + 150) + "," + y + " " +
-          (nodeX - 150) + "," + mid + " " + (nodeX - 8) + "," + mid, "stroke-width": w.toFixed(2), fill: "none" }),
+        svg("path", { class: "link", d: "M" + dotX + "," + y + " C" + (dotX + bend) + "," + y + " " +
+          (nodeX - bend) + "," + mid + " " + (nodeX - 8) + "," + mid, "stroke-width": w.toFixed(2), fill: "none" }),
         svg("circle", { class: "dot", cx: dotX, cy: y, r: 4 }),
-        svg("text", { class: "head", x: textX, y: y - 3, text: bundleText(b) }),
-        svg("text", { class: "reason", x: textX, y: y + 12, text: shortText(b.reason, 84) })
+        svg("text", { class: "head", x: 0, y: y - 3, "data-max": textMax, text: bundleText(b) }),
+        svg("text", { class: "reason", x: 0, y: y + 12, "data-max": textMax, text: b.reason })
       ]));
     });
     root.appendChild(svg("circle", { class: "target", cx: nodeX, cy: mid, r: 8 }));
-    root.appendChild(svg("text", { class: "head", x: nodeX + 14, y: mid + 4, text: label }));
-    return el("div", { class: "nb-graph" }, [root]);
+    root.appendChild(wide ?
+      svg("text", { class: "head", x: nodeX + 14, y: mid + 4, "data-max": width - nodeX - 14, text: label }) :
+      svg("text", { class: "head", x: width, y: 14, "text-anchor": "end", "data-max": width, text: label }));
+    return root;
+  }
+
+  // fitText shortens each label to the room the layout gave it, measured in
+  // the browser's own font. The full text stays in the tooltip and the table.
+  function fitText(host) {
+    host.querySelectorAll("text[data-max]").forEach(function (t) {
+      var max = parseFloat(t.getAttribute("data-max"));
+      var full = t.textContent;
+      if (!t.getComputedTextLength) {
+        t.textContent = shortText(full, Math.max(8, Math.floor(max / 7)));
+        return;
+      }
+      if (t.getComputedTextLength() <= max) return;
+      var lo = 1, hi = full.length;
+      while (lo < hi) {
+        var m = Math.ceil((lo + hi) / 2);
+        t.textContent = full.slice(0, m - 1) + "…";
+        if (t.getComputedTextLength() <= max) lo = m; else hi = m - 1;
+      }
+      t.textContent = full.slice(0, lo - 1) + "…";
+    });
   }
 
   function shortText(s, n) { return s.length <= n ? s : s.slice(0, n - 1) + "…"; }
 
   function bundleTable(bundles) {
+    var heads = ["Result", "Source kind", "Connections", "Reason", "Sources", "Transit"];
     var body = el("tbody");
     bundles.forEach(function (b) {
       var transit = b.transit ? b.transit.minTransitDays + "–" + b.transit.maxTransitDays + " d" : "–";
       var more = b.sourceCount > b.sources.length ? " and " + num(b.sourceCount - b.sources.length) + " more" : "";
-      body.appendChild(el("tr", null, [
-        el("td", { text: resultIcon[b.result] + " " + b.result }),
+      body.appendChild(labelled(heads, [
+        el("td", { class: "result", text: resultIcon[b.result] + " " + b.result }),
         el("td", { text: b.kind }),
         el("td", { class: "num", text: num(b.count) }),
         el("td", { text: b.reason }),
@@ -378,10 +486,7 @@
         el("td", { text: transit })
       ]));
     });
-    return el("table", { class: "list" }, [
-      el("thead", null, [el("tr", null, ["Result", "Source kind", "Connections", "Reason", "Sources", "Transit"].map(function (h) {
-        return el("th", { text: h });
-      }))]), body]);
+    return listTable(heads, body);
   }
 
   window.addEventListener("hashchange", function () {
@@ -392,4 +497,5 @@
   drawHeat();
   drawDetail();
   drawNeighbourhood();
+  if (parseHash().label && nb.scrollIntoView) nb.scrollIntoView({ block: "start" });
 })();
