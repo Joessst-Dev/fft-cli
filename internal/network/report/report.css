@@ -1,7 +1,9 @@
 /* fft network report. Sequential ramp: one hue (blue), on the share of a
    group's stores a kind of source misses, so a covered cell recedes to the
-   surface and a gap stands out. Dark mode is its own steps, not a flip. */
-.viz-root {
+   surface and a gap stands out. Dark mode is its own steps, not a flip.
+   The colours belong to the whole page, not the report's column: the page
+   around the column, and past its end, must be the same surface. */
+:root {
   color-scheme: light;
   --page: #f9f9f9;
   --surface-1: #ffffff;
@@ -13,6 +15,8 @@
   --accent: #257de0;
   --warning: #fbb315;
   --warning-ink: #0b0b0b;
+  --r-applies: #257de0;
+  --r-cond: #f47230;
   --g1: #e8f1fc; --g1-ink: #191919;
   --g2: #b6d5f8; --g2-ink: #191919;
   --g3: #84b9f3; --g3-ink: #191919;
@@ -21,7 +25,7 @@
   --g6: #0f4a96; --g6-ink: #ffffff;
 }
 @media (prefers-color-scheme: dark) {
-  .viz-root {
+  :root {
     color-scheme: dark;
     --page: #0b0b0b;
     --surface-1: #191919;
@@ -31,6 +35,8 @@
     --axis: #474747;
     --ring: rgba(255, 255, 255, 0.10);
     --accent: #338ced;
+    --r-applies: #338ced;
+    --r-cond: #e76624;
     --g1: #1c2836; --g1-ink: #efefef;
     --g2: #0e3d7e; --g2-ink: #efefef;
     --g3: #1757ac; --g3-ink: #ffffff;
@@ -65,13 +71,14 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
   margin: 16px 0;
 }
 
-.tiles { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+/* Six tiles in one row, or two rows of three: never one left alone. */
+.tiles { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-top: 16px; }
+@media (max-width: 900px) { .tiles { grid-template-columns: repeat(3, 1fr); } }
 .tile {
   background: var(--surface-1);
   border: 1px solid var(--ring);
   border-radius: 8px;
   padding: 10px 14px;
-  min-width: 110px;
 }
 .tile .value { font-size: 22px; font-weight: 600; }
 .tile .label { color: var(--text-secondary); font-size: 12px; }
@@ -79,7 +86,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
 .facts dt { color: var(--text-secondary); }
 .facts dd { margin: 0; }
-.rules { list-style: none; padding: 0; margin: 0; columns: 2; }
+.rules { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 2px 32px; }
 .rules li { padding: 1px 0; }
 .rules .count { display: inline-block; min-width: 3em; text-align: right; margin-right: 8px;
   font-variant-numeric: tabular-nums; font-weight: 600; }
@@ -97,10 +104,16 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 table.heat { border-collapse: separate; border-spacing: 2px; font-variant-numeric: tabular-nums; }
 table.heat th { font-weight: 500; color: var(--text-secondary); text-align: left; white-space: nowrap;
   background: var(--surface-1); padding: 4px 8px; }
-table.heat thead th { position: sticky; top: 0; z-index: 1; vertical-align: bottom; }
+table.heat thead th { position: sticky; top: 0; z-index: 1; vertical-align: bottom; white-space: normal; min-width: 6em; }
+table.heat thead th:first-child { left: 0; z-index: 2; }
 table.heat thead th .orders { display: block; font-size: 11px; }
 table.heat tbody th { position: sticky; left: 0; }
-table.heat tbody th .size { color: var(--text-secondary); font-size: 11px; margin-left: 6px; }
+/* A long group or tag name wraps within a bounded width instead of widening
+   its column: a sticky row header as wide as the screen leaves no room for
+   the cells it labels. */
+table.heat th .name { display: inline-block; max-width: 12em; overflow-wrap: break-word; vertical-align: middle; }
+table.heat tbody th { white-space: normal; }
+table.heat tbody th .size { display: block; color: var(--text-secondary); font-size: 11px; }
 table.heat td { padding: 0; }
 table.heat td button {
   font: inherit; width: 100%; min-width: 92px; height: 44px; border: 0; border-radius: 4px;
@@ -134,6 +147,7 @@ table.heat td button.g6 { background: var(--g6); color: var(--g6-ink); box-shado
 .legend .swatch.g4 { background: var(--g4); }
 .legend .swatch.g5 { background: var(--g5); }
 .legend .swatch.g6 { background: var(--g6); }
+.legend .ramp { display: inline-flex; gap: 4px; }
 .legend .step { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
 .legend .gap { margin-left: 16px; }
 
@@ -141,3 +155,59 @@ table.list { border-collapse: collapse; width: 100%; }
 table.list th, table.list td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--grid); }
 table.list th { color: var(--text-secondary); font-weight: 500; }
 table.list td.rules-cell span { margin-right: 6px; }
+table.list td.result, table.list td.id { white-space: nowrap; }
+
+/* A shell line: words stay whole when it wraps, and a button copies it. */
+.command { display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+code.cmd span { white-space: nowrap; }
+button.copy {
+  font: inherit; font-size: 12px; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--axis); border-radius: 4px; padding: 0 8px; cursor: pointer;
+}
+button.copy:hover { border-color: var(--text-secondary); }
+
+.controls input, .controls select {
+  font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--axis); border-radius: 6px; padding: 4px 8px;
+}
+.nb-graph { margin: 8px 0 16px; }
+.nb-graph svg { display: block; font-family: inherit; }
+.nb-graph text.head { font-size: 13px; fill: var(--text-primary); }
+.nb-graph text.reason { font-size: 11.5px; fill: var(--text-secondary); }
+.nb-graph .link { stroke: var(--axis); stroke-linecap: round; }
+.nb-graph .dot { fill: var(--axis); }
+.nb-graph .r-applies .link { stroke: var(--r-applies); }
+.nb-graph .r-applies .dot { fill: var(--r-applies); }
+.nb-graph .r-conditional .link { stroke: var(--r-cond); stroke-dasharray: 8 4; }
+.nb-graph .r-conditional .dot { fill: var(--r-cond); }
+.nb-graph .r-excluded .link { stroke-dasharray: 3 4; opacity: 0.8; }
+.nb-graph .bundle:hover .link { opacity: 1; stroke-width: 6; }
+.nb-graph .target { fill: var(--text-primary); }
+table.list td.num { text-align: right; font-variant-numeric: tabular-nums; }
+a { color: var(--accent); }
+
+/* Phones and narrow windows: tighter margins, one column of facts, and the
+   lists turned into cards of "column: value" lines. */
+@media (max-width: 640px) {
+  .viz-root { padding: 12px; }
+  .card { padding: 12px; margin: 12px 0; }
+  .tiles { gap: 8px; }
+  .tile { padding: 8px 10px; }
+  .tile .value { font-size: 18px; }
+  .facts { grid-template-columns: 1fr; gap: 0; }
+  .facts dd { margin-bottom: 6px; }
+  table.heat td button { min-width: 64px; height: 40px; }
+  table.heat thead th { min-width: 4.5em; font-size: 12px; }
+  table.heat th .name { max-width: 7em; }
+  table.heat th { padding: 4px; }
+  .legend .swatch { width: 22px; }
+  .controls { gap: 8px; }
+  .controls input, .controls select { flex: 1 1 100%; min-width: 0; }
+
+  table.list thead { display: none; }
+  table.list, table.list tbody, table.list tr, table.list td { display: block; }
+  table.list tr { padding: 8px 0; border-bottom: 1px solid var(--grid); }
+  table.list td { display: grid; grid-template-columns: 7.5em 1fr; gap: 8px; border: 0; padding: 2px 0; }
+  table.list td::before { content: attr(data-label); color: var(--text-secondary); }
+  table.list td.num { text-align: left; }
+}
