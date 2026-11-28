@@ -414,6 +414,27 @@ var _ = Describe("a rendered report", func() {
 		Expect(csp).To(ContainSubstring("style-src " + hash(style) + ";"))
 	})
 
+	It("defines its colours for the whole page, so no default white shows around the report", func() {
+		// A colour defined on an inner element is undefined on html and body, which
+		// then fall back to the browser's white: a white frame past the report's
+		// column, glaring in dark mode. The style has no browser here, so this holds
+		// its shape: every colour the page uses is set on :root.
+		style := regexp.MustCompile(`(?s)<style>(.*?)</style>`).FindStringSubmatch(render(europe().view()))[1]
+		defined := map[string]bool{}
+		for _, block := range regexp.MustCompile(`(?s):root\s*\{([^}]*)\}`).FindAllStringSubmatch(style, -1) {
+			for _, m := range regexp.MustCompile(`(--[\w-]+)\s*:`).FindAllStringSubmatch(block[1], -1) {
+				defined[m[1]] = true
+			}
+		}
+		used := regexp.MustCompile(`var\((--[\w-]+)\)`).FindAllStringSubmatch(style, -1)
+
+		Expect(used).NotTo(BeEmpty())
+		for _, m := range used {
+			Expect(defined).To(HaveKey(m[1]), "%s is used but not set on :root", m[1])
+		}
+		Expect(style).To(MatchRegexp(`html, body \{[^}]*background: var\(--page\)`))
+	})
+
 	It("carries the view as data, which a facility's name cannot break out of", func() {
 		const hostile = `</script><img src=x onerror=alert(1)><!--`
 		w := europe()

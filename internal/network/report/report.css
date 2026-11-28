@@ -1,7 +1,9 @@
 /* fft network report. Sequential ramp: one hue (blue), on the share of a
    group's stores a kind of source misses, so a covered cell recedes to the
-   surface and a gap stands out. Dark mode is its own steps, not a flip. */
-.viz-root {
+   surface and a gap stands out. Dark mode is its own steps, not a flip.
+   The colours belong to the whole page, not the report's column: the page
+   around the column, and past its end, must be the same surface. */
+:root {
   color-scheme: light;
   --page: #f9f9f9;
   --surface-1: #ffffff;
@@ -23,7 +25,7 @@
   --g6: #0f4a96; --g6-ink: #ffffff;
 }
 @media (prefers-color-scheme: dark) {
-  .viz-root {
+  :root {
     color-scheme: dark;
     --page: #0b0b0b;
     --surface-1: #191919;
