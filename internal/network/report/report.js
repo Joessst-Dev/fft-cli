@@ -223,8 +223,12 @@
     var rows = el("tbody");
     (c.missing || []).forEach(function (label) {
       var f = view.facilities[label] || {};
-      var rulesCell = el("td", { class: "rules-cell" });
-      (f.rules || []).forEach(function (r) { rulesCell.appendChild(el("code", { text: r })); rulesCell.appendChild(document.createTextNode(" ")); });
+      // One child, so the phone layout's two-column cell grid gives the value
+      // column a single item: each <code> as a direct child would become its
+      // own grid item and the second rule would land in the label column.
+      var rules = el("span");
+      (f.rules || []).forEach(function (r) { rules.appendChild(el("code", { text: r })); rules.appendChild(document.createTextNode(" ")); });
+      var rulesCell = el("td", { class: "rules-cell" }, [rules]);
       rows.appendChild(labelled(heads, [el("td", { class: "id" }, [facilityLink(label, state.cell[1])]), el("td", { text: f.name || "" }),
         rulesCell, el("td", null, [command(f, profile)])]));
     });
