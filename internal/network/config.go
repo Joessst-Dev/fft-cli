@@ -106,7 +106,8 @@ const (
 )
 
 // Expectation is an invariant the team declares: every store a selector picks
-// is reachable from at least AtLeast sources of a role.
+// is reachable from at least AtLeast sources of a role, or of a set of
+// facilities the expectation names.
 type Expectation struct {
 	Name          string     `yaml:"name" json:"name"`
 	For           ExpectFor  `yaml:"for" json:"for"`
@@ -119,13 +120,36 @@ type ExpectFor struct {
 	Where map[string]string `yaml:"where,omitempty" json:"where,omitempty"`
 }
 
-// ExpectFrom is what must reach them.
+// ExpectFrom is what must reach them: the facilities of a role, or the ones a
+// selector names (Type, Facilities, Where, the fields a role selector has).
+// The two forms exclude each other. The selector fields are flat, not a nested
+// selector, so that the file reads `reachableFrom: {facilities: [HUB-01], atLeast: 1}`.
 type ExpectFrom struct {
-	Role    string `yaml:"role" json:"role"`
-	AtLeast int    `yaml:"atLeast" json:"atLeast"`
+	Role       string            `yaml:"role,omitempty" json:"role,omitempty"`
+	Type       string            `yaml:"type,omitempty" json:"type,omitempty"`
+	Facilities []string          `yaml:"facilities,omitempty" json:"facilities,omitempty"`
+	Where      map[string]string `yaml:"where,omitempty" json:"where,omitempty"`
+	// AtLeast counts within the role, or within the named set: with
+	// facilities: [HUB-01, HUB-02], 2 means both.
+	AtLeast int `yaml:"atLeast" json:"atLeast"`
 	// MaxTransitDays, when set, counts only connections whose fallback transit
 	// time is at most this many days. A connection without one does not count.
 	MaxTransitDays *float64 `yaml:"maxTransitDays,omitempty" json:"maxTransitDays,omitempty"`
+}
+
+// namesSet reports whether the expectation spells out any selector field, even
+// an empty one: `facilities: []` is a selector that is wrong, not a role form.
+func (f ExpectFrom) namesSet() bool {
+	return f.Type != "" || f.Facilities != nil || f.Where != nil
+}
+
+// selector is the set of facilities the expectation names, or nil in the role
+// form.
+func (f ExpectFrom) selector() *Selector {
+	if !f.namesSet() {
+		return nil
+	}
+	return &Selector{Type: f.Type, Facilities: f.Facilities, Where: f.Where}
 }
 
 // Suppression accepts one finding until a date. It needs a reason, so the next
@@ -404,9 +428,7 @@ func (lf *LoadedFile) Validate() []Problem {
 				bad(path+".for.where."+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
 			}
 		}
-		if !slices.Contains(roleNames, e.ReachableFrom.Role) {
-			bad(path+".reachableFrom.role", "must be one of %s, not %q", strings.Join(roleNames, ", "), e.ReachableFrom.Role)
-		}
+		out = append(out, lf.validReachableFrom(path+".reachableFrom", e.ReachableFrom)...)
 		if e.ReachableFrom.AtLeast < 1 {
 			bad(path+".reachableFrom.atLeast", "must be at least 1")
 		}
@@ -431,6 +453,40 @@ func (lf *LoadedFile) Validate() []Problem {
 		}
 	}
 	sortProblems(out)
+	return out
+}
+
+// validReachableFrom checks that an expectation names its sources one way: a
+// role, or a selector.
+func (lf *LoadedFile) validReachableFrom(path string, rf ExpectFrom) []Problem {
+	var out []Problem
+	bad := func(path, format string, args ...any) {
+		out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf(format, args...)})
+	}
+	switch {
+	case rf.Role != "" && rf.namesSet():
+		bad(path, "name a role, or select facilities with facilities, where or type, not both")
+	case rf.Role == "" && !rf.namesSet():
+		bad(path, "name the sources: a role (one of %s), or facilities, where or type", strings.Join(roleNames, ", "))
+	case rf.Role != "":
+		if !slices.Contains(roleNames, rf.Role) {
+			bad(path+".role", "must be one of %s, not %q", strings.Join(roleNames, ", "), rf.Role)
+		}
+	default:
+		// An empty list pins nothing, so on its own it would select every facility;
+		// it is a mistake whether or not type or where is also given.
+		if rf.Facilities != nil && len(rf.Facilities) == 0 {
+			bad(path+".facilities", "is empty: list a facility, or leave it out and select with where or type")
+		}
+		if rf.Type != "" && rf.Type != TypeManaged && rf.Type != TypeSupplier {
+			bad(path+".type", "must be %s or %s, not %q", TypeManaged, TypeSupplier, rf.Type)
+		}
+		for key := range rf.Where {
+			if !validField(key) {
+				bad(path+".where."+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
+			}
+		}
+	}
 	return out
 }
 
@@ -477,6 +533,7 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 			miss(fmt.Sprintf("expect[%d].for.where", i), "selects no facility in the snapshot")
 		}
 	}
+	out = append(out, lf.unmatchedSources(n)...)
 	for i, s := range lf.Suppress {
 		_, isFacility := n.lookupAny(s.Facility)
 		known := isFacility || n.mentions(s.Facility) ||
@@ -486,6 +543,35 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 		}
 	}
 	sortProblems(out)
+	return out
+}
+
+// unmatchedSources is what the reachableFrom selectors name that the snapshot
+// does not have: a facility id that matches nothing, or a selector that picks
+// no facility at all.
+func (lf *LoadedFile) unmatchedSources(n *Network) []Problem {
+	var out []Problem
+	miss := func(path, format string, args ...any) {
+		out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf(format, args...)})
+	}
+	for i, e := range lf.Expect {
+		sel := e.ReachableFrom.selector()
+		if sel == nil {
+			continue
+		}
+		path := fmt.Sprintf("expect[%d].reachableFrom", i)
+		for j, ref := range sel.Facilities {
+			if _, ok := n.lookupAny(ref); !ok {
+				miss(fmt.Sprintf("%s.facilities[%d]", path, j), "%s is not a facility in the snapshot", ref)
+			}
+		}
+		if n.Select(sel).Empty() {
+			miss(path, "selects no facility in the snapshot")
+		}
+		if g, ok := sel.Where["group"]; ok && !n.HasGroup(g) {
+			miss(path+".where.group", "%s is not a facility group in the snapshot", g)
+		}
+	}
 	return out
 }
 

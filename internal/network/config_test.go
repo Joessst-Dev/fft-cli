@@ -157,6 +157,25 @@ var _ = Describe("the config file", func() {
 		Entry("an expectation wanting no source",
 			"version: 1\nexpect:\n  - name: x\n    for: {role: store}\n    reachableFrom: {role: hub, atLeast: 0}\n",
 			5, "expect[0].reachableFrom.atLeast", "must be at least 1"),
+		Entry("a role together with facilities",
+			"version: 1\nexpect:\n  - name: x\n    for: {role: store}\n    reachableFrom: {role: hub, facilities: [HUB-01], atLeast: 1}\n",
+			5, "expect[0].reachableFrom", "name a role, or select facilities with facilities, where or type, not both"),
+		Entry("a role together with where",
+			"version: 1\nexpect:\n  - name: x\n    for: {role: store}\n    reachableFrom: {role: hub, where: {address.country: DE}, atLeast: 1}\n",
+			5, "expect[0].reachableFrom", "name a role, or select facilities with facilities, where or type, not both"),
+		Entry("a reachableFrom with neither a role nor a selector",
+			"version: 1\nexpect:\n  - name: x\n    for: {role: store}\n    reachableFrom: {atLeast: 1}\n",
+			5, "expect[0].reachableFrom", "name the sources: a role (one of hub, store, supplier), or facilities, where or type"),
+		Entry("an empty facilities list on its own",
+			"version: 1\nexpect:\n  - name: x\n    for: {role: store}\n    reachableFrom: {facilities: [], atLeast: 1}\n",
+			5, "expect[0].reachableFrom.facilities", "is empty: list a facility, or leave it out and select with where or type"),
+		Entry("a type that is not a facility type",
+			"version: 1\nexpect:\n  - name: x\n    for: {role: store}\n    reachableFrom: {type: HUB, atLeast: 1}\n",
+			5, "expect[0].reachableFrom.type", `must be MANAGED_FACILITY or SUPPLIER, not "HUB"`),
+		Entry("an unknown where field in a selector",
+			"version: 1\nexpect:\n  - name: x\n    for: {role: store}\n    reachableFrom:\n      where: {address.city: Berlin}\n      atLeast: 1\n",
+			6, "expect[0].reachableFrom.where.address.city",
+			"unknown field: want address.country, address.postalCode, group or customAttributes.<key>"),
 		Entry("a suppression for a rule that does not exist",
 			"version: 1\nsuppress:\n  - rule: hub-coverage\n    facility: BER-01\n    reason: r\n    until: 2027-01-01\n",
 			3, "suppress[0].rule", `"hub-coverage" is neither a rule id nor the name of an expectation`),
@@ -239,6 +258,47 @@ var _ = Describe("the config file", func() {
 			Message: "HUB-09 is not a facility in the snapshot"}))
 	})
 
+	It("reports a reachableFrom facility that matches no facility, with its line", func() {
+		lf, err := parse("version: 1\nexpect:\n  - name: x\n    for: {role: store}\n    reachableFrom:\n" +
+			"      facilities: [HUB-01, HUB-09]\n      atLeast: 1\n")
+		Expect(err).NotTo(HaveOccurred())
+
+		got := lf.Unmatched(network.New(&germany().s))
+
+		Expect(got).To(ConsistOf(network.Problem{Line: 6, Path: "expect[0].reachableFrom.facilities[1]",
+			Message: "HUB-09 is not a facility in the snapshot"}))
+	})
+
+	It("reports a reachableFrom selector that picks no facility", func() {
+		lf, err := parse("version: 1\nexpect:\n  - name: x\n    for: {role: store}\n" +
+			"    reachableFrom: {where: {address.country: FR}, atLeast: 1}\n")
+		Expect(err).NotTo(HaveOccurred())
+
+		got := lf.Unmatched(network.New(&germany().s))
+
+		Expect(got).To(ConsistOf(network.Problem{Line: 5, Path: "expect[0].reachableFrom",
+			Message: "selects no facility in the snapshot"}))
+	})
+
+	It("reports a reachableFrom group that is not in the snapshot", func() {
+		lf, err := parse("version: 1\nexpect:\n  - name: x\n    for: {role: store}\n" +
+			"    reachableFrom: {type: MANAGED_FACILITY, where: {group: nope}, atLeast: 1}\n")
+		Expect(err).NotTo(HaveOccurred())
+
+		got := lf.Unmatched(network.New(&germany().s))
+
+		Expect(got).To(ContainElement(network.Problem{Line: 5, Path: "expect[0].reachableFrom.where.group",
+			Message: "nope is not a facility group in the snapshot"}))
+	})
+
+	It("accepts a reachableFrom that names facilities the snapshot has", func() {
+		lf, err := parse("version: 1\nexpect:\n  - name: x\n    for: {role: store}\n" +
+			"    reachableFrom: {facilities: [HUB-01, id-HUB-02], atLeast: 2}\n")
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(lf.Unmatched(network.New(&germany().s))).To(BeEmpty())
+	})
+
 	It("reads a file from disk, and says when there is none", func() {
 		path := filepath.Join(GinkgoT().TempDir(), network.DefaultConfigFile)
 		_, err := network.ReadConfig(path)
@@ -270,6 +330,16 @@ var _ = Describe("the config file", func() {
 			Entry("a suppression with no date", "version: 1\nsuppress:\n  - {rule: no-source, facility: A, reason: r, until: soon}\n"),
 			Entry("a share above 1", "version: 1\npeers: {share: 1.5}\n"),
 			Entry("a minJump without outDegree", "version: 1\nroles:\n  hub: {minJump: 2}\n"),
+			Entry("a role together with facilities",
+				"version: 1\nexpect:\n  - {name: x, for: {role: store}, reachableFrom: {role: hub, facilities: [HUB-01], atLeast: 1}}\n"),
+			Entry("a role together with where",
+				"version: 1\nexpect:\n  - {name: x, for: {role: store}, reachableFrom: {role: hub, where: {group: g}, atLeast: 1}}\n"),
+			Entry("a reachableFrom with neither a role nor a selector",
+				"version: 1\nexpect:\n  - {name: x, for: {role: store}, reachableFrom: {atLeast: 1}}\n"),
+			Entry("an empty facilities list",
+				"version: 1\nexpect:\n  - {name: x, for: {role: store}, reachableFrom: {facilities: [], atLeast: 1}}\n"),
+			Entry("a type that is not a facility type",
+				"version: 1\nexpect:\n  - {name: x, for: {role: store}, reachableFrom: {type: HUB, atLeast: 1}}\n"),
 		)
 	})
 })
@@ -390,6 +460,109 @@ var _ = Describe("checking with a config file", func() {
 			Expect(subjects(r, network.RuleExpect)).To(HaveLen(11))
 			Expect(finding(r, network.RuleExpect, "BER-01").Detail).To(Equal(
 				"fast: 1 hub reaches it within 2 days, and at least 2 should"))
+		})
+	})
+
+	Describe("expect with a reachableFrom selector", func() {
+		// Three stores and two pinned hubs. HUB-02 reaches every store; HUB-01 all
+		// but BER-03, which it reaches only for express orders, so for the standard
+		// ones BER-03 has a hub and not the hub the expectation names.
+		world := func() *world {
+			return newWorld().hub("HUB-01").hub("HUB-02").stores("BER", "DE", 3).
+				edge("h1", "HUB-01", except(network.TypeManaged, "BER-03")).
+				edge("h1x", "HUB-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-03")},
+					in(network.ContextTag, "express")).
+				edge("h2", "HUB-02", network.Target{Type: network.TypeManaged})
+		}
+		expect := func(from string) string {
+			return "version: 1\nroles:\n  hub:\n    facilities: [HUB-01, HUB-02]\n" +
+				"profiles:\n  from: declared\n  declared:\n    - {orderType: express}\n    - {orderType: standard}\n" +
+				"expect:\n  - name: both-hubs\n    for: {role: store}\n    reachableFrom: " + from + "\n"
+		}
+
+		It("names the member that misses the store, and the profile, when atLeast wants the whole set", func() {
+			r := check(world(), expect("{facilities: [HUB-01, HUB-02], atLeast: 2}"))
+
+			Expect(subjects(r, network.RuleExpect)).To(Equal([]string{"BER-03"}))
+			f := finding(r, network.RuleExpect, "BER-03")
+			Expect(f.Detail).To(Equal("both-hubs: HUB-01 does not reach it, and at least 2 of HUB-01, HUB-02 should"))
+			Expect(f.Profiles).To(Equal([]string{"orderType=standard"}), "HUB-01 does reach BER-03 for express orders")
+			Expect(f.Evidence).To(Equal(map[string]any{"expectation": "both-hubs", "have": 1, "want": 2,
+				"profiles": 1, "of": 2, "missing": []string{"HUB-01"}}))
+		})
+
+		It("reports nothing when atLeast is met by any member of the set", func() {
+			r := check(world(), expect("{facilities: [HUB-01, HUB-02], atLeast: 1}"))
+
+			Expect(subjects(r, network.RuleExpect)).To(BeEmpty())
+		})
+
+		It("counts only the members of the set, not another facility of the role", func() {
+			// HUB-02 reaches BER-03, but the expectation asks for HUB-01 alone.
+			r := check(world(), expect("{facilities: [HUB-01], atLeast: 1}"))
+
+			Expect(subjects(r, network.RuleExpect)).To(Equal([]string{"BER-03"}))
+			Expect(finding(r, network.RuleExpect, "BER-03").Detail).To(Equal(
+				"both-hubs: HUB-01 does not reach it, and at least 1 of HUB-01 should"))
+		})
+
+		It("selects the set by where and type like a role selector does", func() {
+			// SUP-01 is in Austria and a supplier: neither where nor type picks it.
+			w := world().facility("SUP-01", network.TypeSupplier, network.StatusOnline, "AT").
+				edge("s1", "SUP-01", network.Target{Type: network.TypeManaged})
+
+			r := check(w, expect("{type: MANAGED_FACILITY, where: {address.country: DE}, atLeast: 2}"))
+
+			// The stores are in the set too, and reach nobody; two of the five reach
+			// BER-01 and BER-02, and only one reaches BER-03.
+			Expect(subjects(r, network.RuleExpect)).To(Equal([]string{"BER-03"}))
+			Expect(finding(r, network.RuleExpect, "BER-03").Detail).To(Equal(
+				"both-hubs: HUB-01, BER-01, BER-02, BER-03 do not reach it, " +
+					"and at least 2 of HUB-01, HUB-02, BER-01, BER-02, BER-03 should"))
+		})
+
+		It("does not count a member that is offline, which supplies nothing", func() {
+			w := world()
+			w.s.Facilities[1].Status = "OFFLINE" // HUB-02
+
+			r := check(w, expect("{facilities: [HUB-01, HUB-02], atLeast: 1}"))
+
+			Expect(subjects(r, network.RuleExpect)).To(Equal([]string{"BER-03"}))
+			Expect(finding(r, network.RuleExpect, "BER-03").Detail).To(Equal(
+				"both-hubs: HUB-01 does not reach it, and at least 1 of HUB-01 should"))
+		})
+
+		It("says so when no member of the set is online to reach anything", func() {
+			w := world()
+			w.s.Facilities[0].Status = "OFFLINE"
+			w.s.Facilities[1].Status = "OFFLINE"
+
+			r := check(w, expect("{facilities: [HUB-01, HUB-02], atLeast: 1}"))
+
+			Expect(finding(r, network.RuleExpect, "BER-01").Detail).To(Equal(
+				"both-hubs: no facility of the set is online, and at least 1 should reach it"))
+		})
+
+		It("counts only connections that arrive in time with maxTransitDays", func() {
+			w := world()
+			w.s.Edges[0].Transit = &network.Transit{Min: 1, Max: 1} // HUB-01 → all but BER-03
+			w.s.Edges[2].Transit = &network.Transit{Min: 3, Max: 4} // HUB-02 → all
+
+			r := check(w, expect("{facilities: [HUB-01, HUB-02], atLeast: 1, maxTransitDays: 2}"))
+
+			Expect(subjects(r, network.RuleExpect)).To(Equal([]string{"BER-03"}))
+			Expect(finding(r, network.RuleExpect, "BER-03").Detail).To(Equal(
+				"both-hubs: HUB-01, HUB-02 do not reach it within 2 days, and at least 1 of HUB-01, HUB-02 should"))
+		})
+
+		It("keeps the finding of the role form as it was", func() {
+			r := check(germany(), "version: 1\nexpect:\n"+
+				"  - name: two-hubs\n    for: {role: store}\n    reachableFrom: {role: hub, atLeast: 2}\n")
+
+			f := finding(r, network.RuleExpect, "BER-11")
+			Expect(f.Detail).To(Equal("two-hubs: 1 hub reaches it, and at least 2 should"))
+			Expect(f.Evidence).To(Equal(map[string]any{"expectation": "two-hubs", "have": 1, "want": 2,
+				"profiles": 1, "of": 1}))
 		})
 	})
 

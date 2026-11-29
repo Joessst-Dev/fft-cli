@@ -173,6 +173,9 @@ expect:
   - name: hub-coverage-de
     for: {role: store, where: {address.country: DE}}
     reachableFrom: {role: hub, atLeast: 2, maxTransitDays: 2}
+  - name: main-warehouse-de
+    for: {role: store, where: {address.country: DE}}
+    reachableFrom: {facilities: [HUB-01], atLeast: 1}
 suppress:
   - rule: hub-coverage-de
     facility: BER-11
@@ -180,6 +183,14 @@ suppress:
     until: 2027-01-15
 ```
 
+- **`reachableFrom` names its sources one way**: a `role`, which counts any facility of
+  that role, or a selector (`facilities`, `where`, `type`, the same shape a role selector
+  has). `atLeast` then counts within the named set, so `facilities: [HUB-01, HUB-02],
+  atLeast: 2` means both; use it when a second hub covering a store must not hide that
+  `HUB-01` does not reach it. A selector counts only the members that are online. An
+  `expect` finding in this form names the members that do not reach the store, in its
+  detail and in `evidence.missing`, and `profiles` lists the order profiles it fails for.
+  `role` together with a selector, or neither, is a problem `config validate` reports.
 - Run **`config validate`** before you propose any change to the file. It lists every
   problem with its line: unknown fields, values out of range, expectation names that clash,
   expired suppressions, and, with a snapshot, names that match nothing in the network.

@@ -636,6 +636,10 @@ func (n *Network) expectations(cfg Config, r Report) []Finding {
 	for _, exp := range cfg.Expect {
 		targets := r.roleSet(exp.For.Role).Clone()
 		targets.And(n.Select(&Selector{Where: exp.For.Where}))
+		if sel := exp.ReachableFrom.selector(); sel != nil {
+			out = append(out, n.expectFromSet(exp, sel, targets, r.Profiles)...)
+			continue
+		}
 		sources := r.roleSet(exp.ReachableFrom.Role)
 		counts := n.sourceCounts(sources, targets, r.Profiles, exp.ReachableFrom.MaxTransitDays)
 
@@ -695,7 +699,31 @@ func (n *Network) sourceCounts(sources, targets Bitset, profiles []ProfileCount,
 	for p := range counts {
 		counts[p] = make([]int, n.Len())
 	}
+	n.eachSourceReach(sources, targets, profiles, maxDays, func(_, p int, reached Bitset) {
+		reached.Each(func(i int) { counts[p][i]++ })
+	})
+	return counts
+}
 
+// sourceReach is, per source and per profile, the targets the source reaches,
+// counted as sourceCounts counts them. It keeps one set per source and profile,
+// which is affordable only for a set of sources somebody named: a role's worth
+// of them is what sourceCounts is for.
+func (n *Network) sourceReach(sources, targets Bitset, profiles []ProfileCount, maxDays *float64) map[int][]Bitset {
+	reach := map[int][]Bitset{}
+	n.eachSourceReach(sources, targets, profiles, maxDays, func(src, p int, reached Bitset) {
+		if reach[src] == nil {
+			reach[src] = make([]Bitset, len(profiles))
+		}
+		reach[src][p] = reached.Clone()
+	})
+	return reach
+}
+
+// eachSourceReach calls visit for every source that has a connection and every
+// profile, with the targets that source reaches for it. The set is reused
+// between calls: a visitor that keeps it must clone it.
+func (n *Network) eachSourceReach(sources, targets Bitset, profiles []ProfileCount, maxDays *float64, visit func(src, p int, reached Bitset)) {
 	bySource := map[int][]int{}
 	for k := range n.snap.Edges {
 		e := &n.snap.Edges[k]
@@ -742,10 +770,97 @@ func (n *Network) sourceCounts(sources, targets Bitset, profiles []ProfileCount,
 				}
 			}
 			buf.And(targets)
-			buf.Each(func(i int) { counts[p][i]++ })
+			visit(src, p, buf)
 		}
 	}
-	return counts
+}
+
+// expectFromSet checks an expectation whose sources are a named set: every
+// target is reached, for every profile, by at least AtLeast members of it. A
+// finding names the members that do not reach the target, which a count of the
+// role cannot: that is the point of naming the set.
+func (n *Network) expectFromSet(exp Expectation, sel *Selector, targets Bitset, profiles []ProfileCount) []Finding {
+	rf := exp.ReachableFrom
+	// An offline facility supplies nothing, so a member that is offline cannot
+	// count toward atLeast, and is not reported as a member that fails to reach:
+	// the roles drop offline facilities the same way.
+	sources := n.Select(sel)
+	sources.And(n.online)
+	var members []int
+	sources.Each(func(i int) { members = append(members, i) })
+	reach := n.sourceReach(sources, targets, profiles, rf.MaxTransitDays)
+
+	within := ""
+	if d := rf.MaxTransitDays; d != nil {
+		within = fmt.Sprintf(" within %g days", *d)
+	}
+	set := make([]string, len(members))
+	for k, m := range members {
+		set[k] = n.Facility(m).Label()
+	}
+
+	var out []Finding
+	targets.Each(func(i int) {
+		var failing []string
+		missing := map[int]bool{}
+		least := -1
+		for p, pc := range profiles {
+			var lacking []int
+			for _, m := range members {
+				// A member with no connection at all has no entry in reach.
+				if reached := reach[m]; reached == nil || !reached[p].Has(i) {
+					lacking = append(lacking, m)
+				}
+			}
+			have := len(members) - len(lacking)
+			if have >= rf.AtLeast {
+				continue
+			}
+			failing = append(failing, pc.Profile.String())
+			for _, m := range lacking {
+				missing[m] = true
+			}
+			if least < 0 {
+				least = have
+			}
+			least = min(least, have)
+		}
+		if len(failing) == 0 {
+			return
+		}
+
+		names := make([]string, 0, len(missing))
+		for _, m := range sortedKeys(missing) {
+			names = append(names, n.Facility(m).Label())
+		}
+		f := n.Facility(i)
+		detail := fmt.Sprintf("%s: no facility of the set is online, and at least %d should reach it", exp.Name, rf.AtLeast)
+		if len(members) > 0 {
+			detail = fmt.Sprintf("%s: %s %s it%s, and at least %d of %s should",
+				exp.Name, listed(names), verb(len(names), "does not reach", "do not reach"), within, rf.AtLeast, listed(set))
+		}
+		out = append(out, Finding{
+			Rule:       RuleExpect,
+			Subject:    f.Label(),
+			Facilities: []string{f.Label()},
+			Profiles:   failing,
+			Detail:     detail,
+			Evidence: map[string]any{"expectation": exp.Name, "have": least, "want": rf.AtLeast,
+				"profiles": len(failing), "of": len(profiles), "missing": capped(names)},
+			Next: "Find the connection of each missing facility that should reach it and the context entry or " +
+				"exclusion that leaves it out — or, if the expectation is wrong for it, narrow its 'for'.",
+		})
+	})
+	return out
+}
+
+// listed joins facility labels for a sentence, naming the first few of a long
+// list and counting the rest.
+func listed(labels []string) string {
+	if len(labels) <= maxEvidence {
+		return strings.Join(labels, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(labels[:maxEvidence], ", "), len(labels)-maxEvidence)
 }
 
 // drift compares what the config pins with what the heuristics see now. Each

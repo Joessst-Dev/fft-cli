@@ -68,14 +68,22 @@
             }
           },
           "reachableFrom": {
+            "description": "What must reach each store: the facilities of a role, or the facilities this names with facilities, where and type. A role and a selector exclude each other. With a selector, atLeast counts within the named set, and a finding names the members that do not reach the store.",
             "type": "object",
             "additionalProperties": false,
-            "required": ["role", "atLeast"],
+            "required": ["atLeast"],
             "properties": {
               "role": {"$ref": "#/$defs/role"},
+              "type": {"enum": ["MANAGED_FACILITY", "SUPPLIER"]},
+              "facilities": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "Tenant ids or platform ids. With facilities: [HUB-01, HUB-02], atLeast: 2 means both."},
+              "where": {"$ref": "#/$defs/where"},
               "atLeast": {"type": "integer", "minimum": 1},
               "maxTransitDays": {"type": "number", "minimum": 0, "description": "Count only connections whose fallback transit time is at most this many days."}
-            }
+            },
+            "oneOf": [
+              {"required": ["role"], "not": {"anyOf": [{"required": ["type"]}, {"required": ["facilities"]}, {"required": ["where"]}]}},
+              {"not": {"required": ["role"]}, "anyOf": [{"required": ["type"]}, {"required": ["facilities"]}, {"required": ["where"]}]}
+            ]
           }
         }
       }
