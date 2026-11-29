@@ -82,18 +82,25 @@
             }
           },
           "reachableFrom": {
+            "description": "What must reach each store: the facilities of a role, or the facilities this names with facilities, where and type. A role and a selector exclude each other. With a selector, atLeast and atMost count within the named set, and an atLeast finding names the members that do not reach the store.",
             "type": "object",
             "additionalProperties": false,
-            "required": ["role"],
             "anyOf": [{"required": ["atLeast"]}, {"required": ["atMost"]}],
             "if": {"not": {"required": ["atMost"]}},
             "then": {"properties": {"atLeast": {"minimum": 1}}},
             "properties": {
               "role": {"$ref": "#/$defs/role"},
-              "atLeast": {"type": "integer", "minimum": 0, "description": "The fewest sources that must reach it, at least 1 unless atMost is set. May be left out, or 0 for no lower bound, when atMost is set."},
-              "atMost": {"type": "integer", "minimum": 0, "description": "The most sources that may reach it, alone or with atLeast (atLeast <= atMost). atMost: 0 says no source of the role may reach it, so a dropped NOT exclusion is a finding. Connections that depend on an item's category or the recipient do not count."},
+              "type": {"enum": ["MANAGED_FACILITY", "SUPPLIER"]},
+              "facilities": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "Tenant ids or platform ids. With facilities: [HUB-01, HUB-02], atLeast: 2 means both."},
+              "where": {"$ref": "#/$defs/where", "minProperties": 1, "description": "Facility fields to match, all of them. At least one: an empty where would select every facility."},
+              "atLeast": {"type": "integer", "minimum": 0, "description": "The fewest sources that must reach it, at least 1 unless atMost is set. May be left out, or 0 for no lower bound, when atMost is set. With a selector it counts within the named set."},
+              "atMost": {"type": "integer", "minimum": 0, "description": "The most sources that may reach it, alone or with atLeast (atLeast <= atMost). atMost: 0 says no source of the role, or of the named set, may reach it, so a dropped NOT exclusion is a finding. Connections that depend on an item's category or the recipient do not count."},
               "maxTransitDays": {"type": "number", "minimum": 0, "description": "Count only connections whose fallback transit time is at most this many days."}
-            }
+            },
+            "oneOf": [
+              {"required": ["role"], "not": {"anyOf": [{"required": ["type"]}, {"required": ["facilities"]}, {"required": ["where"]}]}},
+              {"not": {"required": ["role"]}, "anyOf": [{"required": ["type"]}, {"required": ["facilities"]}, {"required": ["where"]}]}
+            ]
           }
         }
       }
