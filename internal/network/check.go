@@ -729,14 +729,18 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 		targets := r.roleSet(exp.For.Role).Clone()
 		targets.And(n.Select(&Selector{Where: exp.For.Where}))
 		sources := r.roleSet(exp.ReachableFrom.Role)
-		counts := n.sourceCounts(sources, targets, r.Profiles, exp.ReachableFrom.MaxTransitDays, exp.ReachableFrom.MaxCost)
+		// Only the profiles the expectation is scoped to are evaluated, which also
+		// shrinks the work sourceCounts does. An expectation none of them matches
+		// yields no finding: validate warns about that against a snapshot.
+		profiles := expectationProfiles(exp, r.Profiles)
+		counts := n.sourceCounts(sources, targets, profiles, exp.ReachableFrom.MaxTransitDays, exp.ReachableFrom.MaxCost)
 
 		type short struct {
 			profiles []string
 			least    int
 		}
 		shorts := map[int]*short{}
-		for p, pc := range r.Profiles {
+		for p, pc := range profiles {
 			targets.Each(func(i int) {
 				have := counts[p][i]
 				if have >= exp.ReachableFrom.AtLeast {
@@ -771,7 +775,7 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 					exp.Name, plural(s.least, exp.ReachableFrom.Role), verb(s.least, "reaches", "reach"),
 					within, exp.ReachableFrom.AtLeast),
 				Evidence: map[string]any{"expectation": exp.Name, "have": s.least,
-					"want": exp.ReachableFrom.AtLeast, "profiles": len(s.profiles), "of": len(r.Profiles)},
+					"want": exp.ReachableFrom.AtLeast, "profiles": len(s.profiles), "of": len(profiles)},
 				Next: fmt.Sprintf("Find the %ss whose connections should reach it and the context entry or "+
 					"exclusion that leaves it out — or, if the expectation is wrong for it, narrow its 'for'.",
 					exp.ReachableFrom.Role),
@@ -779,6 +783,22 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 		}
 	}
 	return out, skipped
+}
+
+// expectationProfiles are the profiles exp is evaluated for. "of" in a finding's
+// evidence counts these, not every profile of the check: "2 of 2" says the
+// store fails every profile the expectation is about.
+func expectationProfiles(exp Expectation, all []ProfileCount) []ProfileCount {
+	if len(exp.Profiles) == 0 {
+		return all
+	}
+	var out []ProfileCount
+	for _, pc := range all {
+		if exp.matchesProfile(pc.Profile) {
+			out = append(out, pc)
+		}
+	}
+	return out
 }
 
 // sourceCounts is, per profile and per target, how many distinct sources reach

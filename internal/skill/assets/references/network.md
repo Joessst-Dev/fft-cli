@@ -196,6 +196,11 @@ expect:
   # (major units); it is read in one currency, and an expectation is skipped, with
   # a note on stderr, where the snapshot's costs are in several or it has none.
   #   reachableFrom: {role: hub, atLeast: 1, maxCost: 4.5}
+  - name: replenishment-de
+    for: {role: store, where: {address.country: DE}}
+    profiles:
+      - {orderType: [restock, transfer]}
+    reachableFrom: {role: hub, atLeast: 1, maxTransitDays: 1}
 offline:
   closedSince: customAttributes.closingDate
 suppress:
@@ -209,6 +214,15 @@ suppress:
     until: 2027-06-30
 ```
 
+- **`profiles` scopes an expectation to some kinds of order.** Without it every order
+  profile, declared or inferred, must meet the expectation, so one written for
+  replenishment fails on online orders that reach the store through a slower catch-all
+  connection. Each entry maps a tag id to a value or a list of values; a profile matches
+  when it carries one of the values for every listed tag, and entries combine with OR.
+  A finding lists the profiles it failed for, and its `of` counts only the profiles the
+  expectation is scoped to. `validate` rejects an empty entry (`{}` matches everything)
+  and, with a snapshot, reports an entry that matches none of the profiles; when every
+  entry is dead it adds that the expectation never runs.
 - **A hub the list leaves out.** With pinned `roles.hub.facilities`, `config-drift` reports a
   facility whose connections reach as many facilities as a hub's do ("roles.hub does not
   pin it"). One that reaches many through a single wide connection with a long transit
