@@ -29,7 +29,7 @@ func newGlobalKeys() globalKeys {
 	}
 	return globalKeys{
 		screens:  screens,
-		next:     key.NewBinding(key.WithKeys("tab"), key.WithHelp("1-8/tab", "screens")),
+		next:     key.NewBinding(key.WithKeys("tab"), key.WithHelp("1-9/tab", "screens")),
 		prev:     key.NewBinding(key.WithKeys("shift+tab")),
 		projects: key.NewBinding(key.WithKeys("ctrl+p"), key.WithHelp("ctrl+p", "project")),
 		help:     key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "all keys")),
@@ -52,7 +52,7 @@ func (k globalKeys) legend() legendSection {
 		title:   "Everywhere",
 		columns: true,
 		entries: []legendEntry{
-			{of: k.next, keys: "1-7, tab", desc: "switch screen"},
+			{of: k.next, keys: "1-9, tab", desc: "switch screen"},
 			{of: k.prev, keys: "shift+tab", desc: "previous screen"},
 			{of: k.projects, desc: "go to Projects"},
 			{of: k.runs, desc: "running commands"},

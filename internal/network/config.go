@@ -38,13 +38,23 @@ const maxConfig = 4 << 20
 // Every field is optional. What the file does not say, the check infers, and
 // says on stderr that it did.
 type File struct {
-	Version  int            `yaml:"version" json:"version"`
-	Rules    []string       `yaml:"rules,omitempty" json:"rules,omitempty"`
-	Roles    RoleSelectors  `yaml:"roles,omitempty" json:"roles,omitzero"`
-	Peers    *PeerSettings  `yaml:"peers,omitempty" json:"peers,omitempty"`
-	Profiles *ProfileSource `yaml:"profiles,omitempty" json:"profiles,omitempty"`
-	Expect   []Expectation  `yaml:"expect,omitempty" json:"expect,omitempty"`
-	Suppress []Suppression  `yaml:"suppress,omitempty" json:"suppress,omitempty"`
+	Version  int              `yaml:"version" json:"version"`
+	Rules    []string         `yaml:"rules,omitempty" json:"rules,omitempty"`
+	Roles    RoleSelectors    `yaml:"roles,omitempty" json:"roles,omitzero"`
+	Peers    *PeerSettings    `yaml:"peers,omitempty" json:"peers,omitempty"`
+	Profiles *ProfileSource   `yaml:"profiles,omitempty" json:"profiles,omitempty"`
+	Offline  *OfflineSettings `yaml:"offline,omitempty" json:"offline,omitempty"`
+	Expect   []Expectation    `yaml:"expect,omitempty" json:"expect,omitempty"`
+	Suppress []Suppression    `yaml:"suppress,omitempty" json:"suppress,omitempty"`
+}
+
+// OfflineSettings say how offline-ref tells a facility that is gone for good
+// from one that is offline for a while.
+type OfflineSettings struct {
+	// ClosedSince is the facility field holding the day it closed:
+	// customAttributes.<key>. A date that has passed is a closed facility, one
+	// that lies ahead a temporarily offline one.
+	ClosedSince string `yaml:"closedSince,omitempty" json:"closedSince,omitempty"`
 }
 
 // RoleSelectors say which facilities are hubs, stores and suppliers. A nil
@@ -70,8 +80,17 @@ type Selector struct {
 	// OutDegree "relative" selects hubs the way the heuristics do: those whose
 	// connections reach MinJump times more facilities than the next one's. Only
 	// a hub selector may say it.
-	OutDegree string  `yaml:"outDegree,omitempty" json:"outDegree,omitempty"`
-	MinJump   float64 `yaml:"minJump,omitempty" json:"minJump,omitempty"`
+	OutDegree string `yaml:"outDegree,omitempty" json:"outDegree,omitempty"`
+	// MinJump is the ratio the reach heuristic uses: how many times more
+	// facilities a hub must reach than the next one. With outDegree: relative it
+	// picks the hubs; with pinned facilities it is the ratio config-drift holds
+	// the pins against. Only a hub selector may say it.
+	MinJump float64 `yaml:"minJump,omitempty" json:"minJump,omitempty"`
+	// NotHubs are facilities reviewed and found not to be hubs, although their
+	// connections reach as many facilities as a hub's do (one wide connection with
+	// a long transit time, say). They are never reported as an unpinned hub and
+	// never counted as one. Only a hub selector may say it.
+	NotHubs []string `yaml:"notHubs,omitempty" json:"notHubs,omitempty"`
 }
 
 // OutDegreeRelative is the one OutDegree a selector may name.
@@ -106,12 +125,15 @@ const (
 )
 
 // Expectation is an invariant the team declares: every store a selector picks
-// is reachable from at least AtLeast sources of a role, or of a set of
-// facilities the expectation names.
+// is reachable from at least AtLeast, and at most AtMost, sources of a role, or
+// of a set of facilities the expectation names.
 type Expectation struct {
-	Name          string     `yaml:"name" json:"name"`
-	For           ExpectFor  `yaml:"for" json:"for"`
-	ReachableFrom ExpectFrom `yaml:"reachableFrom" json:"reachableFrom"`
+	Name string    `yaml:"name" json:"name"`
+	For  ExpectFor `yaml:"for" json:"for"`
+	// Profiles scopes the expectation to the order profiles any of its entries
+	// matches. Without it every profile is evaluated.
+	Profiles      []ProfileMatcher `yaml:"profiles,omitempty" json:"profiles,omitempty"`
+	ReachableFrom ExpectFrom       `yaml:"reachableFrom" json:"reachableFrom"`
 }
 
 // ExpectFor is which facilities an expectation is about.
@@ -129,9 +151,15 @@ type ExpectFrom struct {
 	Type       string            `yaml:"type,omitempty" json:"type,omitempty"`
 	Facilities []string          `yaml:"facilities,omitempty" json:"facilities,omitempty"`
 	Where      map[string]string `yaml:"where,omitempty" json:"where,omitempty"`
-	// AtLeast counts within the role, or within the named set: with
-	// facilities: [HUB-01, HUB-02], 2 means both.
-	AtLeast int `yaml:"atLeast" json:"atLeast"`
+	// AtLeast is the lower bound, counted within the role or, with a selector,
+	// within the named set: with facilities: [HUB-01, HUB-02], 2 means both. It
+	// may be left out when AtMost is set, which leaves the expectation with no
+	// lower bound.
+	AtLeast int `yaml:"atLeast,omitempty" json:"atLeast,omitempty"`
+	// AtMost is the upper bound, for an invariant that is an exclusion: a
+	// facility that must not be reachable. A pointer, because atMost: 0 is the
+	// main use and must be told apart from "not set".
+	AtMost *int `yaml:"atMost,omitempty" json:"atMost,omitempty"`
 	// MaxTransitDays, when set, counts only connections whose fallback transit
 	// time is at most this many days. A connection without one does not count.
 	MaxTransitDays *float64 `yaml:"maxTransitDays,omitempty" json:"maxTransitDays,omitempty"`
@@ -141,6 +169,15 @@ type ExpectFrom struct {
 // an empty one: `facilities: []` is a selector that is wrong, not a role form.
 func (f ExpectFrom) namesSet() bool {
 	return f.Type != "" || f.Facilities != nil || f.Where != nil
+}
+
+// sourceNoun names what the expectation counts, for a finding's sentence: the
+// role, or "facility" for a named set.
+func (f ExpectFrom) sourceNoun() string {
+	if f.Role == "" {
+		return "facility"
+	}
+	return f.Role
 }
 
 // selector is the set of facilities the expectation names, or nil in the role
@@ -160,9 +197,13 @@ type Suppression struct {
 	// Facility is the finding's subject: a facility's tenant id, the reference
 	// a dangling-ref finding names, or, for config-drift, an order profile
 	// such as orderType=express.
-	Facility string `yaml:"facility" json:"facility"`
-	Reason   string `yaml:"reason" json:"reason"`
-	Until    Date   `yaml:"until" json:"until"`
+	Facility string `yaml:"facility,omitempty" json:"facility,omitempty"`
+	// Where accepts the findings of every facility whose fields match, instead of
+	// one named facility: customAttributes.kind: technical. Exactly one of
+	// Facility and Where is set. Only a rule whose subject is a facility can match.
+	Where  map[string]string `yaml:"where,omitempty" json:"where,omitempty"`
+	Reason string            `yaml:"reason" json:"reason"`
+	Until  Date              `yaml:"until" json:"until"`
 }
 
 // Date is a calendar day, written 2027-01-15.
@@ -193,6 +234,80 @@ func (d Date) MarshalYAML() (any, error) { return d.Format(time.DateOnly), nil }
 
 // MarshalJSON writes the date as YYYY-MM-DD.
 func (d Date) MarshalJSON() ([]byte, error) { return json.Marshal(d.Format(time.DateOnly)) }
+
+// OneOrMany is a list of strings that may be written as a single scalar:
+// `orderType: restock` and `orderType: [restock, transfer]` are the same shape.
+type OneOrMany []string
+
+// UnmarshalYAML reads a scalar or a sequence of scalars.
+func (o *OneOrMany) UnmarshalYAML(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		*o = OneOrMany{n.Value}
+		return nil
+	case yaml.SequenceNode:
+		out := make(OneOrMany, 0, len(n.Content))
+		for _, c := range n.Content {
+			if c.Kind != yaml.ScalarNode {
+				return fmt.Errorf("line %d: write a tag value as a string", c.Line)
+			}
+			out = append(out, c.Value)
+		}
+		*o = out
+		return nil
+	}
+	return fmt.Errorf("line %d: write a tag value as a string or a list of strings", n.Line)
+}
+
+// MarshalJSON writes a single value as a string and several as an array, the
+// two forms the file accepts.
+func (o OneOrMany) MarshalJSON() ([]byte, error) {
+	if len(o) == 1 {
+		return json.Marshal(o[0])
+	}
+	return json.Marshal([]string(o))
+}
+
+// MarshalYAML writes a single value as a scalar and several as a sequence.
+func (o OneOrMany) MarshalYAML() (any, error) {
+	if len(o) == 1 {
+		return o[0], nil
+	}
+	return []string(o), nil
+}
+
+// ProfileMatcher picks order profiles: tag id to the values it may carry. A
+// profile matches when it carries, for every tag the matcher lists, one of the
+// listed values.
+type ProfileMatcher map[string]OneOrMany
+
+// Matches reports whether p carries, for every tag m lists, one of its values.
+// The tag is matched by id here, unlike a connection's context entry (see
+// [Profile.matches]): the file's author names the tag, and `orderType=restock`
+// must not also select a profile whose `channel` happens to be "restock".
+// An empty matcher matches nothing; validation rejects it.
+func (m ProfileMatcher) Matches(p Profile) bool {
+	if len(m) == 0 {
+		return false
+	}
+	for id, values := range m {
+		if !slices.ContainsFunc(p.Tags, func(t TagValue) bool {
+			return t.ID == id && slices.Contains(values, t.Value)
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// matchesProfile reports whether the expectation is evaluated for p: always
+// when it names no profiles, otherwise when any entry matches.
+func (e Expectation) matchesProfile(p Profile) bool {
+	if len(e.Profiles) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(e.Profiles, func(m ProfileMatcher) bool { return m.Matches(p) })
+}
 
 // Roles the config may name.
 var roleNames = []string{string(KindHub), string(KindStore), string(KindSupplier)}
@@ -371,9 +486,7 @@ func (lf *LoadedFile) Validate() []Problem {
 		if sel.OutDegree != "" && len(sel.Facilities) > 0 {
 			bad(path, "pin the facilities or choose them by reach, not both")
 		}
-		if sel.MinJump != 0 && (sel.OutDegree == "" || sel.MinJump < 1) {
-			bad(path+".minJump", "needs outDegree: relative and a value of at least 1")
-		}
+		out = append(out, lf.hubOnlyProblems(name, sel)...)
 		for key := range sel.Where {
 			if !validField(key) {
 				bad(path+".where."+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
@@ -429,11 +542,16 @@ func (lf *LoadedFile) Validate() []Problem {
 			}
 		}
 		out = append(out, lf.validReachableFrom(path+".reachableFrom", e.ReachableFrom)...)
-		if e.ReachableFrom.AtLeast < 1 {
-			bad(path+".reachableFrom.atLeast", "must be at least 1")
-		}
+		validateBounds(e.ReachableFrom, path+".reachableFrom", bad)
 		if d := e.ReachableFrom.MaxTransitDays; d != nil && *d < 0 {
 			bad(path+".reachableFrom.maxTransitDays", "must not be negative")
+		}
+		lf.validateMatchers(path, e.Profiles, bad)
+	}
+
+	if o := f.Offline; o != nil && o.ClosedSince != "" {
+		if msg := closedSinceProblem(o.ClosedSince); msg != "" {
+			bad("offline.closedSince", "%s", msg)
 		}
 	}
 
@@ -442,9 +560,7 @@ func (lf *LoadedFile) Validate() []Problem {
 		if !slices.Contains(RuleIDs(), s.Rule) && !names[s.Rule] {
 			bad(path+".rule", "%q is neither a rule id nor the name of an expectation", s.Rule)
 		}
-		if strings.TrimSpace(s.Facility) == "" {
-			bad(path+".facility", "name the finding's subject: the facility's tenant id, or the reference")
-		}
+		validateSuppressionSubject(s, path, bad)
 		if strings.TrimSpace(s.Reason) == "" {
 			bad(path+".reason", "say why the finding is accepted, so the next person can judge whether it still is")
 		}
@@ -478,6 +594,12 @@ func (lf *LoadedFile) validReachableFrom(path string, rf ExpectFrom) []Problem {
 		if rf.Facilities != nil && len(rf.Facilities) == 0 {
 			bad(path+".facilities", "is empty: list a facility, or leave it out and select with where or type")
 		}
+		// Only a set that facilities alone pins has a size the file states; type and
+		// where select however many facilities the network has. With just atMost
+		// there is no atLeast to hold against it.
+		if rf.Type == "" && len(rf.Where) == 0 && rf.AtLeast > len(rf.Facilities) {
+			bad(path+".atLeast", "asks for %d of the %d facilities listed, so the expectation can never hold", rf.AtLeast, len(rf.Facilities))
+		}
 		if rf.Type != "" && rf.Type != TypeManaged && rf.Type != TypeSupplier {
 			bad(path+".type", "must be %s or %s, not %q", TypeManaged, TypeSupplier, rf.Type)
 		}
@@ -488,6 +610,101 @@ func (lf *LoadedFile) validReachableFrom(path string, rf ExpectFrom) []Problem {
 		}
 	}
 	return out
+}
+
+// validateMatchers checks an expectation's profile matchers on their own. Tag
+// ids are not checked: the tags are known only with a snapshot, and
+// [LoadedFile.Unmatched] answers for them there.
+func (lf *LoadedFile) validateMatchers(path string, matchers []ProfileMatcher, bad func(path, format string, args ...any)) {
+	for j, m := range matchers {
+		mpath := fmt.Sprintf("%s.profiles[%d]", path, j)
+		if len(m) == 0 {
+			// {} would match every profile and silently undo the scoping.
+			bad(mpath, "an empty entry matches every profile; drop profiles: instead")
+		}
+		for _, id := range sortedStrings(m) {
+			switch values := m[id]; {
+			case len(values) == 0:
+				bad(mpath+"."+id, "needs at least one value")
+			case slices.Contains(values, ""):
+				bad(mpath+"."+id, "a value must not be empty")
+			}
+		}
+	}
+}
+
+// hubOnlyProblems checks what only the hub selector may say: minJump, the ratio
+// of the reach heuristic, and notHubs, the facilities reviewed as not hubs. It is
+// a function of its own so that the role loop in Validate stays a list of checks.
+func (lf *LoadedFile) hubOnlyProblems(name string, sel *Selector) []Problem {
+	var out []Problem
+	bad := func(path, format string, args ...any) {
+		out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf(format, args...)})
+	}
+	path := "roles." + name
+	switch {
+	case sel.MinJump != 0 && name != "hub":
+		bad(path+".minJump", "only the hub role is chosen by reach")
+	case sel.MinJump != 0 && sel.MinJump < 1:
+		bad(path+".minJump", "must be at least 1")
+	}
+	if len(sel.NotHubs) > 0 && name != "hub" {
+		bad(path+".notHubs", "only the hub role has facilities that are not hubs")
+	}
+	for i, ref := range sel.NotHubs {
+		if strings.TrimSpace(ref) == "" {
+			bad(fmt.Sprintf("%s.notHubs[%d]", path, i), "name a facility by its tenant id or platform id")
+			continue
+		}
+		if j := slices.Index(sel.Facilities, ref); j >= 0 {
+			bad(fmt.Sprintf("%s.notHubs[%d]", path, i), "%s is also pinned in %s.facilities[%d]: a facility is a hub or it is not", ref, path, j)
+		}
+	}
+	return out
+}
+
+// closedSinceProblem says why key cannot name the day a facility closed, or ""
+// when it can. Only a custom attribute holds a date: a group is an id and the
+// address fields are a country and a postal code.
+func closedSinceProblem(key string) string {
+	switch {
+	case key == "group" || strings.HasPrefix(key, "address."):
+		return fmt.Sprintf("%q holds no date: name the custom attribute the closing date is kept in, customAttributes.<key>", key)
+	case !validField(key):
+		return fmt.Sprintf("must be customAttributes.<key>, the facility field holding the closing date, not %q", key)
+	case !strings.HasPrefix(key, "customAttributes."):
+		return fmt.Sprintf("must be customAttributes.<key>, not %q", key)
+	}
+	return ""
+}
+
+// facilitySubjectRules are the rules whose findings are about one facility, so
+// that a where suppression can resolve the subject and match it. The others
+// are about a reference, a strategy, a script or a profile, which no facility
+// field describes.
+var facilitySubjectRules = []string{RuleNoSource, RulePeerCoverage, RuleExpect, RuleOfflineRef, RuleDuplicateEdge}
+
+// validateSuppressionSubject checks that a suppression names its subject one
+// way, and that a where can ever match what its rule reports.
+func validateSuppressionSubject(s Suppression, path string, bad func(path, format string, args ...any)) {
+	hasFacility, hasWhere := strings.TrimSpace(s.Facility) != "", len(s.Where) > 0
+	switch {
+	case hasFacility && hasWhere:
+		bad(path, "name the finding's subject with facility or with where, not both")
+	case !hasFacility && !hasWhere:
+		bad(path+".facility", "name the finding's subject: the facility's tenant id or the reference, or select facilities with where")
+	}
+	for key := range s.Where {
+		if !validField(key) {
+			bad(path+".where."+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
+		}
+	}
+	// An expectation's findings are about facilities, and its name is never a
+	// rule id, so only a rule id outside the list can be refused here; an
+	// unknown rule is reported on its own.
+	if hasWhere && slices.Contains(RuleIDs(), s.Rule) && !slices.Contains(facilitySubjectRules, s.Rule) {
+		bad(path+".where", "%s findings are not about a facility, so no facility field can match them: name the subject with facility", s.Rule)
+	}
 }
 
 // Expired is every suppression whose date has passed on now: they no longer
@@ -521,6 +738,7 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 				miss(fmt.Sprintf("roles.%s.facilities[%d]", name, i), "%s is not a facility in the snapshot", ref)
 			}
 		}
+		out = append(out, lf.notHubProblems(n, name, sel)...)
 		if n.Select(sel).Empty() {
 			miss("roles."+name, "selects no facility in the snapshot")
 		}
@@ -528,13 +746,38 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 			miss("roles."+name+".where.group", "%s is not a facility group in the snapshot", g)
 		}
 	}
+	profiles := n.InferProfiles(Config{Declared: lf.declaredProfiles()})
 	for i, e := range lf.Expect {
 		if n.Select(&Selector{Where: e.For.Where}).Empty() {
 			miss(fmt.Sprintf("expect[%d].for.where", i), "selects no facility in the snapshot")
 		}
+		// Entries are ORed, so one dead entry leaves the expectation running for the
+		// others: "never runs" is true only when every entry is dead.
+		var dead []int
+		for j, m := range e.Profiles {
+			if !slices.ContainsFunc(profiles, func(pc ProfileCount) bool { return m.Matches(pc.Profile) }) {
+				dead = append(dead, j)
+			}
+		}
+		for _, j := range dead {
+			msg := "matches none of the snapshot's profiles"
+			if len(dead) == len(e.Profiles) {
+				msg += ", so this expectation never runs"
+			}
+			miss(fmt.Sprintf("expect[%d].profiles[%d]", i, j), "%s", msg)
+		}
+	}
+	if o := lf.Offline; o != nil && o.ClosedSince != "" && !n.anyFacilityHas(o.ClosedSince) {
+		miss("offline.closedSince", "no facility in the snapshot carries %s, so every offline-ref finding stays unknown", o.ClosedSince)
 	}
 	out = append(out, lf.unmatchedSources(n)...)
 	for i, s := range lf.Suppress {
+		if len(s.Where) > 0 {
+			if n.Select(&Selector{Where: s.Where}).Empty() {
+				miss(fmt.Sprintf("suppress[%d].where", i), "selects no facility in the snapshot")
+			}
+			continue
+		}
 		_, isFacility := n.lookupAny(s.Facility)
 		known := isFacility || n.mentions(s.Facility) ||
 			(s.Rule == RuleConfigDrift && lf.isProfile(n, s.Facility))
@@ -570,6 +813,28 @@ func (lf *LoadedFile) unmatchedSources(n *Network) []Problem {
 		}
 		if g, ok := sel.Where["group"]; ok && !n.HasGroup(g) {
 			miss(path+".where.group", "%s is not a facility group in the snapshot", g)
+		}
+	}
+	return out
+}
+
+// notHubProblems is what the snapshot adds to the notHubs checks: a facility it
+// does not have, and one that is pinned under another spelling of its id, which
+// Validate cannot see without the snapshot.
+func (lf *LoadedFile) notHubProblems(n *Network, name string, sel *Selector) []Problem {
+	var out []Problem
+	for i, ref := range sel.NotHubs {
+		path := fmt.Sprintf("roles.%s.notHubs[%d]", name, i)
+		at, ok := n.lookupAny(ref)
+		if !ok {
+			out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf("%s is not a facility in the snapshot", ref)})
+			continue
+		}
+		for j, pin := range sel.Facilities {
+			if pinned, ok := n.lookupAny(pin); ok && pinned == at {
+				out = append(out, Problem{Line: lf.line(path), Path: path,
+					Message: fmt.Sprintf("%s is the facility pinned as %s in roles.%s.facilities[%d]: a facility is a hub or it is not", ref, pin, name, j)})
+			}
 		}
 	}
 	return out
@@ -695,6 +960,10 @@ func (lf *LoadedFile) Settings(now time.Time) Config {
 	}
 	cfg.Declared = append(cfg.Declared, lf.declaredProfiles()...)
 	cfg.Expect = lf.Expect
+	if o := lf.Offline; o != nil {
+		cfg.OfflineClosedSince = o.ClosedSince
+	}
+	cfg.Now = now
 	for _, s := range lf.Suppress {
 		if !s.Until.Passed(now) {
 			cfg.Suppress = append(cfg.Suppress, s)
@@ -729,6 +998,37 @@ func (n *Network) mentions(ref string) bool {
 	return false
 }
 
+// validateBounds holds an expectation's bounds to what the check can mean by
+// them: without an upper bound the lower one is the expectation and must ask
+// for something; with one, atLeast may be left out.
+func validateBounds(from ExpectFrom, path string, bad func(path, format string, args ...any)) {
+	switch most := from.AtMost; {
+	case most == nil && from.AtLeast < 1:
+		bad(path+".atLeast", "must be at least 1")
+	case from.AtLeast < 0:
+		bad(path+".atLeast", "must not be negative")
+	case most != nil && *most < 0:
+		bad(path+".atMost", "must not be negative")
+	case most != nil && *most < from.AtLeast:
+		bad(path+".atMost", "must be at least atLeast (%d), or the expectation can never hold", from.AtLeast)
+	}
+}
+
+// withoutNotHubs removes the facilities the hub selector lists as not hubs from
+// set, in place, whichever spelling of the id the file used.
+func (n *Network) withoutNotHubs(set Bitset, hub *Selector) {
+	if hub == nil {
+		return
+	}
+	drop := n.empty()
+	for _, ref := range hub.NotHubs {
+		if i, ok := n.lookupAny(ref); ok {
+			drop.Set(i)
+		}
+	}
+	set.AndNot(drop)
+}
+
 // Select is the facilities a selector picks, online or not. OutDegree is the
 // check's business, not the selector's: it is ignored here.
 func (n *Network) Select(sel *Selector) Bitset {
@@ -759,6 +1059,16 @@ func (n *Network) Select(sel *Selector) Bitset {
 		out.Set(i)
 	}
 	return out
+}
+
+// anyFacilityHas reports whether any facility carries a value for the field.
+func (n *Network) anyFacilityHas(key string) bool {
+	for i := range n.snap.Facilities {
+		if n.field(i, key) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // matches reports whether the facility at i has every field where names.

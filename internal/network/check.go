@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/Joessst-Dev/fft-cli/internal/shellquote"
 )
 
 // The rule ids. They are part of the output contract: a CI job suppresses a
@@ -45,7 +48,22 @@ type Finding struct {
 	Evidence map[string]any `json:"evidence,omitempty"`
 	// Next is what a person, or an agent, should look at first.
 	Next string `json:"next"`
+	// State is the kind of case a finding is, for a rule that tells them apart: an
+	// offline-ref finding is "closed", "temporary" or "unknown" once offline.closedSince
+	// names a field, and has none without it. Other rules leave it empty. It is also
+	// in Evidence["state"], where the other facts are.
+	State string `json:"state,omitempty"`
 }
+
+// The states of an offline-ref finding.
+const (
+	// StateClosed: the facility's closing date is today or has passed.
+	StateClosed = "closed"
+	// StateTemporary: the closing date lies ahead.
+	StateTemporary = "temporary"
+	// StateUnknown: closedSince is configured and the facility carries no date.
+	StateUnknown = "unknown"
+)
 
 // Coverage is how many of a peer group's stores some source of one kind
 // reaches, for the profile where the fewest are.
@@ -95,7 +113,7 @@ func (n *Network) Check(cfg Config) Report {
 		r.Findings = append(r.Findings, n.danglingRefs()...)
 	}
 	if run(RuleOfflineRef) {
-		r.Findings = append(r.Findings, n.offlineRefs()...)
+		r.Findings = append(r.Findings, n.offlineRefs(cfg)...)
 	}
 	if run(RuleDuplicateEdge) {
 		r.Findings = append(r.Findings, n.duplicateEdges()...)
@@ -421,8 +439,10 @@ func (n *Network) danglingRefs() []Finding {
 }
 
 // offlineRefs reports every offline facility a connection still leads to, once
-// per facility: an explicit target, or a positive FACILITY context value.
-func (n *Network) offlineRefs() []Finding {
+// per facility: an explicit target, or a positive FACILITY context value. With
+// cfg.OfflineClosedSince it also says whether the facility is closed, closes
+// later, or has no date to tell by.
+func (n *Network) offlineRefs(cfg Config) []Finding {
 	refs := map[int][]string{}
 	for i := range n.snap.Edges {
 		e := &n.snap.Edges[i]
@@ -450,7 +470,7 @@ func (n *Network) offlineRefs() []Finding {
 	var out []Finding
 	for _, j := range sortedKeys(refs) {
 		f := n.Facility(j)
-		out = append(out, Finding{
+		finding := Finding{
 			Rule:       RuleOfflineRef,
 			Subject:    f.Label(),
 			Facilities: []string{f.Label()},
@@ -459,9 +479,59 @@ func (n *Network) offlineRefs() []Finding {
 			Evidence: map[string]any{"status": f.Status, "connections": capped(refs[j])},
 			Next: "If it is gone for good, its connections and the context entries naming it are dead " +
 				"weight; if it is coming back, nothing needs doing.",
-		})
+		}
+		if cfg.OfflineClosedSince != "" {
+			n.classifyOffline(&finding, cfg, n.field(j, cfg.OfflineClosedSince), len(refs[j]))
+		}
+		out = append(out, finding)
 	}
 	return out
+}
+
+// classifyOffline tells an offline-ref finding apart by the day its facility
+// closed (raw is the facility's value of the closedSince field).
+func (n *Network) classifyOffline(f *Finding, cfg Config, raw string, connections int) {
+	leads := verb(connections, "still leads", "still lead")
+	closed, ok := parseDay(raw)
+	if !ok {
+		f.State = StateUnknown
+		f.Next = fmt.Sprintf("Set %s on the facility: a past date marks it closed, a future one temporarily offline.",
+			cfg.OfflineClosedSince)
+	} else {
+		day := closed.Format(time.DateOnly)
+		f.Evidence["closedSince"] = day
+		now := cfg.Now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		// Calendar days, in now's own location, as Date.Passed compares them.
+		y, m, d := now.Date()
+		if !time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Before(closed) {
+			f.State = StateClosed
+			f.Detail = fmt.Sprintf("closed since %s, %s %s to it", day, plural(connections, "connection"), leads)
+			f.Next = "Its connections and the context entries naming it are dead weight: remove them."
+		} else {
+			f.State = StateTemporary
+			f.Detail = fmt.Sprintf("offline until it closes on %s, and %s %s to it", day, plural(connections, "connection"), leads)
+			f.Next = "It is closing later, so nothing needs doing yet."
+		}
+	}
+	f.Evidence["state"] = f.State
+}
+
+// parseDay reads the day a facility closed: YYYY-MM-DD, or an RFC 3339
+// timestamp, which custom attributes often hold. The result is that calendar
+// day at UTC midnight, as [Date] is, so that the two compare.
+func parseDay(raw string) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
+	if t, err := time.Parse(time.DateOnly, raw); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		y, m, d := t.Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC), true
+	}
+	return time.Time{}, false
 }
 
 // duplicateEdges reports connections of one source that are the same
@@ -599,11 +669,18 @@ func sortedStrings[V any](m map[string]V) []string {
 }
 
 // suppressed reports whether a suppression in force accepts f: same rule (or
-// expectation name), same subject.
+// expectation name), and the same subject, or for a where suppression a
+// subject that is a facility the selector picks.
 func (n *Network) suppressed(cfg Config, f Finding) bool {
 	for _, s := range cfg.Suppress {
 		rule := s.Rule == f.Rule || (f.Rule == RuleExpect && f.Evidence["expectation"] == s.Rule)
 		if !rule {
+			continue
+		}
+		if len(s.Where) > 0 {
+			if i, ok := n.lookupAny(f.Subject); ok && n.matches(i, s.Where) {
+				return true
+			}
 			continue
 		}
 		if s.Facility == f.Subject {
@@ -629,26 +706,30 @@ func (r Report) roleSet(role string) Bitset {
 }
 
 // expectations checks each declared expectation: every facility it is about
-// is reached by at least AtLeast distinct sources of its role, for every
-// order profile.
+// is reached by at least AtLeast, and at most AtMost, distinct sources of its
+// role, for every order profile.
 func (n *Network) expectations(cfg Config, r Report) []Finding {
 	var out []Finding
 	for _, exp := range cfg.Expect {
 		targets := r.roleSet(exp.For.Role).Clone()
 		targets.And(n.Select(&Selector{Where: exp.For.Where}))
+		// Only the profiles the expectation is scoped to are evaluated, which also
+		// shrinks the work sourceCounts does. An expectation none of them matches
+		// yields no finding: validate warns about that against a snapshot.
+		profiles := expectationProfiles(exp, r.Profiles)
 		if sel := exp.ReachableFrom.selector(); sel != nil {
-			out = append(out, n.expectFromSet(exp, sel, targets, r.Profiles)...)
+			out = append(out, n.expectFromSet(exp, sel, targets, profiles)...)
 			continue
 		}
 		sources := r.roleSet(exp.ReachableFrom.Role)
-		counts := n.sourceCounts(sources, targets, r.Profiles, exp.ReachableFrom.MaxTransitDays)
+		counts := n.sourceCounts(sources, targets, profiles, exp.ReachableFrom.MaxTransitDays)
 
 		type short struct {
 			profiles []string
 			least    int
 		}
 		shorts := map[int]*short{}
-		for p, pc := range r.Profiles {
+		for p, pc := range profiles {
 			targets.Each(func(i int) {
 				have := counts[p][i]
 				if have >= exp.ReachableFrom.AtLeast {
@@ -680,11 +761,181 @@ func (n *Network) expectations(cfg Config, r Report) []Finding {
 					exp.Name, plural(s.least, exp.ReachableFrom.Role), verb(s.least, "reaches", "reach"),
 					within, exp.ReachableFrom.AtLeast),
 				Evidence: map[string]any{"expectation": exp.Name, "have": s.least,
-					"want": exp.ReachableFrom.AtLeast, "profiles": len(s.profiles), "of": len(r.Profiles)},
+					"want": exp.ReachableFrom.AtLeast, "profiles": len(s.profiles), "of": len(profiles)},
 				Next: fmt.Sprintf("Find the %ss whose connections should reach it and the context entry or "+
 					"exclusion that leaves it out — or, if the expectation is wrong for it, narrow its 'for'.",
 					exp.ReachableFrom.Role),
 			})
+		}
+		out = append(out, n.overReached(exp, profiles, sources, targets, counts)...)
+	}
+	return out
+}
+
+// overReached is the findings for an expectation's upper bound: the facilities
+// that more than AtMost sources reach, for some order profile.
+//
+// Like the lower bound it counts only connections that apply to the profile
+// for certain. A connection that depends on an item's category or the
+// recipient's address applies to some orders of the profile and not to others,
+// so it counts toward neither bound: for an exclusion invariant, a reach that
+// holds only conditionally is not reported.
+//
+// profiles are the ones the expectation is scoped to, and counts is indexed by
+// them: judging the report's full list against it would read another
+// profile's counts, or past the end, once an expectation names profiles.
+func (n *Network) overReached(exp Expectation, profiles []ProfileCount, sources, targets Bitset, counts [][]int) []Finding {
+	most := exp.ReachableFrom.AtMost
+	if most == nil {
+		return nil
+	}
+
+	type excess struct {
+		profiles []string
+		have     int
+		// failing is the profiles, by index, the facility is over the bound for.
+		failing map[int]bool
+	}
+	over := map[int]*excess{}
+	subjects := n.empty()
+	for p, pc := range profiles {
+		targets.Each(func(i int) {
+			have := counts[p][i]
+			if have <= *most {
+				return
+			}
+			x, ok := over[i]
+			if !ok {
+				x = &excess{failing: map[int]bool{}}
+				over[i] = x
+				subjects.Set(i)
+			}
+			x.profiles = append(x.profiles, pc.Profile.String())
+			x.have = max(x.have, have)
+			x.failing[p] = true
+		})
+	}
+	if len(over) == 0 {
+		return nil
+	}
+
+	failing := map[int]map[int]bool{}
+	for i, x := range over {
+		failing[i] = x.failing
+	}
+	carriers := n.reachingEdges(sources, subjects, profiles, failing, exp.ReachableFrom.MaxTransitDays)
+
+	within := ""
+	if d := exp.ReachableFrom.MaxTransitDays; d != nil {
+		within = fmt.Sprintf(" within %g days", *d)
+	}
+	// The sources are a role's facilities, or the members of a named set.
+	role := exp.ReachableFrom.sourceNoun()
+	roles := strings.TrimPrefix(plural(2, role), "2 ")
+	var out []Finding
+	for _, i := range sortedKeys(over) {
+		x := over[i]
+		f := n.Facility(i)
+		by := carriers[i]
+		if by == nil {
+			by = &reachers{}
+		}
+
+		who := plural(x.have, role)
+		if len(by.sources) == 1 {
+			who = by.sources[0]
+		}
+		// A label with no portable spelling is quoted for display only, so it
+		// must not be offered as a command to paste.
+		next := fmt.Sprintf("Run `fft network reach --to <facility id>` for %s", f.Label())
+		if arg, portable := shellquote.Quote(f.Label()); portable {
+			next = fmt.Sprintf("Run `fft network reach --to %s`", arg)
+		}
+		out = append(out, Finding{
+			Rule:       RuleExpect,
+			Subject:    f.Label(),
+			Facilities: append([]string{f.Label()}, capped(by.sources)...),
+			Profiles:   x.profiles,
+			Detail: fmt.Sprintf("%s: %s %s it%s, and at most %s should",
+				exp.Name, who, verb(x.have, "reaches", "reach"), within, plural(*most, role)),
+			Evidence: map[string]any{"expectation": exp.Name, "have": x.have, "max": *most,
+				"sources": capped(by.sources), "connections": capped(by.connections),
+				"profiles": len(x.profiles), "of": len(profiles)},
+			Next: fmt.Sprintf("%s to see the connections that carry it, then find the "+
+				"context entry or exclusion — a dropped NOT on a facility group, say — that should keep the %s out; "+
+				"or, if the expectation is wrong for it, narrow its 'for'.", next, roles),
+		})
+	}
+	return out
+}
+
+// reachers is who reaches one facility: the sources by label, sorted, and the
+// ids of the connections that carry them, in the order the snapshot lists them.
+type reachers struct{ sources, connections []string }
+
+// reachingEdges finds, for each of the subjects, the connections of sources
+// that lead to it for the profiles it fails (failing: facility, then profile
+// index), judged exactly as [Network.sourceCounts] judges them. It is the slow
+// half, which names the sources, so it runs only when a subject is over a
+// bound, and such subjects are expected to be few.
+func (n *Network) reachingEdges(sources, subjects Bitset, profiles []ProfileCount, failing map[int]map[int]bool, maxDays *float64) map[int]*reachers {
+	out := map[int]*reachers{}
+	seenSource := map[int]map[int]bool{}
+	for k := range n.snap.Edges {
+		e := &n.snap.Edges[k]
+		src, ok := n.refs[e.Source]
+		if !ok || !sources.Has(src) || e.Target.Type == TypeCustomer {
+			continue
+		}
+		if maxDays != nil && (e.Transit == nil || e.Transit.Max > *maxDays) {
+			continue
+		}
+		hit := n.StaticTargets(e)
+		hit.And(subjects)
+		if hit.Empty() {
+			continue
+		}
+		for p, pc := range profiles {
+			if v, _ := n.Applies(e, pc.Profile); v != Applies {
+				continue
+			}
+			hit.Each(func(i int) {
+				if !failing[i][p] {
+					return
+				}
+				by := out[i]
+				if by == nil {
+					by = &reachers{}
+					out[i] = by
+					seenSource[i] = map[int]bool{}
+				}
+				if !seenSource[i][src] {
+					seenSource[i][src] = true
+					by.sources = append(by.sources, n.Facility(src).Label())
+				}
+				if !slices.Contains(by.connections, e.ID) {
+					by.connections = append(by.connections, e.ID)
+				}
+			})
+		}
+	}
+	for _, by := range out {
+		slices.Sort(by.sources)
+	}
+	return out
+}
+
+// expectationProfiles are the profiles exp is evaluated for. "of" in a finding's
+// evidence counts these, not every profile of the check: "2 of 2" says the
+// store fails every profile the expectation is about.
+func expectationProfiles(exp Expectation, all []ProfileCount) []ProfileCount {
+	if len(exp.Profiles) == 0 {
+		return all
+	}
+	var out []ProfileCount
+	for _, pc := range all {
+		if exp.matchesProfile(pc.Profile) {
+			out = append(out, pc)
 		}
 	}
 	return out
@@ -779,6 +1030,10 @@ func (n *Network) eachSourceReach(sources, targets Bitset, profiles []ProfileCou
 // target is reached, for every profile, by at least AtLeast members of it. A
 // finding names the members that do not reach the target, which a count of the
 // role cannot: that is the point of naming the set.
+//
+// profiles are the ones the expectation is scoped to, and everything indexed by
+// profile here, the reach and the counts the upper bound reads, is indexed by
+// them.
 func (n *Network) expectFromSet(exp Expectation, sel *Selector, targets Bitset, profiles []ProfileCount) []Finding {
 	rf := exp.ReachableFrom
 	// An offline facility supplies nothing, so a member that is offline cannot
@@ -789,6 +1044,7 @@ func (n *Network) expectFromSet(exp Expectation, sel *Selector, targets Bitset, 
 	var members []int
 	sources.Each(func(i int) { members = append(members, i) })
 	reach := n.sourceReach(sources, targets, profiles, rf.MaxTransitDays)
+	counts := reachCounts(reach, n.Len(), len(profiles))
 
 	within := ""
 	if d := rf.MaxTransitDays; d != nil {
@@ -851,7 +1107,23 @@ func (n *Network) expectFromSet(exp Expectation, sel *Selector, targets Bitset, 
 				"exclusion that leaves it out — or, if the expectation is wrong for it, narrow its 'for'.",
 		})
 	})
-	return out
+	return append(out, n.overReached(exp, profiles, sources, targets, counts)...)
+}
+
+// reachCounts is, per profile and per target, how many of the sources in reach
+// reach it: what sourceCounts would say for the same sources, without walking
+// their connections a second time.
+func reachCounts(reach map[int][]Bitset, size, profiles int) [][]int {
+	counts := make([][]int, profiles)
+	for p := range counts {
+		counts[p] = make([]int, size)
+	}
+	for _, perProfile := range reach {
+		for p, reached := range perProfile {
+			reached.Each(func(i int) { counts[p][i]++ })
+		}
+	}
+	return counts
 }
 
 // listed joins facility labels for a sentence, naming the first few of a long
@@ -875,7 +1147,13 @@ func (n *Network) drift(cfg Config, r Report) []Finding {
 	if cfg.pinnedHubs() {
 		candidates := n.Select(&Selector{Type: TypeManaged})
 		candidates.And(n.online)
-		inferred, cut, _ := n.relativeHubs(candidates, DefaultConfig().HubRatio)
+		// notHubs leave the ranking rather than the result, as in InferRoles: the
+		// cut is then the one the network has without them, so a wide facility the
+		// team has reviewed can neither be reported nor hide a real hub by sitting
+		// between the hubs and the stores.
+		n.withoutNotHubs(candidates, cfg.Hub)
+		// The file's minJump, when it sets one, is already in cfg.HubRatio.
+		inferred, cut, _ := n.relativeHubs(candidates, cfg.HubRatio)
 
 		for _, ref := range cfg.Hub.Facilities {
 			i, ok := n.lookupAny(ref)

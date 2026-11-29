@@ -67,17 +67,34 @@
               "where": {"$ref": "#/$defs/where"}
             }
           },
+          "profiles": {
+            "description": "Evaluate the expectation only for the order profiles any of these entries matches. Each entry maps a tag id to a value or a list of values; a profile matches when it carries one of the values for every listed tag. Omit to evaluate every profile.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "oneOf": [
+                  {"type": "string", "minLength": 1},
+                  {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+                ]
+              }
+            }
+          },
           "reachableFrom": {
-            "description": "What must reach each store: the facilities of a role, or the facilities this names with facilities, where and type. A role and a selector exclude each other. With a selector, atLeast counts within the named set, and a finding names the members that do not reach the store.",
+            "description": "What must reach each store: the facilities of a role, or the facilities this names with facilities, where and type. A role and a selector exclude each other. With a selector, atLeast and atMost count within the named set, and an atLeast finding names the members that do not reach the store.",
             "type": "object",
             "additionalProperties": false,
-            "required": ["atLeast"],
+            "anyOf": [{"required": ["atLeast"]}, {"required": ["atMost"]}],
+            "if": {"not": {"required": ["atMost"]}},
+            "then": {"properties": {"atLeast": {"minimum": 1}}},
             "properties": {
               "role": {"$ref": "#/$defs/role"},
               "type": {"enum": ["MANAGED_FACILITY", "SUPPLIER"]},
               "facilities": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "Tenant ids or platform ids. With facilities: [HUB-01, HUB-02], atLeast: 2 means both."},
               "where": {"$ref": "#/$defs/where"},
-              "atLeast": {"type": "integer", "minimum": 1},
+              "atLeast": {"type": "integer", "minimum": 0, "description": "The fewest sources that must reach it, at least 1 unless atMost is set. May be left out, or 0 for no lower bound, when atMost is set. With a selector it counts within the named set."},
+              "atMost": {"type": "integer", "minimum": 0, "description": "The most sources that may reach it, alone or with atLeast (atLeast <= atMost). atMost: 0 says no source of the role, or of the named set, may reach it, so a dropped NOT exclusion is a finding. Connections that depend on an item's category or the recipient do not count."},
               "maxTransitDays": {"type": "number", "minimum": 0, "description": "Count only connections whose fallback transit time is at most this many days."}
             },
             "oneOf": [
@@ -88,15 +105,29 @@
         }
       }
     },
+    "offline": {
+      "description": "How offline-ref tells a facility that is gone for good from one that is offline for a while.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "closedSince": {
+          "type": "string",
+          "pattern": "^customAttributes\\..+$",
+          "description": "The facility field holding the day it closed, as YYYY-MM-DD or an RFC 3339 timestamp. A date that has passed is a closed facility, one that lies ahead a temporarily offline one, and a facility without a date is unknown."
+        }
+      }
+    },
     "suppress": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["rule", "facility", "reason", "until"],
+        "required": ["rule", "reason", "until"],
+        "oneOf": [{"required": ["facility"]}, {"required": ["where"]}],
         "properties": {
           "rule": {"type": "string", "minLength": 1, "description": "A rule id, or the name of an expectation."},
           "facility": {"type": "string", "minLength": 1, "description": "The finding's subject: a facility's tenant id, the reference a dangling-ref finding names, or, for config-drift, an order profile such as orderType=express."},
+          "where": {"$ref": "#/$defs/where", "minProperties": 1, "description": "Instead of facility: accept the findings of every facility whose fields match, all of them. Only for rules about a facility: no-source, peer-coverage, expect (and an expectation's name), offline-ref, duplicate-edge."},
           "reason": {"type": "string", "minLength": 1},
           "until": {"type": "string", "format": "date", "description": "YYYY-MM-DD. An expired suppression suppresses nothing."}
         }
@@ -129,10 +160,10 @@
         "facilities": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "where": {"$ref": "#/$defs/where"},
         "outDegree": {"const": "relative", "description": "Choose hubs by reach, as the heuristics do."},
-        "minJump": {"type": "number", "minimum": 1, "description": "With outDegree: relative, how many times more facilities a hub must reach than the next one."}
+        "minJump": {"type": "number", "minimum": 1, "description": "How many times more facilities a hub must reach than the next one. With outDegree: relative it picks the hubs; with pinned facilities it is the ratio config-drift uses to spot a hub the list leaves out."},
+        "notHubs": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Facilities reviewed and found not to be hubs, although their connections reach as many facilities as a hub's (one wide connection with a long transit time, say). Never reported by config-drift as an unpinned hub and never counted as one. A facility may not also be in facilities."}
       },
-      "not": {"required": ["outDegree", "facilities"]},
-      "dependentRequired": {"minJump": ["outDegree"]}
+      "not": {"required": ["outDegree", "facilities"]}
     }
   }
 }
