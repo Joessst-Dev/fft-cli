@@ -313,7 +313,9 @@ suppress:
   `{categories: [A, B]}` alone is therefore still a plain match on a tag named
   `categories`; match on categories alone with `tags: {}`. `validate` rejects an empty
   `categories`, an empty category id and a recipient that is not a two-letter upper-case
-  country, and with a snapshot names the category or country no profile has.
+  country, and with a snapshot names the category or country no profile has. Anchors and
+  aliases work in an entry as they do in a declared profile; an entry that mixes the two
+  forms is reported once, at the offending key.
 - **A hub the list leaves out.** With pinned `roles.hub.facilities`, `config-drift` reports a
   facility whose connections reach as many facilities as a hub's do ("roles.hub does not
   pin it"). One that reaches many through a single wide connection with a long transit

@@ -40,7 +40,9 @@ import (
 //     categories: [CROSSDOCK]
 //
 // An entry of the structured form that mixes in a key of the plain form is an
-// error that says so. A YAML merge key (<<) makes an entry a plain map.
+// error that says so. YAML aliases work as a whole entry or as the value of
+// tags, categories or recipient, the shape being judged on what the alias stands
+// for; a merge key (<<) works only in the plain form, which it makes the entry.
 type ProfileMatcher struct {
 	Tags map[string]OneOrMany
 	// Categories is nil when the matcher does not name any, and non-nil but empty
@@ -122,7 +124,7 @@ func (m *ProfileMatcher) UnmarshalYAML(node *yaml.Node) error {
 	if err := node.Decode(&raw); err != nil {
 		return err
 	}
-	if err := rejectUnknownMatcherRecipientKeys(node); err != nil {
+	if err := rejectUnknownRecipientKeys(node); err != nil {
 		return err
 	}
 	*m = ProfileMatcher{Tags: raw.Tags, nested: true}
@@ -136,17 +138,6 @@ func (m *ProfileMatcher) UnmarshalYAML(node *yaml.Node) error {
 		m.Recipient = &Recipient{Country: raw.Recipient.Country}
 	}
 	return nil
-}
-
-// resolveAlias is the node an alias stands for, followed through any chain of
-// aliases. A custom unmarshaler is handed the node as written: yaml.v3 resolves
-// an alias before calling it only for the value being decoded, not for the
-// keys and values it inspects inside it.
-func resolveAlias(n *yaml.Node) *yaml.Node {
-	for n != nil && n.Kind == yaml.AliasNode && n.Alias != nil {
-		n = n.Alias
-	}
-	return n
 }
 
 // matcherKeyShape reports whether v has the shape the structured form gives
@@ -201,9 +192,9 @@ func mixedMatcherError(node *yaml.Node) error {
 		ok, known := matcherKeyShape(k.Value, v)
 		switch {
 		case !known:
-			return fmt.Errorf("line %d: %s does not belong beside tags, categories and recipient: write a tag under tags, or drop the structured keys for a plain map of tag id to value", k.Line, k.Value)
+			return fmt.Errorf("line %d: %s does not belong beside tags, categories and recipient: a profile matcher is either a map of tag id to value, or {tags, categories, recipient}", k.Line, k.Value)
 		case !ok:
-			return fmt.Errorf("line %d: %s must be %s", k.Line, k.Value, matcherKeyWant[k.Value])
+			return fmt.Errorf("line %d: %s must be %s: a profile matcher is either a map of tag id to value, or {tags, categories, recipient}", k.Line, k.Value, matcherKeyWant[k.Value])
 		}
 	}
 	return nil
@@ -214,46 +205,6 @@ var matcherKeyWant = map[string]string{
 	"tags":       "a mapping of tag id to value",
 	"recipient":  "a mapping with a country",
 	"categories": "a list of category ids",
-}
-
-// rejectUnknownMatcherRecipientKeys makes a recipient field this fft does not
-// know an error, as KnownFields does for the rest of the file: a custom
-// unmarshaler is not under that setting, and a misspelt `contry:` would
-// otherwise name an empty recipient.
-func rejectUnknownMatcherRecipientKeys(node *yaml.Node) error {
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		if resolveAlias(node.Content[i]).Value != "recipient" {
-			continue
-		}
-		for _, k := range mappingKeys(resolveAlias(node.Content[i+1])) {
-			if k.Value != "country" {
-				return fmt.Errorf("line %d: field %s not found in type network.Recipient", k.Line, k.Value)
-			}
-		}
-	}
-	return nil
-}
-
-// mappingKeys are the key nodes of a mapping, including those it merges in with
-// <<, which the decoder applies and so must be looked at too.
-func mappingKeys(node *yaml.Node) []*yaml.Node {
-	var out []*yaml.Node
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		k := resolveAlias(node.Content[i])
-		if k.Value != "<<" {
-			out = append(out, k)
-			continue
-		}
-		merged := resolveAlias(node.Content[i+1])
-		if merged.Kind == yaml.SequenceNode {
-			for _, c := range merged.Content {
-				out = append(out, mappingKeys(resolveAlias(c))...)
-			}
-			continue
-		}
-		out = append(out, mappingKeys(merged)...)
-	}
-	return out
 }
 
 // MarshalYAML writes the form the matcher was written in, so that each form
