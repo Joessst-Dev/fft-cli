@@ -82,7 +82,28 @@ next}`, plus `state` on a rule that tells its cases apart (`offline-ref`, with
 | `strategy-fallback` | a fallback facility that is missing or offline |
 | `strategy-no-rating` | a path whose merged config has no active rating |
 | `toolkit-hardcoded-id` | a facility id in a toolkit rule that names no facility |
+| `connection-never-delivers` | a connection whose recurring non-delivery weekdays cover all seven days for some country |
+| `connection-no-cutoff` | a connection with no cut-off time on any day, though at least 80% of its peers have one |
+| `connection-cost-outlier` | a fallback cost of zero, or more than 5× above or below the median of its peers' |
 | `config-drift` | the network has moved away from what `fft-network.yaml` pins |
+
+The three `connection-*` rules read each connection's `cutoffTimes`, `fallbackCosts` and
+`nonDeliveryDays`:
+
+- **Peers** are the other connections from the same kind of source (hub, store, supplier).
+  `connection-no-cutoff` also needs the same target type; `connection-cost-outlier` the same
+  target, the same currency and the same cost unit. A group with fewer than 5 other
+  connections says nothing.
+- A cost of zero is a finding only where the peers' median is not zero: a tenant that prices
+  nothing has no outliers. Costs are in major units (4.50, not 450 cents).
+- `connection-never-delivers` counts only recurring non-delivery *weekdays*, per country.
+  Single dates and recurring dates leave other days open.
+- Each finding's subject is the connection's source; `evidence.connection` is the connection
+  id, and a cost finding adds the value, the peer median and the peer count.
+- **Snapshot version.** A snapshot taken before fft read these fields (format 1) still
+  loads, but the three rules, and any expectation with `maxCost`, are skipped: stderr says
+  `Skipped <rules>: <reason>.` and names them. `-o json` stays the findings array, so a script reads the
+  skip from stderr, or checks that the snapshot is current. Take a new snapshot to run them.
 
 A connection whose `context` depends on an item's category or the recipient's address is
 **conditional**: it is never counted as coverage, and a finding says when one exists.
@@ -171,6 +192,10 @@ expect:
   - name: hub-coverage-de
     for: {role: store, where: {address.country: DE}}
     reachableFrom: {role: hub, atLeast: 2, maxTransitDays: 2}
+  # maxCost counts only connections with a flat fallback cost of at most this much
+  # (major units); it is read in one currency, and an expectation is skipped, with
+  # a note on stderr, where the snapshot's costs are in several or it has none.
+  #   reachableFrom: {role: hub, atLeast: 1, maxCost: 4.5}
   - name: replenishment-de
     for: {role: store, where: {address.country: DE}}
     profiles:

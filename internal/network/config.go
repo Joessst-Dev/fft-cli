@@ -211,6 +211,11 @@ type ExpectFrom struct {
 	// MaxTransitDays, when set, counts only connections whose fallback transit
 	// time is at most this many days. A connection without one does not count.
 	MaxTransitDays *float64 `yaml:"maxTransitDays,omitempty" json:"maxTransitDays,omitempty"`
+	// MaxCost, when set, counts only connections with a flat fallback cost of
+	// at most this much, in major units (4.50, not 450 cents). A connection
+	// without one does not count. The number has no currency, so it is only read
+	// where the snapshot's costs are all in one.
+	MaxCost *float64 `yaml:"maxCost,omitempty" json:"maxCost,omitempty"`
 }
 
 // namesSet reports whether the expectation spells out any selector field, even
@@ -667,6 +672,9 @@ func (lf *LoadedFile) Validate() []Problem {
 		validateBounds(e.ReachableFrom, path+".reachableFrom", bad)
 		if d := e.ReachableFrom.MaxTransitDays; d != nil && *d < 0 {
 			bad(path+".reachableFrom.maxTransitDays", "must not be negative")
+		}
+		if c := e.ReachableFrom.MaxCost; c != nil && *c < 0 {
+			bad(path+".reachableFrom.maxCost", "must not be negative")
 		}
 		lf.validateMatchers(path, e.Profiles, bad)
 	}
