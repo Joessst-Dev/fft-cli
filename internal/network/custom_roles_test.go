@@ -269,7 +269,31 @@ var _ = Describe("user-defined roles", func() {
 			Expect(subjects(r, network.RuleExpect)).NotTo(ContainElement("BER-01"))
 			Expect(subjects(r, network.RuleExpect)).To(HaveLen(10), "every other branch has no webshop reaching it")
 			Expect(finding(r, network.RuleExpect, "BER-02").Detail).To(Equal(
-				"from-web: 0 webshops reach it, and at least 1 should"))
+				`from-web: 0 facilities in role "webshop" reach it, and at least 1 should`))
+		})
+
+		DescribeTable("words a reachableFrom role without inflecting the user's own word",
+			func(role, detail, next string) {
+				cfg := "version: 1\nroles:\n  " + role + ": {where: {customAttributes.kind: online}}\n" +
+					"expect:\n  - {name: x, for: {role: store}, reachableFrom: {role: " + role + ", atLeast: 1}}\n"
+
+				f := finding(check(shopNetwork(), cfg), network.RuleExpect, "BER-01")
+
+				Expect(f.Detail).To(Equal(detail))
+				Expect(f.Next).To(HavePrefix(next))
+			},
+			Entry("a role whose name takes no regular s", "branch",
+				`x: 0 facilities in role "branch" reach it, and at least 1 should`,
+				`Find the facilities in role "branch" whose connections`),
+			Entry("a hyphenated slug", "dc-eu",
+				`x: 0 facilities in role "dc-eu" reach it, and at least 1 should`,
+				`Find the facilities in role "dc-eu" whose connections`),
+		)
+
+		It("keeps the built-in noun for a built-in reachableFrom role", func() {
+			f := finding(check(shopNetwork(), shopRoles+webshopsReachable), network.RuleExpect, "WEB-02")
+
+			Expect(f.Next).To(HavePrefix("Find the hubs whose connections"))
 		})
 
 		It("narrows a custom role by where, and never widens it", func() {

@@ -573,11 +573,30 @@ func plural(n int, noun string) string {
 	if n == 1 {
 		return "1 " + noun
 	}
-	// facility → facilities; the nouns here are all regular otherwise.
+	// facility → facilities; the nouns passed here are fft's own and all regular
+	// otherwise. A user-chosen role name must never come through here — see roleCount.
 	if stem, ok := strings.CutSuffix(noun, "y"); ok && !strings.ContainsAny(stem[len(stem)-1:], "aeiou") {
 		return fmt.Sprintf("%d %sies", n, stem)
 	}
 	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// roleCount phrases n members of a role. The built-ins keep their own noun, but
+// a custom role is the user's word, which fft cannot inflect (branch → branchs,
+// express → expresss), so it is named as a role of facilities instead.
+func roleCount(n int, role string) string {
+	if slices.Contains(roleNames, role) {
+		return plural(n, role)
+	}
+	return fmt.Sprintf("%s in role %q", plural(n, "facility"), role)
+}
+
+// roleNouns is the plural noun phrase for a role, for prose with no count.
+func roleNouns(role string) string {
+	if slices.Contains(roleNames, role) {
+		return role + "s"
+	}
+	return fmt.Sprintf("facilities in role %q", role)
 }
 
 func sortedKeys[V any](m map[int]V) []int {
@@ -699,13 +718,13 @@ func (n *Network) expectations(cfg Config, r Report) []Finding {
 				Facilities: []string{f.Label()},
 				Profiles:   s.profiles,
 				Detail: fmt.Sprintf("%s: %s %s it%s, and at least %d should",
-					exp.Name, plural(s.least, exp.ReachableFrom.Role), verb(s.least, "reaches", "reach"),
+					exp.Name, roleCount(s.least, exp.ReachableFrom.Role), verb(s.least, "reaches", "reach"),
 					within, exp.ReachableFrom.AtLeast),
 				Evidence: map[string]any{"expectation": exp.Name, "have": s.least,
 					"want": exp.ReachableFrom.AtLeast, "profiles": len(s.profiles), "of": len(r.Profiles)},
-				Next: fmt.Sprintf("Find the %ss whose connections should reach it and the context entry or "+
+				Next: fmt.Sprintf("Find the %s whose connections should reach it and the context entry or "+
 					"exclusion that leaves it out — or, if the expectation is wrong for it, narrow its 'for'.",
-					exp.ReachableFrom.Role),
+					roleNouns(exp.ReachableFrom.Role)),
 			})
 		}
 	}
