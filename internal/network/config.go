@@ -261,8 +261,8 @@ const maxAliasDepth = 8
 // not an alias. node.Decode follows aliases on its own, so this is for the
 // code that looks at a node's Kind or Content before decoding it.
 //
-// It is shared: every shape check on a YAML node that may be an alias, here and
-// in the expectation matchers, goes through it.
+// It is not specific to declared profiles: any shape check on a node a user may
+// have written as an alias should go through it rather than grow its own.
 func resolveAlias(n *yaml.Node) *yaml.Node {
 	for i := 0; i < maxAliasDepth && n != nil && n.Kind == yaml.AliasNode && n.Alias != nil; i++ {
 		n = n.Alias
