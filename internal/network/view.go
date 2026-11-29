@@ -44,6 +44,9 @@ type View struct {
 	// suppression accepted, shown so that a report cannot hide them either.
 	Findings   map[string]int `json:"findings"`
 	Suppressed int            `json:"suppressed"`
+	// Skipped are the rules the check could not run on this snapshot, whose
+	// zero in Findings is not "found nothing".
+	Skipped []Skipped `json:"skipped,omitempty"`
 
 	// Facilities describes every facility the view names, by label.
 	Facilities map[string]ViewFacility `json:"facilities"`
@@ -107,11 +110,16 @@ type ViewPeer struct {
 // ViewProfile is one column of the coverage matrix: a kind of order, and how
 // many routed orders in the snapshot carried it.
 type ViewProfile struct {
-	Name   string     `json:"name"`
-	Tags   []TagValue `json:"tags"`
-	Orders int        `json:"orders"`
-	// ReachFlags is the --tag flags that put this kind of order to 'fft network
-	// reach', shell-quoted: a tag value is tenant text, and the page shows this
+	Name string     `json:"name"`
+	Tags []TagValue `json:"tags"`
+	// Categories and Recipient are what a declared profile says about its items
+	// and recipient. They are data here because Name spells them in a string
+	// that is ambiguous for a category id containing a comma or a space.
+	Categories []string   `json:"categories,omitempty"`
+	Recipient  *Recipient `json:"recipient,omitempty"`
+	Orders     int        `json:"orders"`
+	// ReachFlags is the flags (--tag, --category, --recipient-country) that put
+	// this kind of order to 'fft network reach', shell-quoted: a tag value is tenant text, and the page shows this
 	// line for a user to paste. Unportable is set when no quoting keeps a value
 	// intact in every shell.
 	ReachFlags string `json:"reachFlags"`
@@ -202,6 +210,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		Coverage:       []CoverageMatrix{},
 		Findings:       map[string]int{},
 		Suppressed:     len(r.Suppressed),
+		Skipped:        r.Skipped,
 		Facilities:     map[string]ViewFacility{},
 		Neighbourhoods: map[string]Neighbourhood{},
 	}
@@ -234,8 +243,11 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		if tags == nil {
 			tags = []TagValue{}
 		}
-		flags, portable := reachFlags(tags)
-		v.Profiles[i] = ViewProfile{Name: pc.Profile.String(), Tags: tags, Orders: pc.Orders, ReachFlags: flags, Unportable: !portable}
+		flags, portable := reachFlags(pc.Profile)
+		v.Profiles[i] = ViewProfile{
+			Name: pc.Profile.String(), Tags: tags, Categories: pc.Profile.Categories, Recipient: pc.Profile.Recipient,
+			Orders: pc.Orders, ReachFlags: flags, Unportable: !portable,
+		}
 	}
 
 	// flagged answers "did the check report this store, for this kind of
@@ -326,15 +338,26 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	return v
 }
 
-// reachFlags spells tags as the --tag flags of 'fft network reach', each
-// quoted, with a leading space apiece so the string appends to a command line.
-func reachFlags(tags []TagValue) (flags string, portable bool) {
+// reachFlags spells a profile as the flags of 'fft network reach' that rebuild
+// it: --tag for each tag, --category for each category, --recipient-country for
+// the recipient. Each is quoted, with a leading space apiece so the string
+// appends to a command line.
+func reachFlags(p Profile) (flags string, portable bool) {
 	var b strings.Builder
 	portable = true
-	for _, t := range tags {
-		arg, ok := shellquote.Quote(t.ID + "=" + t.Value)
-		b.WriteString(" --tag " + arg)
+	add := func(flag, value string) {
+		arg, ok := shellquote.Quote(value)
+		b.WriteString(" --" + flag + " " + arg)
 		portable = portable && ok
+	}
+	for _, t := range p.Tags {
+		add("tag", t.ID+"="+t.Value)
+	}
+	for _, c := range p.Categories {
+		add("category", c)
+	}
+	if p.Recipient != nil {
+		add("recipient-country", p.Recipient.Country)
 	}
 	return b.String(), portable
 }

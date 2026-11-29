@@ -603,6 +603,83 @@ var _ = Describe("fft network infer and config", func() {
 			Expect(c.out()).To(ContainSubstring("offline-ref"))
 		})
 
+		It("names the facility of a reachableFrom set that misses the store", func() {
+			write("version: 1\nexpect:\n  - name: both\n    for: {role: store}\n" +
+				"    reachableFrom: {facilities: [HUB-01, SUP-01], atLeast: 2}\n")
+
+			Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect", "-o", "json")).
+				To(Equal(exitcode.ProblemsFound))
+
+			var got []network.Finding
+			Expect(json.Unmarshal([]byte(c.out()), &got)).To(Succeed())
+			Expect(got).To(HaveLen(1))
+			Expect(got[0].Subject).To(Equal("BER-11"))
+			Expect(got[0].Detail).To(Equal("both: HUB-01 does not reach it, and at least 2 of HUB-01, SUP-01 should"))
+			Expect(got[0].Evidence).To(HaveKeyWithValue("missing", ConsistOf("HUB-01")))
+		})
+
+		It("reports a store a source reaches although the config says none may, with the connection as evidence", func() {
+			write("version: 1\nexpect:\n  - name: supplier-stays-out\n    for: {role: store}\n" +
+				"    reachableFrom: {role: supplier, atMost: 0}\n")
+
+			Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "-o", "json")).To(Equal(exitcode.ProblemsFound))
+
+			var findings []struct {
+				Rule, Subject, Detail string
+				Evidence              map[string]any
+			}
+			Expect(json.Unmarshal([]byte(c.out()), &findings)).To(Succeed())
+			var ber1 map[string]any
+			for _, f := range findings {
+				if f.Rule == "expect" && f.Subject == "BER-01" {
+					Expect(f.Detail).To(Equal("supplier-stays-out: SUP-01 reaches it, and at most 0 suppliers should"))
+					ber1 = f.Evidence
+				}
+			}
+			Expect(ber1).To(HaveKeyWithValue("connections", ConsistOf("s1")))
+			Expect(ber1).To(HaveKeyWithValue("sources", ConsistOf("SUP-01")))
+		})
+
+		Describe("a facility that reaches every store through one wide connection", func() {
+			// SHIP-07 has a wildcard connection with a long transit time: by reach it
+			// is a hub, but the team may have reviewed it as none.
+			BeforeEach(func() {
+				wide := gappySnapshot()
+				wide.Facilities = append(wide.Facilities, network.Facility{ID: "id-SHIP-07", TenantFacilityID: "SHIP-07",
+					Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE"})
+				wide.Edges = append(wide.Edges, network.Edge{ID: "w1", Source: "id-SHIP-07",
+					Target: network.Target{Type: network.TypeManaged}, Transit: &network.Transit{Min: 9, Max: 12}})
+				Expect(network.Save(snapshot, wide)).To(Succeed())
+			})
+
+			It("is reported as a hub the config does not pin", func() {
+				write("version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n")
+
+				Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "config-drift")).
+					To(Equal(exitcode.ProblemsFound))
+
+				Expect(c.out()).To(MatchRegexp(`(?m)^config-drift\s+SHIP-07\s+.*roles\.hub does not pin it`))
+			})
+
+			It("is silent once the config lists it under notHubs", func() {
+				write("version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n    notHubs: [SHIP-07]\n")
+
+				Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "config-drift")).
+					To(Equal(exitcode.OK))
+
+				Expect(c.out()).To(BeEmpty())
+			})
+
+			It("makes validate refuse a facility that is both pinned and a notHub", func() {
+				write("version: 1\nroles:\n  hub:\n    facilities: [HUB-01, SHIP-07]\n    notHubs: [SHIP-07]\n")
+
+				Expect(c.run("network", "config", "validate", "--config", config, "--snapshot", snapshot)).
+					To(Equal(exitcode.Config))
+
+				Expect(c.out()).To(ContainSubstring("SHIP-07 is also pinned in roles.hub.facilities[1]"))
+			})
+		})
+
 		It("exits 3 for a config it cannot use, naming the line", func() {
 			write("version: 1\nexpect:\n  - name: x\n    for: {role: shop}\n    reachableFrom: {role: hub, atLeast: 1}\n")
 
@@ -642,6 +719,34 @@ var _ = Describe("fft network infer and config", func() {
 				HaveKeyWithValue("message", ContainSubstring("expired on 2020-03-01")),
 			))
 			Expect(got[0]).To(HaveKeyWithValue("line", BeNumerically("==", 4)))
+		})
+
+		It("rejects a role together with facilities, naming the line", func() {
+			write("version: 1\nexpect:\n  - name: a\n    for: {role: store}\n" +
+				"    reachableFrom: {role: hub, facilities: [HUB-01], atLeast: 1}\n")
+
+			Expect(c.run("network", "config", "validate", "--config", config, "--snapshot", snapshot, "-o", "json")).
+				To(Equal(exitcode.Config))
+
+			var got []map[string]any
+			Expect(json.Unmarshal([]byte(c.out()), &got)).To(Succeed())
+			Expect(got).To(ConsistOf(And(
+				HaveKeyWithValue("line", BeNumerically("==", 5)),
+				HaveKeyWithValue("path", "expect[0].reachableFrom"))))
+		})
+
+		It("reports a reachableFrom facility the snapshot lacks, naming the line", func() {
+			write("version: 1\nexpect:\n  - name: b\n    for: {role: store}\n    reachableFrom:\n" +
+				"      facilities: [HUB-01, HUB-09]\n      atLeast: 1\n")
+
+			Expect(c.run("network", "config", "validate", "--config", config, "--snapshot", snapshot, "-o", "json")).
+				To(Equal(exitcode.Config))
+
+			var got []map[string]any
+			Expect(json.Unmarshal([]byte(c.out()), &got)).To(Succeed())
+			Expect(got).To(ConsistOf(And(
+				HaveKeyWithValue("line", BeNumerically("==", 6)),
+				HaveKeyWithValue("message", "HUB-09 is not a facility in the snapshot"))))
 		})
 
 		It("still checks the file itself when there is no snapshot", func() {

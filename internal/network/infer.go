@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Config is what a check assumes about the network's shape, and what the team
@@ -36,11 +37,19 @@ type Config struct {
 	FromFile bool
 	// Hub, Store and Supplier pick the roles; nil is the default for each.
 	Hub, Store, Supplier *Selector
+	// Custom are the user-defined roles, by name. They are only ever named by an
+	// expectation: the heuristics see the three built-in roles.
+	Custom map[string]*Selector
 	// Declared replaces the inferred order profiles, when set.
-	Declared [][]TagValue
+	Declared []Profile
 	Expect   []Expectation
 	// Suppress are the suppressions still in force.
 	Suppress []Suppression
+	// OfflineClosedSince is the facility field holding the day an offline
+	// facility closed; empty means offline-ref does not tell closed from
+	// temporarily offline. Now is the day it is judged against.
+	OfflineClosedSince string
+	Now                time.Time
 }
 
 // DefaultConfig is what a check assumes when nobody has said otherwise.
@@ -73,7 +82,14 @@ type Roles struct {
 	// has no hub tier.
 	HubCut  int
 	HubJump float64
+	// Custom are the online members of each user-defined role. A facility may be
+	// in several of them and in a built-in role too. kind ignores them on
+	// purpose: a custom role must not change what the heuristics report.
+	Custom map[string]Bitset
 }
+
+// CustomNames are the user-defined roles in name order.
+func (r Roles) CustomNames() []string { return sortedStrings(r.Custom) }
 
 // kind is the role of the facility at index i as a source, and whether it can
 // be one at all: an offline facility sources nothing.
@@ -105,12 +121,19 @@ func (n *Network) InferRoles(cfg Config) Roles {
 	if cfg.pinnedHubs() {
 		r.Hubs = n.Select(cfg.Hub)
 		r.Hubs.And(n.online)
+		// Validate refuses the overlap as written; this is the one it cannot see,
+		// a pin and a notHubs entry spelled as different ids of one facility.
+		n.withoutNotHubs(r.Hubs, cfg.Hub)
 	} else {
 		candidates := n.Select(&Selector{Type: TypeManaged})
 		if h := cfg.Hub; h != nil {
 			candidates.And(n.Select(&Selector{Type: h.Type, Where: h.Where}))
 		}
 		candidates.And(n.online)
+		// Out of the ranking, not out of the result: a reviewed non-hub left in it
+		// would still set where the cut falls, and the real hubs would be judged
+		// against a jump that only exists because of it.
+		n.withoutNotHubs(candidates, cfg.Hub)
 		r.Hubs, r.HubCut, r.HubJump = n.relativeHubs(candidates, cfg.HubRatio)
 	}
 
@@ -124,6 +147,14 @@ func (n *Network) InferRoles(cfg Config) Roles {
 		case suppliers.Has(i):
 			r.Suppliers.Set(i)
 		}
+	}
+	for name, sel := range cfg.Custom {
+		if r.Custom == nil {
+			r.Custom = map[string]Bitset{}
+		}
+		members := n.Select(sel)
+		members.And(n.online)
+		r.Custom[name] = members
 	}
 	return r
 }
@@ -265,8 +296,8 @@ type ProfileCount struct {
 func (n *Network) InferProfiles(cfg Config) []ProfileCount {
 	if len(cfg.Declared) > 0 {
 		out := make([]ProfileCount, len(cfg.Declared))
-		for i, tags := range cfg.Declared {
-			out[i] = ProfileCount{Profile: NewProfile(tags)}
+		for i, p := range cfg.Declared {
+			out[i] = ProfileCount{Profile: p}
 		}
 		return out
 	}

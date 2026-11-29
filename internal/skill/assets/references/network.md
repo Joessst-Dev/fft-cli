@@ -59,20 +59,21 @@ finding is only as good as these:
 - **Peer groups.** Stores are compared with the others in their country, and groups
   smaller than 10 are not compared.
 - **Order profiles.** These are the tag combinations of recently routed orders, reduced to
-  the tags some connection reads.
+  the tags some connection reads, or the ones `profiles.declared` lists (see below).
 - **Coverage.** For each country, how many stores a hub and a supplier reach. **A gap most
   of a country shares is no outlier, so no finding reports it; only this line shows it.**
 
 `-o json` gives each finding as `{rule, subject, facilities, profiles, detail, evidence,
-next}`. Branch on `rule`, report `detail`, and start from `next`.
+next}`, plus `state` on a rule that tells its cases apart (`offline-ref`, with
+`offline.closedSince` set). Branch on `rule`, report `detail`, and start from `next`.
 
 | Rule | What it finds |
 | --- | --- |
 | `no-source` | a store no online source reaches, for some order profile; the most severe |
 | `peer-coverage` | a store no hub (or supplier) reaches, though one reaches at least 90% of its peers |
-| `expect` | a declared expectation a store does not meet (needs a config) |
+| `expect` | a declared expectation a facility does not meet: too few sources reach it (`atLeast`), or too many (`atMost`) (needs a config) |
 | `dangling-ref` | a target, exclusion or `context` value naming a facility, group or tag value that does not exist |
-| `offline-ref` | an offline facility that connections still lead to, once per facility |
+| `offline-ref` | an offline facility that connections still lead to, once per facility; with `offline.closedSince` set, its `state` tells `closed` from `temporary` |
 | `duplicate-edge` | connections of one source that are the same connection |
 | `strategy-in-use` | no routing strategy in use, or more than one |
 | `strategy-category` | a node's `categoryRef` that names no category |
@@ -81,22 +82,48 @@ next}`. Branch on `rule`, report `detail`, and start from `next`.
 | `strategy-fallback` | a fallback facility that is missing or offline |
 | `strategy-no-rating` | a path whose merged config has no active rating |
 | `toolkit-hardcoded-id` | a facility id in a toolkit rule that names no facility |
+| `connection-never-delivers` | a connection whose recurring non-delivery weekdays cover all seven days for some country |
+| `connection-no-cutoff` | a connection with no cut-off time on any day, though at least 80% of its peers have one |
+| `connection-cost-outlier` | a fallback cost of zero, or more than 5× above or below the median of its peers' |
 | `config-drift` | the network has moved away from what `fft-network.yaml` pins |
 
+The three `connection-*` rules read each connection's `cutoffTimes`, `fallbackCosts` and
+`nonDeliveryDays`:
+
+- **Peers** are the other connections from the same kind of source (hub, store, supplier).
+  `connection-no-cutoff` also needs the same target type; `connection-cost-outlier` the same
+  target, the same currency and the same cost unit. A group with fewer than 5 other
+  connections says nothing.
+- A cost of zero is a finding only where the peers' median is not zero: a tenant that prices
+  nothing has no outliers. Costs are in major units (4.50, not 450 cents).
+- `connection-never-delivers` counts only recurring non-delivery *weekdays*, per country.
+  Single dates and recurring dates leave other days open.
+- Each finding's subject is the connection's source; `evidence.connection` is the connection
+  id, and a cost finding adds the value, the peer median and the peer count.
+- **Snapshot version.** A snapshot taken before fft read these fields (format 1) still
+  loads, but the three rules, and any expectation with `maxCost`, are skipped: stderr says
+  `Skipped <rules>: <reason>.` and names them. `-o json` stays the findings array, so a script reads the
+  skip from stderr, or checks that the snapshot is current. Take a new snapshot to run them.
+
 A connection whose `context` depends on an item's category or the recipient's address is
-**conditional**: it is never counted as coverage, and a finding says when one exists.
+**conditional**: it is never counted as coverage, and a finding says when one exists. A
+declared profile can say what the order has, which turns those entries into a verdict (see
+"Declared profiles").
 
 ## Explaining a finding
 
 ```sh
 fft network reach --to BER-11
 fft network reach --to BER-11 --tag orderType=bulky --result excluded -o json
+fft network reach --to BER-11 --category HAZMAT --recipient-country DE
 ```
 
 `reach` lists every connection from an online source whose target could be the facility:
 one that names it, or a wildcard of its type.
 
-- **`RESULT`** is `applies`, `conditional` or `excluded`.
+- **`RESULT`** is `applies`, `conditional` or `excluded`. `--category <id>` (repeatable) and
+  `--recipient-country <CC>` say what the order has, so a `CATEGORY` or `TARGET_COUNTRY`
+  entry is evaluated instead of making the connection `conditional`.
 - **`REASON`** names the first thing that rules the facility out, in the order the router
   meets it: the target, its exclusions, then each `context` entry
   (`context[2] FACILITY_GROUP does not list it`).
@@ -157,11 +184,39 @@ come from, and one `expect` per country a hub already covers.
 - `check` reads `./fft-network.yaml` when it exists. A file named with `--config` must
   exist, so CI cannot silently run without it.
 
+**Declared profiles.** `profiles: {from: declared, declared: [...]}` replaces the profiles
+taken from routed orders. An entry is either a plain map of tag id to value, or an object
+with `tags`, `categories` and `recipient`:
+
+```yaml
+profiles:
+  from: declared
+  declared:
+    - { orderType: restock }
+    - tags: { orderType: restock }
+      categories: [HAZMAT]
+      recipient: { country: DE }
+```
+
+- With `categories`, a `CATEGORY` entry passes when it lists every one of them; under `NOT`,
+  when it lists none. An entry naming only some of several declared categories is
+  `conditional`: category is a property of the item, so it holds for some of the order's
+  items and not the rest. With `recipient.country` (two upper-case letters), a `TARGET_COUNTRY`
+  entry is evaluated the same way. Without them the entry makes the connection
+  `conditional`, as before.
+- `TARGET_POSTALCODE` stays `conditional` always: fft does not know whether its values are
+  exact codes, prefixes or ranges.
+- The profile's name carries them, `orderType=restock category=HAZMAT recipient.country=DE`,
+  which is how findings, `config-drift` and the report tell profiles apart.
+- `config validate` rejects an empty `categories` list or `recipient`, and with a snapshot
+  reports a category id no connection's `CATEGORY` entry names.
+
 ```yaml
 version: 1
 roles:
   hub:
     facilities: [HUB-01, HUB-02]
+    notHubs: [SHIP-07]   # one wide default connection, long transit
 peers:
   by: address.country
   minSize: 10
@@ -169,21 +224,132 @@ expect:
   - name: hub-coverage-de
     for: {role: store, where: {address.country: DE}}
     reachableFrom: {role: hub, atLeast: 2, maxTransitDays: 2}
+  # maxCost counts only connections with a flat fallback cost of at most this much
+  # (major units); it is read in one currency, and an expectation is skipped, with
+  # a note on stderr, where the snapshot's costs are in several or it has none.
+  #   reachableFrom: {role: hub, atLeast: 1, maxCost: 4.5}
+  - name: replenishment-de
+    for: {role: store, where: {address.country: DE}}
+    profiles:
+      - {orderType: [restock, transfer]}
+    reachableFrom: {role: hub, atLeast: 1, maxTransitDays: 1}
+  - name: main-warehouse-de
+    for: {role: store, where: {address.country: DE}}
+    reachableFrom: {facilities: [HUB-01], atLeast: 1}
+offline:
+  closedSince: customAttributes.closingDate
 suppress:
   - rule: hub-coverage-de
     facility: BER-11
     reason: opens 2027-01, hub connections are added at go-live
     until: 2027-01-15
+  - rule: offline-ref
+    where: {customAttributes.kind: technical}
+    reason: technical facilities are offline by design
+    until: 2027-06-30
 ```
 
+- **Roles of your own.** `roles` takes any other lower-case name beside `hub`, `store` and
+  `supplier`, with the same selector (`type`, `facilities`, `where`). Use it to make a kind
+  of facility the subject of an expectation, or the source it asks for, when `store` has
+  been narrowed and would leave it out:
+
+  ```yaml
+  roles:
+    store:   {type: MANAGED_FACILITY, where: {customAttributes.kind: branch}}
+    webshop: {type: MANAGED_FACILITY, where: {customAttributes.kind: online}}
+  expect:
+    - name: webshops-reachable
+      for: {role: webshop}
+      reachableFrom: {role: hub, atLeast: 1}
+  ```
+
+  A custom role is only ever named in `expect`: `no-source`, `peer-coverage` and hub
+  detection look at the three built-in roles and never change because of it. Its members
+  are the online facilities it selects, and may also be in a built-in role. `check` and
+  `reach` print each custom role and its count on stderr. A name that is a built-in, or one
+  typo from one (`stroe`), is refused: the file would otherwise read it as a new role and
+  leave `store` on its default. `outDegree` and `minJump` stay hub-only.
+- **`profiles` scopes an expectation to some kinds of order.** Without it every order
+  profile, declared or inferred, must meet the expectation, so one written for
+  replenishment fails on online orders that reach the store through a slower catch-all
+  connection. Each entry maps a tag id to a value or a list of values; a profile matches
+  when it carries one of the values for every listed tag, and entries combine with OR.
+  A finding lists the profiles it failed for, and its `of` counts only the profiles the
+  expectation is scoped to. `validate` rejects an empty entry (`{}` matches everything)
+  and, with a snapshot, reports an entry that matches none of the profiles; when every
+  entry is dead it adds that the expectation never runs.
+- **A hub the list leaves out.** With pinned `roles.hub.facilities`, `config-drift` reports a
+  facility whose connections reach as many facilities as a hub's do ("roles.hub does not
+  pin it"). One that reaches many through a single wide connection with a long transit
+  time is no supply hub: record that review with `roles.hub.notHubs: [SHIP-07]`, not by
+  pinning it. It is then never reported as an unpinned hub and never counted as a hub,
+  with pinned hubs or with `outDegree: relative`. A facility cannot be in both lists.
+  `minJump` is the ratio the reach heuristic uses, for `outDegree: relative` and for
+  `config-drift` alongside pinned hubs; the default is 5.
+- **`reachableFrom` names its sources one way**: a `role`, which counts any facility of
+  that role, or a selector (`facilities`, `where`, `type`, the same shape a role selector
+  has). `atLeast` and `atMost` then count within the named set, so `facilities: [HUB-01,
+  HUB-02], atLeast: 2` means both and `where: {group: G}, atMost: 0` that none of the
+  group may reach the store; use it when a second hub covering a store must not hide that
+  `HUB-01` does not reach it. A selector counts only the members that are online. An
+  `expect` finding in this form names the members that do not reach the store, in its
+  detail and in `evidence.missing`, and `profiles` lists the order profiles it fails for;
+  a store the selector also picks is not counted as a source of itself. When fewer
+  members are online than `atLeast` (a named hub is offline), the finding says the set is
+  too small and `evidence.offline` names the offline members. `role` together with a
+  selector, or neither, an empty `where` or `facilities`, or an `atLeast` above a bare
+  `facilities` list, is a problem `config validate` reports.
 - Run **`config validate`** before you propose any change to the file. It lists every
   problem with its line: unknown fields, values out of range, expectation names that clash,
-  expired suppressions, and, with a snapshot, names that match nothing in the network.
+  expired suppressions, an expectation naming a role nobody defined, and, with a snapshot,
+  names, and roles, that match nothing in the network.
   Exit 3 means the file has problems.
 - `config schema` prints the JSON Schema, for an editor or before you write YAML.
 - **A suppression needs a `reason` and an `until` date.** It applies through that day and
   then suppresses nothing; `check` warns about it and the finding comes back. Suppressed
   findings are counted on stderr, never hidden silently.
+- **A suppression names its subject with `facility` or with `where`, never both.** `where`
+  takes the fields a selector does (`address.country`, `address.postalCode`, `group`,
+  `customAttributes.<key>`) and silences that rule's findings for every facility that
+  matches. It only suits rules about a facility: `no-source`, `peer-coverage`, `expect`
+  (and an expectation's name), `offline-ref` and `duplicate-edge`. `config validate`
+  refuses it on `dangling-ref`, `config-drift` and the `strategy-*` and `toolkit-*` rules.
+- **`offline.closedSince`** names the facility field (`customAttributes.<key>`) holding the
+  day a facility closed, as `YYYY-MM-DD` or an RFC 3339 timestamp. Each `offline-ref`
+  finding then carries a `state` (also in `evidence.state`), which you can branch on:
+  - `closed`: the date is today or has passed. Its connections and the `context` entries
+    naming it are dead weight to clean up.
+  - `temporary`: the date lies ahead. Nothing needs doing yet.
+  - `unknown`: no facility date to tell by. Set the field on the facility.
+
+  Without `offline.closedSince` the finding has no `state`, and reads as before.
+
+### An exclusion: `atMost`
+
+`atLeast` only says "reached by enough". When the invariant is that a facility must **not**
+be reached, for example a default lane that excludes a warehouse group with `NOT` so goods
+do not pass a warehouse that has its own lane, write the upper bound. Dropping the `NOT`
+or widening the group leaves every `atLeast` met, and only `atMost` reports it:
+
+```yaml
+expect:
+  - name: default-lane-skips-warehouses
+    for: {role: hub, where: {group: warehouse-group}}
+    reachableFrom: {role: supplier, atMost: 0}
+```
+
+- `atMost` stands alone or pairs with `atLeast` (`atLeast <= atMost`). `atMost: 0` is valid;
+  a file with neither bound is not.
+- A finding names the facility that is reached too often. Its `detail` says who reaches
+  it, and its evidence lists those `sources` and the `connections` that carry them, so
+  `fft network reach --to <facility>` explains each one.
+- `atMost` works with a selector too: `reachableFrom: {facilities: [SHIP-07], atMost: 0}`
+  says that one facility must not reach the stores, whichever role it plays. Only the
+  online members of the set count.
+- **Limit: a conditional connection is not counted.** One that depends on an item's
+  category or the recipient applies to some orders and not others, so it counts toward
+  neither bound. An exclusion that is broken only for such a connection is not reported.
 
 ## In CI
 

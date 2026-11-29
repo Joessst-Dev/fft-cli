@@ -55,12 +55,19 @@ func (n *Network) InferFile(now time.Time) []byte {
 		line(1, "hub:")
 		line(2, "facilities:")
 		r.Roles.Hubs.Each(func(i int) { line(3, "- %s", quote(n.Facility(i).Label())) })
+		comment(2, "A facility that reaches many others through one wide connection, and\n"+
+			"that you reviewed as not a hub, is not pinned. List it under notHubs\n"+
+			"instead: it is then never reported as an unpinned hub, nor counted as one.\n"+
+			"notHubs: [SHIP-07]")
 	} else {
 		comment(1, "No facility's connections reach %g× more facilities than the next one's,\n"+
 			"so the network has no hub tier. Chosen by reach until you pin some.", cfg.HubRatio)
 		line(1, "hub:")
 		line(2, "outDegree: %s", OutDegreeRelative)
 	}
+	comment(1, "Other kinds of facility can be named here too, and then used in expect, as in\n"+
+		"  webshop: {type: MANAGED_FACILITY, where: {customAttributes.kind: online}}\n"+
+		"The rules that look for gaps themselves know only hub, store and supplier.")
 	b.WriteString("\n")
 
 	groups := make([]string, 0, len(r.Peers))
@@ -85,7 +92,10 @@ func (n *Network) InferFile(now time.Time) []byte {
 	if orders > 0 {
 		comment(0, "The kinds of order are taken from what was routed: %d profiles from %d\n"+
 			"recent orders (%s). Declare them instead to check orders that have not\n"+
-			"arrived yet; a declared list that misses a routed profile is config-drift.",
+			"arrived yet; a declared list that misses a routed profile is config-drift.\n"+
+			"A declared profile can also say which categories its items are in and where\n"+
+			"its recipient lives, so that CATEGORY and TARGET_COUNTRY entries are\n"+
+			"evaluated instead of left conditional (see 'fft network config schema').",
 			len(r.Profiles), orders, strings.Join(names, "; "))
 	} else {
 		comment(0, "The snapshot has no routed orders, so each tag value a connection asks for\n"+
@@ -109,7 +119,15 @@ func (n *Network) InferFile(now time.Time) []byte {
 	if len(expects) > 0 {
 		comment(0, "One expectation per country where a hub already reaches nearly every store.\n"+
 			"The stores it misses today are its findings. Raise atLeast where stores\n"+
-			"should have a second hub, and add maxTransitDays for a delivery promise.")
+			"should have a second hub, and add maxTransitDays or maxCost for a delivery\n"+
+			"promise or a price ceiling.\n"+
+			"To require particular hubs rather than a count of them, replace role: hub\n"+
+			"with facilities: [HUB-01, HUB-02] (where and type work too): atLeast and\n"+
+			"atMost then count within that set, and a finding names its members.\n"+
+			"For an exclusion write atMost instead: atMost: 0 says no source of a role\n"+
+			"may reach the facilities it picks, so a dropped NOT becomes a finding.\n"+
+			"Add profiles: [{orderType: restock}] to an expectation that only holds for\n"+
+			"some kinds of order; without it every order profile must meet it.")
 		line(0, "expect:")
 		for _, c := range expects {
 			comment(1, "Today a hub reaches %d of the %d stores in %s.", c.Have, c.Size, c.Group)
@@ -125,8 +143,16 @@ func (n *Network) InferFile(now time.Time) []byte {
 		b.WriteString("\n")
 	}
 
+	comment(0, "To tell an offline facility that closed from one that is only offline for a\n"+
+		"while, name the facility field holding the day it closed, and offline-ref\n"+
+		"findings say which they are (state: closed, temporary or unknown):\n"+
+		"offline:\n"+
+		"  closedSince: customAttributes.closingDate")
+	b.WriteString("\n")
 	comment(0, "A finding the team accepts for now: rule (or expectation name), the\n"+
 		"finding's subject, why, and until when. An expired one suppresses nothing.\n"+
+		"The subject is a facility (facility: BER-11) or every facility a selector\n"+
+		"picks (where: {customAttributes.kind: technical}).\n"+
 		"Only people add these; an agent may propose one, never add it to go green.")
 	line(0, "suppress: []")
 	return []byte(b.String())

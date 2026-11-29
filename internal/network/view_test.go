@@ -145,9 +145,9 @@ var _ = Describe("the command a report offers to paste", func() {
 	// order, by the column's name. BER-11 stays the store a bulky order misses.
 	flagsOf := func(w *world, values ...string) map[string]network.ViewProfile {
 		cfg := network.DefaultConfig()
-		cfg.Declared = [][]network.TagValue{{{ID: "orderType", Value: "bulky"}}}
+		cfg.Declared = []network.Profile{network.NewProfile([]network.TagValue{{ID: "orderType", Value: "bulky"}})}
 		for _, v := range values {
-			cfg.Declared = append(cfg.Declared, []network.TagValue{{ID: "orderType", Value: v}})
+			cfg.Declared = append(cfg.Declared, network.NewProfile([]network.TagValue{{ID: "orderType", Value: v}}))
 		}
 		byName := map[string]network.ViewProfile{}
 		for _, p := range network.New(&w.s).View(cfg, network.ViewOptions{}).Profiles {

@@ -13,13 +13,15 @@
       "items": {"$ref": "#/$defs/rule"}
     },
     "roles": {
+      "description": "Which facilities are hubs, stores and suppliers. Any other key defines a role of your own, which an expectation can name in for.role and reachableFrom.role; the rules that find gaps by themselves know only hub, store and supplier.",
       "type": "object",
-      "additionalProperties": false,
+      "propertyNames": {"pattern": "^[a-z][a-z0-9-]*$", "not": {"const": "any"}},
       "properties": {
         "hub": {"$ref": "#/$defs/hubSelector"},
         "store": {"$ref": "#/$defs/selector"},
         "supplier": {"$ref": "#/$defs/selector"}
-      }
+      },
+      "additionalProperties": {"$ref": "#/$defs/selector"}
     },
     "peers": {
       "description": "Which stores are compared with each other.",
@@ -44,9 +46,9 @@
       "properties": {
         "from": {"enum": ["decision-logs", "declared"]},
         "declared": {
-          "description": "With from: declared, the profiles: each a map of tag id to value.",
+          "description": "With from: declared, the profiles: each a map of tag id to value, or an object with tags, categories and recipient to say more about the order.",
           "type": "array",
-          "items": {"type": "object", "additionalProperties": {"type": "string"}}
+          "items": {"$ref": "#/$defs/declaredProfile"}
         }
       }
     },
@@ -67,16 +69,54 @@
               "where": {"$ref": "#/$defs/where"}
             }
           },
+          "profiles": {
+            "description": "Evaluate the expectation only for the order profiles any of these entries matches. Each entry maps a tag id to a value or a list of values; a profile matches when it carries one of the values for every listed tag. Omit to evaluate every profile.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "oneOf": [
+                  {"type": "string", "minLength": 1},
+                  {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+                ]
+              }
+            }
+          },
           "reachableFrom": {
+            "description": "What must reach each store: the facilities of a role, or the facilities this names with facilities, where and type. A role and a selector exclude each other. With a selector, atLeast and atMost count within the named set, and an atLeast finding names the members that do not reach the store.",
             "type": "object",
             "additionalProperties": false,
-            "required": ["role", "atLeast"],
+            "anyOf": [{"required": ["atLeast"]}, {"required": ["atMost"]}],
+            "if": {"not": {"required": ["atMost"]}},
+            "then": {"properties": {"atLeast": {"minimum": 1}}},
             "properties": {
               "role": {"$ref": "#/$defs/role"},
-              "atLeast": {"type": "integer", "minimum": 1},
-              "maxTransitDays": {"type": "number", "minimum": 0, "description": "Count only connections whose fallback transit time is at most this many days."}
-            }
+              "type": {"enum": ["MANAGED_FACILITY", "SUPPLIER"]},
+              "facilities": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "Tenant ids or platform ids. With facilities: [HUB-01, HUB-02], atLeast: 2 means both."},
+              "where": {"$ref": "#/$defs/where", "minProperties": 1, "description": "Facility fields to match, all of them. At least one: an empty where would select every facility."},
+              "atLeast": {"type": "integer", "minimum": 0, "description": "The fewest sources that must reach it, at least 1 unless atMost is set. May be left out, or 0 for no lower bound, when atMost is set. With a selector it counts within the named set."},
+              "atMost": {"type": "integer", "minimum": 0, "description": "The most sources that may reach it, alone or with atLeast (atLeast <= atMost). atMost: 0 says no source of the role, or of the named set, may reach it, so a dropped NOT exclusion is a finding. Connections that depend on an item's category or the recipient do not count."},
+              "maxTransitDays": {"type": "number", "minimum": 0, "description": "Count only connections whose fallback transit time is at most this many days."},
+              "maxCost": {"type": "number", "minimum": 0, "description": "Count only connections with a flat fallback cost of at most this much, in major units (4.50, not 450 cents). Read in one currency: it cannot be judged where the snapshot's costs are in several."}
+            },
+            "oneOf": [
+              {"required": ["role"], "not": {"anyOf": [{"required": ["type"]}, {"required": ["facilities"]}, {"required": ["where"]}]}},
+              {"not": {"required": ["role"]}, "anyOf": [{"required": ["type"]}, {"required": ["facilities"]}, {"required": ["where"]}]}
+            ]
           }
+        }
+      }
+    },
+    "offline": {
+      "description": "How offline-ref tells a facility that is gone for good from one that is offline for a while.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "closedSince": {
+          "type": "string",
+          "pattern": "^customAttributes\\..+$",
+          "description": "The facility field holding the day it closed, as YYYY-MM-DD or an RFC 3339 timestamp. A date that has passed is a closed facility, one that lies ahead a temporarily offline one, and a facility without a date is unknown."
         }
       }
     },
@@ -85,10 +125,12 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["rule", "facility", "reason", "until"],
+        "required": ["rule", "reason", "until"],
+        "oneOf": [{"required": ["facility"]}, {"required": ["where"]}],
         "properties": {
           "rule": {"type": "string", "minLength": 1, "description": "A rule id, or the name of an expectation."},
           "facility": {"type": "string", "minLength": 1, "description": "The finding's subject: a facility's tenant id, the reference a dangling-ref finding names, or, for config-drift, an order profile such as orderType=express."},
+          "where": {"$ref": "#/$defs/where", "minProperties": 1, "description": "Instead of facility: accept the findings of every facility whose fields match, all of them. Only for rules about a facility: no-source, peer-coverage, expect (and an expectation's name), offline-ref, duplicate-edge."},
           "reason": {"type": "string", "minLength": 1},
           "until": {"type": "string", "format": "date", "description": "YYYY-MM-DD. An expired suppression suppresses nothing."}
         }
@@ -96,13 +138,55 @@
     }
   },
   "$defs": {
-    "rule": {"enum": ["no-source", "peer-coverage", "expect", "dangling-ref", "offline-ref", "duplicate-edge", "strategy-in-use", "strategy-category", "strategy-inactive", "strategy-expired", "strategy-fallback", "strategy-no-rating", "toolkit-hardcoded-id", "config-drift"]},
-    "role": {"enum": ["hub", "store", "supplier"]},
+    "rule": {"enum": ["no-source", "peer-coverage", "expect", "dangling-ref", "offline-ref", "duplicate-edge", "strategy-in-use", "strategy-category", "strategy-inactive", "strategy-expired", "strategy-fallback", "strategy-no-rating", "toolkit-hardcoded-id", "connection-never-delivers", "connection-no-cutoff", "connection-cost-outlier", "config-drift"]},
+    "role": {
+      "description": "hub, store, supplier, or a role defined under roles.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
     "where": {
       "description": "Facility fields to match, all of them: address.country, address.postalCode, group (a facility group id), customAttributes.<key>.",
       "type": "object",
       "propertyNames": {"pattern": "^(address\\.country|address\\.postalCode|group|customAttributes\\..+)$"},
       "additionalProperties": {"type": "string"}
+    },
+    "declaredProfile": {
+      "description": "One kind of order. Either a plain map of tag id to value, or an object with tags, categories and recipient. It is the object form only when every key is tags, categories or recipient, each with its own shape; a tag named tags with a scalar value is still a plain map.",
+      "oneOf": [
+        {
+          "title": "tags only",
+          "type": "object",
+          "additionalProperties": {"type": "string"}
+        },
+        {
+          "title": "tags, categories and recipient",
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "tags": {
+              "description": "The tags the order carries, as tag id to value.",
+              "type": "object",
+              "additionalProperties": {"type": "string"}
+            },
+            "categories": {
+              "description": "The category ids the order's items are in. A CATEGORY context entry passes when it lists every one of them; with NOT, when it lists none. An entry naming only some of them leaves the connection conditional, because category is a property of the item. Without categories such an entry leaves the connection conditional.",
+              "type": "array",
+              "minItems": 1,
+              "items": {"type": "string", "minLength": 1}
+            },
+            "recipient": {
+              "description": "Where the order goes. Without a country a TARGET_COUNTRY entry leaves the connection conditional.",
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "country": {"type": "string", "pattern": "^[A-Z]{2}$", "description": "A two-letter upper-case country code, such as DE."}
+              }
+            }
+          }
+        }
+      ]
     },
     "selector": {
       "type": "object",
@@ -121,10 +205,10 @@
         "facilities": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "where": {"$ref": "#/$defs/where"},
         "outDegree": {"const": "relative", "description": "Choose hubs by reach, as the heuristics do."},
-        "minJump": {"type": "number", "minimum": 1, "description": "With outDegree: relative, how many times more facilities a hub must reach than the next one."}
+        "minJump": {"type": "number", "minimum": 1, "description": "How many times more facilities a hub must reach than the next one. With outDegree: relative it picks the hubs; with pinned facilities it is the ratio config-drift uses to spot a hub the list leaves out."},
+        "notHubs": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Facilities reviewed and found not to be hubs, although their connections reach as many facilities as a hub's (one wide connection with a long transit time, say). Never reported by config-drift as an unpinned hub and never counted as one. A facility may not also be in facilities."}
       },
-      "not": {"required": ["outDegree", "facilities"]},
-      "dependentRequired": {"minJump": ["outDegree"]}
+      "not": {"required": ["outDegree", "facilities"]}
     }
   }
 }
