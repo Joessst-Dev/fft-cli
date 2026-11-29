@@ -60,6 +60,14 @@ the selected one and d removes it. Those three ask their own question, in their 
 words, before anything is unpacked or deleted. A component installed here is listed,
 and its commands can be run, without restarting the UI.
 
+The Network screen runs the fft network commands on the current project. s reads
+the tenant's network into a snapshot, with the crawl's progress shown as it goes;
+x stops it and r resumes it from its journal. c checks the snapshot for routing
+gaps, and enter shows everything about a finding. t asks for a facility and lists
+the connections that could reach it. p draws the coverage report, and y copies the
+page's path to open in a browser. n writes a starter fft-network.yaml, asking before
+it replaces one, and v validates it. Only s reaches the tenant, and it only reads.
+
 The emulator is on the Projects screen: it lists as a row beside your projects,
 because it is a tenant to work against rather than a seventh thing to send requests
 with. enter on that row starts it if it is not running and sends every request in the
