@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -54,6 +55,53 @@ type RoleSelectors struct {
 	Hub      *Selector `yaml:"hub,omitempty" json:"hub,omitempty"`
 	Store    *Selector `yaml:"store,omitempty" json:"store,omitempty"`
 	Supplier *Selector `yaml:"supplier,omitempty" json:"supplier,omitempty"`
+	// Custom are the roles a team names itself, such as a webshop. They can be
+	// the subject of an expectation or the source it asks for, and nothing else:
+	// the heuristic rules know only the three built-in roles, so a custom role
+	// never changes what they report.
+	//
+	// The inline map is also where a mistyped built-in (stroe:) lands instead of
+	// failing as an unknown field; Validate and Unmatched catch that.
+	Custom map[string]*Selector `yaml:",inline" json:"-"`
+}
+
+// IsZero is what makes the JSON tag's omitzero drop an empty roles block.
+func (r RoleSelectors) IsZero() bool {
+	return r.Hub == nil && r.Store == nil && r.Supplier == nil && len(r.Custom) == 0
+}
+
+// MarshalJSON writes the custom roles beside the built-in ones, as the YAML
+// does; encoding/json has no inline maps. A built-in wins a name clash, as it
+// does when the YAML is decoded.
+func (r RoleSelectors) MarshalJSON() ([]byte, error) {
+	all := make(map[string]*Selector, len(r.Custom)+3)
+	maps.Copy(all, r.Custom)
+	for name, sel := range map[string]*Selector{"hub": r.Hub, "store": r.Store, "supplier": r.Supplier} {
+		if sel != nil {
+			all[name] = sel
+		} else {
+			delete(all, name)
+		}
+	}
+	return json.Marshal(all)
+}
+
+// UnmarshalJSON reads the flat form MarshalJSON writes.
+func (r *RoleSelectors) UnmarshalJSON(data []byte) error {
+	var all map[string]*Selector
+	if err := json.Unmarshal(data, &all); err != nil {
+		return err
+	}
+	*r = RoleSelectors{Hub: all["hub"], Store: all["store"], Supplier: all["supplier"]}
+	for name, sel := range all {
+		if !slices.Contains(roleNames, name) {
+			if r.Custom == nil {
+				r.Custom = map[string]*Selector{}
+			}
+			r.Custom[name] = sel
+		}
+	}
+	return nil
 }
 
 // Selector picks facilities. Its fields combine with AND; an empty selector
@@ -170,8 +218,76 @@ func (d Date) MarshalYAML() (any, error) { return d.Format(time.DateOnly), nil }
 // MarshalJSON writes the date as YYYY-MM-DD.
 func (d Date) MarshalJSON() ([]byte, error) { return json.Marshal(d.Format(time.DateOnly)) }
 
-// Roles the config may name.
+// roleNames are the built-in roles.
 var roleNames = []string{string(KindHub), string(KindStore), string(KindSupplier)}
+
+// minReplaceLen is how long a built-in role name must be for one replaced letter
+// to look like a typo of it.
+const minReplaceLen = 5
+
+// customRoleName is what a user-defined role may be called.
+var customRoleName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// validRoles are the role names an expectation may use: the built-in ones, then
+// the custom ones in name order.
+func (lf *LoadedFile) validRoles() []string {
+	return append(slices.Clone(roleNames), sortedStrings(lf.Roles.Custom)...)
+}
+
+// customRoleProblem says why name cannot be a custom role, or "" when it can.
+func customRoleProblem(name string) string {
+	for _, b := range roleNames {
+		switch {
+		case name == b:
+			return fmt.Sprintf("%q is a built-in role; it is set by its own key, not defined again", name)
+		case strings.EqualFold(name, b):
+			return fmt.Sprintf("role names are lower case, and %q would not name the built-in %q", name, b)
+		}
+	}
+	switch {
+	case name == string(KindAny):
+		return fmt.Sprintf("%q is reserved for the coverage matrix's every-source column", name)
+	case !customRoleName.MatchString(name):
+		return fmt.Sprintf("%q is not a role name: use lower case letters, digits and hyphens, starting with a letter", name)
+	}
+	for _, b := range roleNames {
+		if withinOneTypo(name, b) {
+			return fmt.Sprintf("%q is one typo away from the built-in role %q, and would be read as a new role "+
+				"rather than as %s; spell it %q, or choose a name that cannot be mistaken for it", name, b, b, b)
+		}
+	}
+	return ""
+}
+
+// withinOneTypo reports whether a and b differ by one inserted or deleted
+// letter, by two neighbouring letters swapped, or, in a word of five letters or
+// more, by one replaced letter. A replaced letter in "hub" makes "pub" or "tub",
+// which are other words rather than slips of the keyboard.
+func withinOneTypo(a, b string) bool {
+	if a == b {
+		return false
+	}
+	if len(a) < len(b) {
+		a, b = b, a
+	}
+	switch len(a) - len(b) {
+	case 0:
+		var diff []int
+		for i := range a {
+			if a[i] != b[i] {
+				diff = append(diff, i)
+			}
+		}
+		return (len(diff) == 1 && len(b) >= minReplaceLen) || (len(diff) == 2 && diff[1] == diff[0]+1 && a[diff[0]] == b[diff[1]] && a[diff[1]] == b[diff[0]])
+	case 1:
+		i := 0
+		for i < len(b) && a[i] == b[i] {
+			i++
+		}
+		return a[i+1:] == b[i:]
+	}
+	return false
+}
 
 // Problem is one thing wrong with a config file.
 type Problem struct {
@@ -289,17 +405,24 @@ func yamlProblems(err error) []Problem {
 	return out
 }
 
-// roleSelectors lists the role selectors in a fixed order. Ranging over a map
-// of them would make the order of the problems, and so of the message `check`
-// prints, change from run to run.
+// roleSelectors lists the role selectors in a fixed order: the built-in roles,
+// then the custom ones by name. Ranging over a map of them would make the order
+// of the problems, and so of the message `check` prints, change from run to run.
 func (lf *LoadedFile) roleSelectors() []struct {
 	name string
 	sel  *Selector
 } {
-	return []struct {
+	out := []struct {
 		name string
 		sel  *Selector
 	}{{"hub", lf.Roles.Hub}, {"store", lf.Roles.Store}, {"supplier", lf.Roles.Supplier}}
+	for _, name := range sortedStrings(lf.Roles.Custom) {
+		out = append(out, struct {
+			name string
+			sel  *Selector
+		}{name, lf.Roles.Custom[name]})
+	}
+	return out
 }
 
 // sortProblems orders problems by line, then path, so the same file always
@@ -329,6 +452,13 @@ func (lf *LoadedFile) Validate() []Problem {
 		}
 	}
 
+	for _, name := range sortedStrings(lf.Roles.Custom) {
+		if msg := customRoleProblem(name); msg != "" {
+			bad("roles."+name, "%s", msg)
+		} else if lf.Roles.Custom[name] == nil {
+			bad("roles."+name, "say which facilities the role is, such as type: MANAGED_FACILITY")
+		}
+	}
 	for _, r := range lf.roleSelectors() {
 		name, sel := r.name, r.sel
 		if sel == nil {
@@ -385,6 +515,7 @@ func (lf *LoadedFile) Validate() []Problem {
 	}
 
 	names := map[string]bool{}
+	valid := lf.validRoles()
 	for i, e := range f.Expect {
 		path := fmt.Sprintf("expect[%d]", i)
 		switch {
@@ -396,16 +527,16 @@ func (lf *LoadedFile) Validate() []Problem {
 			bad(path+".name", "%q names two expectations", e.Name)
 		}
 		names[e.Name] = true
-		if !slices.Contains(roleNames, e.For.Role) {
-			bad(path+".for.role", "must be one of %s, not %q", strings.Join(roleNames, ", "), e.For.Role)
+		if !slices.Contains(valid, e.For.Role) {
+			bad(path+".for.role", "must be one of %s, not %q", strings.Join(valid, ", "), e.For.Role)
 		}
 		for key := range e.For.Where {
 			if !validField(key) {
 				bad(path+".for.where."+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
 			}
 		}
-		if !slices.Contains(roleNames, e.ReachableFrom.Role) {
-			bad(path+".reachableFrom.role", "must be one of %s, not %q", strings.Join(roleNames, ", "), e.ReachableFrom.Role)
+		if !slices.Contains(valid, e.ReachableFrom.Role) {
+			bad(path+".reachableFrom.role", "must be one of %s, not %q", strings.Join(valid, ", "), e.ReachableFrom.Role)
 		}
 		if e.ReachableFrom.AtLeast < 1 {
 			bad(path+".reachableFrom.atLeast", "must be at least 1")
@@ -593,6 +724,7 @@ func (lf *LoadedFile) Settings(now time.Time) Config {
 	cfg.FromFile = true
 	cfg.Rules = lf.Rules
 	cfg.Hub, cfg.Store, cfg.Supplier = lf.Roles.Hub, lf.Roles.Store, lf.Roles.Supplier
+	cfg.Custom = lf.Roles.Custom
 	if h := lf.Roles.Hub; h != nil && h.MinJump > 0 {
 		cfg.HubRatio = h.MinJump
 	}

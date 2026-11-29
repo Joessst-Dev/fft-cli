@@ -616,15 +616,32 @@ func (n *Network) suppressed(cfg Config, f Finding) bool {
 	return false
 }
 
-// roleSet is the facilities a check decided play role.
-func (r Report) roleSet(role string) Bitset {
+// roleSet is the facilities a check decided play role, and whether role is one
+// at all. An undefined name must not read as some other role: that would check
+// an expectation against the wrong facilities and pass or fail it for nothing.
+func (r Report) roleSet(role string) (Bitset, bool) {
 	switch Kind(role) {
 	case KindHub:
-		return r.Roles.Hubs
+		return r.Roles.Hubs, true
 	case KindSupplier:
-		return r.Roles.Suppliers
-	default:
-		return r.Roles.Stores
+		return r.Roles.Suppliers, true
+	case KindStore:
+		return r.Roles.Stores, true
+	}
+	set, ok := r.Roles.Custom[role]
+	return set, ok
+}
+
+// undefinedRole is the finding for an expectation naming a role nobody defined.
+// Validate refuses such a file, so only a config built in code gets here; it
+// says so rather than letting the expectation pass for lack of members.
+func undefinedRole(exp Expectation, role string) Finding {
+	return Finding{
+		Rule:     RuleExpect,
+		Subject:  exp.Name,
+		Detail:   fmt.Sprintf("%s: the role %q is neither a built-in role nor defined under roles", exp.Name, role),
+		Evidence: map[string]any{"expectation": exp.Name, "role": role},
+		Next:     "Define the role under roles, or name one that exists.",
 	}
 }
 
@@ -634,9 +651,18 @@ func (r Report) roleSet(role string) Bitset {
 func (n *Network) expectations(cfg Config, r Report) []Finding {
 	var out []Finding
 	for _, exp := range cfg.Expect {
-		targets := r.roleSet(exp.For.Role).Clone()
+		forSet, ok := r.roleSet(exp.For.Role)
+		if !ok {
+			out = append(out, undefinedRole(exp, exp.For.Role))
+			continue
+		}
+		sources, ok := r.roleSet(exp.ReachableFrom.Role)
+		if !ok {
+			out = append(out, undefinedRole(exp, exp.ReachableFrom.Role))
+			continue
+		}
+		targets := forSet.Clone()
 		targets.And(n.Select(&Selector{Where: exp.For.Where}))
-		sources := r.roleSet(exp.ReachableFrom.Role)
 		counts := n.sourceCounts(sources, targets, r.Profiles, exp.ReachableFrom.MaxTransitDays)
 
 		type short struct {

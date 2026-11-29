@@ -1,0 +1,5 @@
+---
+"fft": minor
+---
+
+`fft-network.yaml` takes roles of your own. Under `roles`, name any kind of facility beside `hub`, `store` and `supplier` with the same selector, such as `webshop: {type: MANAGED_FACILITY, where: {customAttributes.kind: online}}`, and use it as `for.role` or `reachableFrom.role` in an expectation, so "every webshop is reachable from at least one hub" can be written even when `store` has been narrowed to branches. `fft network check` and `fft network reach` print each custom role and its facility count on stderr. The rules that look for gaps by themselves (`no-source`, `peer-coverage`, hub detection) still know only the three built-in roles and never change because of a custom one. `fft network config validate` refuses an expectation naming a role nobody defined, a custom role named like a built-in, and a name one typo away from one (`stroe` would otherwise quietly become a new role and leave `store` on its default); with a snapshot it also warns about a role that selects no facility. The JSON Schema from `fft network config schema` describes the new `roles` keys.

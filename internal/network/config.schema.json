@@ -13,13 +13,15 @@
       "items": {"$ref": "#/$defs/rule"}
     },
     "roles": {
+      "description": "Which facilities are hubs, stores and suppliers. Any other key defines a role of your own, which an expectation can name in for.role and reachableFrom.role; the rules that find gaps by themselves know only hub, store and supplier.",
       "type": "object",
-      "additionalProperties": false,
+      "propertyNames": {"pattern": "^[a-z][a-z0-9-]*$", "not": {"const": "any"}},
       "properties": {
         "hub": {"$ref": "#/$defs/hubSelector"},
         "store": {"$ref": "#/$defs/selector"},
         "supplier": {"$ref": "#/$defs/selector"}
-      }
+      },
+      "additionalProperties": {"$ref": "#/$defs/selector"}
     },
     "peers": {
       "description": "Which stores are compared with each other.",
@@ -97,7 +99,11 @@
   },
   "$defs": {
     "rule": {"enum": ["no-source", "peer-coverage", "expect", "dangling-ref", "offline-ref", "duplicate-edge", "strategy-in-use", "strategy-category", "strategy-inactive", "strategy-expired", "strategy-fallback", "strategy-no-rating", "toolkit-hardcoded-id", "config-drift"]},
-    "role": {"enum": ["hub", "store", "supplier"]},
+    "role": {
+      "description": "hub, store, supplier, or a role defined under roles.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
     "where": {
       "description": "Facility fields to match, all of them: address.country, address.postalCode, group (a facility group id), customAttributes.<key>.",
       "type": "object",
