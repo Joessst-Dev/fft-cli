@@ -17,7 +17,7 @@ import (
 // screenNames are the screens in tab order; the number key for each is its
 // position, counting from one.
 var screenNames = []string{
-	"Projects", "Operations", "Request", "Response", "Templates", "History", "Roles", "Components",
+	"Projects", "Operations", "Request", "Response", "Templates", "History", "Roles", "Components", "Network",
 }
 
 // The screens' positions in screenNames.
@@ -30,7 +30,15 @@ const (
 	tabHistory
 	tabRoles
 	tabComponents
+	tabNetwork
 )
+
+// copier is a screen whose y copies something other than its command while it
+// shows it: the path of a file it wrote, which is what the user wants next.
+type copier interface {
+	// copyText is what y copies, "" for the screen's command as usual.
+	copyText() string
+}
 
 // screen is one tab of the UI.
 type screen interface {
@@ -82,6 +90,7 @@ type app struct {
 	history    *historyScreen
 	roles      *rolesScreen
 	components *componentsScreen
+	network    *networkScreen
 
 	panel     *runsPanel
 	showPanel bool
@@ -122,6 +131,7 @@ func newApp(opts Options) *app {
 	m.history = newHistoryScreen(s, st, m, opts.Catalog, opts.History)
 	m.roles = newRolesScreen(s, st, opts.Catalog)
 	m.components = newComponentsScreen(s, st)
+	m.network = newNetworkScreen(s, st)
 	m.operations.hint = m.hint
 	// The emulator is a component, and the pane that runs it asks this screen
 	// whether it is installed rather than reading the list a second time.
@@ -135,6 +145,7 @@ func newApp(opts Options) *app {
 		m.history,
 		m.roles,
 		m.components,
+		m.network,
 	}
 	return m
 }
@@ -288,6 +299,8 @@ func (m *app) readShown() tea.Cmd {
 		return m.roles.want()
 	case m.components:
 		return m.components.want()
+	case m.network:
+		return m.network.want()
 	}
 	return nil
 }
@@ -476,6 +489,12 @@ func (m *app) equivalent() shellCommand {
 // copyEquivalent puts the focused action's fft command on the clipboard, through
 // the terminal (OSC 52), so that it works over SSH too.
 func (m *app) copyEquivalent() tea.Cmd {
+	if c, ok := m.screens[m.current].(copier); ok && m.owner() == ownerScreen {
+		if text := c.copyText(); text != "" {
+			m.flash = "Copied: " + output.SanitizeCell(text)
+			return tea.SetClipboard(text)
+		}
+	}
 	eq := m.equivalent()
 	switch {
 	case eq.empty():
@@ -663,6 +682,10 @@ func (m *app) quitDialog() string {
 	d := &confirmDialog{
 		question: fmt.Sprintf("%d %s still running. Quit and cancel them?", n, noun),
 		detail:   "A write that is cancelled may already have reached the tenant.",
+	}
+	if m.network.crawl != 0 {
+		// An hour of reading is not lost: the journal keeps it.
+		d.detail += " A snapshot that is stopped can be resumed: press 9, then r."
 	}
 	return d.view(m.st, m.width, 0)
 }
