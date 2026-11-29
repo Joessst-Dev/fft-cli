@@ -20,6 +20,7 @@ reads the whole network once into a local snapshot, and works on that:
   fft network report        draw the coverage as a page you open in a browser
   fft network infer         write a starter fft-network.yaml from what check infers
   fft network config        validate that file, or print its JSON Schema
+  fft network status        where the snapshot, journal, report and config are
 
 Everything here only reads from the tenant. Fixing a gap is a change to the
 network, and that is its owner's decision, not a linter's.
@@ -38,6 +39,7 @@ fft network
 - [fft network reach](./fft_network_reach.md) — Show which connections lead to a facility, and why the others do not
 - [fft network report](./fft_network_report.md) — Draw a network snapshot as a self-contained HTML page
 - [fft network snapshot](./fft_network_snapshot.md) — Read every facility and connection into a local snapshot
+- [fft network status](./fft_network_status.md) — Say where the snapshot, the crawl's journal, the report and the config are
 
 ## See also
 
