@@ -192,8 +192,8 @@ suppress:
   when it carries one of the values for every listed tag, and entries combine with OR.
   A finding lists the profiles it failed for, and its `of` counts only the profiles the
   expectation is scoped to. `validate` rejects an empty entry (`{}` matches everything)
-  and, with a snapshot, reports an entry that matches none of the profiles, because that
-  expectation would never run.
+  and, with a snapshot, reports an entry that matches none of the profiles; when every
+  entry is dead it adds that the expectation never runs.
 - Run **`config validate`** before you propose any change to the file. It lists every
   problem with its line: unknown fields, values out of range, expectation names that clash,
   expired suppressions, and, with a snapshot, names that match nothing in the network.

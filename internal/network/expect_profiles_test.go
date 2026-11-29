@@ -205,14 +205,29 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 	})
 
 	Describe("against a snapshot", func() {
-		It("warns about an entry that matches none of the profiles the check would run, so the expectation never runs", func() {
+		It("reports a dead entry alone when another entry still selects a profile", func() {
 			lf, err := parse(oneDay("    profiles:\n      - {orderType: restock}\n      - {orderType: transfer}\n"))
 			Expect(err).NotTo(HaveOccurred())
 
 			got := lf.Unmatched(network.New(&scopedWorld().s))
 
+			// restock is routed, so the expectation still runs for it.
 			Expect(got).To(ConsistOf(network.Problem{Line: 10, Path: "expect[0].profiles[1]",
-				Message: "matches none of the snapshot's profiles, so this expectation never runs"}))
+				Message: "matches none of the snapshot's profiles"}))
+		})
+
+		It("says the expectation never runs only when every entry is dead", func() {
+			lf, err := parse(oneDay("    profiles:\n      - {orderType: transfer}\n      - {orderType: express}\n"))
+			Expect(err).NotTo(HaveOccurred())
+
+			got := lf.Unmatched(network.New(&scopedWorld().s))
+
+			Expect(got).To(ConsistOf(
+				HaveField("Message", "matches none of the snapshot's profiles, so this expectation never runs"),
+				HaveField("Message", "matches none of the snapshot's profiles, so this expectation never runs")))
+			Expect(got).To(ConsistOf(
+				HaveField("Path", "expect[0].profiles[0]"),
+				HaveField("Path", "expect[0].profiles[1]")))
 		})
 
 		It("judges an entry against the declared profiles when the file declares them", func() {

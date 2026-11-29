@@ -576,11 +576,20 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 		if n.Select(&Selector{Where: e.For.Where}).Empty() {
 			miss(fmt.Sprintf("expect[%d].for.where", i), "selects no facility in the snapshot")
 		}
+		// Entries are ORed, so one dead entry leaves the expectation running for the
+		// others: "never runs" is true only when every entry is dead.
+		var dead []int
 		for j, m := range e.Profiles {
 			if !slices.ContainsFunc(profiles, func(pc ProfileCount) bool { return m.Matches(pc.Profile) }) {
-				miss(fmt.Sprintf("expect[%d].profiles[%d]", i, j),
-					"matches none of the snapshot's profiles, so this expectation never runs")
+				dead = append(dead, j)
 			}
+		}
+		for _, j := range dead {
+			msg := "matches none of the snapshot's profiles"
+			if len(dead) == len(e.Profiles) {
+				msg += ", so this expectation never runs"
+			}
+			miss(fmt.Sprintf("expect[%d].profiles[%d]", i, j), "%s", msg)
 		}
 	}
 	for i, s := range lf.Suppress {
