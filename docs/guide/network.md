@@ -69,7 +69,8 @@ finding is only as good as these:
   of a country shares is no outlier, so no finding reports it; only this line shows it.**
 
 `-o json` gives each finding as `{rule, subject, facilities, profiles, detail, evidence,
-next}`. Branch on `rule`, report `detail`, and start from `next`.
+next}`, plus `state` on a rule that tells its cases apart (`offline-ref`, with
+`offline.closedSince` set). Branch on `rule`, report `detail`, and start from `next`.
 
 | Rule | What it finds |
 | --- | --- |
@@ -77,7 +78,7 @@ next}`. Branch on `rule`, report `detail`, and start from `next`.
 | `peer-coverage` | a store no hub (or supplier) reaches, though one reaches at least 90% of its peers |
 | `expect` | a declared expectation a store does not meet (needs a config) |
 | `dangling-ref` | a target, exclusion or `context` value naming a facility, group or tag value that does not exist |
-| `offline-ref` | an offline facility that connections still lead to, once per facility |
+| `offline-ref` | an offline facility that connections still lead to, once per facility; with `offline.closedSince` set, its `state` tells `closed` from `temporary` |
 | `duplicate-edge` | connections of one source that are the same connection |
 | `strategy-in-use` | no routing strategy in use, or more than one |
 | `strategy-category` | a node's `categoryRef` that names no category |
@@ -174,11 +175,17 @@ expect:
   - name: hub-coverage-de
     for: {role: store, where: {address.country: DE}}
     reachableFrom: {role: hub, atLeast: 2, maxTransitDays: 2}
+offline:
+  closedSince: customAttributes.closingDate
 suppress:
   - rule: hub-coverage-de
     facility: BER-11
     reason: opens 2027-01, hub connections are added at go-live
     until: 2027-01-15
+  - rule: offline-ref
+    where: {customAttributes.kind: technical}
+    reason: technical facilities are offline by design
+    until: 2027-06-30
 ```
 
 - Run **`config validate`** before you propose any change to the file. It lists every
@@ -189,6 +196,21 @@ suppress:
 - **A suppression needs a `reason` and an `until` date.** It applies through that day and
   then suppresses nothing; `check` warns about it and the finding comes back. Suppressed
   findings are counted on stderr, never hidden silently.
+- **A suppression names its subject with `facility` or with `where`, never both.** `where`
+  takes the fields a selector does (`address.country`, `address.postalCode`, `group`,
+  `customAttributes.<key>`) and silences that rule's findings for every facility that
+  matches. It only suits rules about a facility: `no-source`, `peer-coverage`, `expect`
+  (and an expectation's name), `offline-ref` and `duplicate-edge`. `config validate`
+  refuses it on `dangling-ref`, `config-drift` and the `strategy-*` and `toolkit-*` rules.
+- **`offline.closedSince`** names the facility field (`customAttributes.<key>`) holding the
+  day a facility closed, as `YYYY-MM-DD` or an RFC 3339 timestamp. Each `offline-ref`
+  finding then carries a `state` (also in `evidence.state`), which you can branch on:
+  - `closed`: the date is today or has passed. Its connections and the `context` entries
+    naming it are dead weight to clean up.
+  - `temporary`: the date lies ahead. Nothing needs doing yet.
+  - `unknown`: no facility date to tell by. Set the field on the facility.
+
+  Without `offline.closedSince` the finding has no `state`, and reads as before.
 
 ## In CI
 

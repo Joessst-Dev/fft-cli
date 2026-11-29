@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Config is what a check assumes about the network's shape, and what the team
@@ -41,6 +42,11 @@ type Config struct {
 	Expect   []Expectation
 	// Suppress are the suppressions still in force.
 	Suppress []Suppression
+	// OfflineClosedSince is the facility field holding the day an offline
+	// facility closed; empty means offline-ref does not tell closed from
+	// temporarily offline. Now is the day it is judged against.
+	OfflineClosedSince string
+	Now                time.Time
 }
 
 // DefaultConfig is what a check assumes when nobody has said otherwise.
