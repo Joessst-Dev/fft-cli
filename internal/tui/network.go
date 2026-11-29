@@ -152,6 +152,9 @@ type networkScreen struct {
 	requested bool
 	statusAt  uint64
 	statusGen uint64
+	// statusFailed tells a read that has failed from one still outstanding:
+	// status is nil in both, but only the second will answer by itself.
+	statusFailed bool
 
 	// crawl is the snapshot being taken, 0 when none is. It keeps the project it
 	// was started on whatever is selected since, so it is not dropped on a switch.
@@ -224,6 +227,7 @@ func (n *networkScreen) forget() {
 
 func (n *networkScreen) readStatus() tea.Cmd {
 	n.requested = true
+	n.statusFailed = false
 	n.statusAt = n.s.switches
 	n.statusGen++
 	gen, at := n.statusGen, n.statusAt
@@ -235,11 +239,13 @@ func (n *networkScreen) readStatus() tea.Cmd {
 			return nil
 		}
 		if r.ExitCode != exitcode.OK {
+			n.statusFailed = true
 			n.fail("reading where the network's files are", r)
 			return nil
 		}
 		var st networkStatus
 		if err := json.Unmarshal(r.Stdout, &st); err != nil {
+			n.statusFailed = true
 			n.fail("reading where the network's files are", errorResult(err))
 			return nil
 		}
@@ -331,6 +337,12 @@ func (n *networkScreen) snapshot() tea.Cmd {
 	// just forgotten on a project switch, or failed to read) cannot be taken to
 	// mean there is no journal.
 	if n.status == nil {
+		if n.statusFailed {
+			// Nothing is in flight, so waiting would never get past this branch.
+			// The failure already on screen says why; do not clear it.
+			n.notice = "The files could not be read, so a snapshot is not started. Press ctrl+r to read them again."
+			return nil
+		}
 		n.succeed("Still looking for an interrupted crawl. Press s again in a moment, or ctrl+r.")
 		return nil
 	}

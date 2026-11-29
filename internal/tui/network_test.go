@@ -391,6 +391,19 @@ var _ = Describe("the Network screen", func() {
 			Expect(h.view()).To(ContainSubstring("Still looking for an interrupted crawl"))
 		})
 
+		It("keeps the reason the status could not be read, and does not say it is still looking", func() {
+			h.press("9")
+			h.finish(failed(exitcode.Config, "Error: no project is selected"), "network", "status")
+			Expect(h.view()).To(ContainSubstring("reading where the network's files are failed: exit 3"))
+
+			h.press("s")
+
+			Expect(snapshotsStarted()).To(BeZero())
+			Expect(h.view()).To(ContainSubstring("reading where the network's files are failed: exit 3"))
+			Expect(h.view()).To(ContainSubstring("ctrl+r"))
+			Expect(h.view()).NotTo(ContainSubstring("Still looking"))
+		})
+
 		It("does not start one right after a project switch, until the files are looked at again", func() {
 			open(false, true, false)
 			h.m.s.selectProject("prod")
