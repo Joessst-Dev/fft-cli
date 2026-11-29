@@ -105,7 +105,7 @@ The three `connection-*` rules read each connection's `cutoffTimes`, `fallbackCo
   id, and a cost finding adds the value, the peer median and the peer count.
 - **Snapshot version.** A snapshot taken before fft read these fields (format 1) still
   loads, but the three rules, and any expectation with `maxCost`, are skipped: stderr says
-  `Skipped: ...` and names them. `-o json` stays the findings array, so a script reads the
+  `Skipped <rules>: <reason>.` and names them. `-o json` stays the findings array, so a script reads the
   skip from stderr, or checks that the snapshot is current. Take a new snapshot to run them.
 
 A connection whose `context` depends on an item's category or the recipient's address is

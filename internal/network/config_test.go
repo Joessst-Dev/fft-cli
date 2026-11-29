@@ -441,6 +441,8 @@ var _ = Describe("checking with a config file", func() {
 			It("does not count a connection without a cost, or one charged per unit", func() {
 				w := germany()
 				w.s.Edges[0].Costs = []network.Cost{{Amount: 1, Currency: "EUR", Unit: "KILOGRAM"}}
+				// Some flat cost must exist, or the expectation is skipped instead.
+				w.s.Edges[1].Costs = []network.Cost{{Amount: 9, Currency: "EUR"}}
 
 				r := check(w, cheap)
 
@@ -458,6 +460,23 @@ var _ = Describe("checking with a config file", func() {
 				Expect(r.Skipped).To(ConsistOf(network.Skipped{Rule: "cheap",
 					Reason: "maxCost has no currency, and the snapshot's connections are priced in EUR, GBP"}),
 					"the snapshot is current, so the connection rules ran")
+			})
+
+			It("is not judged where no connection has a flat cost, and says so", func() {
+				w := germany()
+
+				r := check(w, cheap)
+
+				Expect(r.Findings).To(BeEmpty(), "counting no cost would report every store as unreached")
+				Expect(r.Skipped).To(ConsistOf(network.Skipped{Rule: "cheap",
+					Reason: "maxCost needs costs, and no connection in the snapshot has a flat fallback cost"}))
+			})
+
+			It("is not judged where the only costs are charged per unit", func() {
+				w := germany()
+				w.s.Edges[0].Costs = []network.Cost{{Amount: 1, Currency: "EUR", Unit: "KILOGRAM"}}
+
+				Expect(check(w, cheap).Skipped).To(ConsistOf(HaveField("Rule", "cheap")))
 			})
 
 			It("is not judged on a snapshot that predates costs, and says so", func() {

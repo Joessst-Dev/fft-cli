@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -301,6 +302,12 @@ type costSample struct {
 	series string
 }
 
+// costGroup is the fallback costs of one group of peer connections.
+type costGroup struct {
+	amounts []float64            // every cost in the group, sorted
+	perConn map[string][]float64 // the same, by the connection that carries it
+}
+
 // costOutliers reports a fallback cost of zero, or one far from the median of
 // its peers'.
 //
@@ -312,26 +319,37 @@ type costSample struct {
 // small to have a median says nothing.
 func (n *Network) costOutliers(r Report) []Finding {
 	var samples []costSample
-	bySeries := map[string][]float64{}
+	bySeries := map[string]*costGroup{}
 	for _, c := range n.peerConnections(r) {
 		for _, cost := range c.edge.Costs {
 			series := strings.Join([]string{string(c.kind), c.edge.Target.Type, c.edge.Target.FacilityRef,
 				cost.Currency, cost.Unit}, "\x00")
 			samples = append(samples, costSample{conn: c, cost: cost, series: series})
-			bySeries[series] = append(bySeries[series], cost.Amount)
+			g := bySeries[series]
+			if g == nil {
+				g = &costGroup{perConn: map[string][]float64{}}
+				bySeries[series] = g
+			}
+			g.amounts = append(g.amounts, cost.Amount)
+			g.perConn[c.edge.ID] = append(g.perConn[c.edge.ID], cost.Amount)
 		}
 	}
-	medians := map[string]float64{}
-	for series, amounts := range bySeries {
-		slices.Sort(amounts)
-		medians[series] = median(amounts)
+	for _, g := range bySeries {
+		slices.Sort(g.amounts)
 	}
 
 	var out []Finding
 	for _, s := range samples {
-		peers := len(bySeries[s.series]) - 1
-		med := medians[s.series]
-		if peers < minPeers || med <= 0 {
+		// A connection is not its own peer: with several costs in one group it
+		// would otherwise pad the peer count and move the median it is judged by.
+		g := bySeries[s.series]
+		own := g.perConn[s.conn.edge.ID]
+		peers := len(g.perConn) - 1
+		if peers < minPeers {
+			continue
+		}
+		med := medianWithout(g.amounts, own)
+		if med <= 0 {
 			continue
 		}
 		var why string
@@ -382,6 +400,37 @@ func median(sorted []float64) float64 {
 	return (sorted[n/2-1] + sorted[n/2]) / 2
 }
 
+// medianWithout is the median of sorted with the values in own taken out, one
+// occurrence each.
+func medianWithout(sorted, own []float64) float64 {
+	if len(own) == 1 {
+		// The common case, taken without a copy: dropping one occurrence of a
+		// value from a sorted list leaves the same list whichever it was.
+		i := sort.SearchFloat64s(sorted, own[0])
+		n := len(sorted) - 1
+		at := func(k int) float64 {
+			if k >= i {
+				k++
+			}
+			return sorted[k]
+		}
+		switch {
+		case n == 0:
+			return 0
+		case n%2 == 1:
+			return at(n / 2)
+		default:
+			return (at(n/2-1) + at(n/2)) / 2
+		}
+	}
+	rest := slices.Clone(sorted)
+	for _, v := range own {
+		i := sort.SearchFloat64s(rest, v)
+		rest = slices.Delete(rest, i, i+1)
+	}
+	return median(rest)
+}
+
 // flatCosts is the amounts of a connection's costs that are charged per
 // transfer, the only ones a plain number such as maxCost can be set against.
 func flatCosts(e *Edge) []Cost {
@@ -421,8 +470,12 @@ func (n *Network) cannotJudgeCost(exp Expectation) string {
 	if !n.snap.HasConnectionDetails() {
 		return "maxCost needs costs, and " + snapshotPredatesDetails
 	}
+	cs := n.costCurrencies()
+	if len(cs) == 0 {
+		return "maxCost needs costs, and no connection in the snapshot has a flat fallback cost"
+	}
 	// maxCost is a bare number, so it can only be read in one currency.
-	if cs := n.costCurrencies(); len(cs) > 1 {
+	if len(cs) > 1 {
 		return fmt.Sprintf("maxCost has no currency, and the snapshot's connections are priced in %s", strings.Join(cs, ", "))
 	}
 	return ""

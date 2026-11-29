@@ -267,6 +267,34 @@ var _ = Describe("the connection rules", func() {
 			Expect(check(w).Findings).To(BeEmpty())
 		})
 
+		It("counts connections as peers, not their costs", func() {
+			// p1 carries two EUR costs and has four other connections: one short
+			// of minPeers, though its own second cost would make it five samples.
+			w := priced(0, 5, 5, 5, 5)
+			w.cost("p1", 0, "EUR")
+
+			Expect(check(w).Findings).To(BeEmpty(), "4 other connections")
+
+			w.edge("p6", "BER-01", network.Target{Type: network.TypeCustomer}).cost("p6", 5, "EUR")
+			r := check(w)
+
+			Expect(r.Findings).To(HaveLen(2), "both zero costs of p1, now with 5 other connections")
+			Expect(r.Findings[0].Evidence).To(HaveKeyWithValue("peers", 5))
+			Expect(r.Findings[0].Evidence).To(HaveKeyWithValue("peerMedian", 5.0))
+		})
+
+		It("leaves a connection's own costs out of the median it is judged against", func() {
+			// Counting p1's own three zeros, the median of the group would be 0
+			// and nothing could be reported.
+			w := priced(0, 5, 5, 5, 5, 5)
+			w.cost("p1", 0, "EUR").cost("p1", 0, "EUR")
+
+			r := check(w)
+
+			Expect(r.Findings).To(HaveLen(3))
+			Expect(r.Findings[0].Evidence).To(HaveKeyWithValue("peerMedian", 5.0))
+		})
+
 		It("compares a price per unit only with prices per the same unit", func() {
 			w := priced(append([]float64{}, typical...)...)
 			e := w.edgeByID("p1")
