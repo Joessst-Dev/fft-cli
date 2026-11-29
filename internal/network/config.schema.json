@@ -70,10 +70,12 @@
           "reachableFrom": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["role", "atLeast"],
+            "required": ["role"],
+            "anyOf": [{"required": ["atLeast"]}, {"required": ["atMost"]}],
             "properties": {
               "role": {"$ref": "#/$defs/role"},
-              "atLeast": {"type": "integer", "minimum": 1},
+              "atLeast": {"type": "integer", "minimum": 1, "description": "The fewest sources that must reach it. May be left out when atMost is set."},
+              "atMost": {"type": "integer", "minimum": 0, "description": "The most sources that may reach it, alone or with atLeast (atLeast <= atMost). atMost: 0 says no source of the role may reach it, so a dropped NOT exclusion is a finding. Connections that depend on an item's category or the recipient do not count."},
               "maxTransitDays": {"type": "number", "minimum": 0, "description": "Count only connections whose fallback transit time is at most this many days."}
             }
           }

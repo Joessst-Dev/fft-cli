@@ -516,6 +516,28 @@ var _ = Describe("fft network infer and config", func() {
 			Expect(c.out()).To(ContainSubstring("offline-ref"))
 		})
 
+		It("reports a store a source reaches although the config says none may, with the connection as evidence", func() {
+			write("version: 1\nexpect:\n  - name: supplier-stays-out\n    for: {role: store}\n" +
+				"    reachableFrom: {role: supplier, atMost: 0}\n")
+
+			Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "-o", "json")).To(Equal(exitcode.ProblemsFound))
+
+			var findings []struct {
+				Rule, Subject, Detail string
+				Evidence              map[string]any
+			}
+			Expect(json.Unmarshal([]byte(c.out()), &findings)).To(Succeed())
+			var ber1 map[string]any
+			for _, f := range findings {
+				if f.Rule == "expect" && f.Subject == "BER-01" {
+					Expect(f.Detail).To(Equal("supplier-stays-out: SUP-01 reaches it, and at most 0 suppliers should"))
+					ber1 = f.Evidence
+				}
+			}
+			Expect(ber1).To(HaveKeyWithValue("connections", ConsistOf("s1")))
+			Expect(ber1).To(HaveKeyWithValue("sources", ConsistOf("SUP-01")))
+		})
+
 		It("exits 3 for a config it cannot use, naming the line", func() {
 			write("version: 1\nexpect:\n  - name: x\n    for: {role: shop}\n    reachableFrom: {role: hub, atLeast: 1}\n")
 
