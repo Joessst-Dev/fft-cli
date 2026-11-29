@@ -48,6 +48,20 @@ And on the routing strategy in use:
   strategy-no-rating    a path whose merged config has no active rating
   toolkit-hardcoded-id  a facility id in a toolkit rule that names nothing
 
+And on what each connection says beyond where it leads:
+
+  connection-never-delivers  recurring non-delivery weekdays that cover all seven
+                             days for some country
+  connection-no-cutoff       no cut-off time on any day, though at least 80% of the
+                             other connections of its kind of source to the same
+                             type of target have one (5 or more peers)
+  connection-cost-outlier    a fallback cost of zero, or more than 5x above or below
+                             the median of its peers' (same kind of source, same
+                             target, same currency; 5 or more peers)
+
+A snapshot taken before fft read these fields cannot be judged by them: the three
+rules are skipped, stderr names them, and 'fft network snapshot' takes a new one.
+
 A kind of order is the tags it carries, as far as any connection reads them,
 taken from the orders the snapshot's decision logs routed. Hubs are the facilities
 whose connections reach far more facilities than anybody else's. What the check
@@ -105,6 +119,7 @@ func newNetworkCheckCmd(deps *Deps) *cobra.Command {
 			report := n.Check(cfg)
 
 			describeCheck(deps, path, n, cfg, report)
+			describeSkipped(deps, report.Skipped)
 			return renderFindings(deps, report)
 		},
 	}
@@ -222,6 +237,23 @@ func describeCheck(deps *Deps, path string, n *network.Network, cfg network.Conf
 	}
 	if len(r.Suppressed) > 0 {
 		note("Suppressed by the config: %s.", countOf(len(r.Suppressed), "finding"))
+	}
+}
+
+// describeSkipped names on stderr the rules that did not run, one line per
+// reason. It is never on stdout, and not in -o json, whose shape is the findings:
+// "skipped" is how the check went, like the roles it assumed.
+func describeSkipped(deps *Deps, skipped []network.Skipped) {
+	var reasons []string
+	byReason := map[string][]string{}
+	for _, s := range skipped {
+		if _, ok := byReason[s.Reason]; !ok {
+			reasons = append(reasons, s.Reason)
+		}
+		byReason[s.Reason] = append(byReason[s.Reason], s.Rule)
+	}
+	for _, reason := range reasons {
+		deps.Printer.Warnf("Skipped %s: %s.", strings.Join(byReason[reason], ", "), reason)
 	}
 }
 

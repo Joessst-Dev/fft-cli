@@ -18,7 +18,12 @@ const JournalSuffix = ".partial.jsonl"
 
 // journalVersion is the journal's own format. A journal is never read by
 // anything but the crawl that resumes it, so it does not follow SchemaVersion.
-const journalVersion = 1
+//
+// Version 2 added schedules and the connection details on an edge. A version 1
+// journal is refused rather than resumed: its edges would carry none of them, and
+// the finished snapshot, which says it has them, would report every connection
+// as having no cut-off.
+const journalVersion = 2
 
 // journal records each facility's connections as the crawl finishes them, so
 // that a crawl cut short — by a token that expired, a gateway that gave up, or
@@ -43,6 +48,10 @@ type journalLine struct {
 	Values   []string `json:"values,omitempty"`
 	Facility string   `json:"facility,omitempty"`
 	Edges    []Edge   `json:"edges,omitempty"`
+	// Schedule is a schedule, at index Sched, interned before the first facility
+	// that points at it, like a value set.
+	Sched    *int            `json:"sched,omitempty"`
+	Schedule json.RawMessage `json:"schedule,omitempty"`
 }
 
 // openJournal starts a fresh journal at path, or with resume replays the one
@@ -133,11 +142,21 @@ func replay(data []byte, src Source, b *builder, done map[string]bool) (int64, e
 			if i, _ := b.intern(l.Values); i != *l.Set {
 				return 0, fmt.Errorf("value set %d is out of order", *l.Set)
 			}
+		case l.Sched != nil:
+			i, _, err := b.internSchedule(l.Schedule)
+			if err != nil || i == nil || *i != *l.Sched {
+				return 0, fmt.Errorf("schedule %d is out of order", *l.Sched)
+			}
 		case l.Facility != "":
 			for _, e := range l.Edges {
 				for _, c := range e.Context {
 					if c.Values >= len(b.snap.ValueSets) {
 						return 0, fmt.Errorf("facility %s points at a value set the journal never wrote", l.Facility)
+					}
+				}
+				for _, i := range []*int{e.Cutoffs, e.NonDelivery, e.Packaging} {
+					if i != nil && *i >= len(b.snap.Schedules) {
+						return 0, fmt.Errorf("facility %s points at a schedule the journal never wrote", l.Facility)
 					}
 				}
 			}
@@ -152,9 +171,14 @@ func replay(data []byte, src Source, b *builder, done map[string]bool) (int64, e
 
 // record appends one facility's edges, after the value sets they introduced,
 // and flushes: a facility is either in the journal whole or not at all.
-func (j *journal) record(b *builder, facility string, edges []Edge, fresh []int) error {
-	for _, i := range fresh {
+func (j *journal) record(b *builder, facility string, edges []Edge, fresh interned) error {
+	for _, i := range fresh.values {
 		if err := j.write(journalLine{Set: &i, Values: b.snap.ValueSets[i]}); err != nil {
+			return err
+		}
+	}
+	for _, i := range fresh.schedules {
+		if err := j.write(journalLine{Sched: &i, Schedule: b.snap.Schedules[i]}); err != nil {
 			return err
 		}
 	}

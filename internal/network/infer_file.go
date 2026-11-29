@@ -109,7 +109,8 @@ func (n *Network) InferFile(now time.Time) []byte {
 	if len(expects) > 0 {
 		comment(0, "One expectation per country where a hub already reaches nearly every store.\n"+
 			"The stores it misses today are its findings. Raise atLeast where stores\n"+
-			"should have a second hub, and add maxTransitDays for a delivery promise.")
+			"should have a second hub, and add maxTransitDays or maxCost for a delivery\n"+
+			"promise or a price ceiling.")
 		line(0, "expect:")
 		for _, c := range expects {
 			comment(1, "Today a hub reaches %d of the %d stores in %s.", c.Have, c.Size, c.Group)

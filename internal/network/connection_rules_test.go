@@ -1,0 +1,339 @@
+package network_test
+
+import (
+	"encoding/json"
+	"fmt"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/Joessst-Dev/fft-cli/internal/network"
+)
+
+// lanes is a network of one store, BER-01, sending to customers over the edges
+// it is given. Every connection is from the same kind of source to the same type
+// of target, so all of them are each other's peers.
+func lanes(ids ...string) *world {
+	w := newWorld().stores("BER", "DE", 1)
+	for _, edgeID := range ids {
+		w.edge(edgeID, "BER-01", network.Target{Type: network.TypeCustomer})
+	}
+	return w
+}
+
+// numbered is the ids prefix1..prefixN.
+func numbered(prefix string, n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("%s%d", prefix, i+1)
+	}
+	return out
+}
+
+func (w *world) edgeByID(edgeID string) *network.Edge {
+	GinkgoHelper()
+	for i := range w.s.Edges {
+		if w.s.Edges[i].ID == edgeID {
+			return &w.s.Edges[i]
+		}
+	}
+	Fail("no edge " + edgeID)
+	return nil
+}
+
+// schedule interns a schedule as a crawl would, and returns its index.
+func (w *world) schedule(raw string) *int {
+	GinkgoHelper()
+	Expect(json.Valid([]byte(raw))).To(BeTrue(), raw)
+	for i, s := range w.s.Schedules {
+		if string(s) == raw {
+			return &i
+		}
+	}
+	w.s.Schedules = append(w.s.Schedules, json.RawMessage(raw))
+	i := len(w.s.Schedules) - 1
+	return &i
+}
+
+func (w *world) cost(edgeID string, amount float64, currency string) *world {
+	e := w.edgeByID(edgeID)
+	e.Costs = append(e.Costs, network.Cost{Amount: amount, Currency: currency})
+	return w
+}
+
+func (w *world) cutoff(edgeID, raw string) *world {
+	w.edgeByID(edgeID).Cutoffs = w.schedule(raw)
+	return w
+}
+
+func (w *world) nonDelivery(edgeID, raw string) *world {
+	w.edgeByID(edgeID).NonDelivery = w.schedule(raw)
+	return w
+}
+
+const (
+	cutoffMonday = `{"weekdays":[{"day":"MONDAY","cutoffConfigurations":[{"time":"12:00"}]}],"overwrites":[]}`
+	// A weekday with no configuration is a day without a cut-off, not a cut-off.
+	cutoffEmptyDay  = `{"weekdays":[{"day":"MONDAY","cutoffConfigurations":[]}],"overwrites":[]}`
+	cutoffOverwrite = `{"weekdays":[],"overwrites":[{"date":"2026-12-24","cutoffConfigurations":[{"time":"09:00"}]}]}`
+)
+
+func weekdays(days ...string) string {
+	b, err := json.Marshal([]map[string]any{{"country": "DE", "recurringNonDeliveryWeekdays": days,
+		"nonDeliveryDays": []any{}, "nonDeliveryDaysPerProvince": []any{}}})
+	Expect(err).NotTo(HaveOccurred())
+	return string(b)
+}
+
+var _ = Describe("the connection rules", func() {
+	Describe("connection-never-delivers", func() {
+		all := []string{"MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"}
+
+		It("reports a connection whose recurring non-delivery weekdays cover all seven days", func() {
+			w := lanes("dead", "weekdays-closed", "fine").
+				nonDelivery("dead", weekdays(all...)).
+				nonDelivery("weekdays-closed", weekdays(all[:6]...))
+
+			r := w.check(network.RuleConnectionNeverDelivers)
+
+			Expect(subjects(r, network.RuleConnectionNeverDelivers)).To(Equal([]string{"BER-01"}))
+			f := finding(r, network.RuleConnectionNeverDelivers, "BER-01")
+			Expect(f.Detail).To(Equal("connection dead of BER-01 never delivers to DE: all seven weekdays are non-delivery days"))
+			Expect(f.Evidence).To(HaveKeyWithValue("connection", "dead"))
+			Expect(f.Evidence).To(HaveKeyWithValue("countries", []string{"DE"}))
+			Expect(f.Next).NotTo(BeEmpty())
+		})
+
+		It("stays silent for single dates, however many, which leave the other days open", func() {
+			dates := make([]map[string]any, 0, 400)
+			for range 400 {
+				dates = append(dates, map[string]any{"nonDeliveryDay": "2026-12-25", "nonDeliveryType": "RECURRING"})
+			}
+			raw, err := json.Marshal([]map[string]any{{"country": "DE", "recurringNonDeliveryWeekdays": []any{},
+				"nonDeliveryDays": dates, "nonDeliveryDaysPerProvince": []any{}}})
+			Expect(err).NotTo(HaveOccurred())
+
+			r := lanes("holidays").nonDelivery("holidays", string(raw)).check(network.RuleConnectionNeverDelivers)
+
+			Expect(r.Findings).To(BeEmpty())
+		})
+
+		It("stays silent for a connection with no non-delivery days, or whose table it cannot read", func() {
+			w := lanes("none", "odd").nonDelivery("odd", `{"unexpected":true}`)
+
+			Expect(w.check(network.RuleConnectionNeverDelivers).Findings).To(BeEmpty())
+		})
+
+		It("names every country that is closed, once, for one connection", func() {
+			raw, err := json.Marshal([]map[string]any{
+				{"country": "DE", "recurringNonDeliveryWeekdays": all},
+				{"country": "AT", "recurringNonDeliveryWeekdays": all[:2]},
+				{"country": "CH", "recurringNonDeliveryWeekdays": all},
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			r := lanes("x").nonDelivery("x", string(raw)).check(network.RuleConnectionNeverDelivers)
+
+			Expect(finding(r, network.RuleConnectionNeverDelivers, "BER-01").Evidence).To(
+				HaveKeyWithValue("countries", []string{"CH", "DE"}))
+		})
+	})
+
+	Describe("connection-no-cutoff", func() {
+		// withCutoffs is peers many connections that have a cut-off, and one, "odd",
+		// that has none.
+		withCutoffs := func(peers int) *world {
+			w := lanes(append(numbered("p", peers), "odd")...)
+			for _, id := range numbered("p", peers) {
+				w.cutoff(id, cutoffMonday)
+			}
+			return w
+		}
+
+		It("reports a connection with none where its peers have one", func() {
+			r := withCutoffs(6).check(network.RuleConnectionNoCutoff)
+
+			Expect(subjects(r, network.RuleConnectionNoCutoff)).To(Equal([]string{"BER-01"}))
+			f := finding(r, network.RuleConnectionNoCutoff, "BER-01")
+			Expect(f.Detail).To(Equal("connection odd of BER-01 has no cut-off time on any day, " +
+				"though 100% of the other store connections to a CUSTOMER do"))
+			Expect(f.Evidence).To(HaveKeyWithValue("connection", "odd"))
+			Expect(f.Evidence).To(HaveKeyWithValue("peers", 6))
+			Expect(f.Evidence).To(HaveKeyWithValue("peersWithCutoff", 6))
+			Expect(r.Findings).To(HaveLen(1), "the connections that have a cut-off stay silent")
+		})
+
+		It("treats a weekday without a configuration as no cut-off, and an overwrite as one", func() {
+			w := withCutoffs(6)
+			w.cutoff("odd", cutoffEmptyDay)
+
+			Expect(w.check(network.RuleConnectionNoCutoff).Findings).To(HaveLen(1))
+
+			w.cutoff("odd", cutoffOverwrite)
+
+			Expect(w.check(network.RuleConnectionNoCutoff).Findings).To(BeEmpty())
+		})
+
+		It("stays silent where the peers are split, because two ways of working are not a mistake", func() {
+			w := lanes(numbered("p", 8)...)
+			for _, id := range numbered("p", 5) {
+				w.cutoff(id, cutoffMonday)
+			}
+
+			Expect(w.check(network.RuleConnectionNoCutoff).Findings).To(BeEmpty(), "5 of 7 peers is 71%, under the 80% bar")
+		})
+
+		It("reports where exactly 80% of the peers have one", func() {
+			r := withCutoffs(4).check(network.RuleConnectionNoCutoff)
+			Expect(r.Findings).To(BeEmpty(), "4 peers are too few to say anything")
+
+			w := lanes(numbered("p", 6)...)
+			for _, id := range numbered("p", 4) {
+				w.cutoff(id, cutoffMonday)
+			}
+			Expect(w.check(network.RuleConnectionNoCutoff).Findings).To(HaveLen(2),
+				"the two without one each have 4 of 5 peers (80%) with one")
+		})
+
+		It("compares only connections of the same kind of source and the same type of target", func() {
+			w := withCutoffs(6)
+			w.edge("to-store", "BER-01", network.Target{Type: network.TypeManaged})
+
+			r := w.check(network.RuleConnectionNoCutoff)
+
+			Expect(r.Findings).To(HaveLen(1))
+			Expect(r.Findings[0].Evidence).To(HaveKeyWithValue("connection", "odd"))
+		})
+
+		It("stays silent where everything lacks one", func() {
+			Expect(lanes(numbered("p", 10)...).check(network.RuleConnectionNoCutoff).Findings).To(BeEmpty())
+		})
+	})
+
+	Describe("connection-cost-outlier", func() {
+		typical := []float64{4.5, 4.8, 5, 5.2, 5.5, 5}
+
+		// priced is one connection per amount, p1.., all in EUR.
+		priced := func(amounts ...float64) *world {
+			w := lanes(numbered("p", len(amounts))...)
+			for i, a := range amounts {
+				w.cost(fmt.Sprintf("p%d", i+1), a, "EUR")
+			}
+			return w
+		}
+		check := func(w *world) network.Report { return w.check(network.RuleConnectionCostOutlier) }
+
+		It("reports a cost of zero where its peers cost something", func() {
+			r := check(priced(append([]float64{0}, typical...)...))
+
+			Expect(r.Findings).To(HaveLen(1))
+			f := finding(r, network.RuleConnectionCostOutlier, "BER-01")
+			Expect(f.Detail).To(Equal("connection p1 of BER-01 has a fallback cost of 0 EUR, which is zero (median 5 over 6 peers)"))
+			Expect(f.Evidence).To(HaveKeyWithValue("connection", "p1"))
+			Expect(f.Evidence).To(HaveKeyWithValue("cost", 0.0))
+			Expect(f.Evidence).To(HaveKeyWithValue("peerMedian", 5.0))
+			Expect(f.Evidence).To(HaveKeyWithValue("peers", 6))
+		})
+
+		It("reports a cost far above or far below the median, and not one that is merely different", func() {
+			r := check(priced(append([]float64{50, 0.5, 9, 1.2}, typical...)...))
+
+			ids := []string{}
+			for _, f := range r.Findings {
+				ids = append(ids, f.Evidence["connection"].(string))
+			}
+			Expect(ids).To(Equal([]string{"p1", "p2"}), "9 and 1.2 are within 5× of the median")
+			Expect(r.Findings[0].Detail).To(ContainSubstring("is 10.0× the peer median"))
+			Expect(r.Findings[1].Detail).To(ContainSubstring("is 10.0× below the peer median"))
+		})
+
+		It("stays silent where the connections cost about the same", func() {
+			Expect(check(priced(typical...)).Findings).To(BeEmpty())
+		})
+
+		It("stays silent where the peers are all free, because pricing nothing is a choice", func() {
+			Expect(check(priced(0, 0, 0, 0, 0, 0, 0, 0)).Findings).To(BeEmpty())
+		})
+
+		It("stays silent for a group too small to have a median", func() {
+			Expect(check(priced(0, 5, 5, 5, 5)).Findings).To(BeEmpty(), "4 peers")
+			Expect(check(priced(0, 5, 5, 5, 5, 5)).Findings).To(HaveLen(1), "5 peers")
+		})
+
+		It("compares one currency only with itself", func() {
+			w := priced(append([]float64{}, typical...)...)
+			w.edge("pounds", "BER-01", network.Target{Type: network.TypeCustomer}).cost("pounds", 500, "GBP")
+
+			Expect(check(w).Findings).To(BeEmpty())
+		})
+
+		It("compares a price per unit only with prices per the same unit", func() {
+			w := priced(append([]float64{}, typical...)...)
+			e := w.edgeByID("p1")
+			e.Costs = append(e.Costs, network.Cost{Amount: 90, Currency: "EUR", Unit: "KILOGRAM"})
+
+			Expect(check(w).Findings).To(BeEmpty())
+		})
+
+		It("compares connections to the same target only", func() {
+			w := priced(append([]float64{0}, typical...)...)
+			w.edge("elsewhere", "BER-01", network.Target{Type: network.TypeCustomer, FacilityRef: "somewhere"}).
+				cost("elsewhere", 100, "EUR")
+
+			r := check(w)
+
+			Expect(r.Findings).To(HaveLen(1))
+			Expect(r.Findings[0].Evidence).To(HaveKeyWithValue("connection", "p1"))
+		})
+	})
+
+	Describe("on a snapshot that predates these fields", func() {
+		old := func() *world {
+			w := lanes(numbered("p", 8)...)
+			for i, id := range numbered("p", 8) {
+				w.cost(id, float64(i), "EUR")
+			}
+			w.s.SchemaVersion = 1
+			return w
+		}
+
+		It("runs none of them, and names each as skipped", func() {
+			r := old().check()
+
+			for _, f := range r.Findings {
+				Expect(f.Rule).NotTo(HavePrefix("connection-"), "the details it would judge are not there")
+			}
+			Expect(r.Skipped).To(ConsistOf(
+				HaveField("Rule", network.RuleConnectionNeverDelivers),
+				HaveField("Rule", network.RuleConnectionNoCutoff),
+				HaveField("Rule", network.RuleConnectionCostOutlier)))
+			Expect(r.Skipped[0].Reason).To(ContainSubstring("take a new one with fft network snapshot"))
+		})
+
+		It("names only the ones that were asked for", func() {
+			r := old().check(network.RuleConnectionNoCutoff, network.RulePeerCoverage)
+
+			Expect(r.Skipped).To(ConsistOf(HaveField("Rule", network.RuleConnectionNoCutoff)))
+		})
+
+		It("skips nothing on a current snapshot", func() {
+			w := old()
+			w.s.SchemaVersion = network.SchemaVersion
+
+			Expect(w.check().Skipped).To(BeEmpty())
+		})
+
+		It("tells a snapshot that has the details from one that predates them", func() {
+			Expect((&network.Snapshot{SchemaVersion: 1}).HasConnectionDetails()).To(BeFalse())
+			Expect((&network.Snapshot{SchemaVersion: 2}).HasConnectionDetails()).To(BeTrue())
+		})
+	})
+
+	It("lists the rules in RuleIDs, before config-drift", func() {
+		ids := network.RuleIDs()
+
+		Expect(ids).To(ContainElements(network.RuleConnectionNeverDelivers, network.RuleConnectionNoCutoff,
+			network.RuleConnectionCostOutlier))
+		Expect(ids[len(ids)-1]).To(Equal(network.RuleConfigDrift))
+	})
+})
