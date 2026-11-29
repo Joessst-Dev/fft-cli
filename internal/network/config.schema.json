@@ -121,10 +121,10 @@
         "facilities": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "where": {"$ref": "#/$defs/where"},
         "outDegree": {"const": "relative", "description": "Choose hubs by reach, as the heuristics do."},
-        "minJump": {"type": "number", "minimum": 1, "description": "With outDegree: relative, how many times more facilities a hub must reach than the next one."}
+        "minJump": {"type": "number", "minimum": 1, "description": "How many times more facilities a hub must reach than the next one. With outDegree: relative it picks the hubs; with pinned facilities it is the ratio config-drift uses to spot a hub the list leaves out."},
+        "notHubs": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Facilities reviewed and found not to be hubs, although their connections reach as many facilities as a hub's (one wide connection with a long transit time, say). Never reported by config-drift as an unpinned hub and never counted as one. A facility may not also be in facilities."}
       },
-      "not": {"required": ["outDegree", "facilities"]},
-      "dependentRequired": {"minJump": ["outDegree"]}
+      "not": {"required": ["outDegree", "facilities"]}
     }
   }
 }

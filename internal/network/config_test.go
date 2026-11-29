@@ -139,6 +139,18 @@ var _ = Describe("the config file", func() {
 		Entry("stores chosen by reach",
 			"version: 1\nroles:\n  store:\n    outDegree: relative\n", 4, "roles.store.outDegree",
 			"only the hub role is chosen by reach"),
+		Entry("a facility both pinned and a notHub",
+			"version: 1\nroles:\n  hub:\n    facilities: [HUB-01, SHIP-07]\n    notHubs: [SHIP-07]\n", 5, "roles.hub.notHubs[0]",
+			"SHIP-07 is also pinned in roles.hub.facilities[1]: a facility is a hub or it is not"),
+		Entry("notHubs on the store role",
+			"version: 1\nroles:\n  store:\n    notHubs: [SHIP-07]\n", 4, "roles.store.notHubs",
+			"only the hub role has facilities that are not hubs"),
+		Entry("a minJump on the store role",
+			"version: 1\nroles:\n  store:\n    minJump: 2\n", 4, "roles.store.minJump",
+			"only the hub role is chosen by reach"),
+		Entry("a minJump below 1 beside pinned hubs",
+			"version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n    minJump: 0.5\n", 5, "roles.hub.minJump",
+			"must be at least 1"),
 		Entry("an unknown where field",
 			"version: 1\nroles:\n  store:\n    where:\n      address.city: Berlin\n", 5, "roles.store.where.address.city",
 			"unknown field: want address.country, address.postalCode, group or customAttributes.<key>"),
@@ -269,8 +281,58 @@ var _ = Describe("the config file", func() {
 				"version: 1\nsuppress:\n  - {rule: no-source, facility: A, until: 2027-01-01}\n"),
 			Entry("a suppression with no date", "version: 1\nsuppress:\n  - {rule: no-source, facility: A, reason: r, until: soon}\n"),
 			Entry("a share above 1", "version: 1\npeers: {share: 1.5}\n"),
-			Entry("a minJump without outDegree", "version: 1\nroles:\n  hub: {minJump: 2}\n"),
+			Entry("a minJump on a store", "version: 1\nroles:\n  store: {minJump: 2}\n"),
+			Entry("a minJump below 1", "version: 1\nroles:\n  hub: {facilities: [A], minJump: 0.5}\n"),
+			Entry("notHubs on a store", "version: 1\nroles:\n  store: {notHubs: [A]}\n"),
+			Entry("an empty notHubs entry", "version: 1\nroles:\n  hub: {facilities: [A], notHubs: [\"\"]}\n"),
 		)
+	})
+})
+
+var _ = Describe("notHubs and minJump in a config file", func() {
+	It("reads pinned hubs together with notHubs and a minJump", func() {
+		text := "version: 1\nroles:\n  hub:\n    facilities: [HUB-01, HUB-02]\n    notHubs: [SHIP-07]\n    minJump: 20\n"
+
+		lf, err := parse(text)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lf.Roles.Hub.NotHubs).To(Equal([]string{"SHIP-07"}))
+		Expect(lf.Settings(today).HubRatio).To(Equal(20.0), "pinned hubs no longer hide the minJump from the heuristic")
+		Expect(schemaValidates(text)).To(Succeed())
+	})
+
+	It("reads notHubs beside outDegree: relative", func() {
+		_, err := parse("version: 1\nroles:\n  hub:\n    outDegree: relative\n    notHubs: [SHIP-07]\n")
+
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	Describe("against a snapshot", func() {
+		unmatched := func(text string) []network.Problem {
+			GinkgoHelper()
+			lf, err := parse(text)
+			Expect(err).NotTo(HaveOccurred())
+			return lf.Unmatched(network.New(&germany().s))
+		}
+
+		It("reports a notHubs entry that is not a facility in the snapshot", func() {
+			got := unmatched("version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n    notHubs: [SHIP-99]\n")
+
+			Expect(got).To(ConsistOf(network.Problem{Line: 5, Path: "roles.hub.notHubs[0]",
+				Message: "SHIP-99 is not a facility in the snapshot"}))
+		})
+
+		It("reports a facility pinned and listed as a notHub under two spellings of its id", func() {
+			// Validate compares the strings; only the snapshot knows these are one facility.
+			got := unmatched("version: 1\nroles:\n  hub:\n    facilities: [HUB-01, HUB-02]\n    notHubs: [" + id("HUB-02") + "]\n")
+
+			Expect(got).To(ConsistOf(network.Problem{Line: 5, Path: "roles.hub.notHubs[0]",
+				Message: "id-HUB-02 is the facility pinned as HUB-02 in roles.hub.facilities[1]: a facility is a hub or it is not"}))
+		})
+
+		It("accepts a notHubs entry that names a facility the snapshot has", func() {
+			Expect(unmatched("version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n    notHubs: [BER-01]\n")).To(BeEmpty())
+		})
 	})
 })
 
@@ -293,6 +355,37 @@ var _ = Describe("checking with a config file", func() {
 		Expect(r.Roles.Stores.Count()).To(Equal(12), "HUB-02 is a store now")
 	})
 
+	Describe("notHubs with outDegree: relative", func() {
+		shipping := func() *world {
+			return germany().hub("SHIP-07").edge("wide", "SHIP-07", network.Target{Type: network.TypeManaged})
+		}
+		hubs := func(r network.Report, w *world) []string {
+			return labels(network.New(&w.s), r.Roles.Hubs)
+		}
+		relative := "version: 1\nroles:\n  hub:\n    outDegree: relative\n"
+		twoHubs := "expect:\n  - name: two-hubs\n    for: {role: store}\n    reachableFrom: {role: hub, atLeast: 2}\n"
+
+		It("counts the wide facility as a hub without notHubs", func() {
+			w := shipping()
+
+			r := check(w, relative+twoHubs)
+
+			Expect(hubs(r, w)).To(ConsistOf("HUB-01", "HUB-02", "SHIP-07"))
+			Expect(subjects(r, network.RuleExpect)).To(BeEmpty())
+		})
+
+		It("leaves a notHub out of the hubs, so it counts toward no atLeast", func() {
+			w := shipping()
+
+			r := check(w, relative+"    notHubs: [SHIP-07]\n"+twoHubs)
+
+			Expect(hubs(r, w)).To(ConsistOf("HUB-01", "HUB-02"))
+			Expect(labels(network.New(&w.s), r.Roles.Stores)).To(ContainElement("SHIP-07"), "reviewed as no hub, it is a store")
+			Expect(subjects(r, network.RuleExpect)).To(Equal([]string{"BER-11"}),
+				"BER-11 is reached by HUB-01 and, through SHIP-07's wide connection, by no second hub")
+		})
+	})
+
 	Describe("config-drift", func() {
 		It("reports a pinned hub the heuristics would not call one, and a hub it does not pin", func() {
 			w := germany().stores("STO", "DE", 1).
@@ -305,6 +398,69 @@ var _ = Describe("checking with a config file", func() {
 				"pinned as a hub, but its connections reach 1 facility, which the heuristics would not call a hub"))
 			Expect(finding(r, network.RuleConfigDrift, "HUB-02").Detail).To(Equal(
 				"its connections reach 12 facilities, as a hub's do, but roles.hub does not pin it"))
+		})
+
+		Describe("a facility that reaches many through one wide connection", func() {
+			// SHIP-07 supplies every store through a single wildcard connection with a
+			// long transit time: by reach it is a hub, by supply it is not.
+			shipping := func() *world {
+				w := germany().hub("SHIP-07").edge("wide", "SHIP-07", network.Target{Type: network.TypeManaged})
+				w.s.Edges[len(w.s.Edges)-1].Transit = &network.Transit{Min: 9, Max: 12}
+				return w
+			}
+			pinned := "version: 1\nroles:\n  hub:\n    facilities: [HUB-01, HUB-02]\n"
+
+			It("is reported as a hub the list does not pin, without notHubs", func() {
+				r := check(shipping(), pinned)
+
+				Expect(subjects(r, network.RuleConfigDrift)).To(Equal([]string{"SHIP-07"}))
+				Expect(finding(r, network.RuleConfigDrift, "SHIP-07").Detail).To(ContainSubstring("but roles.hub does not pin it"))
+			})
+
+			It("is not reported once it is a notHub", func() {
+				r := check(shipping(), pinned+"    notHubs: [SHIP-07]\n")
+
+				Expect(subjects(r, network.RuleConfigDrift)).To(BeEmpty())
+			})
+
+			It("is not reported when notHubs spells its id another way", func() {
+				r := check(shipping(), pinned+"    notHubs: ["+id("SHIP-07")+"]\n")
+
+				Expect(subjects(r, network.RuleConfigDrift)).To(BeEmpty())
+			})
+
+			It("still reports another facility the heuristic calls a hub", func() {
+				w := shipping().hub("SHIP-08").edge("wide2", "SHIP-08", network.Target{Type: network.TypeManaged})
+
+				r := check(w, pinned+"    notHubs: [SHIP-07]\n")
+
+				Expect(subjects(r, network.RuleConfigDrift)).To(Equal([]string{"SHIP-08"}))
+			})
+
+			It("does not let a notHub that ranks first move the cut away from the real hubs", func() {
+				// SHIP-07 reaches 14, the hubs 11 and 10, the stores almost nothing. With
+				// SHIP-07 in the ranking the cut would sit below it only if the jump to the
+				// hubs were the largest; take it out and the pinned hubs are still the ones.
+				r := check(shipping(), pinned+"    notHubs: [SHIP-07]\n")
+
+				Expect(r.Roles.Hubs.Count()).To(Equal(2))
+				Expect(subjects(r, network.RuleConfigDrift)).To(BeEmpty(), "a pinned hub is still one the heuristic calls a hub")
+			})
+		})
+
+		Describe("minJump", func() {
+			// The default ratio of 5 calls HUB-02 a hub (its reach is 10 times the
+			// first store's); a minJump of 20 does not.
+			It("is the ratio drift holds the pinned hubs to", func() {
+				pinned := "version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n"
+
+				byDefault := check(germany(), pinned)
+				strict := check(germany(), pinned+"    minJump: 20\n")
+
+				Expect(subjects(byDefault, network.RuleConfigDrift)).To(Equal([]string{"HUB-02"}))
+				Expect(subjects(strict, network.RuleConfigDrift)).To(Equal([]string{"HUB-01"}),
+					"at 20× nothing is a hub: HUB-02 is no longer reported as an unpinned one, and the pin is the drift")
+			})
 		})
 
 		It("reports a pinned hub that has gone offline, or is gone", func() {
@@ -542,6 +698,22 @@ var _ = Describe("inferring a config file", func() {
 
 		Expect(text).To(ContainSubstring("# 2 facilities' connections each reach 11 or more online facilities"))
 		Expect(text).To(ContainSubstring("    facilities:\n      - HUB-01\n      - HUB-02\n"))
+	})
+
+	It("points at notHubs beside the hubs it pins, and still writes a file that validates", func() {
+		w := germany()
+		n := network.New(&w.s)
+
+		text := string(n.InferFile(today))
+
+		Expect(text).To(ContainSubstring("    facilities:\n      - HUB-01\n      - HUB-02\n"))
+		Expect(text).To(ContainSubstring("# A facility that reaches many others through one wide connection, and\n"))
+		Expect(text).To(ContainSubstring("# notHubs: [SHIP-07]\n"))
+		lf, err := parse(text)
+		Expect(err).NotTo(HaveOccurred(), text)
+		Expect(lf.Roles.Hub.NotHubs).To(BeEmpty(), "the comment suggests a notHubs; it does not write one")
+		Expect(schemaValidates(text)).To(Succeed())
+		Expect(lf.Unmatched(n)).To(BeEmpty())
 	})
 
 	It("writes one expectation per country a hub already covers, so a check with it finds the same gaps", func() {
