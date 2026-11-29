@@ -71,7 +71,7 @@ next}`, plus `state` on a rule that tells its cases apart (`offline-ref`, with
 | --- | --- |
 | `no-source` | a store no online source reaches, for some order profile; the most severe |
 | `peer-coverage` | a store no hub (or supplier) reaches, though one reaches at least 90% of its peers |
-| `expect` | a declared expectation a store does not meet (needs a config) |
+| `expect` | a declared expectation a facility does not meet: too few sources reach it (`atLeast`), or too many (`atMost`) (needs a config) |
 | `dangling-ref` | a target, exclusion or `context` value naming a facility, group or tag value that does not exist |
 | `offline-ref` | an offline facility that connections still lead to, once per facility; with `offline.closedSince` set, its `state` tells `closed` from `temporary` |
 | `duplicate-edge` | connections of one source that are the same connection |
@@ -171,6 +171,11 @@ expect:
   - name: hub-coverage-de
     for: {role: store, where: {address.country: DE}}
     reachableFrom: {role: hub, atLeast: 2, maxTransitDays: 2}
+  - name: replenishment-de
+    for: {role: store, where: {address.country: DE}}
+    profiles:
+      - {orderType: [restock, transfer]}
+    reachableFrom: {role: hub, atLeast: 1, maxTransitDays: 1}
 offline:
   closedSince: customAttributes.closingDate
 suppress:
@@ -205,6 +210,15 @@ suppress:
   `reach` print each custom role and its count on stderr. A name that is a built-in, or one
   typo from one (`stroe`), is refused: the file would otherwise read it as a new role and
   leave `store` on its default. `outDegree` and `minJump` stay hub-only.
+- **`profiles` scopes an expectation to some kinds of order.** Without it every order
+  profile, declared or inferred, must meet the expectation, so one written for
+  replenishment fails on online orders that reach the store through a slower catch-all
+  connection. Each entry maps a tag id to a value or a list of values; a profile matches
+  when it carries one of the values for every listed tag, and entries combine with OR.
+  A finding lists the profiles it failed for, and its `of` counts only the profiles the
+  expectation is scoped to. `validate` rejects an empty entry (`{}` matches everything)
+  and, with a snapshot, reports an entry that matches none of the profiles; when every
+  entry is dead it adds that the expectation never runs.
 - **A hub the list leaves out.** With pinned `roles.hub.facilities`, `config-drift` reports a
   facility whose connections reach as many facilities as a hub's do ("roles.hub does not
   pin it"). One that reaches many through a single wide connection with a long transit
@@ -237,6 +251,29 @@ suppress:
   - `unknown`: no facility date to tell by. Set the field on the facility.
 
   Without `offline.closedSince` the finding has no `state`, and reads as before.
+
+### An exclusion: `atMost`
+
+`atLeast` only says "reached by enough". When the invariant is that a facility must **not**
+be reached, for example a default lane that excludes a warehouse group with `NOT` so goods
+do not pass a warehouse that has its own lane, write the upper bound. Dropping the `NOT`
+or widening the group leaves every `atLeast` met, and only `atMost` reports it:
+
+```yaml
+expect:
+  - name: default-lane-skips-warehouses
+    for: {role: hub, where: {group: warehouse-group}}
+    reachableFrom: {role: supplier, atMost: 0}
+```
+
+- `atMost` stands alone or pairs with `atLeast` (`atLeast <= atMost`). `atMost: 0` is valid;
+  a file with neither bound is not.
+- A finding names the facility that is reached too often. Its `detail` says who reaches
+  it, and its evidence lists those `sources` and the `connections` that carry them, so
+  `fft network reach --to <facility>` explains each one.
+- **Limit: a conditional connection is not counted.** One that depends on an item's
+  category or the recipient applies to some orders and not others, so it counts toward
+  neither bound. An exclusion that is broken only for such a connection is not reported.
 
 ## In CI
 

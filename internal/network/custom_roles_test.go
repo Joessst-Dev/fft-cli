@@ -290,6 +290,18 @@ var _ = Describe("user-defined roles", func() {
 				`Find the facilities in role "dc-eu" whose connections`),
 		)
 
+		// atMost words its findings too, and must not inflect a custom role either.
+		It("words an upper bound on a custom role without inflecting it", func() {
+			w := shopNetwork().edge("w1", "WEB-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-01")})
+			cfg := "version: 1\nroles:\n  branch: {where: {customAttributes.kind: online}}\n" +
+				"expect:\n  - {name: x, for: {role: store}, reachableFrom: {role: branch, atMost: 0}}\n"
+
+			f := finding(check(w, cfg), network.RuleExpect, "BER-01")
+
+			Expect(f.Detail).To(Equal(`x: WEB-01 reaches it, and at most 0 facilities in role "branch" should`))
+			Expect(f.Next).To(ContainSubstring(`should keep the facilities in role "branch" out`))
+		})
+
 		It("keeps the built-in noun for a built-in reachableFrom role", func() {
 			f := finding(check(shopNetwork(), shopRoles+webshopsReachable), network.RuleExpect, "WEB-02")
 
