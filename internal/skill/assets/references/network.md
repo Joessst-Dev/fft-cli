@@ -176,6 +176,9 @@ expect:
     profiles:
       - {orderType: [restock, transfer]}
     reachableFrom: {role: hub, atLeast: 1, maxTransitDays: 1}
+  - name: main-warehouse-de
+    for: {role: store, where: {address.country: DE}}
+    reachableFrom: {facilities: [HUB-01], atLeast: 1}
 offline:
   closedSince: customAttributes.closingDate
 suppress:
@@ -206,6 +209,19 @@ suppress:
   with pinned hubs or with `outDegree: relative`. A facility cannot be in both lists.
   `minJump` is the ratio the reach heuristic uses, for `outDegree: relative` and for
   `config-drift` alongside pinned hubs; the default is 5.
+- **`reachableFrom` names its sources one way**: a `role`, which counts any facility of
+  that role, or a selector (`facilities`, `where`, `type`, the same shape a role selector
+  has). `atLeast` and `atMost` then count within the named set, so `facilities: [HUB-01,
+  HUB-02], atLeast: 2` means both and `where: {group: G}, atMost: 0` that none of the
+  group may reach the store; use it when a second hub covering a store must not hide that
+  `HUB-01` does not reach it. A selector counts only the members that are online. An
+  `expect` finding in this form names the members that do not reach the store, in its
+  detail and in `evidence.missing`, and `profiles` lists the order profiles it fails for;
+  a store the selector also picks is not counted as a source of itself. When fewer
+  members are online than `atLeast` (a named hub is offline), the finding says the set is
+  too small and `evidence.offline` names the offline members. `role` together with a
+  selector, or neither, an empty `where` or `facilities`, or an `atLeast` above a bare
+  `facilities` list, is a problem `config validate` reports.
 - Run **`config validate`** before you propose any change to the file. It lists every
   problem with its line: unknown fields, values out of range, expectation names that clash,
   expired suppressions, and, with a snapshot, names that match nothing in the network.
@@ -249,6 +265,9 @@ expect:
 - A finding names the facility that is reached too often. Its `detail` says who reaches
   it, and its evidence lists those `sources` and the `connections` that carry them, so
   `fft network reach --to <facility>` explains each one.
+- `atMost` works with a selector too: `reachableFrom: {facilities: [SHIP-07], atMost: 0}`
+  says that one facility must not reach the stores, whichever role it plays. Only the
+  online members of the set count.
 - **Limit: a conditional connection is not counted.** One that depends on an item's
   category or the recipient applies to some orders and not others, so it counts toward
   neither bound. An exclusion that is broken only for such a connection is not reported.
