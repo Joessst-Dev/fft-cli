@@ -753,17 +753,22 @@ func (n *Network) expectations(cfg Config, r Report) []Finding {
 			out = append(out, undefinedRole(exp, exp.For.Role))
 			continue
 		}
-		sources, ok := r.roleSet(exp.ReachableFrom.Role)
-		if !ok {
-			out = append(out, undefinedRole(exp, exp.ReachableFrom.Role))
-			continue
-		}
 		targets := forSet.Clone()
 		targets.And(n.Select(&Selector{Where: exp.For.Where}))
 		// Only the profiles the expectation is scoped to are evaluated, which also
 		// shrinks the work sourceCounts does. An expectation none of them matches
 		// yields no finding: validate warns about that against a snapshot.
 		profiles := expectationProfiles(exp, r.Profiles)
+		if sel := exp.ReachableFrom.selector(); sel != nil {
+			out = append(out, n.expectFromSet(exp, sel, targets, profiles)...)
+			continue
+		}
+		// Only the role form names a role: a named set has none to look up.
+		sources, ok := r.roleSet(exp.ReachableFrom.Role)
+		if !ok {
+			out = append(out, undefinedRole(exp, exp.ReachableFrom.Role))
+			continue
+		}
 		counts := n.sourceCounts(sources, targets, profiles, exp.ReachableFrom.MaxTransitDays)
 
 		type short struct {
@@ -871,7 +876,13 @@ func (n *Network) overReached(exp Expectation, profiles []ProfileCount, sources,
 	if d := exp.ReachableFrom.MaxTransitDays; d != nil {
 		within = fmt.Sprintf(" within %g days", *d)
 	}
-	role := exp.ReachableFrom.Role
+	// The sources are a role's facilities, or the members of a named set. A
+	// custom role is the user's word, which is never inflected (see roleCount).
+	count, roles := func(n int) string { return plural(n, "facility") }, "facilities"
+	if !exp.ReachableFrom.namesSet() {
+		role := exp.ReachableFrom.Role
+		count, roles = func(n int) string { return roleCount(n, role) }, roleNouns(role)
+	}
 	var out []Finding
 	for _, i := range sortedKeys(over) {
 		x := over[i]
@@ -881,7 +892,7 @@ func (n *Network) overReached(exp Expectation, profiles []ProfileCount, sources,
 			by = &reachers{}
 		}
 
-		who := roleCount(x.have, role)
+		who := count(x.have)
 		if len(by.sources) == 1 {
 			who = by.sources[0]
 		}
@@ -897,13 +908,13 @@ func (n *Network) overReached(exp Expectation, profiles []ProfileCount, sources,
 			Facilities: append([]string{f.Label()}, capped(by.sources)...),
 			Profiles:   x.profiles,
 			Detail: fmt.Sprintf("%s: %s %s it%s, and at most %s should",
-				exp.Name, who, verb(x.have, "reaches", "reach"), within, roleCount(*most, role)),
+				exp.Name, who, verb(x.have, "reaches", "reach"), within, count(*most)),
 			Evidence: map[string]any{"expectation": exp.Name, "have": x.have, "max": *most,
 				"sources": capped(by.sources), "connections": capped(by.connections),
 				"profiles": len(x.profiles), "of": len(profiles)},
 			Next: fmt.Sprintf("%s to see the connections that carry it, then find the "+
 				"context entry or exclusion — a dropped NOT on a facility group, say — that should keep the %s out; "+
-				"or, if the expectation is wrong for it, narrow its 'for'.", next, roleNouns(role)),
+				"or, if the expectation is wrong for it, narrow its 'for'.", next, roles),
 		})
 	}
 	return out
@@ -990,7 +1001,31 @@ func (n *Network) sourceCounts(sources, targets Bitset, profiles []ProfileCount,
 	for p := range counts {
 		counts[p] = make([]int, n.Len())
 	}
+	n.eachSourceReach(sources, targets, profiles, maxDays, func(_, p int, reached Bitset) {
+		reached.Each(func(i int) { counts[p][i]++ })
+	})
+	return counts
+}
 
+// sourceReach is, per source and per profile, the targets the source reaches,
+// counted as sourceCounts counts them. It keeps one set per source and profile,
+// which is affordable only for a set of sources somebody named: a role's worth
+// of them is what sourceCounts is for.
+func (n *Network) sourceReach(sources, targets Bitset, profiles []ProfileCount, maxDays *float64) map[int][]Bitset {
+	reach := map[int][]Bitset{}
+	n.eachSourceReach(sources, targets, profiles, maxDays, func(src, p int, reached Bitset) {
+		if reach[src] == nil {
+			reach[src] = make([]Bitset, len(profiles))
+		}
+		reach[src][p] = reached.Clone()
+	})
+	return reach
+}
+
+// eachSourceReach calls visit for every source that has a connection and every
+// profile, with the targets that source reaches for it. The set is reused
+// between calls: a visitor that keeps it must clone it.
+func (n *Network) eachSourceReach(sources, targets Bitset, profiles []ProfileCount, maxDays *float64, visit func(src, p int, reached Bitset)) {
 	bySource := map[int][]int{}
 	for k := range n.snap.Edges {
 		e := &n.snap.Edges[k]
@@ -1037,10 +1072,159 @@ func (n *Network) sourceCounts(sources, targets Bitset, profiles []ProfileCount,
 				}
 			}
 			buf.And(targets)
-			buf.Each(func(i int) { counts[p][i]++ })
+			visit(src, p, buf)
+		}
+	}
+}
+
+// expectFromSet checks an expectation whose sources are a named set: every
+// target is reached, for every profile, by at least AtLeast members of it. A
+// finding names the members that do not reach the target, which a count of the
+// role cannot: that is the point of naming the set.
+//
+// profiles are the ones the expectation is scoped to, and everything indexed by
+// profile here, the reach and the counts the upper bound reads, is indexed by
+// them.
+func (n *Network) expectFromSet(exp Expectation, sel *Selector, targets Bitset, profiles []ProfileCount) []Finding {
+	rf := exp.ReachableFrom
+	// An offline facility supplies nothing, so a member that is offline cannot
+	// count toward atLeast, and is not reported as a member that fails to reach:
+	// the roles drop offline facilities the same way.
+	selected := n.Select(sel)
+	sources := selected.Clone()
+	sources.And(n.online)
+	var members, offline []int
+	sources.Each(func(i int) { members = append(members, i) })
+	selected.AndNot(sources)
+	selected.Each(func(i int) { offline = append(offline, i) })
+	reach := n.sourceReach(sources, targets, profiles, rf.MaxTransitDays)
+	counts := reachCounts(reach, n.Len(), len(profiles))
+
+	within := ""
+	if d := rf.MaxTransitDays; d != nil {
+		within = fmt.Sprintf(" within %g days", *d)
+	}
+
+	var out []Finding
+	targets.Each(func(i int) {
+		// A facility is never its own source, so a target the selector also picks
+		// is not a member that fails to reach it, and does not inflate the set.
+		var mem []int
+		for _, m := range members {
+			if m != i {
+				mem = append(mem, m)
+			}
+		}
+		var off []string
+		for _, m := range offline {
+			if m != i {
+				off = append(off, n.Facility(m).Label())
+			}
+		}
+		set := make([]string, len(mem))
+		for k, m := range mem {
+			set[k] = n.Facility(m).Label()
+		}
+
+		var failing []string
+		missing := map[int]bool{}
+		least := -1
+		for p, pc := range profiles {
+			var lacking []int
+			for _, m := range mem {
+				// A member with no connection at all has no entry in reach.
+				if reached := reach[m]; reached == nil || !reached[p].Has(i) {
+					lacking = append(lacking, m)
+				}
+			}
+			have := len(mem) - len(lacking)
+			if have >= rf.AtLeast {
+				continue
+			}
+			failing = append(failing, pc.Profile.String())
+			for _, m := range lacking {
+				missing[m] = true
+			}
+			if least < 0 {
+				least = have
+			}
+			least = min(least, have)
+		}
+		if len(failing) == 0 {
+			return
+		}
+
+		names := make([]string, 0, len(missing))
+		for _, m := range sortedKeys(missing) {
+			names = append(names, n.Facility(m).Label())
+		}
+		f := n.Facility(i)
+		evidence := map[string]any{"expectation": exp.Name, "have": least, "want": rf.AtLeast,
+			"profiles": len(failing), "of": len(profiles), "missing": capped(names)}
+		// The set cannot supply atLeast however it is connected when it is too
+		// small, so naming the members that miss the target would leave the
+		// shortfall unexplained: say what is short, and which selected facilities
+		// are offline. A target the selector also picks was left out as a source,
+		// not found offline, so the sentence says "besides" it rather than
+		// claiming it is not online.
+		of := "the set"
+		if len(mem) < len(members) {
+			of += " besides " + f.Label()
+		}
+		cause := ""
+		if len(off) > 0 && len(mem) < rf.AtLeast {
+			cause = fmt.Sprintf(" (%s %s offline)", listed(off), verb(len(off), "is", "are"))
+			evidence["offline"] = capped(off)
+		}
+		var detail string
+		switch {
+		case len(mem) == 0:
+			detail = fmt.Sprintf("%s: no facility of %s is online%s, and at least %d should reach it",
+				exp.Name, of, cause, rf.AtLeast)
+		case len(mem) < rf.AtLeast:
+			detail = fmt.Sprintf("%s: only %d of %s %s online%s, and at least %d should reach it",
+				exp.Name, len(mem), of, verb(len(mem), "is", "are"), cause, rf.AtLeast)
+		default:
+			detail = fmt.Sprintf("%s: %s %s it%s, and at least %d of %s should",
+				exp.Name, listed(names), verb(len(names), "does not reach", "do not reach"), within, rf.AtLeast, listed(set))
+		}
+		out = append(out, Finding{
+			Rule:       RuleExpect,
+			Subject:    f.Label(),
+			Facilities: []string{f.Label()},
+			Profiles:   failing,
+			Detail:     detail,
+			Evidence:   evidence,
+			Next: "Find the connection of each missing facility that should reach it and the context entry or " +
+				"exclusion that leaves it out — or, if the expectation is wrong for it, narrow its 'for'.",
+		})
+	})
+	return append(out, n.overReached(exp, profiles, sources, targets, counts)...)
+}
+
+// reachCounts is, per profile and per target, how many of the sources in reach
+// reach it: what sourceCounts would say for the same sources, without walking
+// their connections a second time.
+func reachCounts(reach map[int][]Bitset, size, profiles int) [][]int {
+	counts := make([][]int, profiles)
+	for p := range counts {
+		counts[p] = make([]int, size)
+	}
+	for _, perProfile := range reach {
+		for p, reached := range perProfile {
+			reached.Each(func(i int) { counts[p][i]++ })
 		}
 	}
 	return counts
+}
+
+// listed joins facility labels for a sentence, naming the first few of a long
+// list and counting the rest.
+func listed(labels []string) string {
+	if len(labels) <= maxEvidence {
+		return strings.Join(labels, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(labels[:maxEvidence], ", "), len(labels)-maxEvidence)
 }
 
 // drift compares what the config pins with what the heuristics see now. Each

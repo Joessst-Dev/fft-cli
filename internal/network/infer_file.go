@@ -117,6 +117,9 @@ func (n *Network) InferFile(now time.Time) []byte {
 		comment(0, "One expectation per country where a hub already reaches nearly every store.\n"+
 			"The stores it misses today are its findings. Raise atLeast where stores\n"+
 			"should have a second hub, and add maxTransitDays for a delivery promise.\n"+
+			"To require particular hubs rather than a count of them, replace role: hub\n"+
+			"with facilities: [HUB-01, HUB-02] (where and type work too): atLeast and\n"+
+			"atMost then count within that set, and a finding names its members.\n"+
 			"For an exclusion write atMost instead: atMost: 0 says no source of a role\n"+
 			"may reach the facilities it picks, so a dropped NOT becomes a finding.\n"+
 			"Add profiles: [{orderType: restock}] to an expectation that only holds for\n"+

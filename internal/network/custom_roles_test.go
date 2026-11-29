@@ -302,6 +302,17 @@ var _ = Describe("user-defined roles", func() {
 			Expect(f.Next).To(ContainSubstring(`should keep the facilities in role "branch" out`))
 		})
 
+		// A named set has no role, so the role lookup that guards a custom role
+		// must not run for it, or it would report the empty role as undefined.
+		It("judges a named set beside custom roles without looking up a role for it", func() {
+			cfg := shopRoles + "expect:\n  - {name: from-set, for: {role: webshop}, reachableFrom: {facilities: [HUB-01], atLeast: 1}}\n"
+
+			r := check(shopNetwork(), cfg)
+
+			Expect(subjects(r, network.RuleExpect)).To(Equal([]string{"WEB-02"}))
+			Expect(finding(r, network.RuleExpect, "WEB-02").Evidence).To(HaveKeyWithValue("missing", ConsistOf("HUB-01")))
+		})
+
 		It("keeps the built-in noun for a built-in reachableFrom role", func() {
 			f := finding(check(shopNetwork(), shopRoles+webshopsReachable), network.RuleExpect, "WEB-02")
 
