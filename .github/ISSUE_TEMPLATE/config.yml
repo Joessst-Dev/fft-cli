@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://joessst-dev.github.io/fft-cli/
+    about: Install, auth, configuration and the full command reference.
