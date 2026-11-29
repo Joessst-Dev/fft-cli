@@ -185,6 +185,8 @@ type ProfileSource struct {
 // and each has the shape that form gives it (tags and recipient a mapping,
 // categories a list). A tag genuinely named "tags" with a scalar value is then
 // still a plain map, so no file written for the plain form changes meaning.
+// A value may be a YAML alias of an anchored one, so a long list of profiles can
+// share one category list; the shape is judged on what the alias stands for.
 type DeclaredProfile struct {
 	Tags map[string]string
 	// Categories is nil when the profile does not declare any, and non-nil but
@@ -209,7 +211,10 @@ func (d DeclaredProfile) Profile() Profile {
 
 // UnmarshalYAML reads either form; see [DeclaredProfile] for how it tells them
 // apart.
-func (d *DeclaredProfile) UnmarshalYAML(node *yaml.Node) error {
+func (d *DeclaredProfile) UnmarshalYAML(entry *yaml.Node) error {
+	// The entry keeps its own line for the error below: once resolved, an
+	// aliased entry would report the line of the anchor it points at.
+	node := resolveAlias(entry)
 	if node.Kind == yaml.MappingNode && structuredShape(node) {
 		var raw struct {
 			Tags       map[string]string `yaml:"tags"`
@@ -235,10 +240,52 @@ func (d *DeclaredProfile) UnmarshalYAML(node *yaml.Node) error {
 	}
 	var tags map[string]string
 	if err := node.Decode(&tags); err != nil {
+		if node.Kind == yaml.MappingNode && onlyShapeMismatches(err) {
+			// A type mismatch names one key at a time and, for an alias, the
+			// anchor's line. Say once, at the entry, what it should have been.
+			// Anything else (a duplicate key) is about a valid plain map, so
+			// the decoder's own message is the accurate one.
+			return fmt.Errorf("line %d: a declared profile is either a map of tag id to value, or {tags, categories, recipient}", entry.Line)
+		}
 		return err
 	}
 	*d = DeclaredProfile{Tags: tags}
 	return nil
+}
+
+// onlyShapeMismatches reports whether err is a yaml.v3 decode failure made up
+// solely of "cannot unmarshal X into Y" rows. yaml.v3 reports a duplicate key
+// as a *yaml.TypeError as well, so the type alone cannot tell the two apart;
+// the row text is the only discriminator it offers.
+func onlyShapeMismatches(err error) bool {
+	var te *yaml.TypeError
+	if !errors.As(err, &te) || len(te.Errors) == 0 {
+		return false
+	}
+	for _, e := range te.Errors {
+		if !strings.Contains(e, ": cannot unmarshal ") {
+			return false
+		}
+	}
+	return true
+}
+
+// maxAliasDepth bounds resolveAlias. yaml.v3 never makes an alias point at
+// another alias, so one step is all it takes today; the bound only keeps a
+// future parser or a hand-built node from looping.
+const maxAliasDepth = 8
+
+// resolveAlias returns the node an alias stands for, or n itself when it is
+// not an alias. node.Decode follows aliases on its own, so this is for the
+// code that looks at a node's Kind or Content before decoding it.
+//
+// It is not specific to declared profiles: any shape check on a node a user may
+// have written as an alias should go through it rather than grow its own.
+func resolveAlias(n *yaml.Node) *yaml.Node {
+	for i := 0; i < maxAliasDepth && n != nil && n.Kind == yaml.AliasNode && n.Alias != nil; i++ {
+		n = n.Alias
+	}
+	return n
 }
 
 // structuredShape reports whether a mapping is the structured form: only its
@@ -248,7 +295,7 @@ func structuredShape(node *yaml.Node) bool {
 		return false
 	}
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		kind := node.Content[i+1].Kind
+		kind := resolveAlias(node.Content[i+1]).Kind
 		switch node.Content[i].Value {
 		case "tags", "recipient":
 			if kind != yaml.MappingNode {
@@ -274,7 +321,7 @@ func rejectUnknownRecipientKeys(node *yaml.Node) error {
 		if node.Content[i].Value != "recipient" {
 			continue
 		}
-		r := node.Content[i+1]
+		r := resolveAlias(node.Content[i+1])
 		for j := 0; j+1 < len(r.Content); j += 2 {
 			if k := r.Content[j]; k.Value != "country" {
 				return fmt.Errorf("line %d: field %s not found in type network.Recipient", k.Line, k.Value)

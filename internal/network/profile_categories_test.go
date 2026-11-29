@@ -301,6 +301,78 @@ var _ = Describe("a declared profile in the config file", func() {
 		Expect(problems(err)[0].Message).To(ContainSubstring("contry"))
 	})
 
+	// An anchor is how a long list of profiles stays readable when they share one
+	// category list; the shape is judged on what the alias stands for.
+	Describe("written with YAML anchors and aliases", func() {
+		It("reads an aliased category list, so both profiles carry the category", func() {
+			d := declared("    - tags: {orderType: restock}\n      categories: &ordinary [CAT-1]\n" +
+				"    - tags: {orderType: transfer}\n      categories: *ordinary\n")
+
+			Expect(d).To(HaveLen(2))
+			Expect(d[0].Categories).To(Equal([]string{"CAT-1"}))
+			Expect(d[1].Categories).To(Equal([]string{"CAT-1"}))
+			Expect(d[1].Tags).To(Equal(map[string]string{"orderType": "transfer"}))
+		})
+
+		It("reads an aliased tags mapping", func() {
+			d := declared("    - tags: &restock {orderType: restock}\n      categories: [A]\n" +
+				"    - tags: *restock\n      categories: [B]\n")
+
+			Expect(d[1].Tags).To(Equal(map[string]string{"orderType": "restock"}))
+			Expect(d[1].Categories).To(Equal([]string{"B"}))
+		})
+
+		It("reads an aliased recipient mapping", func() {
+			d := declared("    - recipient: &de {country: DE}\n    - tags: {a: b}\n      recipient: *de\n")
+
+			Expect(d[1].Recipient).To(Equal(&network.Recipient{Country: "DE"}))
+		})
+
+		It("reads an entry that is itself an alias", func() {
+			d := declared("    - &base {tags: {orderType: restock}, categories: [A]}\n    - *base\n")
+
+			Expect(d[1].Tags).To(Equal(map[string]string{"orderType": "restock"}))
+			Expect(d[1].Categories).To(Equal([]string{"A"}))
+		})
+
+		It("still refuses an unknown key inside an aliased recipient", func() {
+			_, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n" +
+				"    - recipient: &r {contry: DE}\n    - recipient: *r\n")
+
+			Expect(problems(err)[0].Message).To(ContainSubstring("contry"))
+		})
+	})
+
+	// The plain form's own decoder names one key at a time, and for an alias the
+	// anchor's line; an entry that is neither form gets one row at its own line.
+	DescribeTable("reports one problem for an entry that is neither form",
+		func(text string, line int) {
+			_, err := parse(text)
+
+			Expect(problems(err)).To(ConsistOf(And(
+				HaveField("Line", line),
+				HaveField("Message", Equal("a declared profile is either a map of tag id to value, or {tags, categories, recipient}")))))
+		},
+		Entry("a list under a key beside a tag",
+			"version: 1\nprofiles:\n  from: declared\n  declared:\n    - {orderType: restock, categories: [A], channel: web}\n", 5),
+		Entry("an aliased list under an unknown key, at the entry and not the anchor",
+			"version: 1\nprofiles:\n  from: declared\n  declared:\n    - tags: {a: b}\n      categories: &c [A]\n"+
+				"    - tags: {a: b}\n      cats: *c\n", 7),
+		Entry("a nested mapping under a tag name",
+			"version: 1\nprofiles:\n  from: declared\n  declared:\n    - {orderType: restock}\n    - orderType: {x: y}\n      other: {z: w}\n", 6),
+	)
+
+	// The either-form message is for a shape mismatch only. A duplicate key in
+	// an entry that is a valid plain map is a different problem, and the
+	// decoder's own words for it are the accurate ones.
+	It("leaves a duplicate key in a plain entry to the decoder's own message", func() {
+		_, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n    - {orderType: restock, orderType: transfer}\n")
+
+		Expect(problems(err)).To(ConsistOf(HaveField("Message", And(
+			ContainSubstring(`mapping key "orderType" already defined`),
+			Not(ContainSubstring("a declared profile is either"))))))
+	})
+
 	DescribeTable("round-trips through JSON in the form it was written",
 		func(text string) {
 			d := declared(text)
