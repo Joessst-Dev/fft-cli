@@ -582,8 +582,9 @@ func plural(n int, noun string) string {
 }
 
 // roleCount phrases n members of a role. The built-ins keep their own noun, but
-// a custom role is the user's word, which fft cannot inflect (branch → branchs,
-// express → expresss), so it is named as a role of facilities instead.
+// a custom role is the user's word, which fft cannot inflect: appending an s
+// mangles any word that ends in s, x, ch or sh, so it is named as a role of
+// facilities instead.
 func roleCount(n int, role string) string {
 	if slices.Contains(roleNames, role) {
 		return plural(n, role)
