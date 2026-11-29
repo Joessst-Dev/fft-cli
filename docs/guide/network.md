@@ -288,6 +288,38 @@ suppress:
   expectation is scoped to. `validate` rejects an empty entry (`{}` matches everything)
   and, with a snapshot, reports an entry that matches none of the profiles; when every
   entry is dead it adds that the expectation never runs.
+  An entry can also name categories and the recipient, in the shape a declared profile
+  uses, to tell apart profiles that share their tags. A profile then matches when it
+  carries one of the listed values for every tag, carries **every** listed category (it may
+  carry more) and has the listed recipient country; a profile that declares no categories
+  or recipient matches no entry that names one, so these only work with
+  `profiles.from: declared`:
+
+  ```yaml
+  profiles:
+    from: declared
+    declared:
+      - {tags: {orderType: restock}, categories: [ORDINARY], recipient: {country: DE}}
+      - {tags: {orderType: restock}, categories: [CROSSDOCK], recipient: {country: DE}}
+  expect:
+    - name: crossdock-reaches-stores
+      for: {role: store, where: {address.country: DE}}
+      profiles:
+        - tags: {orderType: restock}      # the plain {orderType: restock} would also
+          categories: [CROSSDOCK]         # select the ordinary profile
+          recipient: {country: DE}        # optional
+      reachableFrom: {facilities: [XD-01], atLeast: 1}
+  ```
+
+  The plain form (`{orderType: restock}`) still means tags only. The object form is told
+  apart by shape: every key is `tags`, `categories` or `recipient`, `tags` and
+  `recipient` are mappings, `categories` is a list, and `tags` or `recipient` is present.
+  `{categories: [A, B]}` alone is therefore still a plain match on a tag named
+  `categories`; match on categories alone with `tags: {}`. `validate` rejects an empty
+  `categories`, an empty category id and a recipient that is not a two-letter upper-case
+  country, and with a snapshot names the category or country no profile has. Anchors and
+  aliases work in an entry as they do in a declared profile; an entry that mixes the two
+  forms is reported once, at the offending key.
 - **A hub the list leaves out.** With pinned `roles.hub.facilities`, `config-drift` reports a
   facility whose connections reach as many facilities as a hub's do ("roles.hub does not
   pin it"). One that reaches many through a single wide connection with a long transit

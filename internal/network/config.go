@@ -547,28 +547,20 @@ func (o OneOrMany) MarshalYAML() (any, error) {
 	return []string(o), nil
 }
 
-// ProfileMatcher picks order profiles: tag id to the values it may carry. A
-// profile matches when it carries, for every tag the matcher lists, one of the
-// listed values.
-type ProfileMatcher map[string]OneOrMany
-
-// Matches reports whether p carries, for every tag m lists, one of its values.
-// The tag is matched by id here, unlike a connection's context entry (see
-// [Profile.matches]): the file's author names the tag, and `orderType=restock`
-// must not also select a profile whose `channel` happens to be "restock".
-// An empty matcher matches nothing; validation rejects it.
-func (m ProfileMatcher) Matches(p Profile) bool {
-	if len(m) == 0 {
-		return false
+// UnmarshalJSON reads a string or an array of strings, the two forms
+// [OneOrMany.MarshalJSON] writes.
+func (o *OneOrMany) UnmarshalJSON(b []byte) error {
+	var one string
+	if err := json.Unmarshal(b, &one); err == nil {
+		*o = OneOrMany{one}
+		return nil
 	}
-	for id, values := range m {
-		if !slices.ContainsFunc(p.Tags, func(t TagValue) bool {
-			return t.ID == id && slices.Contains(values, t.Value)
-		}) {
-			return false
-		}
+	var many []string
+	if err := json.Unmarshal(b, &many); err != nil {
+		return errors.New("write a tag value as a string or a list of strings")
 	}
-	return true
+	*o = many
+	return nil
 }
 
 // matchesProfile reports whether the expectation is evaluated for p: always
@@ -975,24 +967,11 @@ func (lf *LoadedFile) validReachableFrom(path string, rf ExpectFrom) []Problem {
 	return out
 }
 
-// validateMatchers checks an expectation's profile matchers on their own. Tag
-// ids are not checked: the tags are known only with a snapshot, and
-// [LoadedFile.Unmatched] answers for them there.
+// validateMatchers checks an expectation's profile matchers on their own; see
+// [ProfileMatcher.validate].
 func (lf *LoadedFile) validateMatchers(path string, matchers []ProfileMatcher, bad func(path, format string, args ...any)) {
 	for j, m := range matchers {
-		mpath := fmt.Sprintf("%s.profiles[%d]", path, j)
-		if len(m) == 0 {
-			// {} would match every profile and silently undo the scoping.
-			bad(mpath, "an empty entry matches every profile; drop profiles: instead")
-		}
-		for _, id := range sortedStrings(m) {
-			switch values := m[id]; {
-			case len(values) == 0:
-				bad(mpath+"."+id, "needs at least one value")
-			case slices.Contains(values, ""):
-				bad(mpath+"."+id, "a value must not be empty")
-			}
-		}
+		m.validate(fmt.Sprintf("%s.profiles[%d]", path, j), bad)
 	}
 }
 
@@ -1125,6 +1104,15 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 		}
 		for _, j := range dead {
 			msg := "matches none of the snapshot's profiles"
+			// A category or recipient no profile has is the typo to look for, so say
+			// which, and where those come from when the profiles are not declared.
+			if why := e.Profiles[j].missingFrom(profiles); why != "" {
+				msg += " (" + why
+				if lf.Profiles == nil || lf.Profiles.From != ProfilesDeclared {
+					msg += "; categories and the recipient come only from profiles.declared"
+				}
+				msg += ")"
+			}
 			if len(dead) == len(e.Profiles) {
 				msg += ", so this expectation never runs"
 			}
