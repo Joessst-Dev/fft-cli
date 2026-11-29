@@ -46,9 +46,9 @@
       "properties": {
         "from": {"enum": ["decision-logs", "declared"]},
         "declared": {
-          "description": "With from: declared, the profiles: each a map of tag id to value.",
+          "description": "With from: declared, the profiles: each a map of tag id to value, or an object with tags, categories and recipient to say more about the order.",
           "type": "array",
-          "items": {"type": "object", "additionalProperties": {"type": "string"}}
+          "items": {"$ref": "#/$defs/declaredProfile"}
         }
       }
     },
@@ -149,6 +149,44 @@
       "type": "object",
       "propertyNames": {"pattern": "^(address\\.country|address\\.postalCode|group|customAttributes\\..+)$"},
       "additionalProperties": {"type": "string"}
+    },
+    "declaredProfile": {
+      "description": "One kind of order. Either a plain map of tag id to value, or an object with tags, categories and recipient. It is the object form only when every key is tags, categories or recipient, each with its own shape; a tag named tags with a scalar value is still a plain map.",
+      "oneOf": [
+        {
+          "title": "tags only",
+          "type": "object",
+          "additionalProperties": {"type": "string"}
+        },
+        {
+          "title": "tags, categories and recipient",
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "tags": {
+              "description": "The tags the order carries, as tag id to value.",
+              "type": "object",
+              "additionalProperties": {"type": "string"}
+            },
+            "categories": {
+              "description": "The category ids the order's items are in. A CATEGORY context entry passes when it lists every one of them; with NOT, when it lists none. An entry naming only some of them leaves the connection conditional, because category is a property of the item. Without categories such an entry leaves the connection conditional.",
+              "type": "array",
+              "minItems": 1,
+              "items": {"type": "string", "minLength": 1}
+            },
+            "recipient": {
+              "description": "Where the order goes. Without a country a TARGET_COUNTRY entry leaves the connection conditional.",
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "country": {"type": "string", "pattern": "^[A-Z]{2}$", "description": "A two-letter upper-case country code, such as DE."}
+              }
+            }
+          }
+        }
+      ]
     },
     "selector": {
       "type": "object",

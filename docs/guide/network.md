@@ -64,7 +64,7 @@ finding is only as good as these:
 - **Peer groups.** Stores are compared with the others in their country, and groups
   smaller than 10 are not compared.
 - **Order profiles.** These are the tag combinations of recently routed orders, reduced to
-  the tags some connection reads.
+  the tags some connection reads, or the ones `profiles.declared` lists (see below).
 - **Coverage.** For each country, how many stores a hub and a supplier reach. **A gap most
   of a country shares is no outlier, so no finding reports it; only this line shows it.**
 
@@ -111,19 +111,24 @@ The three `connection-*` rules read each connection's `cutoffTimes`, `fallbackCo
   skip from stderr, or checks that the snapshot is current. Take a new snapshot to run them.
 
 A connection whose `context` depends on an item's category or the recipient's address is
-**conditional**: it is never counted as coverage, and a finding says when one exists.
+**conditional**: it is never counted as coverage, and a finding says when one exists. A
+declared profile can say what the order has, which turns those entries into a verdict (see
+"Declared profiles").
 
 ## Explaining a finding
 
 ```sh
 fft network reach --to BER-11
 fft network reach --to BER-11 --tag orderType=bulky --result excluded -o json
+fft network reach --to BER-11 --category HAZMAT --recipient-country DE
 ```
 
 `reach` lists every connection from an online source whose target could be the facility:
 one that names it, or a wildcard of its type.
 
-- **`RESULT`** is `applies`, `conditional` or `excluded`.
+- **`RESULT`** is `applies`, `conditional` or `excluded`. `--category <id>` (repeatable) and
+  `--recipient-country <CC>` say what the order has, so a `CATEGORY` or `TARGET_COUNTRY`
+  entry is evaluated instead of making the connection `conditional`.
 - **`REASON`** names the first thing that rules the facility out, in the order the router
   meets it: the target, its exclusions, then each `context` entry
   (`context[2] FACILITY_GROUP does not list it`).
@@ -183,6 +188,33 @@ come from, and one `expect` per country a hub already covers.
 - **What is deleted is inferred again** on every run.
 - `check` reads `./fft-network.yaml` when it exists. A file named with `--config` must
   exist, so CI cannot silently run without it.
+
+**Declared profiles.** `profiles: {from: declared, declared: [...]}` replaces the profiles
+taken from routed orders. An entry is either a plain map of tag id to value, or an object
+with `tags`, `categories` and `recipient`:
+
+```yaml
+profiles:
+  from: declared
+  declared:
+    - { orderType: restock }
+    - tags: { orderType: restock }
+      categories: [HAZMAT]
+      recipient: { country: DE }
+```
+
+- With `categories`, a `CATEGORY` entry passes when it lists every one of them; under `NOT`,
+  when it lists none. An entry naming only some of several declared categories is
+  `conditional`: category is a property of the item, so it holds for some of the order's
+  items and not the rest. With `recipient.country` (two upper-case letters), a `TARGET_COUNTRY`
+  entry is evaluated the same way. Without them the entry makes the connection
+  `conditional`, as before.
+- `TARGET_POSTALCODE` stays `conditional` always: fft does not know whether its values are
+  exact codes, prefixes or ranges.
+- The profile's name carries them, `orderType=restock category=HAZMAT recipient.country=DE`,
+  which is how findings, `config-drift` and the report tell profiles apart.
+- `config validate` rejects an empty `categories` list or `recipient`, and with a snapshot
+  reports a category id no connection's `CATEGORY` entry names.
 
 ```yaml
 version: 1

@@ -1,0 +1,403 @@
+package network_test
+
+import (
+	"encoding/json"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/Joessst-Dev/fft-cli/internal/network"
+)
+
+// Every id here is a placeholder.
+const (
+	hazmat = "HAZMAT"
+	bulky  = "BULKY"
+)
+
+// declaring is a profile that declares what the order has.
+func declaring(categories []string, country string, tags ...string) network.Profile {
+	var r *network.Recipient
+	if country != "" {
+		r = &network.Recipient{Country: country}
+	}
+	return profile(tags...).With(categories, r)
+}
+
+// crossDock is a hub whose only connection to six stores carries a category (or
+// a recipient) condition: a whole lane that is conditional for a tag profile.
+func crossDock(entries ...entry) *world {
+	return newWorld().hub("HUB-01").stores("BER", "DE", 6).
+		edge("lane", "HUB-01", network.Target{Type: network.TypeManaged}, entries...)
+}
+
+// checkDeclared runs a check whose profiles are declared in the file text.
+func checkDeclared(w *world, declared string, rules ...string) network.Report {
+	GinkgoHelper()
+	lf, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n" + declared)
+	Expect(err).NotTo(HaveOccurred())
+	cfg := lf.Settings(today)
+	cfg.Rules = rules
+	return network.New(&w.s).Check(cfg)
+}
+
+var _ = Describe("a profile that declares categories and a recipient", func() {
+	Describe("its name", func() {
+		DescribeTable("says everything that can change a verdict, and is deterministic",
+			func(p network.Profile, want string) {
+				Expect(p.String()).To(Equal(want))
+			},
+			Entry("tags only, as before", profile("restock"), "orderType=restock"),
+			Entry("no tags, as before", profile(), "(no tags)"),
+			Entry("a category", declaring([]string{hazmat}, "", "restock"), "orderType=restock category=HAZMAT"),
+			Entry("categories sorted and deduplicated", declaring([]string{"B", "A", "B"}, "", "restock"),
+				"orderType=restock category=A,B"),
+			Entry("a recipient", declaring(nil, "DE", "restock"), "orderType=restock recipient.country=DE"),
+			Entry("both", declaring([]string{hazmat}, "DE", "restock"),
+				"orderType=restock category=HAZMAT recipient.country=DE"),
+			Entry("without tags", declaring([]string{hazmat}, "DE"), "category=HAZMAT recipient.country=DE"),
+		)
+
+		It("keeps two profiles of the same tags apart, and the tags alone recoverable", func() {
+			a, b := declaring([]string{hazmat}, "", "restock"), declaring([]string{bulky}, "", "restock")
+
+			Expect(a.String()).NotTo(Equal(b.String()))
+			Expect(a.TagKey()).To(Equal("orderType=restock"))
+		})
+	})
+
+	DescribeTable("a connection is decided by the entries the profile declares",
+		func(sp spec, p network.Profile, verdict network.Verdict, why string) {
+			n := network.New(snapshot(sp))
+			e := &n.Snapshot().Edges[0]
+
+			v, _ := n.Applies(e, p)
+			ber, ok := n.Locate("BER-01")
+			Expect(ok).To(BeTrue())
+			r := n.Explain(e, ber, p)
+
+			Expect(v).To(Equal(verdict))
+			// Applies and Explain must give the same answer.
+			Expect(r.Conditional).To(Equal(verdict == network.Conditional))
+			Expect(r.Applies).To(Equal(verdict != network.Excluded))
+			Expect(r.Why).To(ContainSubstring(why))
+		},
+		Entry("a CATEGORY entry the profile does not declare stays conditional",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextCategory, hazmat)}},
+			profile(), network.Conditional, "depends on the order line or the recipient"),
+		Entry("a CATEGORY entry listing a declared category applies",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextCategory, hazmat, bulky)}},
+			declaring([]string{bulky}, ""), network.Applies, "every context entry passes"),
+		Entry("a CATEGORY entry listing none of the declared categories excludes",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextCategory, hazmat)}},
+			declaring([]string{bulky}, ""), network.Excluded, "context[0] CATEGORY: the order line is in none of HAZMAT"),
+		Entry("a CATEGORY NOT entry naming a declared category excludes, with the reason",
+			spec{target: wildcard(network.TypeManaged), context: []entry{not(network.ContextCategory, hazmat)}},
+			declaring([]string{hazmat}, ""), network.Excluded, "context[0] CATEGORY NOT: the order line is in category HAZMAT"),
+		Entry("a CATEGORY NOT entry naming another category applies",
+			spec{target: wildcard(network.TypeManaged), context: []entry{not(network.ContextCategory, hazmat)}},
+			declaring([]string{bulky}, ""), network.Applies, "every context entry passes"),
+		// CATEGORY is a property of the item: with several categories declared,
+		// an entry naming only some of them is true for some items and false for
+		// the rest, so it must not count as coverage (or as an exclusion).
+		Entry("a CATEGORY entry listing only some of several declared categories is conditional",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextCategory, hazmat)}},
+			declaring([]string{hazmat, bulky}, ""), network.Conditional,
+			"context[0] CATEGORY: only HAZMAT of the order's categories is listed"),
+		Entry("a CATEGORY NOT entry naming only some of several declared categories is conditional",
+			spec{target: wildcard(network.TypeManaged), context: []entry{not(network.ContextCategory, hazmat)}},
+			declaring([]string{hazmat, bulky}, ""), network.Conditional,
+			"context[0] CATEGORY NOT: only HAZMAT of the order's categories is listed"),
+		Entry("a CATEGORY entry listing every one of several declared categories applies",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextCategory, hazmat, bulky, "OTHER")}},
+			declaring([]string{hazmat, bulky}, ""), network.Applies, "every context entry passes"),
+		Entry("a CATEGORY NOT entry naming every one of several declared categories excludes",
+			spec{target: wildcard(network.TypeManaged), context: []entry{not(network.ContextCategory, hazmat, bulky)}},
+			declaring([]string{hazmat, bulky}, ""), network.Excluded,
+			"context[0] CATEGORY NOT: the order lines are in categories BULKY, HAZMAT"),
+		Entry("a CATEGORY entry listing none of several declared categories excludes",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextCategory, "OTHER")}},
+			declaring([]string{hazmat, bulky}, ""), network.Excluded, "context[0] CATEGORY: the order line is in none of OTHER"),
+		Entry("a CATEGORY NOT entry naming none of several declared categories applies",
+			spec{target: wildcard(network.TypeManaged), context: []entry{not(network.ContextCategory, "OTHER")}},
+			declaring([]string{hazmat, bulky}, ""), network.Applies, "every context entry passes"),
+		Entry("categories do not decide a TARGET_COUNTRY entry",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextTargetCountry, "DE")}},
+			declaring([]string{hazmat}, ""), network.Conditional, "depends on the order line or the recipient"),
+		Entry("a TARGET_COUNTRY entry the profile does not declare stays conditional",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextTargetCountry, "DE")}},
+			profile(), network.Conditional, "depends on the order line or the recipient"),
+		Entry("a TARGET_COUNTRY entry listing the recipient's country applies",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextTargetCountry, "AT", "DE")}},
+			declaring(nil, "DE"), network.Applies, "every context entry passes"),
+		Entry("a TARGET_COUNTRY entry reads the connection's code in either case",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextTargetCountry, "de")}},
+			declaring(nil, "DE"), network.Applies, "every context entry passes"),
+		Entry("a TARGET_COUNTRY entry not listing the country excludes",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextTargetCountry, "AT")}},
+			declaring(nil, "DE"), network.Excluded, "context[0] TARGET_COUNTRY: the recipient is in DE, not in AT"),
+		Entry("a TARGET_COUNTRY NOT entry naming the country excludes, with the reason",
+			spec{target: wildcard(network.TypeManaged), context: []entry{not(network.ContextTargetCountry, "DE")}},
+			declaring(nil, "DE"), network.Excluded, "context[0] TARGET_COUNTRY NOT: the recipient is in DE"),
+		Entry("a TARGET_POSTALCODE entry stays conditional even for a declared recipient",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextTargetPostcode, "10115")}},
+			declaring([]string{hazmat}, "DE"), network.Conditional, "depends on the order line or the recipient"),
+		Entry("an entry the profile cannot decide does not hide one it can",
+			spec{target: wildcard(network.TypeManaged), context: []entry{
+				in(network.ContextTargetPostcode, "10115"), in(network.ContextCategory, hazmat)}},
+			declaring([]string{bulky}, ""), network.Excluded, "context[1] CATEGORY"),
+	)
+
+	Describe("checking a lane that only category-conditional connections serve", func() {
+		It("does not count a lane as covered when the connection names only some of a profile's categories", func() {
+			r := checkDeclared(crossDock(in(network.ContextCategory, hazmat)),
+				"    - tags: {orderType: restock}\n      categories: [HAZMAT, BULKY]\n", network.RuleNoSource)
+
+			// The BULKY items have no source: the check must not fail open.
+			Expect(subjects(r, network.RuleNoSource)).To(HaveLen(6))
+		})
+
+		It("reports the stores as unreached, saying a conditional connection exists, as before", func() {
+			r := checkDeclared(crossDock(in(network.ContextCategory, hazmat)), "    - {orderType: restock}\n", network.RuleNoSource)
+
+			Expect(subjects(r, network.RuleNoSource)).To(HaveLen(6))
+			Expect(finding(r, network.RuleNoSource, "BER-01").Detail).
+				To(ContainSubstring("except connections that depend on an item's category"))
+		})
+
+		It("covers the stores for the matching category", func() {
+			r := checkDeclared(crossDock(in(network.ContextCategory, hazmat)),
+				"    - tags: {orderType: restock}\n      categories: [HAZMAT]\n", network.RuleNoSource)
+
+			Expect(subjects(r, network.RuleNoSource)).To(BeEmpty())
+		})
+
+		It("excludes the stores for another category, with no mention of a conditional connection", func() {
+			r := checkDeclared(crossDock(in(network.ContextCategory, hazmat)),
+				"    - tags: {orderType: restock}\n      categories: [BULKY]\n", network.RuleNoSource)
+
+			Expect(subjects(r, network.RuleNoSource)).To(HaveLen(6))
+			Expect(finding(r, network.RuleNoSource, "BER-01").Detail).NotTo(ContainSubstring("depend on"))
+		})
+
+		It("excludes the stores when NOT names the declared category, and reach says why", func() {
+			w := crossDock(not(network.ContextCategory, hazmat))
+			r := checkDeclared(w, "    - categories: [HAZMAT]\n", network.RuleNoSource)
+			n := network.New(&w.s)
+			ber, ok := n.Locate("BER-01")
+			Expect(ok).To(BeTrue())
+
+			Expect(subjects(r, network.RuleNoSource)).To(HaveLen(6))
+			Expect(finding(r, network.RuleNoSource, "BER-01").Profiles).To(Equal([]string{"category=HAZMAT"}))
+			rows := n.ReachTo(ber, declaring([]string{hazmat}, ""), n.InferRoles(network.DefaultConfig()))
+			Expect(rows).To(HaveLen(1))
+			Expect(rows[0].Result).To(Equal(network.ResultExcluded))
+			Expect(rows[0].Reason).To(Equal("context[0] CATEGORY NOT: the order line is in category HAZMAT"))
+		})
+	})
+
+	Describe("checking a lane that only recipient-conditional connections serve", func() {
+		It("covers the stores for a recipient in the country, and not for one elsewhere", func() {
+			w := crossDock(in(network.ContextTargetCountry, "DE"))
+
+			Expect(subjects(checkDeclared(w, "    - recipient: {country: DE}\n", network.RuleNoSource), network.RuleNoSource)).
+				To(BeEmpty())
+			Expect(subjects(checkDeclared(w, "    - recipient: {country: AT}\n", network.RuleNoSource), network.RuleNoSource)).
+				To(HaveLen(6))
+			Expect(subjects(checkDeclared(w, "    - {orderType: restock}\n", network.RuleNoSource), network.RuleNoSource)).
+				To(HaveLen(6), "without a recipient the lane is still only conditional")
+		})
+
+		It("excludes the stores when NOT names the recipient's country", func() {
+			w := crossDock(not(network.ContextTargetCountry, "DE"))
+
+			r := checkDeclared(w, "    - recipient: {country: DE}\n", network.RuleNoSource)
+
+			Expect(subjects(r, network.RuleNoSource)).To(HaveLen(6))
+		})
+	})
+
+	It("does not report a routed profile as drift when a declared one has its tags and more", func() {
+		w := crossDock(in(network.ContextTag, "restock"))
+		w.s.OrderProfiles = []network.OrderProfile{{Tags: []network.TagValue{{ID: "orderType", Value: "restock"}}, Orders: 3}}
+
+		r := checkDeclared(w, "    - tags: {orderType: restock}\n      categories: [HAZMAT]\n", network.RuleConfigDrift)
+
+		Expect(subjects(r, network.RuleConfigDrift)).To(BeEmpty())
+	})
+
+	It("spells the flags that rebuild the profile in the report's command", func() {
+		w := crossDock(in(network.ContextCategory, hazmat))
+		lf, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n" +
+			"    - tags: {orderType: restock}\n      categories: [HAZMAT, 'SPACE ODDITY']\n      recipient: {country: DE}\n")
+		Expect(err).NotTo(HaveOccurred())
+
+		v := network.New(&w.s).View(lf.Settings(today), network.ViewOptions{})
+
+		Expect(v.Profiles).To(HaveLen(1))
+		Expect(v.Profiles[0].Name).To(Equal("orderType=restock category=HAZMAT,SPACE ODDITY recipient.country=DE"))
+		Expect(v.Profiles[0].ReachFlags).To(Equal(
+			" --tag orderType=restock --category HAZMAT --category 'SPACE ODDITY' --recipient-country DE"))
+		// The name is ambiguous for an id with a space or a comma, so the view
+		// carries the declaration itself.
+		Expect(v.Profiles[0].Categories).To(Equal([]string{"HAZMAT", "SPACE ODDITY"}))
+		Expect(v.Profiles[0].Recipient).To(Equal(&network.Recipient{Country: "DE"}))
+	})
+})
+
+var _ = Describe("a declared profile in the config file", func() {
+	declared := func(text string) []network.DeclaredProfile {
+		GinkgoHelper()
+		lf, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n" + text)
+		Expect(err).NotTo(HaveOccurred())
+		return lf.Profiles.Declared
+	}
+
+	It("still reads the plain map of tag id to value", func() {
+		d := declared("    - {orderType: restock, channel: web}\n")
+
+		Expect(d).To(HaveLen(1))
+		Expect(d[0].Tags).To(Equal(map[string]string{"orderType": "restock", "channel": "web"}))
+		Expect(d[0].Categories).To(BeNil())
+		Expect(d[0].Recipient).To(BeNil())
+		Expect(d[0].Profile().String()).To(Equal("channel=web,orderType=restock"))
+	})
+
+	It("reads the structured form", func() {
+		d := declared("    - tags: {orderType: restock}\n      categories: [HAZMAT]\n      recipient: {country: DE}\n")
+
+		Expect(d[0].Tags).To(Equal(map[string]string{"orderType": "restock"}))
+		Expect(d[0].Categories).To(Equal([]string{"HAZMAT"}))
+		Expect(d[0].Recipient).To(Equal(&network.Recipient{Country: "DE"}))
+	})
+
+	It("reads the structured form without tags", func() {
+		d := declared("    - categories: [HAZMAT]\n")
+
+		Expect(d[0].Tags).To(BeEmpty())
+		Expect(d[0].Profile().String()).To(Equal("category=HAZMAT"))
+	})
+
+	// The two forms are told apart by shape, so a file written for the plain
+	// form never changes meaning.
+	DescribeTable("reads a plain map whose tags happen to be named like the structured keys",
+		func(entry string, want map[string]string) {
+			d := declared("    - " + entry + "\n")
+
+			Expect(d[0].Tags).To(Equal(want))
+			Expect(d[0].Categories).To(BeNil())
+			Expect(d[0].Recipient).To(BeNil())
+		},
+		Entry("a tag named tags with a scalar value", "{tags: sale}", map[string]string{"tags": "sale"}),
+		Entry("next to another tag", "{tags: sale, orderType: restock}",
+			map[string]string{"tags": "sale", "orderType": "restock"}),
+		Entry("a tag named categories with a scalar value", "{categories: books}", map[string]string{"categories": "books"}),
+		Entry("a tag named recipient with a scalar value", "{recipient: gift}", map[string]string{"recipient": "gift"}),
+	)
+
+	It("refuses a recipient field it does not know, as it does everywhere in the file", func() {
+		_, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n    - recipient: {contry: DE}\n")
+
+		Expect(problems(err)[0].Message).To(ContainSubstring("contry"))
+	})
+
+	DescribeTable("round-trips through JSON in the form it was written",
+		func(text string) {
+			d := declared(text)
+
+			b, err := json.Marshal(d)
+			Expect(err).NotTo(HaveOccurred())
+			var back []network.DeclaredProfile
+			Expect(json.Unmarshal(b, &back)).To(Succeed())
+
+			Expect(back).To(Equal(d))
+		},
+		Entry("plain", "    - {orderType: restock}\n"),
+		Entry("plain with a tag named tags", "    - {tags: sale}\n"),
+		Entry("structured", "    - tags: {orderType: restock}\n      categories: [HAZMAT]\n      recipient: {country: DE}\n"),
+		Entry("structured with categories only", "    - categories: [HAZMAT]\n"),
+	)
+
+	It("writes the plain form as a plain object and the structured form as an object of its parts", func() {
+		plain, err := json.Marshal(declared("    - {orderType: restock}\n"))
+		Expect(err).NotTo(HaveOccurred())
+		structured, err := json.Marshal(declared("    - tags: {orderType: restock}\n      recipient: {country: DE}\n"))
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(string(plain)).To(Equal(`[{"orderType":"restock"}]`))
+		Expect(string(structured)).To(Equal(`[{"tags":{"orderType":"restock"},"recipient":{"country":"DE"}}]`))
+	})
+
+	DescribeTable("is refused when it says nothing it could mean",
+		func(entry, path, message string) {
+			_, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n" + entry)
+
+			Expect(problems(err)).To(ConsistOf(And(
+				HaveField("Path", path), HaveField("Message", ContainSubstring(message)),
+				HaveField("Line", BeNumerically(">", 0)))))
+		},
+		Entry("an empty category list", "    - {tags: {a: b}, categories: []}\n",
+			"profiles.declared[0].categories", "is empty"),
+		Entry("an empty category id", "    - {categories: ['']}\n",
+			"profiles.declared[0].categories[0]", "name a category id"),
+		Entry("an empty recipient", "    - {tags: {a: b}, recipient: {}}\n",
+			"profiles.declared[0].recipient", "is empty"),
+		Entry("a country in lower case", "    - recipient: {country: de}\n",
+			"profiles.declared[0].recipient.country", "two-letter upper-case"),
+		Entry("a country that is not two letters", "    - recipient: {country: DEU}\n",
+			"profiles.declared[0].recipient.country", "two-letter upper-case"),
+	)
+
+	Describe("against a snapshot", func() {
+		It("reports a category id that no connection's CATEGORY entry names", func() {
+			lf, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n" +
+				"    - categories: [HAZMAT, HAZMTA]\n    - {orderType: restock}\n")
+			Expect(err).NotTo(HaveOccurred())
+			n := network.New(&crossDock(in(network.ContextCategory, hazmat, bulky)).s)
+
+			got := lf.Unmatched(n)
+
+			Expect(got).To(HaveLen(1))
+			Expect(got[0].Path).To(Equal("profiles.declared[0].categories[1]"))
+			Expect(got[0].Message).To(Equal("HAZMTA is not named by any connection's CATEGORY entry in the snapshot"))
+			Expect(got[0].Line).To(BeNumerically(">", 0))
+		})
+
+		It("counts a category a NOT entry names, but not one another entry type names", func() {
+			lf, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n    - categories: [HAZMAT]\n")
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(lf.Unmatched(network.New(&crossDock(not(network.ContextCategory, hazmat)).s))).To(BeEmpty())
+			Expect(lf.Unmatched(network.New(&crossDock(in(network.ContextTag, hazmat)).s))).To(HaveLen(1))
+		})
+	})
+
+	Describe("its JSON Schema", func() {
+		DescribeTable("accepts what the decoder accepts",
+			func(entry string) {
+				text := "version: 1\nprofiles:\n  from: declared\n  declared:\n" + entry
+				_, parseErr := parse(text)
+				Expect(parseErr).NotTo(HaveOccurred())
+				Expect(schemaValidates(text)).To(Succeed())
+			},
+			Entry("the plain map", "    - {orderType: restock}\n"),
+			Entry("a plain map with a tag named tags", "    - {tags: sale}\n"),
+			Entry("the structured form", "    - tags: {orderType: restock}\n      categories: [HAZMAT]\n      recipient: {country: DE}\n"),
+			Entry("categories alone", "    - categories: [HAZMAT]\n"),
+			Entry("recipient alone", "    - recipient: {country: DE}\n"),
+		)
+
+		DescribeTable("refuses what Validate refuses",
+			func(entry string) {
+				text := "version: 1\nprofiles:\n  from: declared\n  declared:\n" + entry
+				_, parseErr := parse(text)
+				Expect(parseErr).To(HaveOccurred())
+				Expect(schemaValidates(text)).NotTo(Succeed())
+			},
+			Entry("an empty category list", "    - {tags: {a: b}, categories: []}\n"),
+			Entry("an empty recipient", "    - {tags: {a: b}, recipient: {}}\n"),
+			Entry("a lower-case country", "    - recipient: {country: de}\n"),
+			Entry("an unknown recipient field", "    - recipient: {country: DE, postalCode: '10115'}\n"),
+		)
+	})
+})
