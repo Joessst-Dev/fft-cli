@@ -168,6 +168,11 @@ expect:
   - name: hub-coverage-de
     for: {role: store, where: {address.country: DE}}
     reachableFrom: {role: hub, atLeast: 2, maxTransitDays: 2}
+  - name: replenishment-de
+    for: {role: store, where: {address.country: DE}}
+    profiles:
+      - {orderType: [restock, transfer]}
+    reachableFrom: {role: hub, atLeast: 1, maxTransitDays: 1}
 suppress:
   - rule: hub-coverage-de
     facility: BER-11
@@ -175,6 +180,15 @@ suppress:
     until: 2027-01-15
 ```
 
+- **`profiles` scopes an expectation to some kinds of order.** Without it every order
+  profile, declared or inferred, must meet the expectation, so one written for
+  replenishment fails on online orders that reach the store through a slower catch-all
+  connection. Each entry maps a tag id to a value or a list of values; a profile matches
+  when it carries one of the values for every listed tag, and entries combine with OR.
+  A finding lists the profiles it failed for, and its `of` counts only the profiles the
+  expectation is scoped to. `validate` rejects an empty entry (`{}` matches everything)
+  and, with a snapshot, reports an entry that matches none of the profiles, because that
+  expectation would never run.
 - Run **`config validate`** before you propose any change to the file. It lists every
   problem with its line: unknown fields, values out of range, expectation names that clash,
   expired suppressions, and, with a snapshot, names that match nothing in the network.
