@@ -703,6 +703,33 @@ var _ = Describe("checking with a config file", func() {
 					"without it the finding reads as if no hub may reach the facility at all")
 			})
 
+			// An exclusion that cannot be judged must say so rather than pass: an
+			// atMost-only expectation has nothing to under-count, which is exactly why
+			// letting it through the skip would exit 0 on a dropped NOT.
+			DescribeTable("an atMost expectation that cannot be judged is skipped, not passed",
+				func(prepare func(w *world), reason string) {
+					w := germany()
+					prepare(w)
+
+					r := check(w, "version: 1\nexpect:\n"+
+						"  - name: no-cheap-hub\n    for: {role: store, where: {address.country: DE}}\n"+
+						"    reachableFrom: {role: hub, atMost: 0, maxCost: 4.5}\n")
+
+					Expect(r.Findings).To(BeEmpty())
+					// A v1 snapshot also skips the connection rules, so match on the rule.
+					Expect(r.Skipped).To(ContainElement(And(HaveField("Rule", "no-cheap-hub"),
+						HaveField("Reason", ContainSubstring(reason)))))
+				},
+				Entry("on a snapshot with no flat cost", func(*world) {},
+					"no connection in the snapshot has a flat fallback cost"),
+				Entry("on a snapshot that predates costs", func(w *world) {
+					// The hub connection is kept and priced, so were the expectation judged
+					// it would break the bound: only the skip keeps it silent.
+					w.s.Edges[0].Costs = []network.Cost{{Amount: 1, Currency: "EUR"}}
+					w.s.SchemaVersion = 1
+				}, "take a new one with fft network snapshot"),
+			)
+
 			It("does not count a connection without a cost, or one charged per unit", func() {
 				w := germany()
 				w.s.Edges[0].Costs = []network.Cost{{Amount: 1, Currency: "EUR", Unit: "KILOGRAM"}}
