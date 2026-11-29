@@ -756,7 +756,12 @@ func (n *Network) overReached(exp Expectation, r Report, sources, targets Bitset
 		if len(by.sources) == 1 {
 			who = by.sources[0]
 		}
-		arg, _ := shellquote.Quote(f.Label())
+		// A label with no portable spelling is quoted for display only, so it
+		// must not be offered as a command to paste.
+		next := fmt.Sprintf("Run `fft network reach --to <facility id>` for %s", f.Label())
+		if arg, portable := shellquote.Quote(f.Label()); portable {
+			next = fmt.Sprintf("Run `fft network reach --to %s`", arg)
+		}
 		out = append(out, Finding{
 			Rule:       RuleExpect,
 			Subject:    f.Label(),
@@ -767,9 +772,9 @@ func (n *Network) overReached(exp Expectation, r Report, sources, targets Bitset
 			Evidence: map[string]any{"expectation": exp.Name, "have": x.have, "max": *most,
 				"sources": capped(by.sources), "connections": capped(by.connections),
 				"profiles": len(x.profiles), "of": len(r.Profiles)},
-			Next: fmt.Sprintf("Run 'fft network reach --to %s' to see the connections that carry it, then find the "+
+			Next: fmt.Sprintf("%s to see the connections that carry it, then find the "+
 				"context entry or exclusion — a dropped NOT on a facility group, say — that should keep the %ss out; "+
-				"or, if the expectation is wrong for it, narrow its 'for'.", arg, role),
+				"or, if the expectation is wrong for it, narrow its 'for'.", next, role),
 		})
 	}
 	return out

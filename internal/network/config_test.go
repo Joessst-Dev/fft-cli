@@ -310,6 +310,8 @@ var _ = Describe("the config file", func() {
 				"version: 1\nexpect:\n  - {name: x, for: {role: store}, reachableFrom: {role: hub, atMost: -1}}\n"),
 			Entry("an expectation with neither bound",
 				"version: 1\nexpect:\n  - {name: x, for: {role: store}, reachableFrom: {role: hub}}\n"),
+			Entry("an atLeast of 0 without an atMost",
+				"version: 1\nexpect:\n  - {name: x, for: {role: store}, reachableFrom: {role: hub, atLeast: 0}}\n"),
 		)
 
 		DescribeTable("accepts what the decoder accepts",
@@ -322,6 +324,10 @@ var _ = Describe("the config file", func() {
 				"version: 1\nexpect:\n  - {name: x, for: {role: hub}, reachableFrom: {role: supplier, atMost: 0}}\n"),
 			Entry("atMost beside atLeast",
 				"version: 1\nexpect:\n  - {name: x, for: {role: hub}, reachableFrom: {role: supplier, atLeast: 1, atMost: 3}}\n"),
+			// The decoder cannot tell an explicit 0 from an absent atLeast, so beside an
+			// atMost it reads it as "no lower bound"; the schema must not refuse it.
+			Entry("an explicit atLeast of 0 beside atMost",
+				"version: 1\nexpect:\n  - {name: x, for: {role: hub}, reachableFrom: {role: supplier, atLeast: 0, atMost: 3}}\n"),
 		)
 	})
 })
@@ -498,6 +504,28 @@ var _ = Describe("checking with a config file", func() {
 			Expect(f.Evidence).To(HaveKeyWithValue("of", 1))
 			Expect(f.Next).To(ContainSubstring("fft network reach --to WH-01"))
 		})
+
+		DescribeTable("offers a command to paste only when the label has a portable spelling",
+			func(label string, wantNext string, notWant string) {
+				w := lanes("SUP-01")
+				dropNot(w, "lane-SUP-01")
+				w.s.Facilities[0].TenantFacilityID = label
+				// Single-quoted YAML, where a quote is written twice.
+				pinned := fmt.Sprintf("roles:\n  hub:\n    facilities: ['%s']\n", strings.ReplaceAll(label, "'", "''"))
+
+				f := finding(check(w, "version: 1\n"+pinned+exclusion), network.RuleExpect, label)
+
+				Expect(f.Next).To(HavePrefix(wantNext))
+				Expect(f.Next).NotTo(ContainSubstring(notWant))
+			},
+			// The quotes shellquote adds must not nest inside the ones around the
+			// command, which is why the command sits in backticks.
+			Entry("a label that needs quoting but has a portable spelling", "WH 01",
+				"Run `fft network reach --to 'WH 01'` to see", "''"),
+			// Quoted for display only: pasting it would address a different facility.
+			Entry("a label with no portable spelling", "WH'01",
+				"Run `fft network reach --to <facility id>` for WH'01 to see", "--to 'WH"),
+		)
 
 		It("counts the sources when several reach it, in one finding", func() {
 			w := lanes("SUP-01", "SUP-02")
