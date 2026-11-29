@@ -39,6 +39,11 @@ func checkWith(w *world, text string) network.Report {
 	return network.New(&w.s).Check(lf.Settings(today))
 }
 
+// tagged is the plain matcher on one tag.
+func tagged(id string, values ...string) network.ProfileMatcher {
+	return network.ProfileMatcher{Tags: map[string]network.OneOrMany{id: values}}
+}
+
 var _ = Describe("scoping an expectation to some order profiles", func() {
 	Describe("the file format", func() {
 		It("reads a value written as a scalar and as a list", func() {
@@ -46,8 +51,8 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(lf.Expect[0].Profiles).To(Equal([]network.ProfileMatcher{
-				{"orderType": {"restock"}},
-				{"orderType": {"online", "transfer"}, "channel": {"web"}},
+				{Tags: map[string]network.OneOrMany{"orderType": {"restock"}}},
+				{Tags: map[string]network.OneOrMany{"orderType": {"online", "transfer"}, "channel": {"web"}}},
 			}))
 		})
 
@@ -82,13 +87,13 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 
 		DescribeTable("a matcher",
 			func(m network.ProfileMatcher, want bool) { Expect(m.Matches(restock)).To(Equal(want)) },
-			Entry("carrying the one value", network.ProfileMatcher{"orderType": {"restock"}}, true),
-			Entry("carrying any listed value", network.ProfileMatcher{"orderType": {"online", "restock"}}, true),
-			Entry("carrying none of the listed values", network.ProfileMatcher{"orderType": {"online", "transfer"}}, false),
-			Entry("needing every tag it lists", network.ProfileMatcher{"orderType": {"restock"}, "channel": {"web"}}, true),
-			Entry("failing when one of its tags does not match", network.ProfileMatcher{"orderType": {"restock"}, "channel": {"app"}}, false),
-			Entry("naming a tag the profile does not carry", network.ProfileMatcher{"carrier": {"restock"}}, false),
-			Entry("reading the value under another tag's id", network.ProfileMatcher{"channel": {"restock"}}, false),
+			Entry("carrying the one value", tagged("orderType", "restock"), true),
+			Entry("carrying any listed value", tagged("orderType", "online", "restock"), true),
+			Entry("carrying none of the listed values", tagged("orderType", "online", "transfer"), false),
+			Entry("needing every tag it lists", network.ProfileMatcher{Tags: map[string]network.OneOrMany{"orderType": {"restock"}, "channel": {"web"}}}, true),
+			Entry("failing when one of its tags does not match", network.ProfileMatcher{Tags: map[string]network.OneOrMany{"orderType": {"restock"}, "channel": {"app"}}}, false),
+			Entry("naming a tag the profile does not carry", tagged("carrier", "restock"), false),
+			Entry("reading the value under another tag's id", tagged("channel", "restock"), false),
 			Entry("being empty", network.ProfileMatcher{}, false),
 		)
 

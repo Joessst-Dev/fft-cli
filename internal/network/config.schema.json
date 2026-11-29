@@ -70,18 +70,9 @@
             }
           },
           "profiles": {
-            "description": "Evaluate the expectation only for the order profiles any of these entries matches. Each entry maps a tag id to a value or a list of values; a profile matches when it carries one of the values for every listed tag. Omit to evaluate every profile.",
+            "description": "Evaluate the expectation only for the order profiles any of these entries matches. An entry is a plain map of tag id to a value or a list of values, or an object with tags, categories and recipient; a profile matches when it carries one of the values for every listed tag, carries every listed category and has the listed recipient country. Omit to evaluate every profile.",
             "type": "array",
-            "items": {
-              "type": "object",
-              "minProperties": 1,
-              "additionalProperties": {
-                "oneOf": [
-                  {"type": "string", "minLength": 1},
-                  {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
-                ]
-              }
-            }
+            "items": {"$ref": "#/$defs/profileMatcher"}
           },
           "reachableFrom": {
             "description": "What must reach each store: the facilities of a role, or the facilities this names with facilities, where and type. A role and a selector exclude each other. With a selector, atLeast and atMost count within the named set, and an atLeast finding names the members that do not reach the store.",
@@ -177,6 +168,58 @@
             },
             "recipient": {
               "description": "Where the order goes. Without a country a TARGET_COUNTRY entry leaves the connection conditional.",
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "country": {"type": "string", "pattern": "^[A-Z]{2}$", "description": "A two-letter upper-case country code, such as DE."}
+              }
+            }
+          }
+        }
+      ]
+    },
+    "profileMatcher": {
+      "description": "Picks order profiles. Either a plain map of tag id to a value or a list of values (tags only), or an object with tags, categories and recipient. It is the object form only when every key is tags, categories or recipient, each with its own shape (tags and recipient a mapping, categories a list) and at least one of tags and recipient is present; so {categories: [A, B]} alone is still a plain matcher on a tag named categories. To match on categories alone, write tags: {}.",
+      "oneOf": [
+        {
+          "title": "tags only",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "oneOf": [
+              {"type": "string", "minLength": 1},
+              {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+            ]
+          }
+        },
+        {
+          "title": "tags, categories and recipient",
+          "type": "object",
+          "additionalProperties": false,
+          "allOf": [
+            {"anyOf": [{"required": ["tags"]}, {"required": ["recipient"]}]},
+            {"anyOf": [{"required": ["categories"]}, {"required": ["recipient"]}, {"required": ["tags"], "properties": {"tags": {"minProperties": 1}}}]}
+          ],
+          "properties": {
+            "tags": {
+              "description": "Tag id to the value or values the profile may carry for it, as in the plain form. An empty mapping names no tag and so constrains none, which is how a matcher on categories alone is written.",
+              "type": "object",
+              "additionalProperties": {
+                "oneOf": [
+                  {"type": "string", "minLength": 1},
+                  {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+                ]
+              }
+            },
+            "categories": {
+              "description": "Category ids the profile must carry, every one of them; it may carry more. A profile that declares no categories matches none, so name categories only with profiles.from: declared.",
+              "type": "array",
+              "minItems": 1,
+              "items": {"type": "string", "minLength": 1}
+            },
+            "recipient": {
+              "description": "The recipient country the profile must declare. A profile that declares no recipient matches none.",
               "type": "object",
               "additionalProperties": false,
               "minProperties": 1,
