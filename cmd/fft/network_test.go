@@ -603,6 +603,28 @@ var _ = Describe("fft network infer and config", func() {
 			Expect(c.out()).To(ContainSubstring("offline-ref"))
 		})
 
+		It("reports a store a source reaches although the config says none may, with the connection as evidence", func() {
+			write("version: 1\nexpect:\n  - name: supplier-stays-out\n    for: {role: store}\n" +
+				"    reachableFrom: {role: supplier, atMost: 0}\n")
+
+			Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "-o", "json")).To(Equal(exitcode.ProblemsFound))
+
+			var findings []struct {
+				Rule, Subject, Detail string
+				Evidence              map[string]any
+			}
+			Expect(json.Unmarshal([]byte(c.out()), &findings)).To(Succeed())
+			var ber1 map[string]any
+			for _, f := range findings {
+				if f.Rule == "expect" && f.Subject == "BER-01" {
+					Expect(f.Detail).To(Equal("supplier-stays-out: SUP-01 reaches it, and at most 0 suppliers should"))
+					ber1 = f.Evidence
+				}
+			}
+			Expect(ber1).To(HaveKeyWithValue("connections", ConsistOf("s1")))
+			Expect(ber1).To(HaveKeyWithValue("sources", ConsistOf("SUP-01")))
+		})
+
 		Describe("a facility that reaches every store through one wide connection", func() {
 			// SHIP-07 has a wildcard connection with a long transit time: by reach it
 			// is a hub, but the team may have reviewed it as none.

@@ -305,11 +305,14 @@ const (
 )
 
 // Expectation is an invariant the team declares: every store a selector picks
-// is reachable from at least AtLeast sources of a role.
+// is reachable from at least AtLeast, and at most AtMost, sources of a role.
 type Expectation struct {
-	Name          string     `yaml:"name" json:"name"`
-	For           ExpectFor  `yaml:"for" json:"for"`
-	ReachableFrom ExpectFrom `yaml:"reachableFrom" json:"reachableFrom"`
+	Name string    `yaml:"name" json:"name"`
+	For  ExpectFor `yaml:"for" json:"for"`
+	// Profiles scopes the expectation to the order profiles any of its entries
+	// matches. Without it every profile is evaluated.
+	Profiles      []ProfileMatcher `yaml:"profiles,omitempty" json:"profiles,omitempty"`
+	ReachableFrom ExpectFrom       `yaml:"reachableFrom" json:"reachableFrom"`
 }
 
 // ExpectFor is which facilities an expectation is about.
@@ -320,8 +323,14 @@ type ExpectFor struct {
 
 // ExpectFrom is what must reach them.
 type ExpectFrom struct {
-	Role    string `yaml:"role" json:"role"`
-	AtLeast int    `yaml:"atLeast" json:"atLeast"`
+	Role string `yaml:"role" json:"role"`
+	// AtLeast is the lower bound. It may be left out when AtMost is set, which
+	// leaves the expectation with no lower bound.
+	AtLeast int `yaml:"atLeast,omitempty" json:"atLeast,omitempty"`
+	// AtMost is the upper bound, for an invariant that is an exclusion: a
+	// facility that must not be reachable. A pointer, because atMost: 0 is the
+	// main use and must be told apart from "not set".
+	AtMost *int `yaml:"atMost,omitempty" json:"atMost,omitempty"`
 	// MaxTransitDays, when set, counts only connections whose fallback transit
 	// time is at most this many days. A connection without one does not count.
 	MaxTransitDays *float64 `yaml:"maxTransitDays,omitempty" json:"maxTransitDays,omitempty"`
@@ -372,6 +381,80 @@ func (d Date) MarshalYAML() (any, error) { return d.Format(time.DateOnly), nil }
 
 // MarshalJSON writes the date as YYYY-MM-DD.
 func (d Date) MarshalJSON() ([]byte, error) { return json.Marshal(d.Format(time.DateOnly)) }
+
+// OneOrMany is a list of strings that may be written as a single scalar:
+// `orderType: restock` and `orderType: [restock, transfer]` are the same shape.
+type OneOrMany []string
+
+// UnmarshalYAML reads a scalar or a sequence of scalars.
+func (o *OneOrMany) UnmarshalYAML(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		*o = OneOrMany{n.Value}
+		return nil
+	case yaml.SequenceNode:
+		out := make(OneOrMany, 0, len(n.Content))
+		for _, c := range n.Content {
+			if c.Kind != yaml.ScalarNode {
+				return fmt.Errorf("line %d: write a tag value as a string", c.Line)
+			}
+			out = append(out, c.Value)
+		}
+		*o = out
+		return nil
+	}
+	return fmt.Errorf("line %d: write a tag value as a string or a list of strings", n.Line)
+}
+
+// MarshalJSON writes a single value as a string and several as an array, the
+// two forms the file accepts.
+func (o OneOrMany) MarshalJSON() ([]byte, error) {
+	if len(o) == 1 {
+		return json.Marshal(o[0])
+	}
+	return json.Marshal([]string(o))
+}
+
+// MarshalYAML writes a single value as a scalar and several as a sequence.
+func (o OneOrMany) MarshalYAML() (any, error) {
+	if len(o) == 1 {
+		return o[0], nil
+	}
+	return []string(o), nil
+}
+
+// ProfileMatcher picks order profiles: tag id to the values it may carry. A
+// profile matches when it carries, for every tag the matcher lists, one of the
+// listed values.
+type ProfileMatcher map[string]OneOrMany
+
+// Matches reports whether p carries, for every tag m lists, one of its values.
+// The tag is matched by id here, unlike a connection's context entry (see
+// [Profile.matches]): the file's author names the tag, and `orderType=restock`
+// must not also select a profile whose `channel` happens to be "restock".
+// An empty matcher matches nothing; validation rejects it.
+func (m ProfileMatcher) Matches(p Profile) bool {
+	if len(m) == 0 {
+		return false
+	}
+	for id, values := range m {
+		if !slices.ContainsFunc(p.Tags, func(t TagValue) bool {
+			return t.ID == id && slices.Contains(values, t.Value)
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// matchesProfile reports whether the expectation is evaluated for p: always
+// when it names no profiles, otherwise when any entry matches.
+func (e Expectation) matchesProfile(p Profile) bool {
+	if len(e.Profiles) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(e.Profiles, func(m ProfileMatcher) bool { return m.Matches(p) })
+}
 
 // Roles the config may name.
 var roleNames = []string{string(KindHub), string(KindStore), string(KindSupplier)}
@@ -611,12 +694,11 @@ func (lf *LoadedFile) Validate() []Problem {
 		if !slices.Contains(roleNames, e.ReachableFrom.Role) {
 			bad(path+".reachableFrom.role", "must be one of %s, not %q", strings.Join(roleNames, ", "), e.ReachableFrom.Role)
 		}
-		if e.ReachableFrom.AtLeast < 1 {
-			bad(path+".reachableFrom.atLeast", "must be at least 1")
-		}
+		validateBounds(e.ReachableFrom, path+".reachableFrom", bad)
 		if d := e.ReachableFrom.MaxTransitDays; d != nil && *d < 0 {
 			bad(path+".reachableFrom.maxTransitDays", "must not be negative")
 		}
+		lf.validateMatchers(path, e.Profiles, bad)
 	}
 
 	if o := f.Offline; o != nil && o.ClosedSince != "" {
@@ -640,6 +722,27 @@ func (lf *LoadedFile) Validate() []Problem {
 	}
 	sortProblems(out)
 	return out
+}
+
+// validateMatchers checks an expectation's profile matchers on their own. Tag
+// ids are not checked: the tags are known only with a snapshot, and
+// [LoadedFile.Unmatched] answers for them there.
+func (lf *LoadedFile) validateMatchers(path string, matchers []ProfileMatcher, bad func(path, format string, args ...any)) {
+	for j, m := range matchers {
+		mpath := fmt.Sprintf("%s.profiles[%d]", path, j)
+		if len(m) == 0 {
+			// {} would match every profile and silently undo the scoping.
+			bad(mpath, "an empty entry matches every profile; drop profiles: instead")
+		}
+		for _, id := range sortedStrings(m) {
+			switch values := m[id]; {
+			case len(values) == 0:
+				bad(mpath+"."+id, "needs at least one value")
+			case slices.Contains(values, ""):
+				bad(mpath+"."+id, "a value must not be empty")
+			}
+		}
+	}
 }
 
 // hubOnlyProblems checks what only the hub selector may say: minJump, the ratio
@@ -756,9 +859,25 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 		}
 	}
 	out = append(out, lf.unmatchedCategories(n)...)
+	profiles := n.InferProfiles(Config{Declared: lf.declaredProfiles()})
 	for i, e := range lf.Expect {
 		if n.Select(&Selector{Where: e.For.Where}).Empty() {
 			miss(fmt.Sprintf("expect[%d].for.where", i), "selects no facility in the snapshot")
+		}
+		// Entries are ORed, so one dead entry leaves the expectation running for the
+		// others: "never runs" is true only when every entry is dead.
+		var dead []int
+		for j, m := range e.Profiles {
+			if !slices.ContainsFunc(profiles, func(pc ProfileCount) bool { return m.Matches(pc.Profile) }) {
+				dead = append(dead, j)
+			}
+		}
+		for _, j := range dead {
+			msg := "matches none of the snapshot's profiles"
+			if len(dead) == len(e.Profiles) {
+				msg += ", so this expectation never runs"
+			}
+			miss(fmt.Sprintf("expect[%d].profiles[%d]", i, j), "%s", msg)
 		}
 	}
 	if o := lf.Offline; o != nil && o.ClosedSince != "" && !n.anyFacilityHas(o.ClosedSince) {
@@ -1024,6 +1143,22 @@ func (n *Network) mentions(ref string) bool {
 		}
 	}
 	return false
+}
+
+// validateBounds holds an expectation's bounds to what the check can mean by
+// them: without an upper bound the lower one is the expectation and must ask
+// for something; with one, atLeast may be left out.
+func validateBounds(from ExpectFrom, path string, bad func(path, format string, args ...any)) {
+	switch most := from.AtMost; {
+	case most == nil && from.AtLeast < 1:
+		bad(path+".atLeast", "must be at least 1")
+	case from.AtLeast < 0:
+		bad(path+".atLeast", "must not be negative")
+	case most != nil && *most < 0:
+		bad(path+".atMost", "must not be negative")
+	case most != nil && *most < from.AtLeast:
+		bad(path+".atMost", "must be at least atLeast (%d), or the expectation can never hold", from.AtLeast)
+	}
 }
 
 // withoutNotHubs removes the facilities the hub selector lists as not hubs from
