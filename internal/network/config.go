@@ -38,13 +38,23 @@ const maxConfig = 4 << 20
 // Every field is optional. What the file does not say, the check infers, and
 // says on stderr that it did.
 type File struct {
-	Version  int            `yaml:"version" json:"version"`
-	Rules    []string       `yaml:"rules,omitempty" json:"rules,omitempty"`
-	Roles    RoleSelectors  `yaml:"roles,omitempty" json:"roles,omitzero"`
-	Peers    *PeerSettings  `yaml:"peers,omitempty" json:"peers,omitempty"`
-	Profiles *ProfileSource `yaml:"profiles,omitempty" json:"profiles,omitempty"`
-	Expect   []Expectation  `yaml:"expect,omitempty" json:"expect,omitempty"`
-	Suppress []Suppression  `yaml:"suppress,omitempty" json:"suppress,omitempty"`
+	Version  int              `yaml:"version" json:"version"`
+	Rules    []string         `yaml:"rules,omitempty" json:"rules,omitempty"`
+	Roles    RoleSelectors    `yaml:"roles,omitempty" json:"roles,omitzero"`
+	Peers    *PeerSettings    `yaml:"peers,omitempty" json:"peers,omitempty"`
+	Profiles *ProfileSource   `yaml:"profiles,omitempty" json:"profiles,omitempty"`
+	Offline  *OfflineSettings `yaml:"offline,omitempty" json:"offline,omitempty"`
+	Expect   []Expectation    `yaml:"expect,omitempty" json:"expect,omitempty"`
+	Suppress []Suppression    `yaml:"suppress,omitempty" json:"suppress,omitempty"`
+}
+
+// OfflineSettings say how offline-ref tells a facility that is gone for good
+// from one that is offline for a while.
+type OfflineSettings struct {
+	// ClosedSince is the facility field holding the day it closed:
+	// customAttributes.<key>. A date that has passed is a closed facility, one
+	// that lies ahead a temporarily offline one.
+	ClosedSince string `yaml:"closedSince,omitempty" json:"closedSince,omitempty"`
 }
 
 // RoleSelectors say which facilities are hubs, stores and suppliers. A nil
@@ -136,9 +146,13 @@ type Suppression struct {
 	// Facility is the finding's subject: a facility's tenant id, the reference
 	// a dangling-ref finding names, or, for config-drift, an order profile
 	// such as orderType=express.
-	Facility string `yaml:"facility" json:"facility"`
-	Reason   string `yaml:"reason" json:"reason"`
-	Until    Date   `yaml:"until" json:"until"`
+	Facility string `yaml:"facility,omitempty" json:"facility,omitempty"`
+	// Where accepts the findings of every facility whose fields match, instead of
+	// one named facility: customAttributes.kind: technical. Exactly one of
+	// Facility and Where is set. Only a rule whose subject is a facility can match.
+	Where  map[string]string `yaml:"where,omitempty" json:"where,omitempty"`
+	Reason string            `yaml:"reason" json:"reason"`
+	Until  Date              `yaml:"until" json:"until"`
 }
 
 // Date is a calendar day, written 2027-01-15.
@@ -415,14 +429,18 @@ func (lf *LoadedFile) Validate() []Problem {
 		}
 	}
 
+	if o := f.Offline; o != nil && o.ClosedSince != "" {
+		if msg := closedSinceProblem(o.ClosedSince); msg != "" {
+			bad("offline.closedSince", "%s", msg)
+		}
+	}
+
 	for i, s := range f.Suppress {
 		path := fmt.Sprintf("suppress[%d]", i)
 		if !slices.Contains(RuleIDs(), s.Rule) && !names[s.Rule] {
 			bad(path+".rule", "%q is neither a rule id nor the name of an expectation", s.Rule)
 		}
-		if strings.TrimSpace(s.Facility) == "" {
-			bad(path+".facility", "name the finding's subject: the facility's tenant id, or the reference")
-		}
+		validateSuppressionSubject(s, path, bad)
 		if strings.TrimSpace(s.Reason) == "" {
 			bad(path+".reason", "say why the finding is accepted, so the next person can judge whether it still is")
 		}
@@ -432,6 +450,50 @@ func (lf *LoadedFile) Validate() []Problem {
 	}
 	sortProblems(out)
 	return out
+}
+
+// closedSinceProblem says why key cannot name the day a facility closed, or ""
+// when it can. Only a custom attribute holds a date: a group is an id and the
+// address fields are a country and a postal code.
+func closedSinceProblem(key string) string {
+	switch {
+	case key == "group" || strings.HasPrefix(key, "address."):
+		return fmt.Sprintf("%q holds no date: name the custom attribute the closing date is kept in, customAttributes.<key>", key)
+	case !validField(key):
+		return fmt.Sprintf("must be customAttributes.<key>, the facility field holding the closing date, not %q", key)
+	case !strings.HasPrefix(key, "customAttributes."):
+		return fmt.Sprintf("must be customAttributes.<key>, not %q", key)
+	}
+	return ""
+}
+
+// facilitySubjectRules are the rules whose findings are about one facility, so
+// that a where suppression can resolve the subject and match it. The others
+// are about a reference, a strategy, a script or a profile, which no facility
+// field describes.
+var facilitySubjectRules = []string{RuleNoSource, RulePeerCoverage, RuleExpect, RuleOfflineRef, RuleDuplicateEdge}
+
+// validateSuppressionSubject checks that a suppression names its subject one
+// way, and that a where can ever match what its rule reports.
+func validateSuppressionSubject(s Suppression, path string, bad func(path, format string, args ...any)) {
+	hasFacility, hasWhere := strings.TrimSpace(s.Facility) != "", len(s.Where) > 0
+	switch {
+	case hasFacility && hasWhere:
+		bad(path, "name the finding's subject with facility or with where, not both")
+	case !hasFacility && !hasWhere:
+		bad(path+".facility", "name the finding's subject: the facility's tenant id or the reference, or select facilities with where")
+	}
+	for key := range s.Where {
+		if !validField(key) {
+			bad(path+".where."+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
+		}
+	}
+	// An expectation's findings are about facilities, and its name is never a
+	// rule id, so only a rule id outside the list can be refused here; an
+	// unknown rule is reported on its own.
+	if hasWhere && slices.Contains(RuleIDs(), s.Rule) && !slices.Contains(facilitySubjectRules, s.Rule) {
+		bad(path+".where", "%s findings are not about a facility, so no facility field can match them: name the subject with facility", s.Rule)
+	}
 }
 
 // Expired is every suppression whose date has passed on now: they no longer
@@ -477,7 +539,16 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 			miss(fmt.Sprintf("expect[%d].for.where", i), "selects no facility in the snapshot")
 		}
 	}
+	if o := lf.Offline; o != nil && o.ClosedSince != "" && !n.anyFacilityHas(o.ClosedSince) {
+		miss("offline.closedSince", "no facility in the snapshot carries %s, so every offline-ref finding stays unknown", o.ClosedSince)
+	}
 	for i, s := range lf.Suppress {
+		if len(s.Where) > 0 {
+			if n.Select(&Selector{Where: s.Where}).Empty() {
+				miss(fmt.Sprintf("suppress[%d].where", i), "selects no facility in the snapshot")
+			}
+			continue
+		}
 		_, isFacility := n.lookupAny(s.Facility)
 		known := isFacility || n.mentions(s.Facility) ||
 			(s.Rule == RuleConfigDrift && lf.isProfile(n, s.Facility))
@@ -609,6 +680,10 @@ func (lf *LoadedFile) Settings(now time.Time) Config {
 	}
 	cfg.Declared = append(cfg.Declared, lf.declaredProfiles()...)
 	cfg.Expect = lf.Expect
+	if o := lf.Offline; o != nil {
+		cfg.OfflineClosedSince = o.ClosedSince
+	}
+	cfg.Now = now
 	for _, s := range lf.Suppress {
 		if !s.Until.Passed(now) {
 			cfg.Suppress = append(cfg.Suppress, s)
@@ -673,6 +748,16 @@ func (n *Network) Select(sel *Selector) Bitset {
 		out.Set(i)
 	}
 	return out
+}
+
+// anyFacilityHas reports whether any facility carries a value for the field.
+func (n *Network) anyFacilityHas(key string) bool {
+	for i := range n.snap.Facilities {
+		if n.field(i, key) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // matches reports whether the facility at i has every field where names.
