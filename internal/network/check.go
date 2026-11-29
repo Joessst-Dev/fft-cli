@@ -854,21 +854,29 @@ func (n *Network) expectFromSet(exp Expectation, sel *Selector, targets Bitset, 
 		f := n.Facility(i)
 		evidence := map[string]any{"expectation": exp.Name, "have": least, "want": rf.AtLeast,
 			"profiles": len(failing), "of": len(profiles), "missing": capped(names)}
+		// The set cannot supply atLeast however it is connected when it is too
+		// small, so naming the members that miss the target would leave the
+		// shortfall unexplained: say what is short, and which selected facilities
+		// are offline. A target the selector also picks was left out as a source,
+		// not found offline, so the sentence says "besides" it rather than
+		// claiming it is not online.
+		of := "the set"
+		if len(mem) < len(members) {
+			of += " besides " + f.Label()
+		}
+		cause := ""
+		if len(off) > 0 && len(mem) < rf.AtLeast {
+			cause = fmt.Sprintf(" (%s %s offline)", listed(off), verb(len(off), "is", "are"))
+			evidence["offline"] = capped(off)
+		}
 		var detail string
 		switch {
 		case len(mem) == 0:
-			detail = fmt.Sprintf("%s: no facility of the set is online, and at least %d should reach it", exp.Name, rf.AtLeast)
+			detail = fmt.Sprintf("%s: no facility of %s is online%s, and at least %d should reach it",
+				exp.Name, of, cause, rf.AtLeast)
 		case len(mem) < rf.AtLeast:
-			// The set cannot supply atLeast however it is connected, so naming the
-			// members that miss the target would leave the shortfall unexplained:
-			// say what is short, and which selected facilities are offline.
-			cause := ""
-			if len(off) > 0 {
-				cause = fmt.Sprintf(" (%s %s offline)", listed(off), verb(len(off), "is", "are"))
-				evidence["offline"] = capped(off)
-			}
-			detail = fmt.Sprintf("%s: only %d of the set %s online%s, and at least %d should reach it",
-				exp.Name, len(mem), verb(len(mem), "is", "are"), cause, rf.AtLeast)
+			detail = fmt.Sprintf("%s: only %d of %s %s online%s, and at least %d should reach it",
+				exp.Name, len(mem), of, verb(len(mem), "is", "are"), cause, rf.AtLeast)
 		default:
 			detail = fmt.Sprintf("%s: %s %s it%s, and at least %d of %s should",
 				exp.Name, listed(names), verb(len(names), "does not reach", "do not reach"), within, rf.AtLeast, listed(set))

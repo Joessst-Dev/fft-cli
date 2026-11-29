@@ -549,7 +549,7 @@ var _ = Describe("checking with a config file", func() {
 			r := check(world(), expect("{type: MANAGED_FACILITY, where: {address.country: DE}, atLeast: 6}"))
 
 			f := finding(r, network.RuleExpect, "BER-01")
-			Expect(f.Detail).To(Equal("both-hubs: only 4 of the set are online, and at least 6 should reach it"))
+			Expect(f.Detail).To(Equal("both-hubs: only 4 of the set besides BER-01 are online, and at least 6 should reach it"))
 			Expect(f.Evidence).NotTo(HaveKey("offline"))
 		})
 
@@ -564,15 +564,27 @@ var _ = Describe("checking with a config file", func() {
 				"both-hubs: HUB-01 does not reach it, and at least 1 of HUB-01 should"))
 		})
 
-		It("says so when no member of the set is online to reach anything", func() {
+		It("says so when no member of the set is online to reach anything, and names who is offline", func() {
 			w := world()
 			w.s.Facilities[0].Status = "OFFLINE"
 			w.s.Facilities[1].Status = "OFFLINE"
 
 			r := check(w, expect("{facilities: [HUB-01, HUB-02], atLeast: 1}"))
 
-			Expect(finding(r, network.RuleExpect, "BER-01").Detail).To(Equal(
-				"both-hubs: no facility of the set is online, and at least 1 should reach it"))
+			f := finding(r, network.RuleExpect, "BER-01")
+			Expect(f.Detail).To(Equal(
+				"both-hubs: no facility of the set is online (HUB-01, HUB-02 are offline), and at least 1 should reach it"))
+			Expect(f.Evidence).To(HaveKeyWithValue("offline", []string{"HUB-01", "HUB-02"}))
+		})
+
+		It("does not call an online target offline when it is the only member of the set", func() {
+			// BER-01 is online: it is left out as a source of itself, nothing is offline.
+			r := check(world(), expect("{facilities: [BER-01], atLeast: 1}"))
+
+			f := finding(r, network.RuleExpect, "BER-01")
+			Expect(f.Detail).To(Equal(
+				"both-hubs: no facility of the set besides BER-01 is online, and at least 1 should reach it"))
+			Expect(f.Evidence).NotTo(HaveKey("offline"))
 		})
 
 		It("counts only connections that arrive in time with maxTransitDays", func() {
