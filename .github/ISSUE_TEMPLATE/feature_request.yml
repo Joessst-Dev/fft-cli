@@ -1,0 +1,50 @@
+name: Feature request
+description: A new command, flag or check, or a change to how one behaves
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This repository is public.** Use placeholders such as `BER-01` in examples, not the ids,
+        URLs or names of a real tenant.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - A curated command (facility, connection, listing, stock, sourcing, order, routing, network)
+        - A generated command or fft api
+        - fft network checks and fft-network.yaml
+        - fft tui
+        - Components
+        - Auth, configuration or projects
+        - Documentation or the agent skill
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to do, and what fft does today that gets in the way.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The command, flag or config you would like, with an example invocation or YAML snippet if you have one.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance (optional)
+      description: What would show that it works, as a checklist.
+      placeholder: |
+        - [ ] `fft ... --flag` sends ... and prints ...
+        - [ ] exits 6 when ...

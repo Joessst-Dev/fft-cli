@@ -1,0 +1,83 @@
+name: Bug report
+description: fft did something wrong, crashed, or exited with the wrong code
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This repository is public, and GitHub keeps every earlier version of an edited issue.**
+        Before you paste anything, replace base URLs, project ids, usernames, emails and the ids
+        of real facilities, connections and orders with placeholders such as `BER-01` or
+        `8f14e45f-ceea-467a-9575-25a1b5c8b3a1`. A pasted identifier can only be removed by GitHub Support.
+
+  - type: textarea
+    id: version
+    attributes:
+      label: fft version
+      description: The output of `fft version`.
+      render: text
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed fft
+      options:
+        - Homebrew
+        - Scoop
+        - Binary from a GitHub release
+        - go install or built from source
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15 (arm64), Windows 11, Ubuntu 24.04
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The exact command you ran, with its flags.
+      placeholder: fft connection list --facility BER-01 -o json
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: What fft printed on stdout and stderr, and its exit code (`echo $?`).
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: debug
+    attributes:
+      label: Debug output (optional)
+      description: |
+        Run the command again with `--debug` and paste the request and response it logs.
+        `--debug` removes credentials, but it does **not** remove hostnames, project ids or entity ids. Replace those yourself.
+      render: text
+
+  - type: checkboxes
+    id: identifiers
+    attributes:
+      label: Tenant identifiers
+      options:
+        - label: I replaced every base URL, project id, username, email and real entity id above with a placeholder.
+          required: true
