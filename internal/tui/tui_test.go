@@ -177,13 +177,16 @@ var _ = Describe("the UI", func() {
 
 			h.press("8")
 			Expect(h.view()).To(ContainSubstring("[8 Components]"))
+
+			h.press("9")
+			Expect(h.view()).To(ContainSubstring("[9 Network]"))
 		})
 
 		It("cycles with tab and shift+tab, and ctrl+p goes back to Projects", func() {
 			h.press("tab")
 			Expect(h.view()).To(ContainSubstring("[2 Operations]"))
 			h.press("shift+tab", "shift+tab")
-			Expect(h.view()).To(ContainSubstring("[8 Components]"))
+			Expect(h.view()).To(ContainSubstring("[9 Network]"))
 			h.press("ctrl+p")
 			Expect(h.view()).To(ContainSubstring("[1 Projects]"))
 		})

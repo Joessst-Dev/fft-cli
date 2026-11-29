@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // The rule ids. They are part of the output contract: a CI job suppresses a
@@ -45,7 +46,22 @@ type Finding struct {
 	Evidence map[string]any `json:"evidence,omitempty"`
 	// Next is what a person, or an agent, should look at first.
 	Next string `json:"next"`
+	// State is the kind of case a finding is, for a rule that tells them apart: an
+	// offline-ref finding is "closed", "temporary" or "unknown" once offline.closedSince
+	// names a field, and has none without it. Other rules leave it empty. It is also
+	// in Evidence["state"], where the other facts are.
+	State string `json:"state,omitempty"`
 }
+
+// The states of an offline-ref finding.
+const (
+	// StateClosed: the facility's closing date is today or has passed.
+	StateClosed = "closed"
+	// StateTemporary: the closing date lies ahead.
+	StateTemporary = "temporary"
+	// StateUnknown: closedSince is configured and the facility carries no date.
+	StateUnknown = "unknown"
+)
 
 // Coverage is how many of a peer group's stores some source of one kind
 // reaches, for the profile where the fewest are.
@@ -95,7 +111,7 @@ func (n *Network) Check(cfg Config) Report {
 		r.Findings = append(r.Findings, n.danglingRefs()...)
 	}
 	if run(RuleOfflineRef) {
-		r.Findings = append(r.Findings, n.offlineRefs()...)
+		r.Findings = append(r.Findings, n.offlineRefs(cfg)...)
 	}
 	if run(RuleDuplicateEdge) {
 		r.Findings = append(r.Findings, n.duplicateEdges()...)
@@ -421,8 +437,10 @@ func (n *Network) danglingRefs() []Finding {
 }
 
 // offlineRefs reports every offline facility a connection still leads to, once
-// per facility: an explicit target, or a positive FACILITY context value.
-func (n *Network) offlineRefs() []Finding {
+// per facility: an explicit target, or a positive FACILITY context value. With
+// cfg.OfflineClosedSince it also says whether the facility is closed, closes
+// later, or has no date to tell by.
+func (n *Network) offlineRefs(cfg Config) []Finding {
 	refs := map[int][]string{}
 	for i := range n.snap.Edges {
 		e := &n.snap.Edges[i]
@@ -450,7 +468,7 @@ func (n *Network) offlineRefs() []Finding {
 	var out []Finding
 	for _, j := range sortedKeys(refs) {
 		f := n.Facility(j)
-		out = append(out, Finding{
+		finding := Finding{
 			Rule:       RuleOfflineRef,
 			Subject:    f.Label(),
 			Facilities: []string{f.Label()},
@@ -459,9 +477,59 @@ func (n *Network) offlineRefs() []Finding {
 			Evidence: map[string]any{"status": f.Status, "connections": capped(refs[j])},
 			Next: "If it is gone for good, its connections and the context entries naming it are dead " +
 				"weight; if it is coming back, nothing needs doing.",
-		})
+		}
+		if cfg.OfflineClosedSince != "" {
+			n.classifyOffline(&finding, cfg, n.field(j, cfg.OfflineClosedSince), len(refs[j]))
+		}
+		out = append(out, finding)
 	}
 	return out
+}
+
+// classifyOffline tells an offline-ref finding apart by the day its facility
+// closed (raw is the facility's value of the closedSince field).
+func (n *Network) classifyOffline(f *Finding, cfg Config, raw string, connections int) {
+	leads := verb(connections, "still leads", "still lead")
+	closed, ok := parseDay(raw)
+	if !ok {
+		f.State = StateUnknown
+		f.Next = fmt.Sprintf("Set %s on the facility: a past date marks it closed, a future one temporarily offline.",
+			cfg.OfflineClosedSince)
+	} else {
+		day := closed.Format(time.DateOnly)
+		f.Evidence["closedSince"] = day
+		now := cfg.Now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		// Calendar days, in now's own location, as Date.Passed compares them.
+		y, m, d := now.Date()
+		if !time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Before(closed) {
+			f.State = StateClosed
+			f.Detail = fmt.Sprintf("closed since %s, %s %s to it", day, plural(connections, "connection"), leads)
+			f.Next = "Its connections and the context entries naming it are dead weight: remove them."
+		} else {
+			f.State = StateTemporary
+			f.Detail = fmt.Sprintf("offline until it closes on %s, and %s %s to it", day, plural(connections, "connection"), leads)
+			f.Next = "It is closing later, so nothing needs doing yet."
+		}
+	}
+	f.Evidence["state"] = f.State
+}
+
+// parseDay reads the day a facility closed: YYYY-MM-DD, or an RFC 3339
+// timestamp, which custom attributes often hold. The result is that calendar
+// day at UTC midnight, as [Date] is, so that the two compare.
+func parseDay(raw string) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
+	if t, err := time.Parse(time.DateOnly, raw); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		y, m, d := t.Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC), true
+	}
+	return time.Time{}, false
 }
 
 // duplicateEdges reports connections of one source that are the same
@@ -599,11 +667,18 @@ func sortedStrings[V any](m map[string]V) []string {
 }
 
 // suppressed reports whether a suppression in force accepts f: same rule (or
-// expectation name), same subject.
+// expectation name), and the same subject, or for a where suppression a
+// subject that is a facility the selector picks.
 func (n *Network) suppressed(cfg Config, f Finding) bool {
 	for _, s := range cfg.Suppress {
 		rule := s.Rule == f.Rule || (f.Rule == RuleExpect && f.Evidence["expectation"] == s.Rule)
 		if !rule {
+			continue
+		}
+		if len(s.Where) > 0 {
+			if i, ok := n.lookupAny(f.Subject); ok && n.matches(i, s.Where) {
+				return true
+			}
 			continue
 		}
 		if s.Facility == f.Subject {

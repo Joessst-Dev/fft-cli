@@ -100,7 +100,7 @@ var _ = Describe("the key hint", func() {
 		Expect(h.hintRows()).To(Equal([]string{
 			strings.Repeat("─", 120),
 			"↑/↓ select • enter use • r read-only on/off • d remove • R refresh token • a add • ctrl+r reload • e emulator",
-			"1-8/tab screens • ctrl+p project • i running • y copy • q quit • ? all keys",
+			"1-9/tab screens • ctrl+p project • i running • y copy • q quit • ? all keys",
 		}))
 	})
 
@@ -158,7 +158,7 @@ var _ = Describe("the key hint", func() {
 
 	It("draws the keys plainly without colour, and within the terminal with it", func() {
 		Expect(h.m.View().Content).To(Equal(h.view()), "no escape sequences without colour")
-		Expect(h.view()).To(ContainSubstring("1-8/tab screens • ctrl+p project"))
+		Expect(h.view()).To(ContainSubstring("1-9/tab screens • ctrl+p project"))
 
 		coloured := newHarness(Options{Color: true})
 		coloured.loaded(twoProjects, validToken)
@@ -197,7 +197,7 @@ var _ = Describe("the key legend", func() {
 		Expect(view).To(MatchRegexp(`(?m)^  esc\s+back to Operations$`))
 		Expect(view).To(ContainSubstring(" While typing in a field\n" +
 			"  enter done · tab/shift+tab next/previous field · esc undo · ctrl+s send"))
-		Expect(view).To(MatchRegexp(`(?m)^ Everywhere\n  1-7, tab\s+switch screen\s+shift\+tab\s+previous screen$`))
+		Expect(view).To(MatchRegexp(`(?m)^ Everywhere\n  1-9, tab\s+switch screen\s+shift\+tab\s+previous screen$`))
 		Expect(view).To(MatchRegexp(`(?m)^  y\s+copy the fft command\s+q, ctrl\+c\s+quit$`))
 		Expect(view).To(MatchRegexp(`(?m)^  \?\s+open or close this legend$`))
 		Expect(view).To(ContainSubstring("n/esc no · enter no on a yes/no question; confirms a typed name or value"))
@@ -518,6 +518,7 @@ var _ = Describe("the key legend", func() {
 				return m.components.legend()
 			},
 			"emulatorKeys": func(m *app) []legendSection { return m.projects.legend() },
+			"networkKeys":  func(m *app) []legendSection { return m.network.legend() },
 		}
 
 		It("lists every key a screen gives help text for, in that screen's own legend", func() {
