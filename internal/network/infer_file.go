@@ -55,6 +55,10 @@ func (n *Network) InferFile(now time.Time) []byte {
 		line(1, "hub:")
 		line(2, "facilities:")
 		r.Roles.Hubs.Each(func(i int) { line(3, "- %s", quote(n.Facility(i).Label())) })
+		comment(2, "A facility that reaches many others through one wide connection, and\n"+
+			"that you reviewed as not a hub, is not pinned. List it under notHubs\n"+
+			"instead: it is then never reported as an unpinned hub, nor counted as one.\n"+
+			"notHubs: [SHIP-07]")
 	} else {
 		comment(1, "No facility's connections reach %g× more facilities than the next one's,\n"+
 			"so the network has no hub tier. Chosen by reach until you pin some.", cfg.HubRatio)

@@ -80,8 +80,17 @@ type Selector struct {
 	// OutDegree "relative" selects hubs the way the heuristics do: those whose
 	// connections reach MinJump times more facilities than the next one's. Only
 	// a hub selector may say it.
-	OutDegree string  `yaml:"outDegree,omitempty" json:"outDegree,omitempty"`
-	MinJump   float64 `yaml:"minJump,omitempty" json:"minJump,omitempty"`
+	OutDegree string `yaml:"outDegree,omitempty" json:"outDegree,omitempty"`
+	// MinJump is the ratio the reach heuristic uses: how many times more
+	// facilities a hub must reach than the next one. With outDegree: relative it
+	// picks the hubs; with pinned facilities it is the ratio config-drift holds
+	// the pins against. Only a hub selector may say it.
+	MinJump float64 `yaml:"minJump,omitempty" json:"minJump,omitempty"`
+	// NotHubs are facilities reviewed and found not to be hubs, although their
+	// connections reach as many facilities as a hub's do (one wide connection with
+	// a long transit time, say). They are never reported as an unpinned hub and
+	// never counted as one. Only a hub selector may say it.
+	NotHubs []string `yaml:"notHubs,omitempty" json:"notHubs,omitempty"`
 }
 
 // OutDegreeRelative is the one OutDegree a selector may name.
@@ -361,9 +370,7 @@ func (lf *LoadedFile) Validate() []Problem {
 		if sel.OutDegree != "" && len(sel.Facilities) > 0 {
 			bad(path, "pin the facilities or choose them by reach, not both")
 		}
-		if sel.MinJump != 0 && (sel.OutDegree == "" || sel.MinJump < 1) {
-			bad(path+".minJump", "needs outDegree: relative and a value of at least 1")
-		}
+		out = append(out, lf.hubOnlyProblems(name, sel)...)
 		for key := range sel.Where {
 			if !validField(key) {
 				bad(path+".where."+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
@@ -452,6 +459,36 @@ func (lf *LoadedFile) Validate() []Problem {
 	return out
 }
 
+// hubOnlyProblems checks what only the hub selector may say: minJump, the ratio
+// of the reach heuristic, and notHubs, the facilities reviewed as not hubs. It is
+// a function of its own so that the role loop in Validate stays a list of checks.
+func (lf *LoadedFile) hubOnlyProblems(name string, sel *Selector) []Problem {
+	var out []Problem
+	bad := func(path, format string, args ...any) {
+		out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf(format, args...)})
+	}
+	path := "roles." + name
+	switch {
+	case sel.MinJump != 0 && name != "hub":
+		bad(path+".minJump", "only the hub role is chosen by reach")
+	case sel.MinJump != 0 && sel.MinJump < 1:
+		bad(path+".minJump", "must be at least 1")
+	}
+	if len(sel.NotHubs) > 0 && name != "hub" {
+		bad(path+".notHubs", "only the hub role has facilities that are not hubs")
+	}
+	for i, ref := range sel.NotHubs {
+		if strings.TrimSpace(ref) == "" {
+			bad(fmt.Sprintf("%s.notHubs[%d]", path, i), "name a facility by its tenant id or platform id")
+			continue
+		}
+		if j := slices.Index(sel.Facilities, ref); j >= 0 {
+			bad(fmt.Sprintf("%s.notHubs[%d]", path, i), "%s is also pinned in %s.facilities[%d]: a facility is a hub or it is not", ref, path, j)
+		}
+	}
+	return out
+}
+
 // closedSinceProblem says why key cannot name the day a facility closed, or ""
 // when it can. Only a custom attribute holds a date: a group is an id and the
 // address fields are a country and a postal code.
@@ -527,6 +564,7 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 				miss(fmt.Sprintf("roles.%s.facilities[%d]", name, i), "%s is not a facility in the snapshot", ref)
 			}
 		}
+		out = append(out, lf.notHubProblems(n, name, sel)...)
 		if n.Select(sel).Empty() {
 			miss("roles."+name, "selects no facility in the snapshot")
 		}
@@ -557,6 +595,28 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 		}
 	}
 	sortProblems(out)
+	return out
+}
+
+// notHubProblems is what the snapshot adds to the notHubs checks: a facility it
+// does not have, and one that is pinned under another spelling of its id, which
+// Validate cannot see without the snapshot.
+func (lf *LoadedFile) notHubProblems(n *Network, name string, sel *Selector) []Problem {
+	var out []Problem
+	for i, ref := range sel.NotHubs {
+		path := fmt.Sprintf("roles.%s.notHubs[%d]", name, i)
+		at, ok := n.lookupAny(ref)
+		if !ok {
+			out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf("%s is not a facility in the snapshot", ref)})
+			continue
+		}
+		for j, pin := range sel.Facilities {
+			if pinned, ok := n.lookupAny(pin); ok && pinned == at {
+				out = append(out, Problem{Line: lf.line(path), Path: path,
+					Message: fmt.Sprintf("%s is the facility pinned as %s in roles.%s.facilities[%d]: a facility is a hub or it is not", ref, pin, name, j)})
+			}
+		}
+	}
 	return out
 }
 
@@ -716,6 +776,21 @@ func (n *Network) mentions(ref string) bool {
 		}
 	}
 	return false
+}
+
+// withoutNotHubs removes the facilities the hub selector lists as not hubs from
+// set, in place, whichever spelling of the id the file used.
+func (n *Network) withoutNotHubs(set Bitset, hub *Selector) {
+	if hub == nil {
+		return
+	}
+	drop := n.empty()
+	for _, ref := range hub.NotHubs {
+		if i, ok := n.lookupAny(ref); ok {
+			drop.Set(i)
+		}
+	}
+	set.AndNot(drop)
 }
 
 // Select is the facilities a selector picks, online or not. OutDegree is the

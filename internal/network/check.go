@@ -835,7 +835,13 @@ func (n *Network) drift(cfg Config, r Report) []Finding {
 	if cfg.pinnedHubs() {
 		candidates := n.Select(&Selector{Type: TypeManaged})
 		candidates.And(n.online)
-		inferred, cut, _ := n.relativeHubs(candidates, DefaultConfig().HubRatio)
+		// notHubs leave the ranking rather than the result, as in InferRoles: the
+		// cut is then the one the network has without them, so a wide facility the
+		// team has reviewed can neither be reported nor hide a real hub by sitting
+		// between the hubs and the stores.
+		n.withoutNotHubs(candidates, cfg.Hub)
+		// The file's minJump, when it sets one, is already in cfg.HubRatio.
+		inferred, cut, _ := n.relativeHubs(candidates, cfg.HubRatio)
 
 		for _, ref := range cfg.Hub.Facilities {
 			i, ok := n.lookupAny(ref)

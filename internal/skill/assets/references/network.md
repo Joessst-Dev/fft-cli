@@ -163,6 +163,7 @@ version: 1
 roles:
   hub:
     facilities: [HUB-01, HUB-02]
+    notHubs: [SHIP-07]   # one wide default connection, long transit
 peers:
   by: address.country
   minSize: 10
@@ -183,6 +184,14 @@ suppress:
     until: 2027-06-30
 ```
 
+- **A hub the list leaves out.** With pinned `roles.hub.facilities`, `config-drift` reports a
+  facility whose connections reach as many facilities as a hub's do ("roles.hub does not
+  pin it"). One that reaches many through a single wide connection with a long transit
+  time is no supply hub: record that review with `roles.hub.notHubs: [SHIP-07]`, not by
+  pinning it. It is then never reported as an unpinned hub and never counted as a hub,
+  with pinned hubs or with `outDegree: relative`. A facility cannot be in both lists.
+  `minJump` is the ratio the reach heuristic uses, for `outDegree: relative` and for
+  `config-drift` alongside pinned hubs; the default is 5.
 - Run **`config validate`** before you propose any change to the file. It lists every
   problem with its line: unknown fields, values out of range, expectation names that clash,
   expired suppressions, and, with a snapshot, names that match nothing in the network.
