@@ -253,3 +253,29 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 		})
 	})
 })
+
+var _ = Describe("an upper bound on an expectation scoped to some order profiles", func() {
+	// The counts are taken over the scoped profiles only, so the upper bound must
+	// be judged over the same list: the report's full list is longer and would
+	// read past the end of the counts, or another profile's row.
+	It("judges atMost over the scoped profiles, naming the one that breaks it", func() {
+		text := pinnedHub + "expect:\n  - name: online-stays-out\n    for: {role: store}\n" +
+			"    profiles:\n      - {orderType: online}\n" +
+			"    reachableFrom: {role: hub, atMost: 0}\n"
+
+		r := checkWith(scopedWorld(), text)
+
+		f := finding(r, network.RuleExpect, "STO-01")
+		Expect(f.Profiles).To(Equal([]string{"orderType=online"}))
+		Expect(f.Evidence).To(HaveKeyWithValue("of", 1))
+		Expect(f.Evidence).To(HaveKeyWithValue("connections", ConsistOf("online")))
+	})
+
+	It("finds nothing when the scoped profile keeps within the bound", func() {
+		text := pinnedHub + "expect:\n  - name: transfer-stays-out\n    for: {role: store}\n" +
+			"    profiles:\n      - {orderType: transfer}\n" +
+			"    reachableFrom: {role: hub, atMost: 0}\n"
+
+		Expect(subjects(checkWith(scopedWorld(), text), network.RuleExpect)).To(BeEmpty())
+	})
+})

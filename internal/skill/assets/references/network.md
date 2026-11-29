@@ -71,7 +71,7 @@ next}`, plus `state` on a rule that tells its cases apart (`offline-ref`, with
 | --- | --- |
 | `no-source` | a store no online source reaches, for some order profile; the most severe |
 | `peer-coverage` | a store no hub (or supplier) reaches, though one reaches at least 90% of its peers |
-| `expect` | a declared expectation a store does not meet (needs a config) |
+| `expect` | a declared expectation a facility does not meet: too few sources reach it (`atLeast`), or too many (`atMost`) (needs a config) |
 | `dangling-ref` | a target, exclusion or `context` value naming a facility, group or tag value that does not exist |
 | `offline-ref` | an offline facility that connections still lead to, once per facility; with `offline.closedSince` set, its `state` tells `closed` from `temporary` |
 | `duplicate-edge` | connections of one source that are the same connection |
@@ -229,6 +229,29 @@ suppress:
   - `unknown`: no facility date to tell by. Set the field on the facility.
 
   Without `offline.closedSince` the finding has no `state`, and reads as before.
+
+### An exclusion: `atMost`
+
+`atLeast` only says "reached by enough". When the invariant is that a facility must **not**
+be reached, for example a default lane that excludes a warehouse group with `NOT` so goods
+do not pass a warehouse that has its own lane, write the upper bound. Dropping the `NOT`
+or widening the group leaves every `atLeast` met, and only `atMost` reports it:
+
+```yaml
+expect:
+  - name: default-lane-skips-warehouses
+    for: {role: hub, where: {group: warehouse-group}}
+    reachableFrom: {role: supplier, atMost: 0}
+```
+
+- `atMost` stands alone or pairs with `atLeast` (`atLeast <= atMost`). `atMost: 0` is valid;
+  a file with neither bound is not.
+- A finding names the facility that is reached too often. Its `detail` says who reaches
+  it, and its evidence lists those `sources` and the `connections` that carry them, so
+  `fft network reach --to <facility>` explains each one.
+- **Limit: a conditional connection is not counted.** One that depends on an item's
+  category or the recipient applies to some orders and not others, so it counts toward
+  neither bound. An exclusion that is broken only for such a connection is not reported.
 
 ## In CI
 
