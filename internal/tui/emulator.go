@@ -122,21 +122,15 @@ type emulatorPane struct {
 	afterStop func()
 
 	// log is the tail of what the emulator has printed, newest last.
-	log []string
-
-	// partialOut and partialErr are the end of the last chunk on each stream, which
-	// need not be a whole line. Kept apart because stdout and stderr are written by
-	// different goroutines in the child: joining an unfinished fragment from one
-	// with the next chunk from the other would show a line that was never actually
-	// written.
-	partialOut, partialErr string
+	log lineLog
 
 	notice  string
 	failure *failure
 }
 
 func newEmulatorPane(s *session, st styles) *emulatorPane {
-	return &emulatorPane{s: s, st: st, keys: newEmulatorKeys(), port: emulatorPort}
+	return &emulatorPane{s: s, st: st, keys: newEmulatorKeys(), port: emulatorPort,
+		log: newLineLog(emulatorLogLines, emulatorPartialLimit)}
 }
 
 // installed reports whether the emulator component is there, and whether the
@@ -270,7 +264,8 @@ func (e *emulatorPane) start() (tea.Cmd, bool) {
 
 	args := e.startArgs()
 	a := action{inv: Invocation{Args: args, Stream: true}, display: commandLine(args)}
-	e.state, e.log, e.partialOut, e.partialErr = emulatorStarting, nil, "", ""
+	e.state = emulatorStarting
+	e.log.reset()
 	e.failure = nil
 	e.notice = "Starting the emulator…"
 
@@ -283,7 +278,7 @@ func (e *emulatorPane) start() (tea.Cmd, bool) {
 		e.run = 0
 		// Nothing observes this run again after it is done, so whatever each stream
 		// was still holding has to be shown now or not at all.
-		e.flush()
+		e.log.flush()
 		switch {
 		case r.ExitCode == exitcode.OK, r.ExitCode == exitcode.Interrupted:
 			// Interrupted is how a server that was told to stop ends.
@@ -323,20 +318,8 @@ func (e *emulatorPane) start() (tea.Cmd, bool) {
 // the emulator says everything it has to say on stderr, and a line that did arrive
 // on stdout is still something the user should see where they are looking.
 func (e *emulatorPane) observe(c *Chunk) tea.Cmd {
-	if c.Dropped {
-		e.append("… some output was dropped while the screen was busy …")
-	}
-	partial := &e.partialOut
-	if c.Stderr {
-		partial = &e.partialErr
-	}
-	text := *partial + string(c.Bytes)
-	lines := strings.Split(text, "\n")
-	// The last piece has no newline after it yet, and is held until it does.
-	*partial = lines[len(lines)-1]
 	var cmd tea.Cmd
-	for _, line := range lines[:len(lines)-1] {
-		e.append(line)
+	for _, line := range e.log.write(c) {
 		if e.state == emulatorStarting && strings.Contains(line, emulatorReady) {
 			e.state = emulatorRunning
 			e.notice = "The emulator is listening on " + e.baseURL() + "."
@@ -356,31 +339,7 @@ func (e *emulatorPane) observe(c *Chunk) tea.Cmd {
 			}
 		}
 	}
-	if len(*partial) > emulatorPartialLimit {
-		// A fragment this long is not going to complete into a line worth waiting
-		// for; show what there is rather than let it grow without bound.
-		e.append(*partial)
-		*partial = ""
-	}
 	return cmd
-}
-
-// flush shows whatever each stream's partial line still holds. Called once the run
-// has ended, since observe otherwise never learns that no more bytes are coming.
-func (e *emulatorPane) flush() {
-	for _, p := range []*string{&e.partialOut, &e.partialErr} {
-		if *p != "" {
-			e.append(*p)
-			*p = ""
-		}
-	}
-}
-
-func (e *emulatorPane) append(line string) {
-	e.log = append(e.log, output.SanitizeCell(strings.TrimRight(line, "\r")))
-	if len(e.log) > emulatorLogLines {
-		e.log = e.log[len(e.log)-emulatorLogLines:]
-	}
 }
 
 func (e *emulatorPane) bindings() []key.Binding {
@@ -463,10 +422,7 @@ func (e *emulatorPane) view(width, height int) string {
 	// Whatever rows are left go to the log, newest last.
 	lines = append(lines, st.dim.Render("Output"))
 	room := max(height-len(lines), 0)
-	log := e.log
-	if len(log) > room {
-		log = log[len(log)-room:]
-	}
+	log := e.log.tail(room)
 	if len(log) == 0 && room > 0 {
 		log = []string{st.dim.Render("(nothing yet)")}
 	}

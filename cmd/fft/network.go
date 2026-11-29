@@ -24,6 +24,7 @@ reads the whole network once into a local snapshot, and works on that:
   fft network report        draw the coverage as a page you open in a browser
   fft network infer         write a starter fft-network.yaml from what check infers
   fft network config        validate that file, or print its JSON Schema
+  fft network status        where the snapshot, journal, report and config are
 
 Everything here only reads from the tenant. Fixing a gap is a change to the
 network, and that is its owner's decision, not a linter's.`
@@ -45,6 +46,7 @@ func newNetworkCmd(deps *Deps) *cobra.Command {
 		newNetworkReportCmd(deps),
 		newNetworkInferCmd(deps),
 		newNetworkConfigCmd(deps),
+		newNetworkStatusCmd(deps),
 	)
 
 	return cmd
