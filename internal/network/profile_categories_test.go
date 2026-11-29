@@ -362,6 +362,17 @@ var _ = Describe("a declared profile in the config file", func() {
 			"version: 1\nprofiles:\n  from: declared\n  declared:\n    - {orderType: restock}\n    - orderType: {x: y}\n      other: {z: w}\n", 6),
 	)
 
+	// The either-form message is for a shape mismatch only. A duplicate key in
+	// an entry that is a valid plain map is a different problem, and the
+	// decoder's own words for it are the accurate ones.
+	It("leaves a duplicate key in a plain entry to the decoder's own message", func() {
+		_, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n    - {orderType: restock, orderType: transfer}\n")
+
+		Expect(problems(err)).To(ConsistOf(HaveField("Message", And(
+			ContainSubstring(`mapping key "orderType" already defined`),
+			Not(ContainSubstring("a declared profile is either"))))))
+	})
+
 	DescribeTable("round-trips through JSON in the form it was written",
 		func(text string) {
 			d := declared(text)

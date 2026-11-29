@@ -198,9 +198,10 @@ profiles:
       recipient: { country: DE }
 ```
 
-- YAML anchors and aliases work in either form, so profiles that share one category list can
-  write it once (`categories: &ordinary [CAT-1]`, then `categories: *ordinary`). An entry that is
-  neither form is reported once, at its own line, with the two accepted forms.
+- YAML anchors and aliases work as a whole entry or as the value of `tags`, `categories` or
+  `recipient`, so profiles that share one category list can write it once (`categories: &ordinary
+  [CAT-1]`, then `categories: *ordinary`). A YAML merge key works only in the plain form. An
+  entry that is neither form is reported once, at its own line, with the two accepted forms.
 - With `categories`, a `CATEGORY` entry passes when it lists every one of them; under `NOT`,
   when it lists none. An entry naming only some of several declared categories is
   `conditional`: category is a property of the item, so it holds for some of the order's

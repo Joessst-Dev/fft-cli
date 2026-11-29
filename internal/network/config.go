@@ -240,16 +240,34 @@ func (d *DeclaredProfile) UnmarshalYAML(entry *yaml.Node) error {
 	}
 	var tags map[string]string
 	if err := node.Decode(&tags); err != nil {
-		if node.Kind == yaml.MappingNode {
-			// The decoder's own errors name one key at a time and, for an
-			// alias, the anchor's line. Say once, at the entry, what it should
-			// have been.
+		if node.Kind == yaml.MappingNode && onlyShapeMismatches(err) {
+			// A type mismatch names one key at a time and, for an alias, the
+			// anchor's line. Say once, at the entry, what it should have been.
+			// Anything else (a duplicate key) is about a valid plain map, so
+			// the decoder's own message is the accurate one.
 			return fmt.Errorf("line %d: a declared profile is either a map of tag id to value, or {tags, categories, recipient}", entry.Line)
 		}
 		return err
 	}
 	*d = DeclaredProfile{Tags: tags}
 	return nil
+}
+
+// onlyShapeMismatches reports whether err is a yaml.v3 decode failure made up
+// solely of "cannot unmarshal X into Y" rows. yaml.v3 reports a duplicate key
+// as a *yaml.TypeError as well, so the type alone cannot tell the two apart;
+// the row text is the only discriminator it offers.
+func onlyShapeMismatches(err error) bool {
+	var te *yaml.TypeError
+	if !errors.As(err, &te) || len(te.Errors) == 0 {
+		return false
+	}
+	for _, e := range te.Errors {
+		if !strings.Contains(e, ": cannot unmarshal ") {
+			return false
+		}
+	}
+	return true
 }
 
 // maxAliasDepth bounds resolveAlias. yaml.v3 never makes an alias point at
