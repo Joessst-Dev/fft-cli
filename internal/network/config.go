@@ -113,9 +113,189 @@ type ProfileSource struct {
 	// From is "decision-logs" (the default: the tags of the orders the
 	// snapshot's decision logs routed) or "declared".
 	From string `yaml:"from,omitempty" json:"from,omitempty"`
-	// Declared are the profiles, each a map of tag id to value, when From is
-	// "declared".
-	Declared []map[string]string `yaml:"declared,omitempty" json:"declared,omitempty"`
+	// Declared are the profiles, each a map of tag id to value or, to say more
+	// about the order, an object with tags, categories and recipient, when From
+	// is "declared".
+	Declared []DeclaredProfile `yaml:"declared,omitempty" json:"declared,omitempty"`
+}
+
+// DeclaredProfile is one declared kind of order: the tags it carries and, when
+// it says so, the categories of its items and where its recipient lives, which
+// is what lets a CATEGORY or TARGET_COUNTRY context entry be evaluated instead
+// of left conditional.
+//
+// A file writes it in either of two forms:
+//
+//	declared:
+//	  - { orderType: restock }                     # the plain map: tags only
+//	  - tags: { orderType: restock }               # the structured form
+//	    categories: [HAZMAT]
+//	    recipient: { country: DE }
+//
+// The two are told apart by shape, never by guessing at intent: an entry is the
+// structured form only when every key is one of tags, categories or recipient
+// and each has the shape that form gives it (tags and recipient a mapping,
+// categories a list). A tag genuinely named "tags" with a scalar value is then
+// still a plain map, so no file written for the plain form changes meaning.
+type DeclaredProfile struct {
+	Tags map[string]string
+	// Categories is nil when the profile does not declare any, and non-nil but
+	// empty for an explicit empty list, which Validate rejects: it would not say
+	// what the writer meant.
+	Categories []string
+	Recipient  *Recipient
+}
+
+// structured reports whether the profile was written, or must be written, in
+// the structured form.
+func (d DeclaredProfile) structured() bool { return d.Categories != nil || d.Recipient != nil }
+
+// Profile is the order profile the declaration stands for.
+func (d DeclaredProfile) Profile() Profile {
+	tags := make([]TagValue, 0, len(d.Tags))
+	for _, id := range sortedStrings(d.Tags) {
+		tags = append(tags, TagValue{ID: id, Value: d.Tags[id]})
+	}
+	return NewProfile(tags).With(d.Categories, d.Recipient)
+}
+
+// UnmarshalYAML reads either form; see [DeclaredProfile] for how it tells them
+// apart.
+func (d *DeclaredProfile) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.MappingNode && structuredShape(node) {
+		var raw struct {
+			Tags       map[string]string `yaml:"tags"`
+			Categories *[]string         `yaml:"categories"`
+			Recipient  *struct {
+				Country string `yaml:"country"`
+			} `yaml:"recipient"`
+		}
+		if err := node.Decode(&raw); err != nil {
+			return err
+		}
+		*d = DeclaredProfile{Tags: raw.Tags}
+		if raw.Categories != nil {
+			d.Categories = *raw.Categories
+			if d.Categories == nil {
+				d.Categories = []string{}
+			}
+		}
+		if raw.Recipient != nil {
+			d.Recipient = &Recipient{Country: raw.Recipient.Country}
+		}
+		return rejectUnknownRecipientKeys(node)
+	}
+	var tags map[string]string
+	if err := node.Decode(&tags); err != nil {
+		return err
+	}
+	*d = DeclaredProfile{Tags: tags}
+	return nil
+}
+
+// structuredShape reports whether a mapping is the structured form: only its
+// three keys, each as a mapping or list as the form needs.
+func structuredShape(node *yaml.Node) bool {
+	if len(node.Content) == 0 {
+		return false
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		kind := node.Content[i+1].Kind
+		switch node.Content[i].Value {
+		case "tags", "recipient":
+			if kind != yaml.MappingNode {
+				return false
+			}
+		case "categories":
+			if kind != yaml.SequenceNode {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// rejectUnknownRecipientKeys makes a recipient field this fft does not know an
+// error, as KnownFields does for the rest of the file: a custom unmarshaler
+// is not under that setting, and a misspelt `contry:` would otherwise declare
+// an empty recipient.
+func rejectUnknownRecipientKeys(node *yaml.Node) error {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value != "recipient" {
+			continue
+		}
+		r := node.Content[i+1]
+		for j := 0; j+1 < len(r.Content); j += 2 {
+			if k := r.Content[j]; k.Value != "country" {
+				return fmt.Errorf("line %d: field %s not found in type network.Recipient", k.Line, k.Value)
+			}
+		}
+	}
+	return nil
+}
+
+// MarshalJSON writes the form the profile was declared in, so that each form
+// round-trips.
+func (d DeclaredProfile) MarshalJSON() ([]byte, error) {
+	if !d.structured() {
+		return json.Marshal(d.Tags)
+	}
+	return json.Marshal(struct {
+		Tags       map[string]string `json:"tags,omitempty"`
+		Categories []string          `json:"categories,omitempty"`
+		Recipient  *Recipient        `json:"recipient,omitempty"`
+	}{d.Tags, d.Categories, d.Recipient})
+}
+
+// UnmarshalJSON reads either form, by the same shape rule as the YAML.
+func (d *DeclaredProfile) UnmarshalJSON(b []byte) error {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(b, &keys); err != nil {
+		return err
+	}
+	structured := len(keys) > 0
+	for k, v := range keys {
+		first := byte(0)
+		if t := bytes.TrimSpace(v); len(t) > 0 {
+			first = t[0]
+		}
+		switch k {
+		case "tags", "recipient":
+			structured = structured && first == '{'
+		case "categories":
+			structured = structured && first == '['
+		default:
+			structured = false
+		}
+	}
+	if !structured {
+		var tags map[string]string
+		if err := json.Unmarshal(b, &tags); err != nil {
+			return err
+		}
+		*d = DeclaredProfile{Tags: tags}
+		return nil
+	}
+	var raw struct {
+		Tags       map[string]string `json:"tags"`
+		Categories *[]string         `json:"categories"`
+		Recipient  *Recipient        `json:"recipient"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	*d = DeclaredProfile{Tags: raw.Tags, Recipient: raw.Recipient}
+	if raw.Categories != nil {
+		d.Categories = *raw.Categories
+		if d.Categories == nil {
+			d.Categories = []string{}
+		}
+	}
+	return nil
 }
 
 // The profile sources.
@@ -521,6 +701,9 @@ func (lf *LoadedFile) Validate() []Problem {
 			if len(p.Declared) == 0 {
 				bad("profiles.declared", "from: declared needs at least one profile")
 			}
+			for i, d := range p.Declared {
+				lf.validateDeclared(fmt.Sprintf("profiles.declared[%d]", i), d, bad)
+			}
 		default:
 			bad("profiles.from", "must be %s or %s, not %q", ProfilesFromDecisionLogs, ProfilesDeclared, p.From)
 		}
@@ -757,6 +940,7 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 			miss("roles."+name+".where.group", "%s is not a facility group in the snapshot", g)
 		}
 	}
+	out = append(out, lf.unmatchedCategories(n)...)
 	profiles := n.InferProfiles(Config{Declared: lf.declaredProfiles()})
 	for i, e := range lf.Expect {
 		if n.Select(&Selector{Where: e.For.Where}).Empty() {
@@ -797,6 +981,31 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 		}
 	}
 	sortProblems(out)
+	return out
+}
+
+// unmatchedCategories is every declared category id that no connection's
+// CATEGORY entry names: such a profile can match no CATEGORY entry, which is
+// almost always a typo or a category since renamed.
+func (lf *LoadedFile) unmatchedCategories(n *Network) []Problem {
+	p := lf.Profiles
+	if p == nil || p.From != ProfilesDeclared {
+		return nil
+	}
+	var named map[string]bool
+	var out []Problem
+	for i, d := range p.Declared {
+		for j, c := range d.Categories {
+			if named == nil {
+				named = n.categoryNames()
+			}
+			if !named[c] {
+				path := fmt.Sprintf("profiles.declared[%d].categories[%d]", i, j)
+				out = append(out, Problem{Line: lf.line(path), Path: path,
+					Message: fmt.Sprintf("%s is not named by any connection's CATEGORY entry in the snapshot", c)})
+			}
+		}
+	}
 	return out
 }
 
@@ -851,6 +1060,22 @@ func (lf *LoadedFile) notHubProblems(n *Network, name string, sel *Selector) []P
 	return out
 }
 
+// categoryNames is every category id some connection's CATEGORY entry lists.
+func (n *Network) categoryNames() map[string]bool {
+	names := map[string]bool{}
+	for _, e := range n.snap.Edges {
+		for _, c := range e.Context {
+			if c.Type != ContextCategory {
+				continue
+			}
+			for _, v := range n.Values(c) {
+				names[v] = true
+			}
+		}
+	}
+	return names
+}
+
 // isProfile reports whether subject is an order profile a config-drift finding
 // can be about. drift reports only a profile that was routed and that
 // profiles.declared does not list, so the subject is always one the snapshot's
@@ -865,21 +1090,44 @@ func (lf *LoadedFile) isProfile(n *Network, subject string) bool {
 	return false
 }
 
-// declaredProfiles are the profiles profiles.declared lists, as tags.
-func (lf *LoadedFile) declaredProfiles() [][]TagValue {
+// declaredProfiles are the profiles profiles.declared lists.
+func (lf *LoadedFile) declaredProfiles() []Profile {
 	p := lf.Profiles
 	if p == nil || p.From != ProfilesDeclared {
 		return nil
 	}
-	out := make([][]TagValue, 0, len(p.Declared))
+	out := make([]Profile, 0, len(p.Declared))
 	for _, d := range p.Declared {
-		tags := make([]TagValue, 0, len(d))
-		for _, id := range sortedStrings(d) {
-			tags = append(tags, TagValue{ID: id, Value: d[id]})
-		}
-		out = append(out, tags)
+		out = append(out, d.Profile())
 	}
 	return out
+}
+
+// validateDeclared reports a declared profile that says nothing it could mean:
+// an empty category list, an empty recipient, a country that is not a code.
+func (lf *LoadedFile) validateDeclared(path string, d DeclaredProfile, bad func(path, format string, args ...any)) {
+	if d.Categories != nil && len(d.Categories) == 0 {
+		bad(path+".categories", "is empty: list the category ids the order's items are in, or leave categories out")
+	}
+	for i, c := range d.Categories {
+		if strings.TrimSpace(c) == "" {
+			bad(fmt.Sprintf("%s.categories[%d]", path, i), "is empty: name a category id")
+		}
+	}
+	if r := d.Recipient; r != nil {
+		switch {
+		case r.Country == "":
+			bad(path+".recipient", "is empty: give the recipient's country, as recipient.country, or leave recipient out")
+		case !ValidCountry(r.Country):
+			bad(path+".recipient.country", "must be a two-letter upper-case country code such as DE, not %q", r.Country)
+		}
+	}
+}
+
+// ValidCountry reports whether s is a country code a profile can declare: two
+// upper-case ASCII letters, an ISO 3166 alpha-2 code as the API writes one.
+func ValidCountry(s string) bool {
+	return len(s) == 2 && s[0] >= 'A' && s[0] <= 'Z' && s[1] >= 'A' && s[1] <= 'Z'
 }
 
 func validField(key string) bool {

@@ -89,7 +89,10 @@ func (n *Network) InferFile(now time.Time) []byte {
 	if orders > 0 {
 		comment(0, "The kinds of order are taken from what was routed: %d profiles from %d\n"+
 			"recent orders (%s). Declare them instead to check orders that have not\n"+
-			"arrived yet; a declared list that misses a routed profile is config-drift.",
+			"arrived yet; a declared list that misses a routed profile is config-drift.\n"+
+			"A declared profile can also say which categories its items are in and where\n"+
+			"its recipient lives, so that CATEGORY and TARGET_COUNTRY entries are\n"+
+			"evaluated instead of left conditional (see 'fft network config schema').",
 			len(r.Profiles), orders, strings.Join(names, "; "))
 	} else {
 		comment(0, "The snapshot has no routed orders, so each tag value a connection asks for\n"+

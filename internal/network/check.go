@@ -1267,7 +1267,9 @@ func (n *Network) drift(cfg Config, r Report) []Finding {
 	if len(cfg.Declared) > 0 {
 		declared := map[string]bool{}
 		for _, pc := range r.Profiles {
-			declared[pc.Profile.String()] = true
+			// By tags alone: a routed order's profile never carries categories
+			// or a recipient, and declaring one for a tag set still declares it.
+			declared[pc.Profile.TagKey()] = true
 		}
 		for _, pc := range n.InferProfiles(Config{}) {
 			if pc.Orders > 0 && !declared[pc.Profile.String()] {
