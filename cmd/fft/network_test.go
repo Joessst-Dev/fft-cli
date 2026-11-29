@@ -603,6 +603,46 @@ var _ = Describe("fft network infer and config", func() {
 			Expect(c.out()).To(ContainSubstring("offline-ref"))
 		})
 
+		Describe("a facility that reaches every store through one wide connection", func() {
+			// SHIP-07 has a wildcard connection with a long transit time: by reach it
+			// is a hub, but the team may have reviewed it as none.
+			BeforeEach(func() {
+				wide := gappySnapshot()
+				wide.Facilities = append(wide.Facilities, network.Facility{ID: "id-SHIP-07", TenantFacilityID: "SHIP-07",
+					Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE"})
+				wide.Edges = append(wide.Edges, network.Edge{ID: "w1", Source: "id-SHIP-07",
+					Target: network.Target{Type: network.TypeManaged}, Transit: &network.Transit{Min: 9, Max: 12}})
+				Expect(network.Save(snapshot, wide)).To(Succeed())
+			})
+
+			It("is reported as a hub the config does not pin", func() {
+				write("version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n")
+
+				Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "config-drift")).
+					To(Equal(exitcode.ProblemsFound))
+
+				Expect(c.out()).To(MatchRegexp(`(?m)^config-drift\s+SHIP-07\s+.*roles\.hub does not pin it`))
+			})
+
+			It("is silent once the config lists it under notHubs", func() {
+				write("version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n    notHubs: [SHIP-07]\n")
+
+				Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "config-drift")).
+					To(Equal(exitcode.OK))
+
+				Expect(c.out()).To(BeEmpty())
+			})
+
+			It("makes validate refuse a facility that is both pinned and a notHub", func() {
+				write("version: 1\nroles:\n  hub:\n    facilities: [HUB-01, SHIP-07]\n    notHubs: [SHIP-07]\n")
+
+				Expect(c.run("network", "config", "validate", "--config", config, "--snapshot", snapshot)).
+					To(Equal(exitcode.Config))
+
+				Expect(c.out()).To(ContainSubstring("SHIP-07 is also pinned in roles.hub.facilities[1]"))
+			})
+		})
+
 		It("exits 3 for a config it cannot use, naming the line", func() {
 			write("version: 1\nexpect:\n  - name: x\n    for: {role: shop}\n    reachableFrom: {role: hub, atLeast: 1}\n")
 

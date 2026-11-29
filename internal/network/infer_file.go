@@ -55,6 +55,10 @@ func (n *Network) InferFile(now time.Time) []byte {
 		line(1, "hub:")
 		line(2, "facilities:")
 		r.Roles.Hubs.Each(func(i int) { line(3, "- %s", quote(n.Facility(i).Label())) })
+		comment(2, "A facility that reaches many others through one wide connection, and\n"+
+			"that you reviewed as not a hub, is not pinned. List it under notHubs\n"+
+			"instead: it is then never reported as an unpinned hub, nor counted as one.\n"+
+			"notHubs: [SHIP-07]")
 	} else {
 		comment(1, "No facility's connections reach %g× more facilities than the next one's,\n"+
 			"so the network has no hub tier. Chosen by reach until you pin some.", cfg.HubRatio)
@@ -128,8 +132,16 @@ func (n *Network) InferFile(now time.Time) []byte {
 		b.WriteString("\n")
 	}
 
+	comment(0, "To tell an offline facility that closed from one that is only offline for a\n"+
+		"while, name the facility field holding the day it closed, and offline-ref\n"+
+		"findings say which they are (state: closed, temporary or unknown):\n"+
+		"offline:\n"+
+		"  closedSince: customAttributes.closingDate")
+	b.WriteString("\n")
 	comment(0, "A finding the team accepts for now: rule (or expectation name), the\n"+
 		"finding's subject, why, and until when. An expired one suppresses nothing.\n"+
+		"The subject is a facility (facility: BER-11) or every facility a selector\n"+
+		"picks (where: {customAttributes.kind: technical}).\n"+
 		"Only people add these; an agent may propose one, never add it to go green.")
 	line(0, "suppress: []")
 	return []byte(b.String())

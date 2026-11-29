@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Config is what a check assumes about the network's shape, and what the team
@@ -44,6 +45,11 @@ type Config struct {
 	Expect   []Expectation
 	// Suppress are the suppressions still in force.
 	Suppress []Suppression
+	// OfflineClosedSince is the facility field holding the day an offline
+	// facility closed; empty means offline-ref does not tell closed from
+	// temporarily offline. Now is the day it is judged against.
+	OfflineClosedSince string
+	Now                time.Time
 }
 
 // DefaultConfig is what a check assumes when nobody has said otherwise.
@@ -115,12 +121,19 @@ func (n *Network) InferRoles(cfg Config) Roles {
 	if cfg.pinnedHubs() {
 		r.Hubs = n.Select(cfg.Hub)
 		r.Hubs.And(n.online)
+		// Validate refuses the overlap as written; this is the one it cannot see,
+		// a pin and a notHubs entry spelled as different ids of one facility.
+		n.withoutNotHubs(r.Hubs, cfg.Hub)
 	} else {
 		candidates := n.Select(&Selector{Type: TypeManaged})
 		if h := cfg.Hub; h != nil {
 			candidates.And(n.Select(&Selector{Type: h.Type, Where: h.Where}))
 		}
 		candidates.And(n.online)
+		// Out of the ranking, not out of the result: a reviewed non-hub left in it
+		// would still set where the cut falls, and the real hubs would be judged
+		// against a jump that only exists because of it.
+		n.withoutNotHubs(candidates, cfg.Hub)
 		r.Hubs, r.HubCut, r.HubJump = n.relativeHubs(candidates, cfg.HubRatio)
 	}
 
