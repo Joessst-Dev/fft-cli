@@ -54,7 +54,7 @@ body:
     id: actual
     attributes:
       label: What happened
-      description: What fft printed on stdout and stderr, and its exit code (`echo $?`).
+      description: What fft printed on stdout and stderr, and its exit code (`echo $?` in a POSIX shell, `$LASTEXITCODE` in PowerShell, `echo %ERRORLEVEL%` in cmd).
     validations:
       required: true
 
@@ -71,7 +71,9 @@ body:
       label: Debug output (optional)
       description: |
         Run the command again with `--debug` and paste the request and response it logs.
-        `--debug` removes credentials, but it does **not** remove hostnames, project ids or entity ids. Replace those yourself.
+        `--debug` removes passwords, tokens and API keys, but it does **not** remove hostnames, project ids,
+        entity ids, or the username/email and Firebase user id (`localId`) in the sign-in request and response.
+        Replace those yourself.
       render: text
 
   - type: checkboxes
