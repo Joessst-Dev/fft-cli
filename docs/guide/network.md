@@ -288,7 +288,6 @@ suppress:
   expectation is scoped to. `validate` rejects an empty entry (`{}` matches everything)
   and, with a snapshot, reports an entry that matches none of the profiles; when every
   entry is dead it adds that the expectation never runs.
-  entry is dead it adds that the expectation never runs.
   An entry can also name categories and the recipient, in the shape a declared profile
   uses, to tell apart profiles that share their tags. A profile then matches when it
   carries one of the listed values for every tag, carries **every** listed category (it may
@@ -300,8 +299,8 @@ suppress:
   profiles:
     from: declared
     declared:
-      - {tags: {orderType: restock}, categories: [ORDINARY]}
-      - {tags: {orderType: restock}, categories: [CROSSDOCK]}
+      - {tags: {orderType: restock}, categories: [ORDINARY], recipient: {country: DE}}
+      - {tags: {orderType: restock}, categories: [CROSSDOCK], recipient: {country: DE}}
   expect:
     - name: crossdock-reaches-stores
       for: {role: store, where: {address.country: DE}}
