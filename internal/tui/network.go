@@ -470,10 +470,14 @@ func (n *networkScreen) askReach() {
 		return
 	}
 	suggested := n.reachTo
-	if f, ok := pick(n.findings, &n.cursor); ok && n.shown == shownFindings {
-		suggested = f.Subject
-		if len(f.Facilities) > 0 {
-			suggested = f.Facilities[0]
+	// Only the findings table's cursor is the findings'; pick clamps it, which
+	// would move the cursor of the reach or problems table on display.
+	if n.shown == shownFindings {
+		if f, ok := pick(n.findings, &n.cursor); ok {
+			suggested = f.Subject
+			if len(f.Facilities) > 0 {
+				suggested = f.Facilities[0]
+			}
 		}
 	}
 	n.dialog = newInputDialog(n.st, "Which facility should the connections reach?",

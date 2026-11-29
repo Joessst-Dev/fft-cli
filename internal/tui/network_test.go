@@ -321,6 +321,26 @@ var _ = Describe("the Network screen", func() {
 		})
 	})
 
+	It("leaves the cursor of the table on display alone when t asks for a facility", func() {
+		open(true, false, false)
+		h.press("c")
+		h.finish(Result{ExitCode: exitcode.ProblemsFound, Stdout: []byte(twoFindings)}, "network", "check")
+		h.press("t")
+		h.press("enter")
+		h.finish(ok(`[
+			{"connection":"c1","source":"A","kind":"x","result":"ok"},
+			{"connection":"c2","source":"B","kind":"x","result":"ok"},
+			{"connection":"c3","source":"C","kind":"x","result":"ok"},
+			{"connection":"c4","source":"D","kind":"x","result":"ok"}]`), "network", "reach", "--to", "BER-11")
+		h.press("down", "down", "down")
+		Expect(h.m.network.cursor).To(Equal(3))
+
+		// The reach table is on display, so the findings, which are not, have no say
+		// in where the cursor is.
+		h.press("t")
+		Expect(h.m.network.cursor).To(Equal(3))
+	})
+
 	It("forgets what it showed when the project changes, and looks at the files again", func() {
 		open(true, false, false)
 		h.press("c")
