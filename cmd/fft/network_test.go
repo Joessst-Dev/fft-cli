@@ -327,6 +327,93 @@ func cleanSnapshot() *network.Snapshot {
 	return s
 }
 
+var _ = Describe("fft network status", func() {
+	var (
+		c    *cli
+		path string
+	)
+
+	BeforeEach(func() {
+		c = newCLI()
+		path = filepath.Join(GinkgoT().TempDir(), "s.snapshot.json.gz")
+	})
+
+	status := func(args ...string) networkStatus {
+		GinkgoHelper()
+		Expect(c.run(append([]string{"network", "status", "-o", "json"}, args...)...)).To(Equal(exitcode.OK))
+		var st networkStatus
+		Expect(json.Unmarshal([]byte(c.out()), &st)).To(Succeed())
+		return st
+	}
+
+	It("reports no snapshot and no journal before the first crawl", func() {
+		st := status("--snapshot", path)
+
+		Expect(st.Snapshot).To(Equal(networkFile{Path: path}))
+		Expect(st.Journal).To(Equal(networkFile{Path: path + network.JournalSuffix}))
+	})
+
+	It("names the journal an interrupted crawl left", func() {
+		Expect(os.WriteFile(path+network.JournalSuffix, []byte("{}\n"), 0o600)).To(Succeed())
+
+		st := status("--snapshot", path)
+
+		Expect(st.Journal.Exists).To(BeTrue())
+		Expect(st.Snapshot.Exists).To(BeFalse())
+	})
+
+	It("reports an existing empty file as size 0, not as a file with no size", func() {
+		// A journal truncated by a crash: exists with no size would be the
+		// ambiguity the missing-file case avoids.
+		Expect(os.WriteFile(path+network.JournalSuffix, nil, 0o600)).To(Succeed())
+
+		st := status("--snapshot", path)
+
+		Expect(st.Journal.Exists).To(BeTrue())
+		Expect(st.Journal.Size).NotTo(BeNil())
+		Expect(*st.Journal.Size).To(BeZero())
+		Expect(st.Snapshot.Size).To(BeNil(), "a missing file has no size")
+	})
+
+	It("puts the report beside the snapshot, where fft network report writes it", func() {
+		Expect(network.Save(path, gappySnapshot())).To(Succeed())
+		Expect(c.run("network", "report", "--snapshot", path)).To(Equal(exitcode.OK))
+		written := strings.TrimSpace(c.out())
+		c = newCLI()
+
+		st := status("--snapshot", path)
+
+		Expect(st.Snapshot.Exists).To(BeTrue())
+		Expect(st.Snapshot.ModifiedAt).NotTo(BeNil())
+		Expect(st.Report.Path).To(Equal(written))
+		Expect(st.Report.Exists).To(BeTrue())
+	})
+
+	It("reports on the project's snapshot in the cache directory when none is named", func() {
+		c.fakeTenant(networkTenant)
+		want, err := defaultSnapshotPath(&Deps{}, network.Source{
+			Project: config.EphemeralName, BaseURL: os.Getenv(config.EnvBaseURL)})
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(status().Snapshot.Path).To(Equal(want))
+	})
+
+	It("names the config by its absolute path", func() {
+		st := status("--snapshot", path, "--config", "fft-network.yaml")
+
+		Expect(filepath.IsAbs(st.Config.Path)).To(BeTrue())
+		Expect(st.Config.Path).To(HaveSuffix(string(filepath.Separator) + "fft-network.yaml"))
+	})
+
+	It("sends no request", func() {
+		api := c.fakeTenant(networkTenant)
+
+		c.run("network", "status", "--snapshot", path)
+
+		Expect(api.recorded()).To(BeEmpty())
+	})
+})
+
 var _ = Describe("fft network check", func() {
 	var (
 		c    *cli
@@ -514,6 +601,46 @@ var _ = Describe("fft network infer and config", func() {
 
 			Expect(c.errOut()).To(ContainSubstring("expired on 2020-03-01"))
 			Expect(c.out()).To(ContainSubstring("offline-ref"))
+		})
+
+		Describe("a facility that reaches every store through one wide connection", func() {
+			// SHIP-07 has a wildcard connection with a long transit time: by reach it
+			// is a hub, but the team may have reviewed it as none.
+			BeforeEach(func() {
+				wide := gappySnapshot()
+				wide.Facilities = append(wide.Facilities, network.Facility{ID: "id-SHIP-07", TenantFacilityID: "SHIP-07",
+					Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE"})
+				wide.Edges = append(wide.Edges, network.Edge{ID: "w1", Source: "id-SHIP-07",
+					Target: network.Target{Type: network.TypeManaged}, Transit: &network.Transit{Min: 9, Max: 12}})
+				Expect(network.Save(snapshot, wide)).To(Succeed())
+			})
+
+			It("is reported as a hub the config does not pin", func() {
+				write("version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n")
+
+				Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "config-drift")).
+					To(Equal(exitcode.ProblemsFound))
+
+				Expect(c.out()).To(MatchRegexp(`(?m)^config-drift\s+SHIP-07\s+.*roles\.hub does not pin it`))
+			})
+
+			It("is silent once the config lists it under notHubs", func() {
+				write("version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n    notHubs: [SHIP-07]\n")
+
+				Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "config-drift")).
+					To(Equal(exitcode.OK))
+
+				Expect(c.out()).To(BeEmpty())
+			})
+
+			It("makes validate refuse a facility that is both pinned and a notHub", func() {
+				write("version: 1\nroles:\n  hub:\n    facilities: [HUB-01, SHIP-07]\n    notHubs: [SHIP-07]\n")
+
+				Expect(c.run("network", "config", "validate", "--config", config, "--snapshot", snapshot)).
+					To(Equal(exitcode.Config))
+
+				Expect(c.out()).To(ContainSubstring("SHIP-07 is also pinned in roles.hub.facilities[1]"))
+			})
 		})
 
 		It("exits 3 for a config it cannot use, naming the line", func() {

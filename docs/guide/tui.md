@@ -50,7 +50,7 @@ cannot be added, switched, changed or removed until the `FFT_*` variables are un
 
 ## Around every screen
 
-The tab bar lists eight screens. The status bar under them shows the project (marked
+The tab bar lists nine screens. The status bar under them shows the project (marked
 `RO` when writes are refused), the state of its token, how many commands are running and
 how many are waiting for an answer, and the `$ fft …` command for the focused action.
 
@@ -390,6 +390,47 @@ read-only gate does refuse is *running* a component that says it makes requests.
 
 A component installed here is listed straight away, and the commands it adds are in the
 tree for the very next command the UI runs — you do not have to restart.
+
+## Network (9)
+
+The [`fft network`](./network.md) commands, on the current project: read the tenant's
+fulfillment network into a snapshot, then find its routing gaps offline. Above the
+results the screen says where the snapshot is and how old it is, whether an interrupted
+crawl can be resumed, and which `fft-network.yaml` a check reads (`fft network status`).
+
+| Key | |
+|---|---|
+| `s` | read the network into a snapshot (`fft network snapshot`), or show the crawl running |
+| `r` | resume an interrupted crawl (`fft network snapshot --resume`) |
+| `x` | stop the crawl |
+| `c` | find the routing gaps in the snapshot (`fft network check`) |
+| `t` | the connections that lead to one facility, and why not (`fft network reach --to`) |
+| `p` | draw the coverage as an HTML page (`fft network report`) |
+| `n` | write a starter `fft-network.yaml` (`fft network infer`) |
+| `v` | list the problems in `fft-network.yaml` (`fft network config validate`) |
+| `↑`/`↓`, `enter`, `esc` | select a row, show everything about a finding, and back |
+| `ctrl+r` | look at the files again |
+
+**The crawl** is the only command here that reaches the tenant, and every request it
+sends is a read, so it runs on a read-only project too. A large network takes an hour or
+more. Its progress fills the screen as it goes, and you can switch to other screens
+meanwhile. `x` stops it, and so does quitting the UI. Either way the journal keeps what it
+had read, and `r` carries on from there. `s` on an interrupted crawl asks before it starts
+over and discards that journal. The 30-second default `--timeout` does not apply to a
+crawl. A `--timeout` you gave `fft tui` does.
+
+**The analyses** read the snapshot and send nothing. Without a snapshot, the screen says
+so instead of running them. A check that finds problems exits `11`, which is its answer
+rather than a failure, so the screen lists the findings as `RULE`, `SUBJECT`, `PROFILES`
+and `DETAIL`, with the assumptions the check made underneath. `enter` on a finding shows
+its facilities, its profiles, what to look at next and its evidence. `t` offers the
+selected finding's facility.
+
+**The report** goes beside the snapshot, in the cache directory, readable by you only. The
+screen shows its path, and `y` copies the path instead of the command, ready to open in a
+browser. After `n`, `y` copies the config's path in the same way. The config is
+`fft-network.yaml` in the directory you started `fft tui` in, which is where `fft network
+check` looks for it.
 
 ## Read-only projects
 
