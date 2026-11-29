@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -348,6 +349,22 @@ var _ = Describe("checking with a config file", func() {
 		return network.New(&w.s).Check(settings(text))
 	}
 
+	// reviewed is two hubs that reach 12 stores each through named connections, a
+	// reviewed SHIP-07 that reaches 3, and stores that reach at most 1. With
+	// SHIP-07 in the reach ranking no jump clears the default ratio of 5 (12/3,
+	// 3/1); without it the hubs stand 12/1 above the stores.
+	reviewed := func() *world {
+		w := newWorld().hub("HUB-01").hub("HUB-02").hub("SHIP-07").stores("BER", "DE", 12)
+		for i := 1; i <= 12; i++ {
+			to := network.Target{Type: network.TypeManaged, FacilityRef: id(fmt.Sprintf("BER-%02d", i))}
+			w.edge(fmt.Sprintf("h1-%d", i), "HUB-01", to).edge(fmt.Sprintf("h2-%d", i), "HUB-02", to)
+			if i <= 3 {
+				w.edge(fmt.Sprintf("sh-%d", i), "SHIP-07", to)
+			}
+		}
+		return w.edge("st", "BER-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-02")})
+	}
+
 	It("takes the pinned hubs as the hubs", func() {
 		r := check(germany(), "version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n")
 
@@ -383,6 +400,16 @@ var _ = Describe("checking with a config file", func() {
 			Expect(labels(network.New(&w.s), r.Roles.Stores)).To(ContainElement("SHIP-07"), "reviewed as no hub, it is a store")
 			Expect(subjects(r, network.RuleExpect)).To(Equal([]string{"BER-11"}),
 				"BER-11 is reached by HUB-01 and, through SHIP-07's wide connection, by no second hub")
+		})
+
+		It("ranks the hubs without a notHub that reaches between them and the stores", func() {
+			// Left in the ranking SHIP-07 leaves no jump of 5, so no hub tier; filtering
+			// the result afterwards would leave Roles.Hubs empty.
+			w := reviewed()
+
+			r := check(w, relative+"    notHubs: [SHIP-07]\n")
+
+			Expect(hubs(r, w)).To(ConsistOf("HUB-01", "HUB-02"))
 		})
 	})
 
@@ -437,14 +464,21 @@ var _ = Describe("checking with a config file", func() {
 				Expect(subjects(r, network.RuleConfigDrift)).To(Equal([]string{"SHIP-08"}))
 			})
 
-			It("does not let a notHub that ranks first move the cut away from the real hubs", func() {
-				// SHIP-07 reaches 14, the hubs 11 and 10, the stores almost nothing. With
-				// SHIP-07 in the ranking the cut would sit below it only if the jump to the
-				// hubs were the largest; take it out and the pinned hubs are still the ones.
-				r := check(shipping(), pinned+"    notHubs: [SHIP-07]\n")
+			It("does not let a notHub that ranks between the hubs and the stores hide the real hubs", func() {
+				// The jumps with SHIP-07 in the ranking are 12/3 and 3/1, both under the
+				// default ratio of 5, so there would be no hub tier and drift would report
+				// both pins. Out of the ranking the jump is 12/1. Filtering the result
+				// instead would leave the pins reported, so this fails if withoutNotHubs
+				// moves behind relativeHubs.
+				r := check(reviewed(), pinned+"    notHubs: [SHIP-07]\n")
 
-				Expect(r.Roles.Hubs.Count()).To(Equal(2))
-				Expect(subjects(r, network.RuleConfigDrift)).To(BeEmpty(), "a pinned hub is still one the heuristic calls a hub")
+				Expect(subjects(r, network.RuleConfigDrift)).To(BeEmpty())
+			})
+
+			It("reports both pins when that middle facility is not a notHub, so the spec above proves the ranking", func() {
+				r := check(reviewed(), pinned)
+
+				Expect(subjects(r, network.RuleConfigDrift)).To(ConsistOf("HUB-01", "HUB-02"))
 			})
 		})
 
