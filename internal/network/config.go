@@ -125,7 +125,7 @@ const (
 )
 
 // Expectation is an invariant the team declares: every store a selector picks
-// is reachable from at least AtLeast sources of a role.
+// is reachable from at least AtLeast, and at most AtMost, sources of a role.
 type Expectation struct {
 	Name string    `yaml:"name" json:"name"`
 	For  ExpectFor `yaml:"for" json:"for"`
@@ -143,8 +143,14 @@ type ExpectFor struct {
 
 // ExpectFrom is what must reach them.
 type ExpectFrom struct {
-	Role    string `yaml:"role" json:"role"`
-	AtLeast int    `yaml:"atLeast" json:"atLeast"`
+	Role string `yaml:"role" json:"role"`
+	// AtLeast is the lower bound. It may be left out when AtMost is set, which
+	// leaves the expectation with no lower bound.
+	AtLeast int `yaml:"atLeast,omitempty" json:"atLeast,omitempty"`
+	// AtMost is the upper bound, for an invariant that is an exclusion: a
+	// facility that must not be reachable. A pointer, because atMost: 0 is the
+	// main use and must be told apart from "not set".
+	AtMost *int `yaml:"atMost,omitempty" json:"atMost,omitempty"`
 	// MaxTransitDays, when set, counts only connections whose fallback transit
 	// time is at most this many days. A connection without one does not count.
 	MaxTransitDays *float64 `yaml:"maxTransitDays,omitempty" json:"maxTransitDays,omitempty"`
@@ -510,9 +516,7 @@ func (lf *LoadedFile) Validate() []Problem {
 		if !slices.Contains(roleNames, e.ReachableFrom.Role) {
 			bad(path+".reachableFrom.role", "must be one of %s, not %q", strings.Join(roleNames, ", "), e.ReachableFrom.Role)
 		}
-		if e.ReachableFrom.AtLeast < 1 {
-			bad(path+".reachableFrom.atLeast", "must be at least 1")
-		}
+		validateBounds(e.ReachableFrom, path+".reachableFrom", bad)
 		if d := e.ReachableFrom.MaxTransitDays; d != nil && *d < 0 {
 			bad(path+".reachableFrom.maxTransitDays", "must not be negative")
 		}
@@ -899,6 +903,22 @@ func (n *Network) mentions(ref string) bool {
 		}
 	}
 	return false
+}
+
+// validateBounds holds an expectation's bounds to what the check can mean by
+// them: without an upper bound the lower one is the expectation and must ask
+// for something; with one, atLeast may be left out.
+func validateBounds(from ExpectFrom, path string, bad func(path, format string, args ...any)) {
+	switch most := from.AtMost; {
+	case most == nil && from.AtLeast < 1:
+		bad(path+".atLeast", "must be at least 1")
+	case from.AtLeast < 0:
+		bad(path+".atLeast", "must not be negative")
+	case most != nil && *most < 0:
+		bad(path+".atMost", "must not be negative")
+	case most != nil && *most < from.AtLeast:
+		bad(path+".atMost", "must be at least atLeast (%d), or the expectation can never hold", from.AtLeast)
+	}
 }
 
 // withoutNotHubs removes the facilities the hub selector lists as not hubs from
