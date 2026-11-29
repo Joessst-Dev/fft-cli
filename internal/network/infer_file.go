@@ -115,7 +115,9 @@ func (n *Network) InferFile(now time.Time) []byte {
 			"The stores it misses today are its findings. Raise atLeast where stores\n"+
 			"should have a second hub, and add maxTransitDays for a delivery promise.\n"+
 			"For an exclusion write atMost instead: atMost: 0 says no source of a role\n"+
-			"may reach the facilities it picks, so a dropped NOT becomes a finding.")
+			"may reach the facilities it picks, so a dropped NOT becomes a finding.\n"+
+			"Add profiles: [{orderType: restock}] to an expectation that only holds for\n"+
+			"some kinds of order; without it every order profile must meet it.")
 		line(0, "expect:")
 		for _, c := range expects {
 			comment(1, "Today a hub reaches %d of the %d stores in %s.", c.Have, c.Size, c.Group)

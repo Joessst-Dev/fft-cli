@@ -714,14 +714,18 @@ func (n *Network) expectations(cfg Config, r Report) []Finding {
 		targets := r.roleSet(exp.For.Role).Clone()
 		targets.And(n.Select(&Selector{Where: exp.For.Where}))
 		sources := r.roleSet(exp.ReachableFrom.Role)
-		counts := n.sourceCounts(sources, targets, r.Profiles, exp.ReachableFrom.MaxTransitDays)
+		// Only the profiles the expectation is scoped to are evaluated, which also
+		// shrinks the work sourceCounts does. An expectation none of them matches
+		// yields no finding: validate warns about that against a snapshot.
+		profiles := expectationProfiles(exp, r.Profiles)
+		counts := n.sourceCounts(sources, targets, profiles, exp.ReachableFrom.MaxTransitDays)
 
 		type short struct {
 			profiles []string
 			least    int
 		}
 		shorts := map[int]*short{}
-		for p, pc := range r.Profiles {
+		for p, pc := range profiles {
 			targets.Each(func(i int) {
 				have := counts[p][i]
 				if have >= exp.ReachableFrom.AtLeast {
@@ -753,13 +757,13 @@ func (n *Network) expectations(cfg Config, r Report) []Finding {
 					exp.Name, plural(s.least, exp.ReachableFrom.Role), verb(s.least, "reaches", "reach"),
 					within, exp.ReachableFrom.AtLeast),
 				Evidence: map[string]any{"expectation": exp.Name, "have": s.least,
-					"want": exp.ReachableFrom.AtLeast, "profiles": len(s.profiles), "of": len(r.Profiles)},
+					"want": exp.ReachableFrom.AtLeast, "profiles": len(s.profiles), "of": len(profiles)},
 				Next: fmt.Sprintf("Find the %ss whose connections should reach it and the context entry or "+
 					"exclusion that leaves it out — or, if the expectation is wrong for it, narrow its 'for'.",
 					exp.ReachableFrom.Role),
 			})
 		}
-		out = append(out, n.overReached(exp, r, sources, targets, counts)...)
+		out = append(out, n.overReached(exp, profiles, sources, targets, counts)...)
 	}
 	return out
 }
@@ -772,7 +776,11 @@ func (n *Network) expectations(cfg Config, r Report) []Finding {
 // recipient's address applies to some orders of the profile and not to others,
 // so it counts toward neither bound: for an exclusion invariant, a reach that
 // holds only conditionally is not reported.
-func (n *Network) overReached(exp Expectation, r Report, sources, targets Bitset, counts [][]int) []Finding {
+//
+// profiles are the ones the expectation is scoped to, and counts is indexed by
+// them: judging the report's full list against it would read another
+// profile's counts, or past the end, once an expectation names profiles.
+func (n *Network) overReached(exp Expectation, profiles []ProfileCount, sources, targets Bitset, counts [][]int) []Finding {
 	most := exp.ReachableFrom.AtMost
 	if most == nil {
 		return nil
@@ -786,7 +794,7 @@ func (n *Network) overReached(exp Expectation, r Report, sources, targets Bitset
 	}
 	over := map[int]*excess{}
 	subjects := n.empty()
-	for p, pc := range r.Profiles {
+	for p, pc := range profiles {
 		targets.Each(func(i int) {
 			have := counts[p][i]
 			if have <= *most {
@@ -811,7 +819,7 @@ func (n *Network) overReached(exp Expectation, r Report, sources, targets Bitset
 	for i, x := range over {
 		failing[i] = x.failing
 	}
-	carriers := n.reachingEdges(sources, subjects, r.Profiles, failing, exp.ReachableFrom.MaxTransitDays)
+	carriers := n.reachingEdges(sources, subjects, profiles, failing, exp.ReachableFrom.MaxTransitDays)
 
 	within := ""
 	if d := exp.ReachableFrom.MaxTransitDays; d != nil {
@@ -846,7 +854,7 @@ func (n *Network) overReached(exp Expectation, r Report, sources, targets Bitset
 				exp.Name, who, verb(x.have, "reaches", "reach"), within, plural(*most, role)),
 			Evidence: map[string]any{"expectation": exp.Name, "have": x.have, "max": *most,
 				"sources": capped(by.sources), "connections": capped(by.connections),
-				"profiles": len(x.profiles), "of": len(r.Profiles)},
+				"profiles": len(x.profiles), "of": len(profiles)},
 			Next: fmt.Sprintf("%s to see the connections that carry it, then find the "+
 				"context entry or exclusion — a dropped NOT on a facility group, say — that should keep the %ss out; "+
 				"or, if the expectation is wrong for it, narrow its 'for'.", next, role),
@@ -907,6 +915,22 @@ func (n *Network) reachingEdges(sources, subjects Bitset, profiles []ProfileCoun
 	}
 	for _, by := range out {
 		slices.Sort(by.sources)
+	}
+	return out
+}
+
+// expectationProfiles are the profiles exp is evaluated for. "of" in a finding's
+// evidence counts these, not every profile of the check: "2 of 2" says the
+// store fails every profile the expectation is about.
+func expectationProfiles(exp Expectation, all []ProfileCount) []ProfileCount {
+	if len(exp.Profiles) == 0 {
+		return all
+	}
+	var out []ProfileCount
+	for _, pc := range all {
+		if exp.matchesProfile(pc.Profile) {
+			out = append(out, pc)
+		}
 	}
 	return out
 }
