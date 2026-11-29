@@ -107,11 +107,16 @@ type ViewPeer struct {
 // ViewProfile is one column of the coverage matrix: a kind of order, and how
 // many routed orders in the snapshot carried it.
 type ViewProfile struct {
-	Name   string     `json:"name"`
-	Tags   []TagValue `json:"tags"`
-	Orders int        `json:"orders"`
-	// ReachFlags is the --tag flags that put this kind of order to 'fft network
-	// reach', shell-quoted: a tag value is tenant text, and the page shows this
+	Name string     `json:"name"`
+	Tags []TagValue `json:"tags"`
+	// Categories and Recipient are what a declared profile says about its items
+	// and recipient. They are data here because Name spells them in a string
+	// that is ambiguous for a category id containing a comma or a space.
+	Categories []string   `json:"categories,omitempty"`
+	Recipient  *Recipient `json:"recipient,omitempty"`
+	Orders     int        `json:"orders"`
+	// ReachFlags is the flags (--tag, --category, --recipient-country) that put
+	// this kind of order to 'fft network reach', shell-quoted: a tag value is tenant text, and the page shows this
 	// line for a user to paste. Unportable is set when no quoting keeps a value
 	// intact in every shell.
 	ReachFlags string `json:"reachFlags"`
@@ -235,7 +240,10 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 			tags = []TagValue{}
 		}
 		flags, portable := reachFlags(pc.Profile)
-		v.Profiles[i] = ViewProfile{Name: pc.Profile.String(), Tags: tags, Orders: pc.Orders, ReachFlags: flags, Unportable: !portable}
+		v.Profiles[i] = ViewProfile{
+			Name: pc.Profile.String(), Tags: tags, Categories: pc.Profile.Categories, Recipient: pc.Profile.Recipient,
+			Orders: pc.Orders, ReachFlags: flags, Unportable: !portable,
+		}
 	}
 
 	// flagged answers "did the check report this store, for this kind of

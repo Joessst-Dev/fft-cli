@@ -175,8 +175,10 @@ profiles:
       recipient: { country: DE }
 ```
 
-- With `categories`, a `CATEGORY` entry passes when it lists any of them; under `NOT`, when
-  it lists none. With `recipient.country` (two upper-case letters), a `TARGET_COUNTRY`
+- With `categories`, a `CATEGORY` entry passes when it lists every one of them; under `NOT`,
+  when it lists none. An entry naming only some of several declared categories is
+  `conditional`: category is a property of the item, so it holds for some of the order's
+  items and not the rest. With `recipient.country` (two upper-case letters), a `TARGET_COUNTRY`
   entry is evaluated the same way. Without them the entry makes the connection
   `conditional`, as before.
 - `TARGET_POSTALCODE` stays `conditional` always: fft does not know whether its values are

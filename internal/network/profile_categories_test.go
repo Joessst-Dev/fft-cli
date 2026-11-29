@@ -97,6 +97,30 @@ var _ = Describe("a profile that declares categories and a recipient", func() {
 		Entry("a CATEGORY NOT entry naming another category applies",
 			spec{target: wildcard(network.TypeManaged), context: []entry{not(network.ContextCategory, hazmat)}},
 			declaring([]string{bulky}, ""), network.Applies, "every context entry passes"),
+		// CATEGORY is a property of the item: with several categories declared,
+		// an entry naming only some of them is true for some items and false for
+		// the rest, so it must not count as coverage (or as an exclusion).
+		Entry("a CATEGORY entry listing only some of several declared categories is conditional",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextCategory, hazmat)}},
+			declaring([]string{hazmat, bulky}, ""), network.Conditional,
+			"context[0] CATEGORY: only HAZMAT of the order's categories is listed"),
+		Entry("a CATEGORY NOT entry naming only some of several declared categories is conditional",
+			spec{target: wildcard(network.TypeManaged), context: []entry{not(network.ContextCategory, hazmat)}},
+			declaring([]string{hazmat, bulky}, ""), network.Conditional,
+			"context[0] CATEGORY NOT: only HAZMAT of the order's categories is listed"),
+		Entry("a CATEGORY entry listing every one of several declared categories applies",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextCategory, hazmat, bulky, "OTHER")}},
+			declaring([]string{hazmat, bulky}, ""), network.Applies, "every context entry passes"),
+		Entry("a CATEGORY NOT entry naming every one of several declared categories excludes",
+			spec{target: wildcard(network.TypeManaged), context: []entry{not(network.ContextCategory, hazmat, bulky)}},
+			declaring([]string{hazmat, bulky}, ""), network.Excluded,
+			"context[0] CATEGORY NOT: the order lines are in categories BULKY, HAZMAT"),
+		Entry("a CATEGORY entry listing none of several declared categories excludes",
+			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextCategory, "OTHER")}},
+			declaring([]string{hazmat, bulky}, ""), network.Excluded, "context[0] CATEGORY: the order line is in none of OTHER"),
+		Entry("a CATEGORY NOT entry naming none of several declared categories applies",
+			spec{target: wildcard(network.TypeManaged), context: []entry{not(network.ContextCategory, "OTHER")}},
+			declaring([]string{hazmat, bulky}, ""), network.Applies, "every context entry passes"),
 		Entry("categories do not decide a TARGET_COUNTRY entry",
 			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextTargetCountry, "DE")}},
 			declaring([]string{hazmat}, ""), network.Conditional, "depends on the order line or the recipient"),
@@ -125,6 +149,14 @@ var _ = Describe("a profile that declares categories and a recipient", func() {
 	)
 
 	Describe("checking a lane that only category-conditional connections serve", func() {
+		It("does not count a lane as covered when the connection names only some of a profile's categories", func() {
+			r := checkDeclared(crossDock(in(network.ContextCategory, hazmat)),
+				"    - tags: {orderType: restock}\n      categories: [HAZMAT, BULKY]\n", network.RuleNoSource)
+
+			// The BULKY items have no source: the check must not fail open.
+			Expect(subjects(r, network.RuleNoSource)).To(HaveLen(6))
+		})
+
 		It("reports the stores as unreached, saying a conditional connection exists, as before", func() {
 			r := checkDeclared(crossDock(in(network.ContextCategory, hazmat)), "    - {orderType: restock}\n", network.RuleNoSource)
 
@@ -206,6 +238,10 @@ var _ = Describe("a profile that declares categories and a recipient", func() {
 		Expect(v.Profiles[0].Name).To(Equal("orderType=restock category=HAZMAT,SPACE ODDITY recipient.country=DE"))
 		Expect(v.Profiles[0].ReachFlags).To(Equal(
 			" --tag orderType=restock --category HAZMAT --category 'SPACE ODDITY' --recipient-country DE"))
+		// The name is ambiguous for an id with a space or a comma, so the view
+		// carries the declaration itself.
+		Expect(v.Profiles[0].Categories).To(Equal([]string{"HAZMAT", "SPACE ODDITY"}))
+		Expect(v.Profiles[0].Recipient).To(Equal(&network.Recipient{Country: "DE"}))
 	})
 })
 

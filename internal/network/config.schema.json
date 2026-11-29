@@ -124,7 +124,7 @@
               "additionalProperties": {"type": "string"}
             },
             "categories": {
-              "description": "The category ids the order's items are in. A CATEGORY context entry passes when it lists any of them; with NOT, when it lists none. Without categories such an entry leaves the connection conditional.",
+              "description": "The category ids the order's items are in. A CATEGORY context entry passes when it lists every one of them; with NOT, when it lists none. An entry naming only some of them leaves the connection conditional, because category is a property of the item. Without categories such an entry leaves the connection conditional.",
               "type": "array",
               "minItems": 1,
               "items": {"type": "string", "minLength": 1}
