@@ -95,7 +95,8 @@
               "where": {"$ref": "#/$defs/where", "minProperties": 1, "description": "Facility fields to match, all of them. At least one: an empty where would select every facility."},
               "atLeast": {"type": "integer", "minimum": 0, "description": "The fewest sources that must reach it, at least 1 unless atMost is set. May be left out, or 0 for no lower bound, when atMost is set. With a selector it counts within the named set."},
               "atMost": {"type": "integer", "minimum": 0, "description": "The most sources that may reach it, alone or with atLeast (atLeast <= atMost). atMost: 0 says no source of the role, or of the named set, may reach it, so a dropped NOT exclusion is a finding. Connections that depend on an item's category or the recipient do not count."},
-              "maxTransitDays": {"type": "number", "minimum": 0, "description": "Count only connections whose fallback transit time is at most this many days."}
+              "maxTransitDays": {"type": "number", "minimum": 0, "description": "Count only connections whose fallback transit time is at most this many days."},
+              "maxCost": {"type": "number", "minimum": 0, "description": "Count only connections with a flat fallback cost of at most this much, in major units (4.50, not 450 cents). Read in one currency: it cannot be judged where the snapshot's costs are in several."}
             },
             "oneOf": [
               {"required": ["role"], "not": {"anyOf": [{"required": ["type"]}, {"required": ["facilities"]}, {"required": ["where"]}]}},
@@ -135,7 +136,7 @@
     }
   },
   "$defs": {
-    "rule": {"enum": ["no-source", "peer-coverage", "expect", "dangling-ref", "offline-ref", "duplicate-edge", "strategy-in-use", "strategy-category", "strategy-inactive", "strategy-expired", "strategy-fallback", "strategy-no-rating", "toolkit-hardcoded-id", "config-drift"]},
+    "rule": {"enum": ["no-source", "peer-coverage", "expect", "dangling-ref", "offline-ref", "duplicate-edge", "strategy-in-use", "strategy-category", "strategy-inactive", "strategy-expired", "strategy-fallback", "strategy-no-rating", "toolkit-hardcoded-id", "connection-never-delivers", "connection-no-cutoff", "connection-cost-outlier", "config-drift"]},
     "role": {"enum": ["hub", "store", "supplier"]},
     "where": {
       "description": "Facility fields to match, all of them: address.country, address.postalCode, group (a facility group id), customAttributes.<key>.",

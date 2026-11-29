@@ -1,0 +1,5 @@
+---
+"fft": minor
+---
+
+`fft network snapshot` now reads each connection's cut-off times, fallback costs, non-delivery days and packaging units, and `fft network check` has three new rules on them. `connection-never-delivers` finds a connection whose recurring non-delivery weekdays cover all seven days for a country. `connection-no-cutoff` finds a connection with no cut-off time on any day where at least 80% of its peers (the same kind of source, the same type of target) have one. `connection-cost-outlier` finds a fallback cost of zero, or one more than five times above or below the median of its peers' (the same kind of source, target, currency and unit). Groups with fewer than five peers are left alone. An expectation in `fft-network.yaml` can now say `maxCost` next to `maxTransitDays`, counting only connections with a flat fallback cost at or below it. Snapshots taken by an earlier fft still load: the new rules and any `maxCost` expectation are skipped, and stderr names them. Take a new snapshot to run them. `--resume` does not continue a crawl an earlier fft started; run `fft network snapshot` again.

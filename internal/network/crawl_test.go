@@ -67,6 +67,14 @@ func rawConnection(id, source string, target map[string]any, context ...map[stri
 	return c
 }
 
+// detailed adds to a raw connection the fields a check reads beyond routing.
+func detailed(c map[string]any, extra map[string]any) map[string]any {
+	for k, v := range extra {
+		c[k] = v
+	}
+	return c
+}
+
 func newFakeTenant() *fakeTenant {
 	t := &fakeTenant{}
 	stores := []any{berlinGroup}
@@ -79,12 +87,28 @@ func newFakeTenant() *fakeTenant {
 	shared := map[string]any{"type": network.ContextFacilityGroup, "values": stores}
 	connections := map[string][]any{
 		hubID: {
-			rawConnection("c1", hubID, map[string]any{"type": network.TypeManaged}, shared,
+			detailed(rawConnection("c1", hubID, map[string]any{"type": network.TypeManaged}, shared,
 				map[string]any{"type": network.ContextTag, "operator": "NOT", "values": []any{"bulky"}}),
-			rawConnection("c2", hubID, map[string]any{"type": network.TypeManaged, "facilityRef": ber2ID}),
+				map[string]any{
+					"cutoffTimes": json.RawMessage(`{"weekdays":[{"day":"MONDAY","cutoffConfigurations":[{"time":"12:00","capacity":5}]}],"overwrites":[]}`),
+					"nonDeliveryDays": []any{map[string]any{"country": "DE", "recurringNonDeliveryWeekdays": []any{"SUNDAY"},
+						"nonDeliveryDays": []any{}, "nonDeliveryDaysPerProvince": []any{}}},
+					"fallbackCosts": []any{map[string]any{"value": 450, "currency": "EUR", "decimalPlaces": 2}},
+				}),
+			// The same cut-off table as c1's, with its keys in another order: one
+			// entry in the snapshot, not two.
+			detailed(rawConnection("c2", hubID, map[string]any{"type": network.TypeManaged, "facilityRef": ber2ID}),
+				map[string]any{
+					"cutoffTimes": json.RawMessage(`{"overwrites":[],"weekdays":[{"cutoffConfigurations":[{"capacity":5,"time":"12:00"}],"day":"MONDAY"}]}`),
+					"fallbackCosts": []any{map[string]any{"value": 1250, "currency": "GBP", "decimalPlaces": 3,
+						"deliveryCostCoefficient": map[string]any{"measurementUnit": "KILOGRAM", "value": 1.5}}},
+					"packagingUnitsByContexts": []any{map[string]any{"context": []any{}, "packagingUnits": []any{map[string]any{"name": "box"}}}},
+				}),
 		},
 		ber1ID: {
-			rawConnection("c3", ber1ID, map[string]any{"type": network.TypeCustomer}, shared),
+			// No cut-off, said the way the API says it.
+			detailed(rawConnection("c3", ber1ID, map[string]any{"type": network.TypeCustomer}, shared),
+				map[string]any{"cutoffTimes": json.RawMessage(`{"weekdays":[],"overwrites":[]}`), "nonDeliveryDays": []any{}, "fallbackCosts": []any{}}),
 		},
 	}
 
@@ -244,6 +268,71 @@ var _ = Describe("crawling a network", func() {
 		Expect(c3.Source).To(Equal(ber1ID))
 		Expect(c1.Context[0].Values).To(Equal(c3.Context[0].Values))
 		Expect(c1.Context[1]).To(Equal(network.ContextEntry{Type: network.ContextTag, Operator: "NOT", Values: 1}))
+	})
+
+	Describe("the connection details", func() {
+		edge := func(s *network.Snapshot, id string) network.Edge {
+			GinkgoHelper()
+			for _, e := range s.Edges {
+				if e.ID == id {
+					return e
+				}
+			}
+			Fail("no edge " + id)
+			return network.Edge{}
+		}
+
+		It("snapshots cut-off times, costs, non-delivery days and packaging units", func() {
+			s, err := crawl()
+			Expect(err).NotTo(HaveOccurred())
+
+			c1, c2 := edge(s, "c1"), edge(s, "c2")
+			Expect(s.HasConnectionDetails()).To(BeTrue())
+			Expect(c1.Cutoffs).NotTo(BeNil())
+			Expect(string(s.Schedules[*c1.Cutoffs])).To(ContainSubstring(`"cutoffConfigurations":[{"capacity":5,"time":"12:00"}]`))
+			Expect(c1.NonDelivery).NotTo(BeNil())
+			Expect(string(s.Schedules[*c1.NonDelivery])).To(ContainSubstring(`"recurringNonDeliveryWeekdays":["SUNDAY"]`))
+			Expect(c1.Costs).To(Equal([]network.Cost{{Amount: 4.5, Currency: "EUR"}}))
+			Expect(c2.Packaging).NotTo(BeNil())
+			Expect(string(s.Schedules[*c2.Packaging])).To(ContainSubstring(`"packagingUnits"`))
+		})
+
+		It("reads a cost in major units, by its own decimal places, and keeps what it is charged per", func() {
+			s, err := crawl()
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(edge(s, "c2").Costs).To(Equal([]network.Cost{{Amount: 1.25, Currency: "GBP", Unit: "KILOGRAM"}}))
+		})
+
+		It("stores a table shared by several connections once, whatever order its keys come in", func() {
+			s, err := crawl()
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(edge(s, "c1").Cutoffs).To(Equal(edge(s, "c2").Cutoffs))
+			// c1's cut-offs, c1's non-delivery days, c2's packaging units.
+			Expect(s.Schedules).To(HaveLen(3))
+		})
+
+		It("keeps a connection without a cut-off, or non-delivery days, as having none", func() {
+			s, err := crawl()
+			Expect(err).NotTo(HaveOccurred())
+
+			c3 := edge(s, "c3")
+			Expect(c3.Cutoffs).To(BeNil(), "an empty table is no table")
+			Expect(c3.NonDelivery).To(BeNil())
+			Expect(c3.Costs).To(BeEmpty())
+		})
+
+		It("reads back what it saved", func() {
+			s, err := crawl()
+			Expect(err).NotTo(HaveOccurred())
+
+			loaded, err := network.Load(out)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(loaded.Schedules).To(Equal(s.Schedules))
+			Expect(loaded.Edges).To(Equal(s.Edges))
+		})
 	})
 
 	It("counts the order profiles of the routed orders, most common first, skipping deleted orders", func() {
@@ -447,6 +536,40 @@ var _ = Describe("crawling a network", func() {
 			Expect(s.Stats.Resumed).To(Equal(2))
 			Expect(s.Edges).To(HaveLen(3))
 			Expect(s.ValueSets).To(HaveLen(2))
+		})
+
+		It("keeps the connection details of the facilities the journal already holds", func() {
+			interrupted()
+
+			s, err := crawl(func(o *network.CrawlOptions) { o.Resume = true })
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(s.Schedules).To(HaveLen(3))
+			var c1, c2 network.Edge
+			for _, e := range s.Edges {
+				switch e.ID {
+				case "c1":
+					c1 = e
+				case "c2":
+					c2 = e
+				}
+			}
+			Expect(c1.Cutoffs).To(Equal(c2.Cutoffs))
+			Expect(c1.Costs).To(Equal([]network.Cost{{Amount: 4.5, Currency: "EUR"}}))
+			Expect(string(s.Schedules[*c1.NonDelivery])).To(ContainSubstring("SUNDAY"))
+		})
+
+		It("refuses a journal an earlier fft wrote, which has none of the connection details", func() {
+			interrupted()
+			journal := out + network.JournalSuffix
+			data, err := os.ReadFile(journal)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(strings.Replace(string(data), `{"journal":2,`, `{"journal":1,`, 1)).NotTo(Equal(string(data)))
+			Expect(os.WriteFile(journal, []byte(strings.Replace(string(data), `{"journal":2,`, `{"journal":1,`, 1)), 0o600)).To(Succeed())
+
+			_, err = crawl(func(o *network.CrawlOptions) { o.Resume = true })
+
+			Expect(err).To(MatchError(ContainSubstring("not a journal this fft wrote")))
 		})
 
 		It("starts over without --resume, and says it is discarding the journal", func() {

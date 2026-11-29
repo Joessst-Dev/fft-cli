@@ -109,6 +109,7 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 			describeReport(deps, v)
+			describeSkipped(deps, v.Skipped)
 
 			if out == "-" {
 				_, err := deps.Printer.Out().Write(page)
