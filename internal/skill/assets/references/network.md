@@ -13,6 +13,7 @@ and that is the network owner's decision, not yours.**
 ## The workflow
 
 ```sh
+fft network status
 fft network snapshot
 fft network check
 fft network check -o json
@@ -30,7 +31,7 @@ fft network config validate
      time (3 by default), and backs off when a gateway throttles.
    - If it stops (an expired session, a gateway that will not recover, Ctrl-C), run the
      same command with `--resume`. A run without `--resume` discards the earlier progress,
-     and says so.
+     and says so. `fft network status` says whether a journal is there to resume.
    - The file goes to the cache directory, one per project and base URL, readable by its
      owner only. **Never commit a snapshot or paste it anywhere: it is the tenant's whole
      network.**
