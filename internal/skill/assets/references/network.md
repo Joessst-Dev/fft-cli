@@ -63,7 +63,8 @@ finding is only as good as these:
   of a country shares is no outlier, so no finding reports it; only this line shows it.**
 
 `-o json` gives each finding as `{rule, subject, facilities, profiles, detail, evidence,
-next}`. Branch on `rule`, report `detail`, and start from `next`.
+next}`, plus `state` on a rule that tells its cases apart (`offline-ref`, with
+`offline.closedSince` set). Branch on `rule`, report `detail`, and start from `next`.
 
 | Rule | What it finds |
 | --- | --- |

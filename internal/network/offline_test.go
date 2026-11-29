@@ -98,6 +98,8 @@ var _ = Describe("offline-ref states", func() {
 		Entry("as tomorrow", `"2026-11-28"`, network.StateTemporary),
 		Entry("as an RFC 3339 timestamp that has passed", `"2025-03-31T22:00:00Z"`, network.StateClosed),
 		Entry("as an RFC 3339 timestamp ahead, by its own calendar day", `"2027-01-15T00:30:00+02:00"`, network.StateTemporary),
+		// UTC would call this 2026-11-27, which is today and so closed.
+		Entry("as an RFC 3339 timestamp, by its own calendar day and not UTC's", `"2026-11-28T00:30:00+02:00"`, network.StateTemporary),
 		Entry("as something that is no date", `"soon"`, network.StateUnknown),
 		Entry("as a number", `20250331`, network.StateUnknown),
 		Entry("as an empty string", `""`, network.StateUnknown),
