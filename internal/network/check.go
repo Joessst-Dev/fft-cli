@@ -784,35 +784,53 @@ func (n *Network) expectFromSet(exp Expectation, sel *Selector, targets Bitset, 
 	// An offline facility supplies nothing, so a member that is offline cannot
 	// count toward atLeast, and is not reported as a member that fails to reach:
 	// the roles drop offline facilities the same way.
-	sources := n.Select(sel)
+	selected := n.Select(sel)
+	sources := selected.Clone()
 	sources.And(n.online)
-	var members []int
+	var members, offline []int
 	sources.Each(func(i int) { members = append(members, i) })
+	selected.AndNot(sources)
+	selected.Each(func(i int) { offline = append(offline, i) })
 	reach := n.sourceReach(sources, targets, profiles, rf.MaxTransitDays)
 
 	within := ""
 	if d := rf.MaxTransitDays; d != nil {
 		within = fmt.Sprintf(" within %g days", *d)
 	}
-	set := make([]string, len(members))
-	for k, m := range members {
-		set[k] = n.Facility(m).Label()
-	}
 
 	var out []Finding
 	targets.Each(func(i int) {
+		// A facility is never its own source, so a target the selector also picks
+		// is not a member that fails to reach it, and does not inflate the set.
+		var mem []int
+		for _, m := range members {
+			if m != i {
+				mem = append(mem, m)
+			}
+		}
+		var off []string
+		for _, m := range offline {
+			if m != i {
+				off = append(off, n.Facility(m).Label())
+			}
+		}
+		set := make([]string, len(mem))
+		for k, m := range mem {
+			set[k] = n.Facility(m).Label()
+		}
+
 		var failing []string
 		missing := map[int]bool{}
 		least := -1
 		for p, pc := range profiles {
 			var lacking []int
-			for _, m := range members {
+			for _, m := range mem {
 				// A member with no connection at all has no entry in reach.
 				if reached := reach[m]; reached == nil || !reached[p].Has(i) {
 					lacking = append(lacking, m)
 				}
 			}
-			have := len(members) - len(lacking)
+			have := len(mem) - len(lacking)
 			if have >= rf.AtLeast {
 				continue
 			}
@@ -834,8 +852,24 @@ func (n *Network) expectFromSet(exp Expectation, sel *Selector, targets Bitset, 
 			names = append(names, n.Facility(m).Label())
 		}
 		f := n.Facility(i)
-		detail := fmt.Sprintf("%s: no facility of the set is online, and at least %d should reach it", exp.Name, rf.AtLeast)
-		if len(members) > 0 {
+		evidence := map[string]any{"expectation": exp.Name, "have": least, "want": rf.AtLeast,
+			"profiles": len(failing), "of": len(profiles), "missing": capped(names)}
+		var detail string
+		switch {
+		case len(mem) == 0:
+			detail = fmt.Sprintf("%s: no facility of the set is online, and at least %d should reach it", exp.Name, rf.AtLeast)
+		case len(mem) < rf.AtLeast:
+			// The set cannot supply atLeast however it is connected, so naming the
+			// members that miss the target would leave the shortfall unexplained:
+			// say what is short, and which selected facilities are offline.
+			cause := ""
+			if len(off) > 0 {
+				cause = fmt.Sprintf(" (%s %s offline)", listed(off), verb(len(off), "is", "are"))
+				evidence["offline"] = capped(off)
+			}
+			detail = fmt.Sprintf("%s: only %d of the set %s online%s, and at least %d should reach it",
+				exp.Name, len(mem), verb(len(mem), "is", "are"), cause, rf.AtLeast)
+		default:
 			detail = fmt.Sprintf("%s: %s %s it%s, and at least %d of %s should",
 				exp.Name, listed(names), verb(len(names), "does not reach", "do not reach"), within, rf.AtLeast, listed(set))
 		}
@@ -845,8 +879,7 @@ func (n *Network) expectFromSet(exp Expectation, sel *Selector, targets Bitset, 
 			Facilities: []string{f.Label()},
 			Profiles:   failing,
 			Detail:     detail,
-			Evidence: map[string]any{"expectation": exp.Name, "have": least, "want": rf.AtLeast,
-				"profiles": len(failing), "of": len(profiles), "missing": capped(names)},
+			Evidence:   evidence,
 			Next: "Find the connection of each missing facility that should reach it and the context entry or " +
 				"exclusion that leaves it out — or, if the expectation is wrong for it, narrow its 'for'.",
 		})
