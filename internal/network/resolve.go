@@ -98,10 +98,29 @@ func (n *Network) Values(c ContextEntry) []string { return n.snap.ValueSets[c.Va
 func (n *Network) empty() Bitset { return NewBitset(len(n.snap.Facilities)) }
 
 // Profile is a kind of order, as far as connections can tell orders apart: the
-// tags it carries.
+// tags it carries and, when the profile declares them, the categories of its
+// items and its recipient's country.
 type Profile struct {
-	Tags   []TagValue
-	values map[string]bool
+	Tags []TagValue
+	// Categories are the category ids the order's items are in. Empty means the
+	// profile does not say, which leaves a CATEGORY entry conditional.
+	Categories []string
+	// Recipient is where the order is going. Nil means the profile does not say,
+	// which leaves the recipient's address entries conditional.
+	Recipient *Recipient
+
+	values     map[string]bool
+	categories map[string]bool
+}
+
+// Recipient is the part of the final recipient's address a profile declares.
+//
+// Only the country is here. A TARGET_COUNTRY entry holds country codes, which a
+// profile can state exactly. A TARGET_POSTALCODE entry's values are not
+// documented as exact codes, prefixes or ranges, so fft does not guess: such an
+// entry stays conditional.
+type Recipient struct {
+	Country string `yaml:"country,omitempty" json:"country,omitempty"`
 }
 
 // NewProfile is the profile of an order carrying tags.
@@ -113,18 +132,53 @@ func NewProfile(tags []TagValue) Profile {
 	return p
 }
 
+// With is p for an order whose items are in categories and whose recipient is
+// at recipient, either of which may be empty. The categories are sorted and
+// deduplicated so that the same declaration is always the same profile.
+func (p Profile) With(categories []string, recipient *Recipient) Profile {
+	p.Categories = slices.Compact(slices.Sorted(slices.Values(categories)))
+	p.categories = make(map[string]bool, len(p.Categories))
+	for _, c := range p.Categories {
+		p.categories[c] = true
+	}
+	p.Recipient = nil
+	if recipient != nil && recipient.Country != "" {
+		r := *recipient
+		p.Recipient = &r
+	}
+	return p
+}
+
 // String is the profile as id=value pairs, the form `fft network reach --tag`
-// takes them in.
+// takes them in, followed by the categories and the recipient when it declares
+// them: orderType=restock category=A,B recipient.country=DE. Findings,
+// suppressions and report columns tell profiles apart by this string, so it
+// names everything that can change a verdict.
 func (p Profile) String() string {
-	if len(p.Tags) == 0 {
+	parts := make([]string, 0, 3)
+	if len(p.Tags) > 0 {
+		pairs := make([]string, len(p.Tags))
+		for i, t := range p.Tags {
+			pairs[i] = t.ID + "=" + t.Value
+		}
+		parts = append(parts, strings.Join(pairs, ","))
+	}
+	if len(p.Categories) > 0 {
+		parts = append(parts, "category="+strings.Join(p.Categories, ","))
+	}
+	if p.Recipient != nil {
+		parts = append(parts, "recipient.country="+p.Recipient.Country)
+	}
+	if len(parts) == 0 {
 		return "(no tags)"
 	}
-	parts := make([]string, len(p.Tags))
-	for i, t := range p.Tags {
-		parts[i] = t.ID + "=" + t.Value
-	}
-	return strings.Join(parts, ",")
+	return strings.Join(parts, " ")
 }
+
+// TagKey is the profile's tags alone, as [Profile.String] spells a profile
+// without categories or a recipient. The decision logs only ever record tags,
+// so this is the form a declared profile is compared with a routed one in.
+func (p Profile) TagKey() string { return NewProfile(p.Tags).String() }
 
 // matches reports whether the order carries any of values.
 //
@@ -140,6 +194,44 @@ func (p Profile) matches(values []string) (string, bool) {
 	return "", false
 }
 
+// decides reports whether p says enough to evaluate a context entry of type t,
+// instead of leaving it conditional.
+func (p Profile) decides(t string) bool {
+	switch t {
+	case ContextTag:
+		return true
+	case ContextCategory:
+		return len(p.Categories) > 0
+	case ContextTargetCountry:
+		return p.Recipient != nil
+	}
+	return false
+}
+
+// matchesEntry is [Profile.matches] for any context type p decides: the value
+// of the entry the order has, if it has one.
+func (p Profile) matchesEntry(t string, values []string) (string, bool) {
+	switch t {
+	case ContextCategory:
+		for _, v := range values {
+			if p.categories[v] {
+				return v, true
+			}
+		}
+	case ContextTargetCountry:
+		// Case-insensitive: the profile's country is validated upper case, but
+		// a connection can be configured with either.
+		for _, v := range values {
+			if strings.EqualFold(v, p.Recipient.Country) {
+				return v, true
+			}
+		}
+	default:
+		return p.matches(values)
+	}
+	return "", false
+}
+
 // Verdict is whether a connection applies to an order profile.
 type Verdict uint8
 
@@ -150,7 +242,7 @@ const (
 	// Excluded: a context entry rules the profile out, whatever the facility.
 	Excluded
 	// Conditional: the connection applies only to some orders of the profile —
-	// it depends on an item's category or the recipient's address, which a tag
+	// it depends on an item's category or the recipient's address, which the
 	// profile does not say. It is never counted as coverage, and never as a gap.
 	Conditional
 )
@@ -200,15 +292,16 @@ func (n *Network) Applies(e *Edge, p Profile) (Verdict, int) {
 		switch {
 		case !knownOperator(c.Operator):
 			r.conditional(i)
-		case c.Type == ContextTag:
-			_, hit := p.matches(n.Values(c))
+		case p.decides(c.Type):
+			_, hit := p.matchesEntry(c.Type, n.Values(c))
 			if hit == (c.Operator == OperatorNot) {
 				return Excluded, i
 			}
 		case c.Type == ContextFacility, c.Type == ContextFacilityGroup:
 		default:
-			// CATEGORY and the recipient's address, and any type the API grows
-			// later: true for some orders of this profile, false for others.
+			// CATEGORY and the recipient's address when the profile does not
+			// declare them, and any type the API grows later: true for some
+			// orders of this profile, false for others.
 			r.conditional(i)
 		}
 	}
@@ -372,13 +465,13 @@ func (n *Network) Explain(e *Edge, i int, p Profile) Reason {
 			if conditional.Entry < 0 {
 				conditional = out(k, "context[%d] has the operator %s, which fft cannot evaluate", k, c.Operator)
 			}
-		case c.Type == ContextTag:
-			v, hit := p.matches(values)
+		case p.decides(c.Type):
+			v, hit := p.matchesEntry(c.Type, values)
 			switch {
 			case not && hit:
-				return out(k, "context[%d] %s NOT: the order carries %s", k, c.Type, v)
+				return out(k, "context[%d] %s NOT: %s", k, c.Type, p.holds(c.Type, v))
 			case !not && !hit:
-				return out(k, "context[%d] %s: the order carries none of %s", k, c.Type, list(values))
+				return out(k, "context[%d] %s: %s", k, c.Type, p.lacks(c.Type, values))
 			}
 		case c.Type == ContextFacility || c.Type == ContextFacilityGroup:
 			set := n.facilitySet(c.Values)
@@ -403,6 +496,28 @@ func (n *Network) Explain(e *Edge, i int, p Profile) Reason {
 		return conditional
 	}
 	return Reason{Applies: true, Entry: -1, Why: "every context entry passes"}
+}
+
+// holds says what the profile has that a NOT entry names.
+func (p Profile) holds(t, v string) string {
+	switch t {
+	case ContextCategory:
+		return "the order line is in category " + v
+	case ContextTargetCountry:
+		return "the recipient is in " + v
+	}
+	return "the order carries " + v
+}
+
+// lacks says why a positive entry lists nothing the profile has.
+func (p Profile) lacks(t string, values []string) string {
+	switch t {
+	case ContextCategory:
+		return "the order line is in none of " + list(values)
+	case ContextTargetCountry:
+		return "the recipient is in " + p.Recipient.Country + ", not in " + list(values)
+	}
+	return "the order carries none of " + list(values)
 }
 
 // list shortens a value list for a sentence. A FACILITY entry can list hundreds.

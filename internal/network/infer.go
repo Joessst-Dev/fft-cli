@@ -37,7 +37,7 @@ type Config struct {
 	// Hub, Store and Supplier pick the roles; nil is the default for each.
 	Hub, Store, Supplier *Selector
 	// Declared replaces the inferred order profiles, when set.
-	Declared [][]TagValue
+	Declared []Profile
 	Expect   []Expectation
 	// Suppress are the suppressions still in force.
 	Suppress []Suppression
@@ -265,8 +265,8 @@ type ProfileCount struct {
 func (n *Network) InferProfiles(cfg Config) []ProfileCount {
 	if len(cfg.Declared) > 0 {
 		out := make([]ProfileCount, len(cfg.Declared))
-		for i, tags := range cfg.Declared {
-			out[i] = ProfileCount{Profile: NewProfile(tags)}
+		for i, p := range cfg.Declared {
+			out[i] = ProfileCount{Profile: p}
 		}
 		return out
 	}

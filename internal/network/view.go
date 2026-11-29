@@ -234,7 +234,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		if tags == nil {
 			tags = []TagValue{}
 		}
-		flags, portable := reachFlags(tags)
+		flags, portable := reachFlags(pc.Profile)
 		v.Profiles[i] = ViewProfile{Name: pc.Profile.String(), Tags: tags, Orders: pc.Orders, ReachFlags: flags, Unportable: !portable}
 	}
 
@@ -326,15 +326,26 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	return v
 }
 
-// reachFlags spells tags as the --tag flags of 'fft network reach', each
-// quoted, with a leading space apiece so the string appends to a command line.
-func reachFlags(tags []TagValue) (flags string, portable bool) {
+// reachFlags spells a profile as the flags of 'fft network reach' that rebuild
+// it: --tag for each tag, --category for each category, --recipient-country for
+// the recipient. Each is quoted, with a leading space apiece so the string
+// appends to a command line.
+func reachFlags(p Profile) (flags string, portable bool) {
 	var b strings.Builder
 	portable = true
-	for _, t := range tags {
-		arg, ok := shellquote.Quote(t.ID + "=" + t.Value)
-		b.WriteString(" --tag " + arg)
+	add := func(flag, value string) {
+		arg, ok := shellquote.Quote(value)
+		b.WriteString(" --" + flag + " " + arg)
 		portable = portable && ok
+	}
+	for _, t := range p.Tags {
+		add("tag", t.ID+"="+t.Value)
+	}
+	for _, c := range p.Categories {
+		add("category", c)
+	}
+	if p.Recipient != nil {
+		add("recipient-country", p.Recipient.Country)
 	}
 	return b.String(), portable
 }
