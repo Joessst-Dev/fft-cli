@@ -210,8 +210,12 @@ func (n *networkScreen) want() tea.Cmd {
 func (n *networkScreen) forget() {
 	n.status = nil
 	n.gen++
-	if n.shown != shownCrawl {
+	// Keyed on the run, not on what is shown: a crawl that has finished leaves
+	// shownCrawl behind, and its summary names the previous project's snapshot.
+	if n.crawl == 0 {
 		n.shown, n.ran = shownNothing, shellCommand{}
+		n.summary = nil
+		n.crawlLog.reset()
 	}
 	n.findings, n.reach, n.problems, n.notes = nil, nil, nil, nil
 	n.cursor, n.detail = 0, false
@@ -322,8 +326,16 @@ func (n *networkScreen) snapshot() tea.Cmd {
 		n.shown, n.detail = shownCrawl, false
 		return nil
 	}
+	// Fails closed: a plain snapshot discards an interrupted crawl's journal, so
+	// running it is the destructive step, and an unknown status (not yet read,
+	// just forgotten on a project switch, or failed to read) cannot be taken to
+	// mean there is no journal.
+	if n.status == nil {
+		n.succeed("Still looking for an interrupted crawl. Press s again in a moment, or ctrl+r.")
+		return nil
+	}
 	args := []string{"network", "snapshot"}
-	if n.status != nil && n.status.Journal.Exists {
+	if n.status.Journal.Exists {
 		n.confirm("An interrupted crawl can be resumed. Start over, and discard what it read?",
 			"Its journal is "+n.status.Journal.Path+". Press n, then r, to resume it instead.",
 			n.display(args), func() tea.Cmd { return n.startCrawl(args) })

@@ -362,6 +362,19 @@ var _ = Describe("fft network status", func() {
 		Expect(st.Snapshot.Exists).To(BeFalse())
 	})
 
+	It("reports an existing empty file as size 0, not as a file with no size", func() {
+		// A journal truncated by a crash: exists with no size would be the
+		// ambiguity the missing-file case avoids.
+		Expect(os.WriteFile(path+network.JournalSuffix, nil, 0o600)).To(Succeed())
+
+		st := status("--snapshot", path)
+
+		Expect(st.Journal.Exists).To(BeTrue())
+		Expect(st.Journal.Size).NotTo(BeNil())
+		Expect(*st.Journal.Size).To(BeZero())
+		Expect(st.Snapshot.Size).To(BeNil(), "a missing file has no size")
+	})
+
 	It("puts the report beside the snapshot, where fft network report writes it", func() {
 		Expect(network.Save(path, gappySnapshot())).To(Succeed())
 		Expect(c.run("network", "report", "--snapshot", path)).To(Equal(exitcode.OK))

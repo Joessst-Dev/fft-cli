@@ -25,12 +25,13 @@ sends no request.`
 
 // networkFile is one file `network status` reports on. ModifiedAt and Size are
 // left out while the file is not there, so that a missing file has no
-// plausible-looking zero date.
+// plausible-looking zero date. Size is a pointer so that an existing empty file
+// (a journal truncated by a crash) still says size 0.
 type networkFile struct {
 	Path       string     `json:"path" yaml:"path"`
 	Exists     bool       `json:"exists" yaml:"exists"`
 	ModifiedAt *time.Time `json:"modifiedAt,omitempty" yaml:"modifiedAt,omitempty"`
-	Size       int64      `json:"size,omitempty" yaml:"size,omitempty"`
+	Size       *int64     `json:"size,omitempty" yaml:"size,omitempty"`
 }
 
 // networkStatus is `network status`'s document. It is what the TUI's Network
@@ -115,6 +116,6 @@ func statNetworkFile(path string) (networkFile, error) {
 	case err != nil:
 		return networkFile{}, err
 	}
-	mod := info.ModTime().UTC()
-	return networkFile{Path: path, Exists: true, ModifiedAt: &mod, Size: info.Size()}, nil
+	mod, size := info.ModTime().UTC(), info.Size()
+	return networkFile{Path: path, Exists: true, ModifiedAt: &mod, Size: &size}, nil
 }

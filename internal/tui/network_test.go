@@ -332,4 +332,53 @@ var _ = Describe("the Network screen", func() {
 		Expect(h.view()).NotTo(ContainSubstring("no-source"))
 		Expect(h.lookup("network", "status")).NotTo(BeZero())
 	})
+
+	It("forgets a crawl that has finished when the project changes, instead of showing it under the new project", func() {
+		open(false, false, false)
+		h.press("s")
+		h.finish(ok(`{"path":"/cache/network/staging.snapshot.json.gz","facilities":120,"online":118,`+
+			`"connections":340,"groups":2,"strategies":1,"decisionLogs":250,"orderProfiles":4,"pauses":0,"duration":"1h2m0s"}`),
+			"network", "snapshot")
+		Expect(h.view()).To(MatchRegexp(`120\s+118\s+340`))
+
+		h.m.s.selectProject("prod")
+		h.send(nil)
+
+		// The summary names project A's snapshot; `y` would copy that path for B.
+		Expect(h.view()).NotTo(MatchRegexp(`120\s+118\s+340`))
+		Expect(h.m.network.copyText()).NotTo(ContainSubstring("staging.snapshot"))
+	})
+
+	Describe("starting a snapshot before the screen knows whether a journal is there", func() {
+		snapshotsStarted := func() int {
+			n := 0
+			for _, line := range h.r.commandLines() {
+				if strings.Contains(line, "network snapshot") {
+					n++
+				}
+			}
+			return n
+		}
+
+		It("does not start one before the status read has answered", func() {
+			h.press("9")
+
+			h.press("s")
+
+			// A plain snapshot discards an interrupted crawl's journal, so an
+			// unknown status must not be read as "there is none".
+			Expect(snapshotsStarted()).To(BeZero())
+			Expect(h.view()).To(ContainSubstring("Still looking for an interrupted crawl"))
+		})
+
+		It("does not start one right after a project switch, until the files are looked at again", func() {
+			open(false, true, false)
+			h.m.s.selectProject("prod")
+			h.send(nil)
+
+			h.press("s")
+
+			Expect(snapshotsStarted()).To(BeZero())
+		})
+	})
 })
