@@ -846,6 +846,12 @@ func (n *Network) overReached(exp Expectation, profiles []ProfileCount, sources,
 	if d := exp.ReachableFrom.MaxTransitDays; d != nil {
 		within = fmt.Sprintf(" within %g days", *d)
 	}
+	// The upper bound counts only connections within the ceiling, so the
+	// message must say so: without it, "at most 0 hubs should" reads as a ban
+	// on every hub, which is a stricter invariant than the one configured.
+	if c := exp.ReachableFrom.MaxCost; c != nil {
+		within += fmt.Sprintf(" at a cost of at most %g", *c)
+	}
 	role := exp.ReachableFrom.Role
 	var out []Finding
 	for _, i := range sortedKeys(over) {

@@ -461,8 +461,10 @@ func withinCost(e *Edge, ceiling float64) bool {
 }
 
 // cannotJudgeCost says why an expectation with a maxCost cannot be judged, ""
-// when it can. Counting no connection at all would report every facility it is
-// about as unreached, which is a finding about the snapshot, not the network.
+// when it can. Counting no connection at all would misjudge both bounds: an
+// atLeast would report every facility it is about as unreached, a finding about
+// the snapshot rather than the network, and an atMost would pass silently, the
+// worse failure for an exclusion invariant.
 func (n *Network) cannotJudgeCost(exp Expectation) string {
 	if exp.ReachableFrom.MaxCost == nil {
 		return ""

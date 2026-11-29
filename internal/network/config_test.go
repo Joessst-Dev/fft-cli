@@ -699,6 +699,8 @@ var _ = Describe("checking with a config file", func() {
 				f := finding(r, network.RuleExpect, "BER-01")
 				Expect(f.Evidence).To(HaveKeyWithValue("sources", ConsistOf("HUB-01")))
 				Expect(f.Evidence).To(HaveKeyWithValue("connections", ConsistOf("h1")))
+				Expect(f.Detail).To(ContainSubstring("at a cost of at most 4.5"),
+					"without it the finding reads as if no hub may reach the facility at all")
 			})
 
 			It("does not count a connection without a cost, or one charged per unit", func() {
