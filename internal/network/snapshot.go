@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -21,7 +22,12 @@ import (
 // version below it, and refuses one above it: a newer fft may have changed what a
 // field means, and a check that silently misread its input would report gaps that
 // are not there, or miss ones that are.
-const SchemaVersion = 1
+//
+// Version 2 added the connection details a check reads beyond routing: cut-off
+// times, costs, non-delivery days and packaging units ([Snapshot.Schedules],
+// [Edge.Costs]). A version 1 snapshot loads with those absent, which
+// [Snapshot.HasConnectionDetails] tells apart from a connection that has none.
+const SchemaVersion = 2
 
 // maxSnapshot bounds what [Load] will decompress. A production-size network is
 // tens of megabytes once its context values are interned; a file that inflates to
@@ -46,6 +52,12 @@ type Snapshot struct {
 	// facility ids on thousands of connections, and interning is what turns
 	// gigabytes of raw connections into a file that loads in seconds.
 	ValueSets [][]string `json:"valueSets"`
+
+	// Schedules holds every distinct cut-off table, non-delivery table and
+	// packaging-unit list once, as canonical JSON; an [Edge] points into it. The
+	// connections of one carrier repeat the same tables by the thousand, so, like
+	// ValueSets, interning is what keeps the file small.
+	Schedules []json.RawMessage `json:"schedules,omitempty"`
 
 	Groups []Group `json:"groups"`
 	Tags   []Tag   `json:"tags"`
@@ -126,7 +138,35 @@ type Edge struct {
 	Context []ContextEntry `json:"context,omitempty"`
 	// Transit is the connection's fallbackTransitTime, when it has one.
 	Transit *Transit `json:"transit,omitempty"`
+
+	// Costs are the connection's fallbackCosts. Unlike the tables below they are
+	// a few numbers, so they stay on the edge.
+	Costs []Cost `json:"costs,omitempty"`
+	// Cutoffs, NonDelivery and Packaging index [Snapshot.Schedules]: the
+	// connection's cutoffTimes, nonDeliveryDays and packagingUnitsByContexts. nil
+	// means the connection has none (or, on a version 1 snapshot, that it was
+	// not read: see [Snapshot.HasConnectionDetails]).
+	Cutoffs     *int `json:"cutoffs,omitempty"`
+	NonDelivery *int `json:"nonDelivery,omitempty"`
+	Packaging   *int `json:"packaging,omitempty"`
 }
+
+// Cost is one of a connection's fallback costs, in major units: the API stores
+// the smallest subunit (cents) with the currency's decimal places, and a check
+// compares amounts, not cents.
+type Cost struct {
+	Amount   float64 `json:"amount"`
+	Currency string  `json:"currency"`
+	// Unit is the measurement unit of the cost's coefficient when the cost is
+	// charged per unit (per kilogram, say), empty for a flat cost. A per-unit
+	// price and a flat one are not comparable.
+	Unit string `json:"unit,omitempty"`
+}
+
+// defaultDecimalPlaces is what a cost without decimalPlaces is read with. The
+// spec leaves it optional and undefaulted; two is its own example, and the
+// default of the packaging-unit prices.
+const defaultDecimalPlaces = 2
 
 // Target is where a connection leads. A MANAGED_FACILITY or SUPPLIER target
 // without a FacilityRef is a wildcard: every facility of that type, narrowed by
@@ -245,6 +285,12 @@ func Save(path string, s *Snapshot) error {
 	return nil
 }
 
+// HasConnectionDetails reports whether the crawl read each connection's cut-off
+// times, costs and non-delivery days. A snapshot of format 1 did not, so its
+// connections look as if they had none, and a rule about them must not read that
+// as a finding.
+func (s *Snapshot) HasConnectionDetails() bool { return s.SchemaVersion >= 2 }
+
 // Load reads a snapshot [Save] wrote.
 func Load(path string) (*Snapshot, error) {
 	f, err := os.Open(path)
@@ -286,12 +332,18 @@ func Load(path string) (*Snapshot, error) {
 }
 
 // validate refuses a snapshot whose context entries point past its value sets,
-// which would otherwise panic the resolver half-way through a check.
+// or whose connections point past its schedules, which would otherwise panic
+// the resolver or a rule half-way through a check.
 func (s *Snapshot) validate() error {
 	for _, e := range s.Edges {
 		for _, c := range e.Context {
 			if c.Values < 0 || c.Values >= len(s.ValueSets) {
 				return fmt.Errorf("connection %s has a context entry with no value set", e.ID)
+			}
+		}
+		for _, i := range []*int{e.Cutoffs, e.NonDelivery, e.Packaging} {
+			if i != nil && (*i < 0 || *i >= len(s.Schedules)) {
+				return fmt.Errorf("connection %s points at a schedule the snapshot does not have", e.ID)
 			}
 		}
 	}
@@ -304,10 +356,72 @@ func (s *Snapshot) validate() error {
 type builder struct {
 	snap  Snapshot
 	index map[string]int
+	// schedules maps a schedule's canonical JSON to its index.
+	schedules map[string]int
 }
 
 func newBuilder() *builder {
-	return &builder{index: map[string]int{}}
+	return &builder{index: map[string]int{}, schedules: map[string]int{}}
+}
+
+// interned is what one batch of connections added to the snapshot's tables, in
+// index order: what the journal has to write before it writes their edges.
+type interned struct {
+	values, schedules []int
+}
+
+// internSchedule returns the index of raw's schedule, and whether it is new.
+// An absent, null or empty value is no schedule at all: nil.
+//
+// The key is the value re-encoded through a generic decode, which sorts object
+// keys, so two connections whose documents differ only in key order share one
+// entry. Array order is kept: it can be meaningful, and a table that merely
+// lists days in another order is not worth a normalisation that could be wrong.
+func (b *builder) internSchedule(raw json.RawMessage) (*int, bool, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, false, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, false, err
+	}
+	if emptyValue(v) {
+		return nil, false, nil
+	}
+	canon, err := json.Marshal(v)
+	if err != nil {
+		return nil, false, err
+	}
+	if i, ok := b.schedules[string(canon)]; ok {
+		return &i, false, nil
+	}
+	i := len(b.snap.Schedules)
+	b.snap.Schedules = append(b.snap.Schedules, canon)
+	b.schedules[string(canon)] = i
+	return &i, true, nil
+}
+
+// emptyValue reports whether a decoded JSON value says nothing: null, an empty
+// list, or an object all of whose members say nothing. The API sends
+// {"weekdays":[],"overwrites":[]} for a connection with no cut-off.
+func emptyValue(v any) bool {
+	switch v := v.(type) {
+	case nil:
+		return true
+	case []any:
+		return len(v) == 0
+	case map[string]any:
+		for _, m := range v {
+			if !emptyValue(m) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 // intern returns the index of values' set, and whether it is new.
@@ -338,18 +452,30 @@ type rawConnection struct {
 		Values   []string `json:"values"`
 	} `json:"context"`
 	Transit *Transit `json:"fallbackTransitTime"`
+
+	CutoffTimes     json.RawMessage `json:"cutoffTimes"`
+	NonDeliveryDays json.RawMessage `json:"nonDeliveryDays"`
+	Packaging       json.RawMessage `json:"packagingUnitsByContexts"`
+	FallbackCosts   []struct {
+		Value         float64 `json:"value"`
+		Currency      string  `json:"currency"`
+		DecimalPlaces *int    `json:"decimalPlaces"`
+		Coefficient   *struct {
+			MeasurementUnit string `json:"measurementUnit"`
+		} `json:"deliveryCostCoefficient"`
+	} `json:"fallbackCosts"`
 }
 
 // edges decodes one facility's connections, interning their context values.
-// It returns the edges and the value sets that were new, in index order, which
-// is what the journal needs to write before it writes the edges.
-func (b *builder) edges(source string, raws []json.RawMessage) ([]Edge, []int, error) {
+// It returns the edges and the value sets and schedules that were new, in index
+// order, which is what the journal needs to write before it writes the edges.
+func (b *builder) edges(source string, raws []json.RawMessage) ([]Edge, interned, error) {
 	out := make([]Edge, 0, len(raws))
-	var fresh []int
+	var fresh interned
 	for _, raw := range raws {
 		var c rawConnection
 		if err := json.Unmarshal(raw, &c); err != nil {
-			return nil, nil, fmt.Errorf("decode a connection of %s: %w", source, err)
+			return nil, interned{}, fmt.Errorf("decode a connection of %s: %w", source, err)
 		}
 		e := Edge{
 			ID:     c.ID,
@@ -365,9 +491,35 @@ func (b *builder) edges(source string, raws []json.RawMessage) ([]Edge, []int, e
 		for _, ctx := range c.Context {
 			i, isNew := b.intern(ctx.Values)
 			if isNew {
-				fresh = append(fresh, i)
+				fresh.values = append(fresh.values, i)
 			}
 			e.Context = append(e.Context, ContextEntry{Type: ctx.Type, Operator: ctx.Operator, Values: i})
+		}
+		for _, d := range []struct {
+			raw  json.RawMessage
+			dst  **int
+			what string
+		}{{c.CutoffTimes, &e.Cutoffs, "cutoffTimes"}, {c.NonDeliveryDays, &e.NonDelivery, "nonDeliveryDays"},
+			{c.Packaging, &e.Packaging, "packagingUnitsByContexts"}} {
+			i, isNew, err := b.internSchedule(d.raw)
+			if err != nil {
+				return nil, interned{}, fmt.Errorf("decode the %s of connection %s: %w", d.what, c.ID, err)
+			}
+			if isNew {
+				fresh.schedules = append(fresh.schedules, *i)
+			}
+			*d.dst = i
+		}
+		for _, fc := range c.FallbackCosts {
+			places := defaultDecimalPlaces
+			if fc.DecimalPlaces != nil {
+				places = *fc.DecimalPlaces
+			}
+			cost := Cost{Amount: fc.Value / math.Pow10(places), Currency: fc.Currency}
+			if fc.Coefficient != nil {
+				cost.Unit = fc.Coefficient.MeasurementUnit
+			}
+			e.Costs = append(e.Costs, cost)
 		}
 		out = append(out, e)
 	}

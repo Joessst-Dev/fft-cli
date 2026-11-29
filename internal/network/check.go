@@ -28,7 +28,8 @@ const (
 func RuleIDs() []string {
 	return []string{RuleNoSource, RulePeerCoverage, RuleExpect, RuleDanglingRef, RuleOfflineRef,
 		RuleDuplicateEdge, RuleStrategyInUse, RuleStrategyCategory, RuleStrategyInactive, RuleStrategyExpired,
-		RuleStrategyFallback, RuleStrategyNoRating, RuleToolkitHardcodeID, RuleConfigDrift}
+		RuleStrategyFallback, RuleStrategyNoRating, RuleToolkitHardcodeID,
+		RuleConnectionNeverDelivers, RuleConnectionNoCutoff, RuleConnectionCostOutlier, RuleConfigDrift}
 }
 
 // Finding is one problem a check found.
@@ -89,6 +90,10 @@ type Report struct {
 	// Suppressed are the findings a suppression in force accepted. They are
 	// counted on stderr, so a suppression can never hide that it is hiding.
 	Suppressed []Finding
+	// Skipped are the rules, and the expectations, the check could not run
+	// because the snapshot predates what they read. They are named on stderr: a
+	// rule that did not run found nothing, and the two must not look alike.
+	Skipped []Skipped
 }
 
 // Check runs the rules cfg selects over the network.
@@ -119,11 +124,18 @@ func (n *Network) Check(cfg Config) Report {
 		r.Findings = append(r.Findings, n.duplicateEdges()...)
 	}
 	if run(RuleExpect) {
-		r.Findings = append(r.Findings, n.expectations(cfg, r)...)
+		findings, skipped := n.expectations(cfg, r)
+		r.Findings = append(r.Findings, findings...)
+		r.Skipped = append(r.Skipped, skipped...)
 	}
 	if slices.ContainsFunc(RuleIDs(), func(id string) bool { return strings.HasPrefix(id, "strategy-") && run(id) }) ||
 		run(RuleToolkitHardcodeID) {
 		r.Findings = append(r.Findings, n.strategyRules(run)...)
+	}
+	if slices.ContainsFunc(connectionRuleIDs, run) {
+		findings, skipped := n.connectionRules(r, run)
+		r.Findings = append(r.Findings, findings...)
+		r.Skipped = append(r.Skipped, skipped...)
 	}
 	if run(RuleConfigDrift) && cfg.FromFile {
 		r.Findings = append(r.Findings, n.drift(cfg, r)...)
@@ -708,9 +720,14 @@ func (r Report) roleSet(role string) Bitset {
 // expectations checks each declared expectation: every facility it is about
 // is reached by at least AtLeast, and at most AtMost, distinct sources of its
 // role, for every order profile.
-func (n *Network) expectations(cfg Config, r Report) []Finding {
+func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 	var out []Finding
+	var skipped []Skipped
 	for _, exp := range cfg.Expect {
+		if reason := n.cannotJudgeCost(exp); reason != "" {
+			skipped = append(skipped, Skipped{Rule: exp.Name, Reason: reason})
+			continue
+		}
 		targets := r.roleSet(exp.For.Role).Clone()
 		targets.And(n.Select(&Selector{Where: exp.For.Where}))
 		// Only the profiles the expectation is scoped to are evaluated, which also
@@ -722,7 +739,7 @@ func (n *Network) expectations(cfg Config, r Report) []Finding {
 			continue
 		}
 		sources := r.roleSet(exp.ReachableFrom.Role)
-		counts := n.sourceCounts(sources, targets, profiles, exp.ReachableFrom.MaxTransitDays)
+		counts := n.sourceCounts(sources, targets, profiles, exp.ReachableFrom.MaxTransitDays, exp.ReachableFrom.MaxCost)
 
 		type short struct {
 			profiles []string
@@ -749,6 +766,9 @@ func (n *Network) expectations(cfg Config, r Report) []Finding {
 		if d := exp.ReachableFrom.MaxTransitDays; d != nil {
 			within = fmt.Sprintf(" within %g days", *d)
 		}
+		if c := exp.ReachableFrom.MaxCost; c != nil {
+			within += fmt.Sprintf(" at a cost of at most %g", *c)
+		}
 		for _, i := range sortedKeys(shorts) {
 			s := shorts[i]
 			f := n.Facility(i)
@@ -769,7 +789,7 @@ func (n *Network) expectations(cfg Config, r Report) []Finding {
 		}
 		out = append(out, n.overReached(exp, profiles, sources, targets, counts)...)
 	}
-	return out
+	return out, skipped
 }
 
 // overReached is the findings for an expectation's upper bound: the facilities
@@ -823,11 +843,18 @@ func (n *Network) overReached(exp Expectation, profiles []ProfileCount, sources,
 	for i, x := range over {
 		failing[i] = x.failing
 	}
-	carriers := n.reachingEdges(sources, subjects, profiles, failing, exp.ReachableFrom.MaxTransitDays)
+	carriers := n.reachingEdges(sources, subjects, profiles, failing, exp.ReachableFrom.MaxTransitDays,
+		exp.ReachableFrom.MaxCost)
 
 	within := ""
 	if d := exp.ReachableFrom.MaxTransitDays; d != nil {
 		within = fmt.Sprintf(" within %g days", *d)
+	}
+	// The upper bound counts only connections within the ceiling, so the
+	// message must say so: without it, "at most 0 hubs should" reads as a ban
+	// on every hub, which is a stricter invariant than the one configured.
+	if c := exp.ReachableFrom.MaxCost; c != nil {
+		within += fmt.Sprintf(" at a cost of at most %g", *c)
 	}
 	// The sources are a role's facilities, or the members of a named set.
 	role := exp.ReachableFrom.sourceNoun()
@@ -878,7 +905,7 @@ type reachers struct{ sources, connections []string }
 // index), judged exactly as [Network.sourceCounts] judges them. It is the slow
 // half, which names the sources, so it runs only when a subject is over a
 // bound, and such subjects are expected to be few.
-func (n *Network) reachingEdges(sources, subjects Bitset, profiles []ProfileCount, failing map[int]map[int]bool, maxDays *float64) map[int]*reachers {
+func (n *Network) reachingEdges(sources, subjects Bitset, profiles []ProfileCount, failing map[int]map[int]bool, maxDays, maxCost *float64) map[int]*reachers {
 	out := map[int]*reachers{}
 	seenSource := map[int]map[int]bool{}
 	for k := range n.snap.Edges {
@@ -888,6 +915,9 @@ func (n *Network) reachingEdges(sources, subjects Bitset, profiles []ProfileCoun
 			continue
 		}
 		if maxDays != nil && (e.Transit == nil || e.Transit.Max > *maxDays) {
+			continue
+		}
+		if maxCost != nil && !withinCost(e, *maxCost) {
 			continue
 		}
 		hit := n.StaticTargets(e)
@@ -943,14 +973,15 @@ func expectationProfiles(exp Expectation, all []ProfileCount) []ProfileCount {
 
 // sourceCounts is, per profile and per target, how many distinct sources reach
 // it through connections that apply to the profile (and, with maxDays, arrive
-// in time). It works source by source, so the memory it needs is one set per
-// distinct context signature of one source, whatever the network's size.
-func (n *Network) sourceCounts(sources, targets Bitset, profiles []ProfileCount, maxDays *float64) [][]int {
+// in time; with maxCost, at a price within it). It works source by source, so
+// the memory it needs is one set per distinct context signature of one source,
+// whatever the network's size.
+func (n *Network) sourceCounts(sources, targets Bitset, profiles []ProfileCount, maxDays, maxCost *float64) [][]int {
 	counts := make([][]int, len(profiles))
 	for p := range counts {
 		counts[p] = make([]int, n.Len())
 	}
-	n.eachSourceReach(sources, targets, profiles, maxDays, func(_, p int, reached Bitset) {
+	n.eachSourceReach(sources, targets, profiles, maxDays, maxCost, func(_, p int, reached Bitset) {
 		reached.Each(func(i int) { counts[p][i]++ })
 	})
 	return counts
@@ -960,9 +991,9 @@ func (n *Network) sourceCounts(sources, targets Bitset, profiles []ProfileCount,
 // counted as sourceCounts counts them. It keeps one set per source and profile,
 // which is affordable only for a set of sources somebody named: a role's worth
 // of them is what sourceCounts is for.
-func (n *Network) sourceReach(sources, targets Bitset, profiles []ProfileCount, maxDays *float64) map[int][]Bitset {
+func (n *Network) sourceReach(sources, targets Bitset, profiles []ProfileCount, maxDays, maxCost *float64) map[int][]Bitset {
 	reach := map[int][]Bitset{}
-	n.eachSourceReach(sources, targets, profiles, maxDays, func(src, p int, reached Bitset) {
+	n.eachSourceReach(sources, targets, profiles, maxDays, maxCost, func(src, p int, reached Bitset) {
 		if reach[src] == nil {
 			reach[src] = make([]Bitset, len(profiles))
 		}
@@ -974,7 +1005,7 @@ func (n *Network) sourceReach(sources, targets Bitset, profiles []ProfileCount, 
 // eachSourceReach calls visit for every source that has a connection and every
 // profile, with the targets that source reaches for it. The set is reused
 // between calls: a visitor that keeps it must clone it.
-func (n *Network) eachSourceReach(sources, targets Bitset, profiles []ProfileCount, maxDays *float64, visit func(src, p int, reached Bitset)) {
+func (n *Network) eachSourceReach(sources, targets Bitset, profiles []ProfileCount, maxDays, maxCost *float64, visit func(src, p int, reached Bitset)) {
 	bySource := map[int][]int{}
 	for k := range n.snap.Edges {
 		e := &n.snap.Edges[k]
@@ -983,6 +1014,9 @@ func (n *Network) eachSourceReach(sources, targets Bitset, profiles []ProfileCou
 			continue
 		}
 		if maxDays != nil && (e.Transit == nil || e.Transit.Max > *maxDays) {
+			continue
+		}
+		if maxCost != nil && !withinCost(e, *maxCost) {
 			continue
 		}
 		bySource[src] = append(bySource[src], k)
@@ -1046,12 +1080,15 @@ func (n *Network) expectFromSet(exp Expectation, sel *Selector, targets Bitset, 
 	sources.Each(func(i int) { members = append(members, i) })
 	selected.AndNot(sources)
 	selected.Each(func(i int) { offline = append(offline, i) })
-	reach := n.sourceReach(sources, targets, profiles, rf.MaxTransitDays)
+	reach := n.sourceReach(sources, targets, profiles, rf.MaxTransitDays, rf.MaxCost)
 	counts := reachCounts(reach, n.Len(), len(profiles))
 
 	within := ""
 	if d := rf.MaxTransitDays; d != nil {
 		within = fmt.Sprintf(" within %g days", *d)
+	}
+	if c := rf.MaxCost; c != nil {
+		within += fmt.Sprintf(" at a cost of at most %g", *c)
 	}
 
 	var out []Finding

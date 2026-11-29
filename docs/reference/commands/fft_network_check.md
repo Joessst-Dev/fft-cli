@@ -41,6 +41,20 @@ And on the routing strategy in use:
   strategy-no-rating    a path whose merged config has no active rating
   toolkit-hardcoded-id  a facility id in a toolkit rule that names nothing
 
+And on what each connection says beyond where it leads:
+
+  connection-never-delivers  recurring non-delivery weekdays that cover all seven
+                             days for some country
+  connection-no-cutoff       no cut-off time on any day, though at least 80% of the
+                             other connections of its kind of source to the same
+                             type of target have one (5 or more peers)
+  connection-cost-outlier    a fallback cost of zero, or more than 5x above or below
+                             the median of its peers' (same kind of source, same
+                             target, same currency; 5 or more peers)
+
+A snapshot taken before fft read these fields cannot be judged by them: the three
+rules are skipped, stderr names them, and 'fft network snapshot' takes a new one.
+
 A kind of order is the tags it carries, as far as any connection reads them,
 taken from the orders the snapshot's decision logs routed. Hubs are the facilities
 whose connections reach far more facilities than anybody else's. What the check
@@ -62,7 +76,7 @@ fft network check [flags]
 
 ```
       --config string      The config file; when it is the default and does not exist, the check infers everything (default "fft-network.yaml")
-      --rule stringArray   Run only this rule (repeatable): no-source, peer-coverage, expect, dangling-ref, offline-ref, duplicate-edge, strategy-in-use, strategy-category, strategy-inactive, strategy-expired, strategy-fallback, strategy-no-rating, toolkit-hardcoded-id, config-drift
+      --rule stringArray   Run only this rule (repeatable): no-source, peer-coverage, expect, dangling-ref, offline-ref, duplicate-edge, strategy-in-use, strategy-category, strategy-inactive, strategy-expired, strategy-fallback, strategy-no-rating, toolkit-hardcoded-id, connection-never-delivers, connection-no-cutoff, connection-cost-outlier, config-drift
       --snapshot string    Read this snapshot instead of the project's file in the cache directory
 ```
 

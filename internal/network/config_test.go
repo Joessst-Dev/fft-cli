@@ -57,6 +57,11 @@ func parse(text string) (*network.LoadedFile, error) {
 	return network.ParseConfig([]byte(text), "fft-network.yaml")
 }
 
+func parseErr(text string) error {
+	_, err := parse(text)
+	return err
+}
+
 func problems(err error) []network.Problem {
 	GinkgoHelper()
 	var cfgErr *network.ConfigError
@@ -170,6 +175,9 @@ var _ = Describe("the config file", func() {
 		Entry("an expectation wanting no source",
 			"version: 1\nexpect:\n  - name: x\n    for: {role: store}\n    reachableFrom: {role: hub, atLeast: 0}\n",
 			5, "expect[0].reachableFrom.atLeast", "must be at least 1"),
+		Entry("a negative maxCost",
+			"version: 1\nexpect:\n  - name: x\n    for: {role: store}\n    reachableFrom: {role: hub, atLeast: 1, maxCost: -1}\n",
+			5, "expect[0].reachableFrom.maxCost", "must not be negative"),
 		Entry("an expectation with neither bound",
 			"version: 1\nexpect:\n  - name: x\n    for: {role: store}\n    reachableFrom: {role: hub}\n",
 			5, "expect[0].reachableFrom.atLeast", "must be at least 1"),
@@ -375,6 +383,14 @@ var _ = Describe("the config file", func() {
 			Expect(schemaValidates(exampleConfig)).To(Succeed())
 		})
 
+		It("accepts a maxCost, and the connection rules by id", func() {
+			text := "version: 1\nrules: [connection-never-delivers, connection-no-cutoff, connection-cost-outlier]\n" +
+				"expect:\n  - {name: x, for: {role: store}, reachableFrom: {role: hub, atLeast: 1, maxCost: 4.5}}\n"
+
+			Expect(parseErr(text)).NotTo(HaveOccurred())
+			Expect(schemaValidates(text)).To(Succeed())
+		})
+
 		DescribeTable("refuses what the decoder refuses",
 			func(text string) {
 				_, parseErr := parse(text)
@@ -389,6 +405,8 @@ var _ = Describe("the config file", func() {
 				"version: 1\nsuppress:\n  - {rule: no-source, facility: A, until: 2027-01-01}\n"),
 			Entry("a suppression with no date", "version: 1\nsuppress:\n  - {rule: no-source, facility: A, reason: r, until: soon}\n"),
 			Entry("a share above 1", "version: 1\npeers: {share: 1.5}\n"),
+			Entry("a negative maxCost",
+				"version: 1\nexpect:\n  - {name: x, for: {role: store}, reachableFrom: {role: hub, atLeast: 1, maxCost: -1}}\n"),
 			Entry("a minJump on a store", "version: 1\nroles:\n  store: {minJump: 2}\n"),
 			Entry("a minJump below 1", "version: 1\nroles:\n  hub: {facilities: [A], minJump: 0.5}\n"),
 			Entry("notHubs on a store", "version: 1\nroles:\n  store: {notHubs: [A]}\n"),
@@ -725,6 +743,150 @@ var _ = Describe("checking with a config file", func() {
 			Expect(subjects(r, network.RuleExpect)).To(HaveLen(11))
 			Expect(finding(r, network.RuleExpect, "BER-01").Detail).To(Equal(
 				"fast: 1 hub reaches it within 2 days, and at least 2 should"))
+		})
+
+		Describe("maxCost", func() {
+			const cheap = "version: 1\nexpect:\n" +
+				"  - name: cheap\n    for: {role: store, where: {address.country: DE}}\n" +
+				"    reachableFrom: {role: hub, atLeast: 2, maxCost: 4.5}\n"
+
+			It("counts only connections with a flat cost at or below it", func() {
+				w := germany()
+				w.s.Edges[0].Costs = []network.Cost{{Amount: 4.5, Currency: "EUR"}}
+				w.s.Edges[1].Costs = []network.Cost{{Amount: 4.51, Currency: "EUR"}}
+
+				r := check(w, cheap)
+
+				Expect(subjects(r, network.RuleExpect)).To(HaveLen(11))
+				Expect(finding(r, network.RuleExpect, "BER-01").Detail).To(Equal(
+					"cheap: 1 hub reaches it at a cost of at most 4.5, and at least 2 should"))
+				Expect(r.Skipped).To(BeEmpty())
+			})
+
+			It("is met by two connections at or below it", func() {
+				w := germany()
+				w.s.Edges[0].Costs = []network.Cost{{Amount: 4.5, Currency: "EUR"}}
+				w.s.Edges[1].Costs = []network.Cost{{Amount: 0, Currency: "EUR"}}
+
+				r := check(w, cheap)
+
+				Expect(subjects(r, network.RuleExpect)).To(Equal([]string{"BER-11"}))
+			})
+
+			// The upper bound names the connections that break it, and must judge them
+			// as the count does: a connection above maxCost is not one of them.
+			It("names, for atMost, only the connections within it", func() {
+				w := germany()
+				w.s.Edges[0].Costs = []network.Cost{{Amount: 4.5, Currency: "EUR"}}
+				w.s.Edges[1].Costs = []network.Cost{{Amount: 9, Currency: "EUR"}}
+
+				r := check(w, "version: 1\nexpect:\n"+
+					"  - name: no-cheap-hub\n    for: {role: store, where: {address.country: DE}}\n"+
+					"    reachableFrom: {role: hub, atMost: 0, maxCost: 4.5}\n")
+
+				f := finding(r, network.RuleExpect, "BER-01")
+				Expect(f.Evidence).To(HaveKeyWithValue("sources", ConsistOf("HUB-01")))
+				Expect(f.Evidence).To(HaveKeyWithValue("connections", ConsistOf("h1")))
+				Expect(f.Detail).To(ContainSubstring("at a cost of at most 4.5"),
+					"without it the finding reads as if no hub may reach the facility at all")
+			})
+
+			// An exclusion that cannot be judged must say so rather than pass: an
+			// atMost-only expectation has nothing to under-count, which is exactly why
+			// letting it through the skip would exit 0 on a dropped NOT.
+			DescribeTable("an atMost expectation that cannot be judged is skipped, not passed",
+				func(prepare func(w *world), reason string) {
+					w := germany()
+					prepare(w)
+
+					r := check(w, "version: 1\nexpect:\n"+
+						"  - name: no-cheap-hub\n    for: {role: store, where: {address.country: DE}}\n"+
+						"    reachableFrom: {role: hub, atMost: 0, maxCost: 4.5}\n")
+
+					Expect(r.Findings).To(BeEmpty())
+					// A v1 snapshot also skips the connection rules, so match on the rule.
+					Expect(r.Skipped).To(ContainElement(And(HaveField("Rule", "no-cheap-hub"),
+						HaveField("Reason", ContainSubstring(reason)))))
+				},
+				Entry("on a snapshot with no flat cost", func(*world) {},
+					"no connection in the snapshot has a flat fallback cost"),
+				Entry("on a snapshot that predates costs", func(w *world) {
+					// The hub connection is kept and priced, so were the expectation judged
+					// it would break the bound: only the skip keeps it silent.
+					w.s.Edges[0].Costs = []network.Cost{{Amount: 1, Currency: "EUR"}}
+					w.s.SchemaVersion = 1
+				}, "take a new one with fft network snapshot"),
+			)
+
+			// A named set counts its members through the same walk as a role does, and
+			// must leave out the same connections: a member reaching only above the
+			// ceiling is one that does not reach.
+			It("counts a named set's members only through connections within it", func() {
+				w := germany()
+				w.s.Edges[0].Costs = []network.Cost{{Amount: 4.5, Currency: "EUR"}}
+				w.s.Edges[1].Costs = []network.Cost{{Amount: 9, Currency: "EUR"}}
+
+				r := check(w, "version: 1\nexpect:\n"+
+					"  - name: both-cheap\n    for: {role: store, where: {address.country: DE}}\n"+
+					"    reachableFrom: {facilities: [HUB-01, HUB-02], atLeast: 2, maxCost: 4.5}\n")
+
+				f := finding(r, network.RuleExpect, "BER-01")
+				Expect(f.Detail).To(ContainSubstring("HUB-02 does not reach it at a cost of at most 4.5"))
+				Expect(f.Evidence).To(HaveKeyWithValue("missing", ConsistOf("HUB-02")))
+			})
+
+			It("does not count a connection without a cost, or one charged per unit", func() {
+				w := germany()
+				w.s.Edges[0].Costs = []network.Cost{{Amount: 1, Currency: "EUR", Unit: "KILOGRAM"}}
+				// Some flat cost must exist, or the expectation is skipped instead.
+				w.s.Edges[1].Costs = []network.Cost{{Amount: 9, Currency: "EUR"}}
+
+				r := check(w, cheap)
+
+				Expect(finding(r, network.RuleExpect, "BER-01").Detail).To(ContainSubstring("cheap: 0 hubs reach it"))
+			})
+
+			It("is not judged where the costs are in several currencies, and says so", func() {
+				w := germany()
+				w.s.Edges[0].Costs = []network.Cost{{Amount: 1, Currency: "EUR"}}
+				w.s.Edges[1].Costs = []network.Cost{{Amount: 1, Currency: "GBP"}}
+
+				r := check(w, cheap)
+
+				Expect(r.Findings).To(BeEmpty())
+				Expect(r.Skipped).To(ConsistOf(network.Skipped{Rule: "cheap",
+					Reason: "maxCost has no currency, and the snapshot's connections are priced in EUR, GBP"}),
+					"the snapshot is current, so the connection rules ran")
+			})
+
+			It("is not judged where no connection has a flat cost, and says so", func() {
+				w := germany()
+
+				r := check(w, cheap)
+
+				Expect(r.Findings).To(BeEmpty(), "counting no cost would report every store as unreached")
+				Expect(r.Skipped).To(ConsistOf(network.Skipped{Rule: "cheap",
+					Reason: "maxCost needs costs, and no connection in the snapshot has a flat fallback cost"}))
+			})
+
+			It("is not judged where the only costs are charged per unit", func() {
+				w := germany()
+				w.s.Edges[0].Costs = []network.Cost{{Amount: 1, Currency: "EUR", Unit: "KILOGRAM"}}
+
+				Expect(check(w, cheap).Skipped).To(ConsistOf(HaveField("Rule", "cheap")))
+			})
+
+			It("is not judged on a snapshot that predates costs, and says so", func() {
+				w := germany()
+				w.s.SchemaVersion = 1
+
+				r := check(w, cheap)
+
+				Expect(r.Findings).To(BeEmpty(), "counting no cost would report every store as unreached")
+				Expect(r.Skipped).To(ContainElement(HaveField("Rule", "cheap")))
+				Expect(r.Skipped).To(ContainElement(And(HaveField("Rule", "cheap"),
+					HaveField("Reason", ContainSubstring("take a new one with fft network snapshot")))))
+			})
 		})
 	})
 

@@ -44,6 +44,9 @@ type View struct {
 	// suppression accepted, shown so that a report cannot hide them either.
 	Findings   map[string]int `json:"findings"`
 	Suppressed int            `json:"suppressed"`
+	// Skipped are the rules the check could not run on this snapshot, whose
+	// zero in Findings is not "found nothing".
+	Skipped []Skipped `json:"skipped,omitempty"`
 
 	// Facilities describes every facility the view names, by label.
 	Facilities map[string]ViewFacility `json:"facilities"`
@@ -207,6 +210,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		Coverage:       []CoverageMatrix{},
 		Findings:       map[string]int{},
 		Suppressed:     len(r.Suppressed),
+		Skipped:        r.Skipped,
 		Facilities:     map[string]ViewFacility{},
 		Neighbourhoods: map[string]Neighbourhood{},
 	}
