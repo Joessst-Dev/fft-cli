@@ -594,11 +594,14 @@ func (lf *LoadedFile) validReachableFrom(path string, rf ExpectFrom) []Problem {
 		if rf.Facilities != nil && len(rf.Facilities) == 0 {
 			bad(path+".facilities", "is empty: list a facility, or leave it out and select with where or type")
 		}
-		// Only a set that facilities alone pins has a size the file states; type and
-		// where select however many facilities the network has. With just atMost
-		// there is no atLeast to hold against it.
-		if rf.Type == "" && len(rf.Where) == 0 && rf.AtLeast > len(rf.Facilities) {
-			bad(path+".atLeast", "asks for %d of the %d facilities listed, so the expectation can never hold", rf.AtLeast, len(rf.Facilities))
+		// where: {} is the same mistake: no field to match, so every facility.
+		if rf.Where != nil && len(rf.Where) == 0 {
+			bad(path+".where", "is empty: name a field to match, or leave it out and select with facilities or type")
+		}
+		// Only a bare list bounds the set: with type or where the set is whatever
+		// they match, which the snapshot decides.
+		if n := len(rf.Facilities); n > 0 && rf.Type == "" && rf.Where == nil && rf.AtLeast > n {
+			bad(path+".atLeast", "is %d, but facilities names only %d: no store could ever have that many", rf.AtLeast, n)
 		}
 		if rf.Type != "" && rf.Type != TypeManaged && rf.Type != TypeSupplier {
 			bad(path+".type", "must be %s or %s, not %q", TypeManaged, TypeSupplier, rf.Type)

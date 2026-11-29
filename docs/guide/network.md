@@ -221,8 +221,12 @@ suppress:
   group may reach the store; use it when a second hub covering a store must not hide that
   `HUB-01` does not reach it. A selector counts only the members that are online. An
   `expect` finding in this form names the members that do not reach the store, in its
-  detail and in `evidence.missing`, and `profiles` lists the order profiles it fails for.
-  `role` together with a selector, or neither, is a problem `config validate` reports.
+  detail and in `evidence.missing`, and `profiles` lists the order profiles it fails for;
+  a store the selector also picks is not counted as a source of itself. When fewer
+  members are online than `atLeast` (a named hub is offline), the finding says the set is
+  too small and `evidence.offline` names the offline members. `role` together with a
+  selector, or neither, an empty `where` or `facilities`, or an `atLeast` above a bare
+  `facilities` list, is a problem `config validate` reports.
 - Run **`config validate`** before you propose any change to the file. It lists every
   problem with its line: unknown fields, values out of range, expectation names that clash,
   expired suppressions, and, with a snapshot, names that match nothing in the network.
