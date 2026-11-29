@@ -206,6 +206,7 @@ func describeCheck(deps *Deps, path string, n *network.Network, cfg network.Conf
 		note("Hubs: none. No facility's connections reach %g× more facilities than the next one's.", cfg.HubRatio)
 	}
 	note("Stores: %d. Suppliers: %d.", r.Roles.Stores.Count(), r.Roles.Suppliers.Count())
+	describeCustomRoles(deps, r.Roles)
 
 	groups := make([]string, 0, len(r.Peers))
 	for _, g := range r.Peers {
@@ -237,6 +238,15 @@ func describeCheck(deps *Deps, path string, n *network.Network, cfg network.Conf
 	}
 	if len(r.Suppressed) > 0 {
 		note("Suppressed by the config: %s.", countOf(len(r.Suppressed), "finding"))
+	}
+}
+
+// describeCustomRoles counts the user-defined roles on stderr, in name order. A
+// role that selects nothing says so with a 0, which is how a mistyped selector
+// shows up in the summary as well as in `config validate`.
+func describeCustomRoles(deps *Deps, roles network.Roles) {
+	for _, name := range roles.CustomNames() {
+		deps.Printer.Notef("Custom role %s: %d.", name, roles.Custom[name].Count())
 	}
 }
 

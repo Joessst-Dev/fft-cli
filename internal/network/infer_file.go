@@ -65,6 +65,9 @@ func (n *Network) InferFile(now time.Time) []byte {
 		line(1, "hub:")
 		line(2, "outDegree: %s", OutDegreeRelative)
 	}
+	comment(1, "Other kinds of facility can be named here too, and then used in expect, as in\n"+
+		"  webshop: {type: MANAGED_FACILITY, where: {customAttributes.kind: online}}\n"+
+		"The rules that look for gaps themselves know only hub, store and supplier.")
 	b.WriteString("\n")
 
 	groups := make([]string, 0, len(r.Peers))

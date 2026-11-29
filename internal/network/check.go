@@ -655,11 +655,31 @@ func plural(n int, noun string) string {
 	if n == 1 {
 		return "1 " + noun
 	}
-	// facility → facilities; the nouns here are all regular otherwise.
+	// facility → facilities; the nouns passed here are fft's own and all regular
+	// otherwise. A user-chosen role name must never come through here — see roleCount.
 	if stem, ok := strings.CutSuffix(noun, "y"); ok && !strings.ContainsAny(stem[len(stem)-1:], "aeiou") {
 		return fmt.Sprintf("%d %sies", n, stem)
 	}
 	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// roleCount phrases n members of a role. The built-ins keep their own noun, but
+// a custom role is the user's word, which fft cannot inflect: appending an s
+// mangles any word that ends in s, x, ch or sh, so it is named as a role of
+// facilities instead.
+func roleCount(n int, role string) string {
+	if slices.Contains(roleNames, role) {
+		return plural(n, role)
+	}
+	return fmt.Sprintf("%s in role %q", plural(n, "facility"), role)
+}
+
+// roleNouns is the plural noun phrase for a role, for prose with no count.
+func roleNouns(role string) string {
+	if slices.Contains(roleNames, role) {
+		return role + "s"
+	}
+	return fmt.Sprintf("facilities in role %q", role)
 }
 
 func sortedKeys[V any](m map[int]V) []int {
@@ -705,15 +725,32 @@ func (n *Network) suppressed(cfg Config, f Finding) bool {
 	return false
 }
 
-// roleSet is the facilities a check decided play role.
-func (r Report) roleSet(role string) Bitset {
+// roleSet is the facilities a check decided play role, and whether role is one
+// at all. An undefined name must not read as some other role: that would check
+// an expectation against the wrong facilities and pass or fail it for nothing.
+func (r Report) roleSet(role string) (Bitset, bool) {
 	switch Kind(role) {
 	case KindHub:
-		return r.Roles.Hubs
+		return r.Roles.Hubs, true
 	case KindSupplier:
-		return r.Roles.Suppliers
-	default:
-		return r.Roles.Stores
+		return r.Roles.Suppliers, true
+	case KindStore:
+		return r.Roles.Stores, true
+	}
+	set, ok := r.Roles.Custom[role]
+	return set, ok
+}
+
+// undefinedRole is the finding for an expectation naming a role nobody defined.
+// Validate refuses such a file, so only a config built in code gets here; it
+// says so rather than letting the expectation pass for lack of members.
+func undefinedRole(exp Expectation, role string) Finding {
+	return Finding{
+		Rule:     RuleExpect,
+		Subject:  exp.Name,
+		Detail:   fmt.Sprintf("%s: the role %q is neither a built-in role nor defined under roles", exp.Name, role),
+		Evidence: map[string]any{"expectation": exp.Name, "role": role},
+		Next:     "Define the role under roles, or name one that exists.",
 	}
 }
 
@@ -728,7 +765,12 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 			skipped = append(skipped, Skipped{Rule: exp.Name, Reason: reason})
 			continue
 		}
-		targets := r.roleSet(exp.For.Role).Clone()
+		forSet, ok := r.roleSet(exp.For.Role)
+		if !ok {
+			out = append(out, undefinedRole(exp, exp.For.Role))
+			continue
+		}
+		targets := forSet.Clone()
 		targets.And(n.Select(&Selector{Where: exp.For.Where}))
 		// Only the profiles the expectation is scoped to are evaluated, which also
 		// shrinks the work sourceCounts does. An expectation none of them matches
@@ -738,7 +780,12 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 			out = append(out, n.expectFromSet(exp, sel, targets, profiles)...)
 			continue
 		}
-		sources := r.roleSet(exp.ReachableFrom.Role)
+		// Only the role form names a role: a named set has none to look up.
+		sources, ok := r.roleSet(exp.ReachableFrom.Role)
+		if !ok {
+			out = append(out, undefinedRole(exp, exp.ReachableFrom.Role))
+			continue
+		}
 		counts := n.sourceCounts(sources, targets, profiles, exp.ReachableFrom.MaxTransitDays, exp.ReachableFrom.MaxCost)
 
 		type short struct {
@@ -778,13 +825,13 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 				Facilities: []string{f.Label()},
 				Profiles:   s.profiles,
 				Detail: fmt.Sprintf("%s: %s %s it%s, and at least %d should",
-					exp.Name, plural(s.least, exp.ReachableFrom.Role), verb(s.least, "reaches", "reach"),
+					exp.Name, roleCount(s.least, exp.ReachableFrom.Role), verb(s.least, "reaches", "reach"),
 					within, exp.ReachableFrom.AtLeast),
 				Evidence: map[string]any{"expectation": exp.Name, "have": s.least,
 					"want": exp.ReachableFrom.AtLeast, "profiles": len(s.profiles), "of": len(profiles)},
-				Next: fmt.Sprintf("Find the %ss whose connections should reach it and the context entry or "+
+				Next: fmt.Sprintf("Find the %s whose connections should reach it and the context entry or "+
 					"exclusion that leaves it out — or, if the expectation is wrong for it, narrow its 'for'.",
-					exp.ReachableFrom.Role),
+					roleNouns(exp.ReachableFrom.Role)),
 			})
 		}
 		out = append(out, n.overReached(exp, profiles, sources, targets, counts)...)
@@ -856,9 +903,13 @@ func (n *Network) overReached(exp Expectation, profiles []ProfileCount, sources,
 	if c := exp.ReachableFrom.MaxCost; c != nil {
 		within += fmt.Sprintf(" at a cost of at most %g", *c)
 	}
-	// The sources are a role's facilities, or the members of a named set.
-	role := exp.ReachableFrom.sourceNoun()
-	roles := strings.TrimPrefix(plural(2, role), "2 ")
+	// The sources are a role's facilities, or the members of a named set. A
+	// custom role is the user's word, which is never inflected (see roleCount).
+	count, roles := func(n int) string { return plural(n, "facility") }, "facilities"
+	if !exp.ReachableFrom.namesSet() {
+		role := exp.ReachableFrom.Role
+		count, roles = func(n int) string { return roleCount(n, role) }, roleNouns(role)
+	}
 	var out []Finding
 	for _, i := range sortedKeys(over) {
 		x := over[i]
@@ -868,7 +919,7 @@ func (n *Network) overReached(exp Expectation, profiles []ProfileCount, sources,
 			by = &reachers{}
 		}
 
-		who := plural(x.have, role)
+		who := count(x.have)
 		if len(by.sources) == 1 {
 			who = by.sources[0]
 		}
@@ -884,7 +935,7 @@ func (n *Network) overReached(exp Expectation, profiles []ProfileCount, sources,
 			Facilities: append([]string{f.Label()}, capped(by.sources)...),
 			Profiles:   x.profiles,
 			Detail: fmt.Sprintf("%s: %s %s it%s, and at most %s should",
-				exp.Name, who, verb(x.have, "reaches", "reach"), within, plural(*most, role)),
+				exp.Name, who, verb(x.have, "reaches", "reach"), within, count(*most)),
 			Evidence: map[string]any{"expectation": exp.Name, "have": x.have, "max": *most,
 				"sources": capped(by.sources), "connections": capped(by.connections),
 				"profiles": len(x.profiles), "of": len(profiles)},

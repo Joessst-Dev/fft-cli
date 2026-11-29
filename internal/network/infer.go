@@ -37,6 +37,9 @@ type Config struct {
 	FromFile bool
 	// Hub, Store and Supplier pick the roles; nil is the default for each.
 	Hub, Store, Supplier *Selector
+	// Custom are the user-defined roles, by name. They are only ever named by an
+	// expectation: the heuristics see the three built-in roles.
+	Custom map[string]*Selector
 	// Declared replaces the inferred order profiles, when set.
 	Declared []Profile
 	Expect   []Expectation
@@ -79,7 +82,14 @@ type Roles struct {
 	// has no hub tier.
 	HubCut  int
 	HubJump float64
+	// Custom are the online members of each user-defined role. A facility may be
+	// in several of them and in a built-in role too. kind ignores them on
+	// purpose: a custom role must not change what the heuristics report.
+	Custom map[string]Bitset
 }
+
+// CustomNames are the user-defined roles in name order.
+func (r Roles) CustomNames() []string { return sortedStrings(r.Custom) }
 
 // kind is the role of the facility at index i as a source, and whether it can
 // be one at all: an offline facility sources nothing.
@@ -137,6 +147,14 @@ func (n *Network) InferRoles(cfg Config) Roles {
 		case suppliers.Has(i):
 			r.Suppliers.Set(i)
 		}
+	}
+	for name, sel := range cfg.Custom {
+		if r.Custom == nil {
+			r.Custom = map[string]Bitset{}
+		}
+		members := n.Select(sel)
+		members.And(n.online)
+		r.Custom[name] = members
 	}
 	return r
 }

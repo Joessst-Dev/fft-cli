@@ -254,6 +254,27 @@ suppress:
     until: 2027-06-30
 ```
 
+- **Roles of your own.** `roles` takes any other lower-case name beside `hub`, `store` and
+  `supplier`, with the same selector (`type`, `facilities`, `where`). Use it to make a kind
+  of facility the subject of an expectation, or the source it asks for, when `store` has
+  been narrowed and would leave it out:
+
+  ```yaml
+  roles:
+    store:   {type: MANAGED_FACILITY, where: {customAttributes.kind: branch}}
+    webshop: {type: MANAGED_FACILITY, where: {customAttributes.kind: online}}
+  expect:
+    - name: webshops-reachable
+      for: {role: webshop}
+      reachableFrom: {role: hub, atLeast: 1}
+  ```
+
+  A custom role is only ever named in `expect`: `no-source`, `peer-coverage` and hub
+  detection look at the three built-in roles and never change because of it. Its members
+  are the online facilities it selects, and may also be in a built-in role. `check` and
+  `reach` print each custom role and its count on stderr. A name that is a built-in, or one
+  typo from one (`stroe`), is refused: the file would otherwise read it as a new role and
+  leave `store` on its default. `outDegree` and `minJump` stay hub-only.
 - **`profiles` scopes an expectation to some kinds of order.** Without it every order
   profile, declared or inferred, must meet the expectation, so one written for
   replenishment fails on online orders that reach the store through a slower catch-all
@@ -286,7 +307,8 @@ suppress:
   `facilities` list, is a problem `config validate` reports.
 - Run **`config validate`** before you propose any change to the file. It lists every
   problem with its line: unknown fields, values out of range, expectation names that clash,
-  expired suppressions, and, with a snapshot, names that match nothing in the network.
+  expired suppressions, an expectation naming a role nobody defined, and, with a snapshot,
+  names, and roles, that match nothing in the network.
   Exit 3 means the file has problems.
 - `config schema` prints the JSON Schema, for an editor or before you write YAML.
 - **A suppression needs a `reason` and an `until` date.** It applies through that day and

@@ -96,7 +96,9 @@ func newNetworkReachCmd(deps *Deps) *cobra.Command {
 				cfg = lf.Settings(time.Now())
 			}
 
-			rows := n.ReachTo(i, profile, n.InferRoles(cfg))
+			roles := n.InferRoles(cfg)
+			rows := n.ReachTo(i, profile, roles)
+			describeCustomRoles(deps, roles)
 			describeReach(deps, n.Facility(i), profile, rows)
 			if result != "" {
 				rows = slices.DeleteFunc(rows, func(r network.ReachRow) bool { return r.Result != result })
