@@ -89,10 +89,20 @@ var _ = Describe("fft network reach with a declared category and recipient", fun
 		Expect(why).To(Equal("context[1] TARGET_COUNTRY: the recipient is in FR, not in DE, AT"))
 	})
 
-	It("takes --category more than once, any of them matching", func() {
-		got, _ := result("--category", "BULKY", "--category", "HAZMAT", "--recipient-country", "AT")
+	It("is conditional when --category is repeated and the entry lists only some of the values", func() {
+		got, why := result("--category", "BULKY", "--category", "HAZMAT", "--recipient-country", "AT")
+
+		// Some of the order's items are BULKY, which the entry does not list, so
+		// whether it holds depends on the item. The reason must reach the CLI.
+		Expect(got).To(Equal("conditional"))
+		Expect(why).To(ContainSubstring("only HAZMAT of the order's categories is listed, so it depends on the item"))
+	})
+
+	It("takes --category more than once, applying when every value is listed", func() {
+		got, why := result("--category", "HAZMAT", "--category", "HAZMAT", "--recipient-country", "AT")
 
 		Expect(got).To(Equal("applies"))
+		Expect(why).To(Equal("every context entry passes"))
 	})
 
 	DescribeTable("refuses a value it cannot use, before reading the snapshot",

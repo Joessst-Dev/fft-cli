@@ -109,8 +109,7 @@ type Profile struct {
 	// which leaves the recipient's address entries conditional.
 	Recipient *Recipient
 
-	values     map[string]bool
-	categories map[string]bool
+	values map[string]bool
 }
 
 // Recipient is the part of the final recipient's address a profile declares.
@@ -137,10 +136,6 @@ func NewProfile(tags []TagValue) Profile {
 // deduplicated so that the same declaration is always the same profile.
 func (p Profile) With(categories []string, recipient *Recipient) Profile {
 	p.Categories = slices.Compact(slices.Sorted(slices.Values(categories)))
-	p.categories = make(map[string]bool, len(p.Categories))
-	for _, c := range p.Categories {
-		p.categories[c] = true
-	}
 	p.Recipient = nil
 	if recipient != nil && recipient.Country != "" {
 		r := *recipient
