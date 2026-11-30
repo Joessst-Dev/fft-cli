@@ -68,6 +68,7 @@ var _ = Describe("a declared profile with a name", func() {
 		},
 		Entry("named", "    - name: Restock DE\n      tags: {orderType: restock}\n      recipient: {country: DE}\n"),
 		Entry("named, with only categories", "    - {name: Hazmat, categories: [HAZMAT]}\n"),
+		Entry("named, without tags", "    - {name: Anything, tags: {}}\n"),
 		Entry("a plain map with a tag named name", "    - {name: express}\n"),
 	)
 
@@ -92,6 +93,10 @@ var _ = Describe("a declared profile with a name", func() {
 			"profiles.declared[0].name", "is empty"),
 		Entry("a name another profile has", "    - {name: Restock, tags: {a: b}}\n    - {name: Restock, tags: {a: c}}\n",
 			"profiles.declared[1].name", `"Restock" already names profiles.declared[0]`),
+		Entry("a name another profile has, but for trailing space", "    - {name: Restock, tags: {a: b}}\n    - {name: 'Restock ', tags: {a: c}}\n",
+			"profiles.declared[1].name", `"Restock" already names profiles.declared[0]`),
+		Entry("one profile under two names", "    - {name: A, tags: {a: b}}\n    - {name: B, tags: {a: b}}\n",
+			"profiles.declared[1].name", "already declares this profile under another name"),
 	)
 
 	It("shows the name in the report's column and keeps the profile string beside it", func() {
@@ -130,6 +135,7 @@ var _ = Describe("a declared profile with a name", func() {
 			},
 			Entry("a name beside tags", "    - {name: Restock, tags: {orderType: restock}}\n"),
 			Entry("a name beside categories", "    - {name: Hazmat, categories: [HAZMAT]}\n"),
+			Entry("named, without tags", "    - {name: Anything, tags: {}}\n"),
 			Entry("a plain map with a tag named name", "    - {name: express}\n"),
 		)
 

@@ -358,12 +358,23 @@ func (d DeclaredProfile) MarshalJSON() ([]byte, error) {
 	if !d.structured() {
 		return json.Marshal(d.Tags)
 	}
+	// A profile structured only by its name must still write tags, even empty:
+	// {"name":"X"} alone reads back as the plain map of one tag called name,
+	// which matches different orders.
+	var tags *map[string]string
+	if len(d.Tags) > 0 || (d.Categories == nil && d.Recipient == nil) {
+		t := d.Tags
+		if t == nil {
+			t = map[string]string{}
+		}
+		tags = &t
+	}
 	return json.Marshal(struct {
-		Name       *string           `json:"name,omitempty"`
-		Tags       map[string]string `json:"tags,omitempty"`
-		Categories []string          `json:"categories,omitempty"`
-		Recipient  *Recipient        `json:"recipient,omitempty"`
-	}{d.Name, d.Tags, d.Categories, d.Recipient})
+		Name       *string            `json:"name,omitempty"`
+		Tags       *map[string]string `json:"tags,omitempty"`
+		Categories []string           `json:"categories,omitempty"`
+		Recipient  *Recipient         `json:"recipient,omitempty"`
+	}{d.Name, tags, d.Categories, d.Recipient})
 }
 
 // UnmarshalJSON reads either form, by the same shape rule as the YAML.
@@ -888,6 +899,7 @@ func (lf *LoadedFile) Validate() []Problem {
 				bad("profiles.declared", "from: declared needs at least one profile")
 			}
 			named := map[string]int{}
+			byProfile := map[string]int{}
 			for i, d := range p.Declared {
 				path := fmt.Sprintf("profiles.declared[%d]", i)
 				lf.validateDeclared(path, d, bad)
@@ -896,11 +908,22 @@ func (lf *LoadedFile) Validate() []Problem {
 				if d.Name == nil || strings.TrimSpace(*d.Name) == "" {
 					continue
 				}
-				if j, ok := named[*d.Name]; ok {
-					bad(path+".name", "%q already names profiles.declared[%d]; give each profile its own name", *d.Name, j)
+				// Trimmed, because "Restock" and "Restock " head the same
+				// column as far as a reader can tell.
+				name := strings.TrimSpace(*d.Name)
+				if j, ok := named[name]; ok {
+					bad(path+".name", "%q already names profiles.declared[%d]; give each profile its own name", name, j)
 					continue
 				}
-				named[*d.Name] = i
+				named[name] = i
+				// The check labels findings by profile string, so one profile
+				// under two names would show only the last of them.
+				key := d.Profile().String()
+				if j, ok := byProfile[key]; ok {
+					bad(path+".name", "profiles.declared[%d] already declares this profile under another name; one profile takes one name", j)
+					continue
+				}
+				byProfile[key] = i
 			}
 		default:
 			bad("profiles.from", "must be %s or %s, not %q", ProfilesFromDecisionLogs, ProfilesDeclared, p.From)
