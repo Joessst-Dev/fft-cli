@@ -44,6 +44,8 @@ func networkTenant(w http.ResponseWriter, r *http.Request, _ []byte) {
 		writeJSON(w, http.StatusOK, `{"routingStrategies":[{"id":"s1","inUse":true}],"total":1}`)
 	case path == "/api/routing/nodeconfigcategories":
 		writeJSON(w, http.StatusOK, `{"routingStrategyNodeConfigCategories":[],"total":0}`)
+	case path == "/api/categories":
+		writeJSON(w, http.StatusOK, `[]`)
 	case path == "/api/routing/decisionlogs":
 		writeJSON(w, http.StatusOK, `{"decisionLogs":[{"id":"l1","relatedRefs":{"orderRef":"o1"}}],"total":1}`)
 	case path == "/api/orders/o1":

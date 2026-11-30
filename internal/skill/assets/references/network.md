@@ -24,8 +24,10 @@ fft network config validate
 ```
 
 1. **`snapshot`** crawls every facility and every facility's connections, plus the facility
-   groups, tags, routing strategies, node config categories, and one page of recent routing
-   decision logs with the tags of the orders they routed.
+   groups, tags, item categories, routing strategies, node config categories, and one page of
+   recent routing decision logs with the tags of the orders they routed.
+   - A user without `CATEGORY_READ` still gets a snapshot, without the item categories, and
+     stderr says so. Only a config that names a category by `tenantCategoryId` needs them.
    - It is one paged request per facility, so a large network takes an hour or more.
    - It allows itself 4h unless `--timeout` is set, reads `--concurrency` facilities at a
      time (3 by default), and backs off when a gateway throttles.
@@ -297,6 +299,25 @@ profiles:
   `name`, and with a snapshot
   reports a category id no connection's `CATEGORY` entry names.
 
+**Categories by tenant id.** A category's platform id differs on every tenant, so a file
+that names it cannot be shared between a test and a production tenant. Wherever a category
+is written (`profiles.declared[].categories`, `expect[].profiles[].categories`,
+`suppress[].connection.categories`), name it by its `tenantCategoryId` instead:
+
+```yaml
+categories: [tenant:books-general]              # the short form
+categories: [{ tenantCategoryId: books-general }]
+```
+
+- `check`, `reach` and `report` resolve each one against the snapshot's item categories
+  before anything else, and refuse to run (exit 3) on one that matches no category or more
+  than one, or on a snapshot that has no item categories (taken before fft read them, or
+  without `CATEGORY_READ`): a profile with an unresolved category would match nothing.
+- The resolved platform id is what the profile string carries, so findings and
+  suppressions are the same as with the id written out; `name` still labels the profile.
+- `config validate` resolves them when it has a snapshot and lists each one that does not
+  resolve with its line; without a snapshot it checks only their spelling, and says so.
+
 ```yaml
 version: 1
 roles:
@@ -450,7 +471,8 @@ suppress:
     one that leads only to the closed `XD-02` matches only a `to` that names `XD-02`. A connection
     to customers never matches `to`.
   - `categories` matches a connection with a `CATEGORY` context entry naming one of them. A
-    `NOT` entry, which keeps the category out, does not count.
+    `NOT` entry, which keeps the category out, does not count. A category can be named by its
+    `tenantCategoryId` (`tenant:crossdock`), as in a declared profile.
 
   `config validate` refuses an empty `connection`, one beside `facility` or `where`, and one
   on any other rule. With a snapshot it names a facility, role or category that matches

@@ -137,7 +137,7 @@ func newNetworkCheckCmd(deps *Deps) *cobra.Command {
 			n := network.New(s)
 
 			cfg := network.DefaultConfig()
-			lf, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"))
+			lf, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"), n)
 			if err != nil {
 				return err
 			}
@@ -214,14 +214,22 @@ func snapshotPath(deps *Deps, flag string) (string, error) {
 	return defaultSnapshotPath(deps, network.Source{Project: project.Name, BaseURL: project.BaseURL})
 }
 
-// loadNetworkConfig reads the config file. The default file is optional — a
-// check without one infers everything — but one named with --config must exist:
-// a CI job that points at a file which is not there is misconfigured, and
-// quietly checking without it would pass gaps the file exists to catch.
-func loadNetworkConfig(path string, named bool) (*network.LoadedFile, error) {
+// loadNetworkConfig reads the config file and resolves what it names by tenant
+// id against the snapshot n. The default file is optional — a check without one
+// infers everything — but one named with --config must exist: a CI job that
+// points at a file which is not there is misconfigured, and quietly checking
+// without it would pass gaps the file exists to catch.
+//
+// A category reference that does not resolve is an error, not a warning: the
+// profile or suppression it is in would match nothing, and a check that runs
+// anyway reports a coverage it never measured.
+func loadNetworkConfig(path string, named bool, n *network.Network) (*network.LoadedFile, error) {
 	lf, err := network.ReadConfig(path)
 	switch {
 	case err == nil:
+		if problems := lf.ResolveCategories(n); len(problems) > 0 {
+			return nil, &network.ConfigError{Path: path, Problems: problems}
+		}
 		return lf, nil
 	case network.IsNotExist(err) && !named:
 		return nil, nil

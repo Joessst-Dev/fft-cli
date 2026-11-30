@@ -22,8 +22,8 @@ import (
 
 // CrawlOperations are the operationIds a crawl sends, and the only ones. A spec
 // holds every one of them to the read-only classification: `fft network
-// snapshot` is a single command that sends eight kinds of request, and the
-// read-only gate, which reads one annotation per command, cannot see seven of
+// snapshot` is a single command that sends nine kinds of request, and the
+// read-only gate, which reads one annotation per command, cannot see eight of
 // them.
 var CrawlOperations = []string{
 	"searchFacility",
@@ -32,6 +32,7 @@ var CrawlOperations = []string{
 	"getTags",
 	"getRoutingStrategies",
 	"getRoutingStrategyNodeConfigCategories",
+	"getCategories",
 	"getRoutingDecisionLogs",
 	"getOrder",
 }
@@ -210,6 +211,7 @@ func Crawl(ctx context.Context, c *client.Client, o CrawlOptions) (*Snapshot, er
 		{"tags", cr.tags},
 		{"routing strategies", cr.strategies},
 		{"routing node config categories", cr.categories},
+		{"item categories", cr.itemCategories},
 	}
 	if o.DecisionLogs > 0 {
 		steps = append(steps, struct {
@@ -480,6 +482,33 @@ func (cr *crawler) categories(ctx context.Context, s *Snapshot) error {
 	}
 	s.CategoriesRead = true
 	return decodeAll(raws, &s.Categories, "routing node config category")
+}
+
+// itemCategories reads the categories an item can be in, which resolve the
+// tenantCategoryId a config names one by. A user who may not read them still
+// gets a snapshot: only a config that names a category that way needs them, and
+// it says so when it is checked against this snapshot. Only the tenant's own
+// 403 is taken that way; a proxy's refusal says nothing about the permission.
+func (cr *crawler) itemCategories(ctx context.Context, s *Snapshot) error {
+	op := client.RawListOp(cr.c, "list the item categories", "",
+		client.RawRequest{Method: http.MethodGet, Path: "/api/categories"})
+	var raws []json.RawMessage
+	err := cr.patient(ctx, "item categories", func() error {
+		var err error
+		raws, err = drain(client.ListAll(ctx, cr.c, op, client.PageSize, client.MaxItems(maxEntities)))
+		return err
+	})
+	var apiErr *client.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden && !apiErr.Intermediary() {
+		cr.notef("item categories: %v; the snapshot has none, so a config that names a category by "+
+			"tenantCategoryId cannot be checked against it (reading them needs CATEGORY_READ)", err)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	s.ItemCategoriesRead = true
+	return decodeAll(raws, &s.ItemCategories, "item category")
 }
 
 // decisionLogs reads one page of the most recent decision logs and, with
