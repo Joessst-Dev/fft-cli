@@ -274,6 +274,44 @@ var _ = Describe("checking a network", func() {
 				Expect(setAside(w, r)).To(HaveLen(3))
 			})
 
+			DescribeTable("judges the fastest of several connections that each reach everything, whatever order the API lists them in",
+				func(fastFirst bool) {
+					// SHIP-07 has a 9-12 day connection and a 1-2 day one to the same group.
+					// Judging whichever came first set it aside or kept it by edge order,
+					// and quoted the slow connection in the reason.
+					w := catchAlls()
+					slow := w.s.Edges[slices.IndexFunc(w.s.Edges, func(e network.Edge) bool { return e.ID == "wide-SHIP-07" })]
+					w.s.Edges = slices.DeleteFunc(w.s.Edges, func(e network.Edge) bool { return e.ID == "wide-SHIP-07" })
+					fast := slow
+					fast.ID = "fast-SHIP-07"
+					fast.Transit = &network.Transit{Min: 1, Max: 2}
+					if fastFirst {
+						w.s.Edges = append(w.s.Edges, fast, slow)
+					} else {
+						w.s.Edges = append(w.s.Edges, slow, fast)
+					}
+
+					r := w.check()
+
+					Expect(hubs(w, r)).To(ConsistOf("HUB-01", "HUB-02", "SHIP-07"))
+					Expect(setAside(w, r)).To(HaveLen(2))
+				},
+				Entry("fast connection first", true),
+				Entry("slow connection first", false),
+			)
+
+			It("quotes the fastest connection when every one that reaches everything is slow", func() {
+				w := catchAlls()
+				quicker := w.s.Edges[slices.IndexFunc(w.s.Edges, func(e network.Edge) bool { return e.ID == "wide-SHIP-07" })]
+				quicker.ID = "quicker-SHIP-07"
+				quicker.Transit = &network.Transit{Min: 7, Max: 8}
+				w.s.Edges = append([]network.Edge{quicker}, w.s.Edges...)
+
+				r := w.check()
+
+				Expect(setAside(w, r)).To(HaveKeyWithValue("SHIP-07", ContainSubstring("8 days")))
+			})
+
 			It("is a documented limit: fallbacks that reach further than the real hubs by the hub ratio stay hubs", func() {
 				// 30 stores; two regional hubs of six named connections each, and three
 				// unnarrowed fallbacks. The first cut falls between the fallbacks and the

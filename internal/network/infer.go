@@ -303,6 +303,28 @@ func (s *connShape) single() bool {
 	return len(s.conns) > 0 && s.widest == s.total
 }
 
+// fastestWidest is the connection to judge when several each reach the
+// facility's whole reach: the fastest of them, since a facility is only a
+// fallback when every connection that reaches everything is known to be slow.
+// Taking the first would make the verdict, and the connection the reason
+// quotes, depend on the order the API listed the edges in. ok is false when one
+// of them has no transit, which is never judged slow.
+func (s *connShape) fastestWidest() (best connReach, ok bool) {
+	for _, c := range s.conns {
+		if c.reach != s.widest {
+			continue
+		}
+		if c.edge.Transit == nil {
+			return connReach{}, false
+		}
+		if !ok || c.edge.Transit.Max < best.edge.Transit.Max ||
+			(c.edge.Transit.Max == best.edge.Transit.Max && c.edge.ID < best.edge.ID) {
+			best, ok = c, true
+		}
+	}
+	return best, ok
+}
+
 // connectionShapes reads the connections of the candidates. A connection that
 // reaches nobody online adds no reach, so it is left out.
 func (n *Network) connectionShapes(candidates Bitset) map[int]*connShape {
@@ -380,11 +402,11 @@ func (n *Network) slowCatchAlls(hubs, candidates Bitset) []HubSetAside {
 		if s == nil || !s.single() {
 			return
 		}
-		wide := slices.MaxFunc(s.conns, func(a, b connReach) int { return cmp.Compare(a.reach, b.reach) })
-		e := wide.edge
-		if e.Transit == nil || e.Transit.Max <= slowFactor*ref {
+		wide, ok := s.fastestWidest()
+		if !ok || wide.edge.Transit.Max <= slowFactor*ref {
 			return
 		}
+		e := wide.edge
 		out = append(out, HubSetAside{
 			Index:      i,
 			Reach:      wide.reach,
