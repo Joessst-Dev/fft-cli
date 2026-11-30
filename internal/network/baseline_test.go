@@ -267,18 +267,40 @@ var _ = Describe("Compare", func() {
 		Expect(c.Counts.New).NotTo(BeZero())
 	})
 
-	It("tells an expectation's reach finding from its has finding about the same facility", func() {
-		reach := network.Finding{Rule: network.RuleExpect, Subject: "BER-01",
-			Evidence: map[string]any{"expectation": "stocked", "have": 1, "want": 2}}
-		has := network.Finding{Rule: network.RuleExpect, Subject: "BER-01",
-			Evidence: map[string]any{"expectation": "stocked", "has": "customAttributes.kind"}}
-		b, err := network.ReadBaseline(writeBaseline(marshal([]network.Finding{reach})))
+	It("tells an expectation's under-reach from its over-reach of the same facility", func() {
+		// atLeast 1, atMost 1: the same expectation, subject and profile can fail
+		// from either side, and a store that went from 0 hubs to 2 is not unchanged.
+		one := 1
+		cfg := network.DefaultConfig()
+		// Pinned, so role inference cannot decide the hubs differently in the two worlds.
+		cfg.Hub = &network.Selector{Facilities: []string{"HUB-01", "HUB-02"}}
+		cfg.Expect = []network.Expectation{{Name: "one-hub",
+			For:           network.ExpectFor{Role: string(network.KindStore)},
+			ReachableFrom: network.ExpectFrom{Role: string(network.KindHub), AtLeast: 1, AtMost: &one}}}
+		expectFor := func(w *world, subject string) network.Finding {
+			GinkgoHelper()
+			r := network.New(&w.s).Check(cfg)
+			for _, f := range r.Findings {
+				if f.Rule == network.RuleExpect && f.Subject == subject {
+					return f
+				}
+			}
+			Fail("no expect finding for " + subject)
+			return network.Finding{}
+		}
+		under := expectFor(newWorld().hub("HUB-01").stores("BER", "DE", 1), "BER-01")
+		over := expectFor(newWorld().hub("HUB-01").hub("HUB-02").stores("BER", "DE", 1).
+			edge("h1", "HUB-01", network.Target{Type: network.TypeManaged}).
+			edge("h2", "HUB-02", network.Target{Type: network.TypeManaged}), "BER-01")
+		Expect(under.Evidence).To(HaveKey("want"), "the spec's premise: the lower bound failed")
+		Expect(over.Evidence).To(HaveKey("max"), "the spec's premise: the upper bound failed")
+		b, err := network.ReadBaseline(writeBaseline(marshal([]network.Finding{under})))
 		Expect(err).NotTo(HaveOccurred())
 
-		c := network.Compare(network.Report{Findings: []network.Finding{reach, has}}, network.DefaultConfig(), b)
+		c := network.Compare(network.Report{Findings: []network.Finding{over}}, cfg, b)
 
-		Expect(statuses(c)).To(Equal([]string{"unchanged expect BER-01", "new expect BER-01"}))
-		Expect(c.Resolved).To(BeEmpty())
+		Expect(statuses(c)).To(Equal([]string{"new expect BER-01"}))
+		Expect(c.Resolved).To(HaveLen(1), "the under-reach is gone")
 	})
 
 	It("lists a baseline finding nothing matches any more as resolved", func() {
