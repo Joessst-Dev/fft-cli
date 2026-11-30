@@ -60,8 +60,9 @@ func (n *Network) ungrouped(cfg Config, r Report) []Finding {
 					"groups":        []string{},
 					"peersInGroups": peers,
 				},
-				Next: "Check how the facility was created or last updated; group membership is set by " +
-					"whoever maintains the network, not by the facility itself.",
+				Next: "Add it to a group its peers are in (see peersInGroups), or confirm it is kept out on purpose: " +
+					"membership is the facility group's facilityRefs, changed with `fft api facilityGroupAction`, " +
+					"never by updating the facility.",
 			})
 		})
 	}

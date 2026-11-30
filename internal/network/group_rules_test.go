@@ -56,8 +56,9 @@ var _ = Describe("facility-ungrouped", func() {
 				"groups":        []string{},
 				"peersInGroups": map[string]int{"GRP-DE": 10, "GRP-NORTH": 3},
 			}))
-			Expect(f.Next).To(Equal("Check how the facility was created or last updated; group membership is set by " +
-				"whoever maintains the network, not by the facility itself."))
+			Expect(f.Next).To(Equal("Add it to a group its peers are in (see peersInGroups), or confirm it is kept out on purpose: " +
+				"membership is the facility group's facilityRefs, changed with `fft api facilityGroupAction`, " +
+				"never by updating the facility."))
 		})
 
 		It("judges only online stores: an ungrouped hub, supplier or offline store is not reported", func() {
