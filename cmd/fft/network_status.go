@@ -20,8 +20,9 @@ const networkStatusLong = `Say where the network's files are, and which of them 
 
 It names the snapshot, the journal an interrupted crawl leaves behind (if there
 is one, 'fft network snapshot --resume' continues it), the report page, and the
-config file. It looks at the files only: it does not read the snapshot, and it
-sends no request.`
+config file. Of the snapshot it reads the header only: when it was taken, by
+which fft, and its scope ("all", or "managed" for a crawl that read only the
+managed facilities' connections). It sends no request.`
 
 // networkFile is one file `network status` reports on. ModifiedAt and Size are
 // left out while the file is not there, so that a missing file has no
@@ -32,6 +33,34 @@ type networkFile struct {
 	Exists     bool       `json:"exists" yaml:"exists"`
 	ModifiedAt *time.Time `json:"modifiedAt,omitempty" yaml:"modifiedAt,omitempty"`
 	Size       *int64     `json:"size,omitempty" yaml:"size,omitempty"`
+	// Info is what the snapshot's header says, for the snapshot only.
+	Info *snapshotInfo `json:"info,omitempty" yaml:"info,omitempty"`
+}
+
+// snapshotInfo is a snapshot's header. Unreadable says why there is none: a
+// file status cannot read is still reported, because the command's job is to
+// say what is there.
+type snapshotInfo struct {
+	CreatedAt     *time.Time `json:"createdAt,omitempty" yaml:"createdAt,omitempty"`
+	Scope         string     `json:"scope,omitempty" yaml:"scope,omitempty"`
+	FFTVersion    string     `json:"fftVersion,omitempty" yaml:"fftVersion,omitempty"`
+	SchemaVersion int        `json:"schemaVersion,omitempty" yaml:"schemaVersion,omitempty"`
+	Unreadable    string     `json:"unreadable,omitempty" yaml:"unreadable,omitempty"`
+}
+
+// readSnapshotInfo reads the header of the snapshot at path.
+func readSnapshotInfo(path string) *snapshotInfo {
+	h, err := network.ReadHeader(path)
+	if err != nil {
+		var se *network.SnapshotError
+		if errors.As(err, &se) {
+			err = se.Err
+		}
+		return &snapshotInfo{Unreadable: err.Error()}
+	}
+	created := h.CreatedAt
+	return &snapshotInfo{CreatedAt: &created, Scope: h.ScopeName(), FFTVersion: h.FFTVersion,
+		SchemaVersion: h.SchemaVersion}
 }
 
 // networkStatus is `network status`'s document. It is what the TUI's Network
@@ -82,6 +111,9 @@ func newNetworkStatusCmd(deps *Deps) *cobra.Command {
 					return err
 				}
 			}
+			if st.Snapshot.Exists {
+				st.Snapshot.Info = readSnapshotInfo(st.Snapshot.Path)
+			}
 
 			rows := make([][]string, 0, 4)
 			for _, r := range []struct {
@@ -93,6 +125,13 @@ func newNetworkStatusCmd(deps *Deps) *cobra.Command {
 				state := "missing"
 				if r.f.Exists {
 					state = r.f.ModifiedAt.Local().Format(time.DateTime)
+				}
+				switch i := r.f.Info; {
+				case i == nil:
+				case i.Unreadable != "":
+					state += ", unreadable: " + i.Unreadable
+				default:
+					state += ", scope " + i.Scope
 				}
 				rows = append(rows, []string{r.what, r.f.Path, state})
 			}

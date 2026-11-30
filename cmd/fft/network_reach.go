@@ -81,6 +81,7 @@ func newNetworkReachCmd(deps *Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			describeScope(deps, s)
 			n := network.New(s)
 			i, ok := n.Locate(to)
 			if !ok {

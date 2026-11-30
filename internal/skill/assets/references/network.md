@@ -35,6 +35,14 @@ fft network config validate
    - The file goes to the cache directory, one per project and base URL, readable by its
      owner only. **Never commit a snapshot or paste it anywhere: it is the tenant's whole
      network.**
+   - `--scope managed` still reads every facility, but only the managed facilities'
+     connections. Use it when suppliers make up most of the network and the question is
+     what the hubs reach: it skips most of the crawl. A check of such a snapshot runs the
+     rules it can, and names the rest on stderr (see "Scoped snapshots"). Never read a
+     skipped rule as clean.
+   - There is no incremental snapshot. The API cannot list the connections that changed
+     since a given time, and a connection's version is its own: editing one does not change
+     its facility. Every snapshot reads the connections in its scope afresh.
 2. **`check`** runs the rules over the snapshot and sends no request. **Exit 0 means no
    problems; exit 11 means it ran and found some.** Any other code means it could not run,
    for example 3 when there is no snapshot.
@@ -109,6 +117,26 @@ The three `connection-*` rules read each connection's `cutoffTimes`, `fallbackCo
   loads, but the three rules, and any expectation with `maxCost`, are skipped: stderr says
   `Skipped <rules>: <reason>.` and names them. `-o json` stays the findings array, so a script reads the
   skip from stderr, or checks that the snapshot is current. Take a new snapshot to run them.
+
+### Scoped snapshots
+
+A snapshot taken with `--scope managed` holds no connections of suppliers. `check`,
+`report` and `reach` never read that absence as "no connection".
+
+- **Skipped** (stderr: `Skipped <rules>: <reason>.`):
+  - `no-source`, because the store a hub misses may be reached by a supplier;
+  - `peer-coverage (supplier)`;
+  - each expectation whose sources include a supplier, by its name;
+  - `config-drift (pinned hubs)` when a pinned hub is a supplier.
+- **Checked in part** (stderr: `Checked <rules> only on the connections the snapshot holds: <reason>.`):
+  `dangling-ref`, `offline-ref`, `duplicate-edge` and the three `connection-*` rules. What
+  they find is real. What a supplier's connection would have shown, they never saw.
+- **Run in full:** `peer-coverage` for hubs, expectations sourced from hubs or other
+  managed facilities, the `strategy-*` rules and `toolkit-hardcoded-id`.
+- **The report** draws no supplier and no any-source column. `reach` warns that a
+  supplier's route is not in the snapshot.
+- **Which scope?** `fft network status` and `check`'s stderr say which scope a snapshot has.
+  `-o json` stays the findings array.
 
 A connection whose `context` depends on an item's category or the recipient's address is
 **conditional**: it is never counted as coverage, and a finding says when one exists. A

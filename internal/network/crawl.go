@@ -68,6 +68,9 @@ type CrawlOptions struct {
 	// Out is where the snapshot goes; the journal is Out + [JournalSuffix].
 	Out    string
 	Resume bool
+	// Scope is whose connections to read, as [ParseScope] returns it: empty
+	// reads everyone's.
+	Scope string
 
 	Concurrency int
 	// DecisionLogs is how many recent routing decision logs to read: one page,
@@ -151,9 +154,12 @@ type crawler struct {
 	j    *journal
 	done map[string]bool
 
-	mu       sync.Mutex // guards b, j, done and progress output
-	pauses   atomic.Int64
-	walked   int
+	mu     sync.Mutex // guards b, j, done and progress output
+	pauses atomic.Int64
+	walked int
+	// inScope is how many facilities' connections the crawl reads, which is what
+	// "stopped after n of them" counts.
+	inScope  int
 	lastNote time.Time
 }
 
@@ -169,7 +175,7 @@ func Crawl(ctx context.Context, c *client.Client, o CrawlOptions) (*Snapshot, er
 		// somebody forgot.
 		fmt.Fprintf(o.Progress, "starting over: the journal of an earlier crawl is discarded (--resume would continue it)\n")
 	}
-	j, done, err := openJournal(o.Out+JournalSuffix, o.Source, b, o.Resume)
+	j, done, err := openJournal(o.Out+JournalSuffix, journalHeader{Source: o.Source, Scope: o.Scope}, b, o.Resume)
 	if err != nil {
 		return nil, err
 	}
@@ -193,6 +199,7 @@ func Crawl(ctx context.Context, c *client.Client, o CrawlOptions) (*Snapshot, er
 	s.SchemaVersion = SchemaVersion
 	s.FFTVersion = o.FFTVersion
 	s.Source = o.Source
+	s.Scope = o.Scope
 	s.Facilities = facilities
 
 	steps := []struct {
@@ -213,7 +220,7 @@ func Crawl(ctx context.Context, c *client.Client, o CrawlOptions) (*Snapshot, er
 	for _, step := range steps {
 		cr.notef("reading the %s", step.what)
 		if err := step.run(ctx, s); err != nil {
-			return nil, cr.stopped(len(facilities), err)
+			return nil, cr.stopped(cr.inScope, err)
 		}
 	}
 
@@ -342,17 +349,28 @@ func (cr *crawler) facilities(ctx context.Context) ([]Facility, error) {
 	return out, nil
 }
 
-// connections walks every facility's connections — offline ones too, because a
-// connection that names an offline facility is one of the things a check looks
-// for — skipping those the journal already holds.
+// connections walks the connections of every facility in scope — offline ones
+// too, because a connection that names an offline facility is one of the things
+// a check looks for — skipping those the journal already holds.
 func (cr *crawler) connections(ctx context.Context, facilities []Facility) error {
 	var todo []string
+	outside := 0
 	for _, f := range facilities {
-		if !cr.done[f.ID] {
+		switch {
+		case !connectionsRead(cr.o.Scope, f):
+			outside++
+		case !cr.done[f.ID]:
 			todo = append(todo, f.ID)
 		}
 	}
-	cr.notef("reading the connections of %d facilities (%d at a time)", len(todo), cr.o.Concurrency)
+	cr.inScope = len(facilities) - outside
+	if outside > 0 {
+		cr.notef("reading the connections of %d facilities (%d at a time); "+
+			"--scope %s leaves out the connections of %d others",
+			len(todo), cr.o.Concurrency, cr.o.Scope, outside)
+	} else {
+		cr.notef("reading the connections of %d facilities (%d at a time)", len(todo), cr.o.Concurrency)
+	}
 
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(cr.o.Concurrency)
@@ -382,7 +400,7 @@ func (cr *crawler) connections(ctx context.Context, facilities []Facility) error
 	if err := g.Wait(); err != nil {
 		// The group's context is cancelled by the first failure, so the other
 		// walks report "context canceled" — the cause is the one Wait returns.
-		return cr.stopped(len(facilities), err)
+		return cr.stopped(cr.inScope, err)
 	}
 	return nil
 }

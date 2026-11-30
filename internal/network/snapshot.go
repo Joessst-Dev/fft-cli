@@ -27,7 +27,12 @@ import (
 // times, costs, non-delivery days and packaging units ([Snapshot.Schedules],
 // [Edge.Costs]). A version 1 snapshot loads with those absent, which
 // [Snapshot.HasConnectionDetails] tells apart from a connection that has none.
-const SchemaVersion = 2
+//
+// Version 3 added [Snapshot.Scope]. It is a bump, not just a new field, because a
+// scoped snapshot lacks connections a full one has: an fft that does not know
+// about scopes would check it as if it were complete, and report a supplier's
+// missing connections as gaps, or their problems as clean. It refuses it instead.
+const SchemaVersion = 3
 
 // maxSnapshot bounds what [Load] will decompress. A production-size network is
 // tens of megabytes once its context values are interned; a file that inflates to
@@ -42,7 +47,12 @@ type Snapshot struct {
 	FFTVersion    string    `json:"fftVersion"`
 	CreatedAt     time.Time `json:"createdAt"`
 	Source        Source    `json:"source"`
-	Stats         Stats     `json:"stats"`
+	// Scope says whose connections the crawl read; empty is everyone's
+	// ([ScopeAll]). Ask [Snapshot.ConnectionsRead], not this field. It sits with
+	// the other header fields, ahead of the data, because [ReadHeader] stops at the
+	// first field that is not one.
+	Scope string `json:"scope,omitempty"`
+	Stats Stats  `json:"stats"`
 
 	Facilities []Facility `json:"facilities"`
 	Edges      []Edge     `json:"edges"`
@@ -82,6 +92,53 @@ type Snapshot struct {
 type Source struct {
 	Project string `json:"project"`
 	BaseURL string `json:"baseUrl"`
+}
+
+// The scopes a crawl can read. A snapshot stores [ScopeAll] as an empty Scope, so
+// that every snapshot from before scopes existed reads as the complete one it is.
+const (
+	// ScopeAll reads every facility's connections.
+	ScopeAll = "all"
+	// ScopeManaged reads every facility, but only the connections of managed
+	// facilities: suppliers are most of a large network's facilities, and a check
+	// of what the hubs cover does not need theirs.
+	ScopeManaged = "managed"
+)
+
+// Scopes are the values --scope takes, in the order help lists them.
+var Scopes = []string{ScopeAll, ScopeManaged}
+
+// ParseScope checks a --scope value and returns it as a snapshot stores it.
+func ParseScope(s string) (string, error) {
+	switch s {
+	case "", ScopeAll:
+		return "", nil
+	case ScopeManaged:
+		return ScopeManaged, nil
+	}
+	return "", fmt.Errorf("--scope must be one of %s, not %q", strings.Join(Scopes, ", "), s)
+}
+
+// ScopeName is the scope as a person reads it: [ScopeAll] for a complete snapshot.
+func (s *Snapshot) ScopeName() string {
+	if s.Scope == "" {
+		return ScopeAll
+	}
+	return s.Scope
+}
+
+// Scoped reports whether the crawl left some facilities' connections unread.
+func (s *Snapshot) Scoped() bool { return s.Scope != "" }
+
+// ConnectionsRead reports whether the crawl read f's connections. Where it did
+// not, the snapshot holds none for f, and that says nothing about the tenant: a
+// rule must not read it as "f has no connections".
+func (s *Snapshot) ConnectionsRead(f Facility) bool {
+	return connectionsRead(s.Scope, f)
+}
+
+func connectionsRead(scope string, f Facility) bool {
+	return scope != ScopeManaged || f.Type == TypeManaged
 }
 
 // Stats is how the crawl went.
@@ -293,48 +350,127 @@ func (s *Snapshot) HasConnectionDetails() bool { return s.SchemaVersion >= 2 }
 
 // Load reads a snapshot [Save] wrote.
 func Load(path string) (*Snapshot, error) {
+	zr, done, err := openSnapshot(path)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+
+	var s Snapshot
+	if err := json.NewDecoder(io.LimitReader(zr, maxSnapshot)).Decode(&s); err != nil {
+		return nil, corruptSnapshot(path, err)
+	}
+	if err := checkVersion(path, s.SchemaVersion); err != nil {
+		return nil, err
+	}
+	if err := s.validate(); err != nil {
+		return nil, corruptSnapshot(path, err)
+	}
+	return &s, nil
+}
+
+// Header is the part of a snapshot that says what it is, without its network.
+type Header struct {
+	SchemaVersion int       `json:"schemaVersion"`
+	FFTVersion    string    `json:"fftVersion"`
+	CreatedAt     time.Time `json:"createdAt"`
+	Source        Source    `json:"source"`
+	Scope         string    `json:"scope,omitempty"`
+	Stats         Stats     `json:"stats"`
+}
+
+// ScopeName is the scope as a person reads it: [ScopeAll] for a complete snapshot.
+func (h Header) ScopeName() string { return (&Snapshot{Scope: h.Scope}).ScopeName() }
+
+// ReadHeader reads a snapshot's [Header] and stops at its first data field, so
+// that `fft network status`, which a terminal UI runs on every refresh, does
+// not decode a production network to say when it was taken. The header fields
+// come first because [Snapshot] declares them first, and encoding/json writes
+// fields in declaration order.
+func ReadHeader(path string) (Header, error) {
+	var h Header
+	zr, done, err := openSnapshot(path)
+	if err != nil {
+		return h, err
+	}
+	defer done()
+
+	dec := json.NewDecoder(io.LimitReader(zr, maxSnapshot))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return h, corruptSnapshot(path, errors.New("it is not a JSON object"))
+	}
+	fields := map[string]any{
+		"schemaVersion": &h.SchemaVersion,
+		"fftVersion":    &h.FFTVersion,
+		"createdAt":     &h.CreatedAt,
+		"source":        &h.Source,
+		"scope":         &h.Scope,
+		"stats":         &h.Stats,
+	}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return h, corruptSnapshot(path, err)
+		}
+		into, ok := fields[tok.(string)]
+		if !ok {
+			break
+		}
+		if err := dec.Decode(into); err != nil {
+			return h, corruptSnapshot(path, err)
+		}
+	}
+	if err := checkVersion(path, h.SchemaVersion); err != nil {
+		return h, err
+	}
+	return h, nil
+}
+
+// openSnapshot opens path for reading through gzip; done closes it.
+func openSnapshot(path string) (io.Reader, func(), error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, &SnapshotError{Path: path, Err: errors.New("there is no snapshot there"),
+		return nil, nil, &SnapshotError{Path: path, Err: errors.New("there is no snapshot there"),
 			hint: "Take one first: fft network snapshot"}
 	}
 	if err != nil {
-		return nil, &SnapshotError{Path: path, Err: err}
+		return nil, nil, &SnapshotError{Path: path, Err: err}
 	}
-	defer f.Close()
-
-	corrupt := func(err error) error {
-		return &SnapshotError{Path: path, Err: err,
-			hint: "The file is not a snapshot fft wrote, or it was cut short. Take a new one: fft network snapshot"}
-	}
-
 	zr, err := gzip.NewReader(f)
 	if err != nil {
-		return nil, corrupt(err)
+		_ = f.Close()
+		return nil, nil, corruptSnapshot(path, err)
 	}
-	var s Snapshot
-	if err := json.NewDecoder(io.LimitReader(zr, maxSnapshot)).Decode(&s); err != nil {
-		return nil, corrupt(err)
-	}
+	return zr, func() { _ = f.Close() }, nil
+}
 
+func corruptSnapshot(path string, err error) error {
+	return &SnapshotError{Path: path, Err: err,
+		hint: "The file is not a snapshot fft wrote, or it was cut short. Take a new one: fft network snapshot"}
+}
+
+// checkVersion refuses a format this fft cannot read.
+func checkVersion(path string, v int) error {
 	switch {
-	case s.SchemaVersion == 0:
-		return nil, corrupt(errors.New("it has no schema version"))
-	case s.SchemaVersion > SchemaVersion:
-		return nil, &SnapshotError{Path: path,
-			Err:  fmt.Errorf("it is format %d, and this fft reads up to %d", s.SchemaVersion, SchemaVersion),
+	case v == 0:
+		return corruptSnapshot(path, errors.New("it has no schema version"))
+	case v > SchemaVersion:
+		return &SnapshotError{Path: path,
+			Err:  fmt.Errorf("it is format %d, and this fft reads up to %d", v, SchemaVersion),
 			hint: "Upgrade fft, or take a new snapshot with this one: fft network snapshot"}
 	}
-	if err := s.validate(); err != nil {
-		return nil, corrupt(err)
-	}
-	return &s, nil
+	return nil
 }
 
 // validate refuses a snapshot whose context entries point past its value sets,
 // or whose connections point past its schedules, which would otherwise panic
 // the resolver or a rule half-way through a check.
 func (s *Snapshot) validate() error {
+	if s.Scope != "" && s.Scope != ScopeManaged {
+		// A scope this fft does not know left out connections it cannot name, so
+		// no rule could say which of its findings to trust.
+		return fmt.Errorf("it has the unknown scope %q", s.Scope)
+	}
 	for _, e := range s.Edges {
 		for _, c := range e.Context {
 			if c.Values < 0 || c.Values >= len(s.ValueSets) {

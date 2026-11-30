@@ -55,6 +55,9 @@ type Skipped struct {
 	// Rule is a rule id, or the name of an expectation.
 	Rule   string `json:"rule"`
 	Reason string `json:"reason"`
+	// Partial says the rule did run, but not over everything: its findings are
+	// true, and the part Reason names it never saw.
+	Partial bool `json:"partial,omitempty"`
 }
 
 const snapshotPredatesDetails = "the snapshot predates cut-off times, costs and non-delivery days; take a new one with fft network snapshot"
