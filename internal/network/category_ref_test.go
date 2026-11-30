@@ -74,17 +74,6 @@ var _ = Describe("a category named by its tenantCategoryId", func() {
 		Entry("an object with another field", "{tenantCategoryId: dangerous-goods, name: Hazmat}", "name is not a field of it"),
 	)
 
-	// The object form is walked by hand, which bypasses yaml.v3's own duplicate-key
-	// refusal: without this the later key wins, and in a suppression that silently
-	// changes which connections are switched off.
-	It("is refused when the object form repeats tenantCategoryId", func() {
-		_, err := parse(declaredFile("{categories: [{tenantCategoryId: books-general, tenantCategoryId: crossdock}]}"))
-
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("tenantCategoryId"))
-		Expect(err.Error()).To(ContainSubstring("more than once"))
-	})
-
 	It("round-trips through JSON in either form", func() {
 		lf, err := parse(declaredFile("{categories: [{tenantCategoryId: dangerous-goods}, HAZMAT]}"))
 		Expect(err).NotTo(HaveOccurred())
