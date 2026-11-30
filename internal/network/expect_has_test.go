@@ -363,7 +363,7 @@ var _ = Describe("an expectation on facility data (has)", func() {
 		// An ERP id past 2^53 is not representable as a float64: read through one,
 		// it is another id, and a facility that holds the right one fails.
 		world := func() *world {
-			return germany().attrs("BER-01", `{"erp": 9007199254740993, "ratio": 1.0, "flag": true, "label": "1.0"}`)
+			return germany().attrs("BER-01", `{"erp": 9007199254740993, "ratio": 1.0, "flag": true, "label": "1.0", "version": "2.10", "ref": "1e2", "shout": "TRUE"}`)
 		}
 		holds := func(field, predicate string) []string {
 			GinkgoHelper()
@@ -406,11 +406,34 @@ var _ = Describe("an expectation on facility data (has)", func() {
 			Entry("false for a true", "flag", "{equals: False}"),
 			Entry("a word for a number", "ratio", "{equals: one}"),
 			Entry("a number for a boolean", "flag", "{equals: 1}"),
+			// The field holds a string, so it is text: the author quoting "2.1"
+			// says so, and a version 2.10 is not 2.1.
+			Entry("a quoted 2.1 for the string 2.10", "version", "{equals: \"2.1\"}"),
+			Entry("a number for the string 1e2", "ref", "{equals: 100}"),
+			Entry("a boolean for the string TRUE", "shout", "{equals: true}"),
+			Entry("a contains on the string 2.10", "version", "{contains: 2.1}"),
+			Entry("a list of numbers for the string 1e2", "ref", "{in: [100, 1]}"),
 		)
 
 		It("reads a number as text of the document, whatever its size", func() {
 			// An exponent big.Rat would expand to hundreds of megabytes is text.
 			Expect(holds("ratio", "{equals: 1e999999999}")).NotTo(BeEmpty())
+		})
+
+		It("selects by value in a where, as has does", func() {
+			// where: {n: 1} must select a facility holding 1.0, or where and has
+			// disagree about the same value in one file.
+			r := checkWith(world(), "version: 1\nexpect:\n  - name: e\n    for: {role: store, where: {customAttributes.ratio: 1}}\n"+
+				"    has:\n      address.country: {equals: AT}\n")
+
+			Expect(subjects(r, network.RuleExpect)).To(ConsistOf("BER-01"))
+		})
+
+		It("does not select a string by value in a where", func() {
+			r := checkWith(world(), "version: 1\nexpect:\n  - name: e\n    for: {role: store, where: {customAttributes.version: 2.1}}\n"+
+				"    has:\n      address.country: {equals: AT}\n")
+
+			Expect(subjects(r, network.RuleExpect)).NotTo(ContainElement("BER-01"))
 		})
 
 		It("keeps the digits in a where as well", func() {

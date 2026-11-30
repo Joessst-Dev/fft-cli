@@ -1762,7 +1762,7 @@ func (n *Network) anyFacilityHas(key string) bool {
 // matches reports whether the facility at i has every field where names.
 func (n *Network) matches(i int, where map[string]string) bool {
 	for key, want := range where {
-		if n.field(i, key) != want {
+		if !n.fieldVal(i, key).is(want) {
 			if key == "group" && n.groups[want].Has(i) {
 				continue
 			}
@@ -1773,24 +1773,28 @@ func (n *Network) matches(i int, where map[string]string) bool {
 }
 
 // field is a facility's value for a config field name.
-func (n *Network) field(i int, key string) string {
+func (n *Network) field(i int, key string) string { return n.fieldVal(i, key).text }
+
+// fieldVal is field with the type the document held it as, so where and has
+// compare a number by value, and a string as the text it is.
+func (n *Network) fieldVal(i int, key string) fieldVal {
 	f := n.Facility(i)
 	switch key {
 	case "address.country":
-		return f.Country
+		return fieldVal{text: f.Country}
 	case "address.postalCode":
-		return f.PostalCode
+		return fieldVal{text: f.PostalCode}
 	}
 	if attr, ok := strings.CutPrefix(key, "customAttributes."); ok && len(f.CustomAttributes) > 0 {
 		if root, ok := decodeAttrs(f.CustomAttributes); ok {
 			if attrs, ok := root.(map[string]any); ok {
 				if v, ok := attrs[attr]; ok && v != nil {
-					return attrString(v)
+					return attrValue(v)
 				}
 			}
 		}
 	}
-	return ""
+	return fieldVal{}
 }
 
 // IsNotExist reports whether err is a config file that is not there.
