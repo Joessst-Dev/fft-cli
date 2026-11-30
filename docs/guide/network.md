@@ -131,10 +131,13 @@ A snapshot taken with `--scope managed` holds no connections of suppliers. `chec
 - **Skipped** (stderr: `Skipped <rules>: <reason>.`):
   - `no-source`, because the store a hub misses may be reached by a supplier;
   - `peer-coverage (supplier)`;
+  - `connection-no-cutoff (<kind>)` and `connection-cost-outlier (<kind>)` for each source
+    kind with a facility whose connections were not read (by default `supplier`): they
+    compare a connection with its peers, and a partial peer group says nothing;
   - each expectation whose sources include a supplier, by its name;
   - `config-drift (pinned hubs)` when a pinned hub is a supplier.
 - **Checked in part** (stderr: `Checked <rules> only on the connections the snapshot holds: <reason>.`):
-  `dangling-ref`, `offline-ref`, `duplicate-edge` and the three `connection-*` rules. What
+  `dangling-ref`, `offline-ref`, `duplicate-edge` and `connection-never-delivers`. What
   they find is real. What a supplier's connection would have shown, they never saw.
 - **Run in full:** `peer-coverage` for hubs, expectations sourced from hubs or other
   managed facilities, the `strategy-*` rules and `toolkit-hardcoded-id`.
