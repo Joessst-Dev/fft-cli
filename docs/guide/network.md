@@ -349,10 +349,11 @@ suppress:
   facility whose connections reach as many facilities as a hub's do ("roles.hub does not
   pin it"). One that reaches many through a single wide connection with a long transit
   time is no supply hub: record that review with `roles.hub.notHubs: [SHIP-07]`, not by
-  pinning it. `infer` writes the ones the heuristic sets aside there already, and
-  `config-drift` does not report a set-aside facility as unpinned; a pinned one it sets
-  aside is reported with the reason. It is then never reported as an unpinned hub and never counted as a hub,
+  pinning it. It is then never reported as an unpinned hub and never counted as a hub,
   with pinned hubs or with `outDegree: relative`. A facility cannot be in both lists.
+  `infer` already writes the facilities the heuristic sets aside there, and
+  `config-drift` does not report a set-aside facility as unpinned; one you pin anyway
+  is reported with the reason.
   `minJump` is the ratio the reach heuristic uses, for `outDegree: relative` and for
   `config-drift` alongside pinned hubs; the default is 5.
 - **`reachableFrom` names its sources one way**: a `role`, which counts any facility of
