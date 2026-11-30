@@ -151,6 +151,40 @@ A connection whose `context` depends on an item's category or the recipient's ad
 declared profile can say what the order has, which turns those entries into a verdict (see
 "Declared profiles").
 
+## Comparing with an earlier check
+
+On a network with known gaps, `check` prints the same findings every run, and a new one is
+easy to miss. Keep a run, and compare with it:
+
+```sh
+fft network check -o json > check.json
+fft network check --baseline check.json
+```
+
+The first keeps a run; the second reports what changed since it.
+
+- **How findings match.** By rule, subject and order profile, plus the connection, the
+  expectation or the strategy node where a rule has several findings for one subject. A
+  finding's text, counts and evidence otherwise do not matter, so a gap that grows is still
+  the same gap. A finding that now holds for another order profile is **new**.
+- **Three groups.** *New* and *resolved* are listed on stdout (`BASELINE` column); the
+  *unchanged* are only counted on stderr, unless `--baseline-show unchanged` lists them too.
+- **Exit code.** 11 only if there is a new finding; 0 when everything is unchanged or
+  resolved. `--fail-on any` keeps exit 11 for any finding at all.
+- **`-o json`** is one document, not the findings array: `findings` holds every current
+  finding with `"baseline": "new"` or `"unchanged"`, `resolved` the baseline's own findings
+  that are gone, and `counts` the three numbers. That document is also accepted as the
+  next `--baseline`. Without `--baseline`, `-o json` is still the plain array.
+- **Never resolved by a rule that did not run in full.** A finding of a rule left out with
+  `--rule`, skipped, run on part of the network (`--scope managed`, an old snapshot), or
+  `config-drift` without a config file is not called resolved: stderr counts it as `Not
+  compared`. A finding the config now suppresses is counted as `Now suppressed`, not
+  resolved either.
+- **Refused, exit 3.** A file that is not what `check -o json` prints, a `baselineFormat`
+  newer than this fft reads, a rule this fft does not know, or a finding written without
+  the evidence needed to match it. Run `fft network check -o json > check.json` again with
+  this fft.
+
 ## Explaining a finding
 
 ```sh
@@ -466,6 +500,16 @@ Commit `fft-network.yaml`, take a snapshot in the job, and gate on the check:
 fft network snapshot --out network.json.gz
 fft network check --snapshot network.json.gz --config fft-network.yaml
 ```
+
+To fail only on what a change introduced, keep the last accepted run (`check.json`, from
+`fft network check -o json`) and compare:
+
+```sh
+fft network check --snapshot network.json.gz --config fft-network.yaml --baseline check.json
+```
+
+Exit 11 then means a new finding. The baseline names facilities, so keep it out of public
+artifacts, like the snapshot.
 
 Exit 11 fails the job with the findings on stdout. Anything else non-zero is the job
 itself failing, not the network. Give the job a password-based session (see

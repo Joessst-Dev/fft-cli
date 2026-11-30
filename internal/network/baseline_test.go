@@ -1,0 +1,367 @@
+package network_test
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/Joessst-Dev/fft-cli/internal/exitcode"
+	"github.com/Joessst-Dev/fft-cli/internal/network"
+)
+
+// keyedRules are the rules whose findings are told apart by evidence, and so
+// refuse a baseline that lacks it.
+var keyedRules = []string{
+	network.RuleExpect, network.RuleDuplicateEdge,
+	network.RuleConnectionNeverDelivers, network.RuleConnectionNoCutoff, network.RuleConnectionCostOutlier,
+	network.RuleStrategyCategory, network.RuleStrategyInactive, network.RuleStrategyExpired,
+	network.RuleStrategyFallback, network.RuleStrategyNoRating, network.RuleToolkitHardcodeID,
+}
+
+// baselineWorld is a network with a finding of every kind the baseline has to
+// tell apart: a gap, an offline reference, duplicate connections, and two dead
+// connections of one source.
+func baselineWorld() *world {
+	all := []string{"MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"}
+	w := newWorld().hub("HUB-01").supplier("SUP-01").
+		facility("OLD-01", network.TypeManaged, "OFFLINE", "DE").stores("BER", "DE", 11)
+	w.edge("h1", "HUB-01", except(network.TypeManaged, "BER-11")).
+		edge("s1", "SUP-01", network.Target{Type: network.TypeManaged}).
+		edge("o1", "HUB-01", network.Target{Type: network.TypeManaged, FacilityRef: id("OLD-01")}).
+		edge("d1", "BER-01", network.Target{Type: network.TypeCustomer}).
+		edge("d2", "BER-01", network.Target{Type: network.TypeCustomer}).
+		edge("x1", "BER-02", network.Target{Type: network.TypeCustomer}).
+		edge("x2", "BER-02", network.Target{Type: network.TypeSupplier})
+	return w.nonDelivery("x1", weekdays(all...)).nonDelivery("x2", weekdays(all...))
+}
+
+// baselineConfig declares two expectations about the same stores.
+func baselineConfig() network.Config {
+	cfg := network.DefaultConfig()
+	for _, name := range []string{"two-hubs", "three-hubs"} {
+		cfg.Expect = append(cfg.Expect, network.Expectation{Name: name,
+			For:           network.ExpectFor{Role: string(network.KindStore)},
+			ReachableFrom: network.ExpectFrom{Role: string(network.KindHub), AtLeast: 2}})
+	}
+	return cfg
+}
+
+func writeBaseline(content string) string {
+	GinkgoHelper()
+	path := filepath.Join(GinkgoT().TempDir(), "check.json")
+	Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
+	return path
+}
+
+func marshal(v any) string {
+	GinkgoHelper()
+	b, err := json.MarshalIndent(v, "", "  ")
+	Expect(err).NotTo(HaveOccurred())
+	return string(b)
+}
+
+// held is a baseline made of findings in memory.
+func held(fs ...network.Finding) *network.Baseline {
+	return &network.Baseline{Path: "check.json", Findings: fs}
+}
+
+func peerGap(subject string, profiles ...string) network.Finding {
+	return network.Finding{Rule: network.RulePeerCoverage, Subject: subject, Profiles: profiles,
+		Detail: "no hub reaches it"}
+}
+
+func statuses(c network.Comparison) []string {
+	out := []string{}
+	for _, f := range c.Findings {
+		out = append(out, f.Baseline+" "+f.Rule+" "+f.Subject)
+	}
+	return out
+}
+
+var _ = Describe("ReadBaseline", func() {
+	It("reads the array fft network check -o json prints", func() {
+		r := baselineWorld().check()
+		Expect(r.Findings).NotTo(BeEmpty())
+
+		b, err := network.ReadBaseline(writeBaseline(marshal(r.Findings)))
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(b.Findings).To(HaveLen(len(r.Findings)))
+	})
+
+	It("reads the array of a check that found nothing", func() {
+		b, err := network.ReadBaseline(writeBaseline("[]"))
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(b.Findings).To(BeEmpty())
+	})
+
+	It("reads the document check --baseline -o json prints, so a comparison can be the next baseline", func() {
+		r := baselineWorld().check()
+		first := network.Compare(r, network.DefaultConfig(), held())
+		Expect(first.Counts.New).To(Equal(len(r.Findings)), "the spec's premise: against nothing, all is new")
+
+		b, err := network.ReadBaseline(writeBaseline(marshal(first)))
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(b.Findings).To(HaveLen(len(r.Findings)))
+		again := network.Compare(r, network.DefaultConfig(), b)
+		Expect(again.Counts).To(Equal(network.BaselineCounts{Unchanged: len(r.Findings)}))
+	})
+
+	It("says there is no such file, and how to write one", func() {
+		_, err := network.ReadBaseline(filepath.Join(GinkgoT().TempDir(), "missing.json"))
+
+		var be *network.BaselineError
+		Expect(errors.As(err, &be)).To(BeTrue())
+		Expect(be.ExitCode()).To(Equal(exitcode.Config))
+		Expect(be.Hint()).To(ContainSubstring("fft network check -o json"))
+	})
+
+	DescribeTable("refuses a file it cannot match, with exit 3 and a hint to run the check again",
+		func(content string) {
+			_, err := network.ReadBaseline(writeBaseline(content))
+
+			var be *network.BaselineError
+			Expect(errors.As(err, &be)).To(BeTrue(), "got %v", err)
+			Expect(be.ExitCode()).To(Equal(exitcode.Config))
+			Expect(be.Hint()).To(ContainSubstring("fft network check -o json"))
+			Expect(exitcode.FromError(err)).To(Equal(exitcode.Config))
+		},
+		Entry("not JSON", "this is not json"),
+		Entry("empty", ""),
+		Entry("an object without findings", `{"baselineFormat":1}`),
+		Entry("an object that is not a check's output", `{"findings":[]}`),
+		Entry("a baselineFormat from a newer fft", `{"baselineFormat":2,"findings":[]}`),
+		Entry("a baselineFormat of 0", `{"baselineFormat":0,"findings":[]}`),
+		Entry("an array of strings", `["no-source"]`),
+		Entry("a null among the findings", `[null]`),
+		Entry("something after the findings", `[] []`),
+		Entry("a finding without a rule", `[{"subject":"BER-01"}]`),
+		Entry("a finding without a subject", `[{"rule":"no-source"}]`),
+		Entry("a rule this fft does not know", `[{"rule":"from-the-future","subject":"BER-01"}]`),
+		Entry("a document with such a rule", `{"baselineFormat":1,"findings":[{"rule":"gone","subject":"x"}]}`),
+	)
+
+	DescribeTable("refuses a finding that lacks the evidence its rule is matched by",
+		func(rule string) {
+			_, err := network.ReadBaseline(writeBaseline(`[{"rule":"` + rule + `","subject":"x","evidence":{"unrelated":1}}]`))
+
+			var be *network.BaselineError
+			Expect(errors.As(err, &be)).To(BeTrue(), "got %v", err)
+			Expect(be.Error()).To(ContainSubstring("evidence."))
+			Expect(be.Hint()).To(ContainSubstring("fft network check -o json"))
+		},
+		func() []TableEntry {
+			var out []TableEntry
+			for _, r := range keyedRules {
+				out = append(out, Entry(r, r))
+			}
+			return out
+		}(),
+	)
+})
+
+var _ = Describe("Compare", func() {
+	It("decides the key of every rule", func() {
+		for _, id := range network.RuleIDs() {
+			Expect(network.BaselineKeyed(id)).To(BeTrue(),
+				"rule %s has no entry in baselineKeys: decide what tells its findings apart", id)
+		}
+		Expect(network.BaselineKeyedLen()).To(Equal(len(network.RuleIDs())), "baselineKeys names a rule that does not exist")
+	})
+
+	It("finds every finding of a report unchanged against that report's own -o json", func() {
+		cfg := baselineConfig()
+		r := network.New(&baselineWorld().s).Check(cfg)
+		// The premise: the world has a finding of each kind whose key is more than
+		// rule and subject, so the round trip through JSON is what is under test.
+		rules := map[string]int{}
+		for _, f := range r.Findings {
+			rules[f.Rule]++
+		}
+		Expect(rules).To(HaveKey(network.RuleExpect))
+		Expect(rules).To(HaveKey(network.RuleDuplicateEdge))
+		Expect(rules).To(HaveKey(network.RulePeerCoverage))
+		Expect(rules).To(HaveKey(network.RuleOfflineRef))
+		Expect(rules[network.RuleConnectionNeverDelivers]).To(Equal(2))
+
+		b, err := network.ReadBaseline(writeBaseline(marshal(r.Findings)))
+		Expect(err).NotTo(HaveOccurred())
+		c := network.Compare(r, cfg, b)
+
+		Expect(c.Counts).To(Equal(network.BaselineCounts{Unchanged: len(r.Findings)}))
+		Expect(c.Resolved).To(BeEmpty())
+		Expect(c.NotCompared).To(BeZero())
+		for _, f := range c.Findings {
+			Expect(f.Baseline).To(Equal(network.BaselineUnchanged), "%s %s", f.Rule, f.Subject)
+		}
+	})
+
+	It("marks a finding new when the baseline does not hold it for one of its profiles", func() {
+		current := network.Report{Findings: []network.Finding{peerGap("BER-11", "a", "b")}}
+
+		c := network.Compare(current, network.DefaultConfig(), held(peerGap("BER-11", "a")))
+
+		Expect(statuses(c)).To(Equal([]string{"new peer-coverage BER-11"}))
+		Expect(c.Counts).To(Equal(network.BaselineCounts{New: 1}))
+	})
+
+	It("keeps a finding unchanged when it now holds for fewer profiles, and calls nothing resolved", func() {
+		current := network.Report{Findings: []network.Finding{peerGap("BER-11", "a")}}
+
+		c := network.Compare(current, network.DefaultConfig(), held(peerGap("BER-11", "a", "b")))
+
+		Expect(statuses(c)).To(Equal([]string{"unchanged peer-coverage BER-11"}))
+		Expect(c.Resolved).To(BeEmpty())
+	})
+
+	It("keeps a finding unchanged when only its detail or evidence counts changed", func() {
+		before := network.Finding{Rule: network.RuleOfflineRef, Subject: "OLD-01", Detail: "1 connection leads to it",
+			Evidence: map[string]any{"status": "OFFLINE", "connections": []string{"o1"}}}
+		after := before
+		after.Detail = "2 connections lead to it"
+		after.Evidence = map[string]any{"status": "OFFLINE", "connections": []string{"o1", "o2"}}
+
+		c := network.Compare(network.Report{Findings: []network.Finding{after}}, network.DefaultConfig(), held(before))
+
+		Expect(c.Counts).To(Equal(network.BaselineCounts{Unchanged: 1}))
+	})
+
+	It("tells two connection findings of one source apart by their connection", func() {
+		w := baselineWorld()
+		r := w.check(network.RuleConnectionNeverDelivers)
+		Expect(r.Findings).To(HaveLen(2), "the spec's premise: both are findings about BER-02")
+		first := r.Findings[:1]
+
+		c := network.Compare(r, network.DefaultConfig(), held(first...))
+
+		Expect(c.Counts.Unchanged).To(Equal(1))
+		Expect(c.Counts.New).To(Equal(1))
+	})
+
+	It("tells two expectations about one facility apart by name", func() {
+		cfg := baselineConfig()
+		r := network.New(&baselineWorld().s).Check(cfg)
+		var expects []network.Finding
+		for _, f := range r.Findings {
+			if f.Rule == network.RuleExpect {
+				expects = append(expects, f)
+			}
+		}
+		Expect(expects).NotTo(BeEmpty())
+		onlyOne := held()
+		for _, f := range expects {
+			if f.Evidence["expectation"] == "two-hubs" {
+				onlyOne.Findings = append(onlyOne.Findings, f)
+			}
+		}
+
+		c := network.Compare(network.Report{Findings: expects}, cfg, onlyOne)
+
+		Expect(c.Counts.New).To(Equal(len(expects)-len(onlyOne.Findings)), "three-hubs was not in the baseline")
+		Expect(c.Counts.New).NotTo(BeZero())
+	})
+
+	It("lists a baseline finding nothing matches any more as resolved", func() {
+		gone := network.Finding{Rule: network.RuleOfflineRef, Subject: "OLD-01", Detail: "it is offline"}
+
+		c := network.Compare(network.Report{}, network.DefaultConfig(), held(gone))
+
+		Expect(c.Resolved).To(Equal([]network.Finding{gone}))
+		Expect(c.Counts).To(Equal(network.BaselineCounts{Resolved: 1}))
+		Expect(c.Findings).NotTo(BeNil(), "an empty list is [] in JSON, not null")
+	})
+
+	When("a rule did not run, was skipped, or ran on part of the network", func() {
+		offline := network.Finding{Rule: network.RuleOfflineRef, Subject: "OLD-01"}
+
+		It("does not call its baseline findings resolved when --rule left it out", func() {
+			cfg := network.DefaultConfig()
+			cfg.Rules = []string{network.RuleNoSource}
+
+			c := network.Compare(network.Report{}, cfg, held(offline))
+
+			Expect(c.Resolved).To(BeEmpty())
+			Expect(c.NotCompared).To(Equal(1))
+		})
+
+		It("does not call connection findings resolved on a snapshot that predates what they read", func() {
+			w := baselineWorld()
+			before := w.check()
+			w.s.SchemaVersion = 1
+			r := w.check()
+			Expect(r.Skipped).NotTo(BeEmpty(), "the spec's premise: the old snapshot skips the connection rules")
+
+			c := network.Compare(r, network.DefaultConfig(), held(before.Findings...))
+
+			Expect(c.Resolved).To(BeEmpty())
+			Expect(c.NotCompared).To(Equal(2), "the two dead connections of BER-02")
+		})
+
+		It("does not call findings resolved that a scoped snapshot could not judge", func() {
+			scoped := func() *network.Snapshot {
+				s := snapshot(spec{target: to(ber1ID)})
+				s.Scope = network.ScopeManaged
+				return s
+			}
+			full := network.New(snapshot(spec{target: to(ber1ID)})).Check(network.DefaultConfig())
+			Expect(subjects(full, network.RuleNoSource)).To(ContainElement("BER-02"),
+				"the spec's premise: BER-02 is a gap on the complete snapshot")
+
+			r := network.New(scoped()).Check(network.DefaultConfig())
+			c := network.Compare(r, network.DefaultConfig(), held(full.Findings...))
+
+			Expect(c.Resolved).To(BeEmpty(), "no-source was skipped: it found nothing because it did not look")
+			Expect(c.NotCompared).To(BeNumerically(">=", 1))
+		})
+
+		It("does not call an expectation resolved that the check skipped", func() {
+			r := network.Report{Skipped: []network.Skipped{{Rule: "two-hubs", Reason: "unread"}}}
+			f := network.Finding{Rule: network.RuleExpect, Subject: "BER-01",
+				Evidence: map[string]any{"expectation": "two-hubs"}}
+			other := network.Finding{Rule: network.RuleExpect, Subject: "BER-01",
+				Evidence: map[string]any{"expectation": "three-hubs"}}
+
+			c := network.Compare(r, network.DefaultConfig(), held(f, other))
+
+			Expect(c.NotCompared).To(Equal(1))
+			Expect(c.Resolved).To(Equal([]network.Finding{other}), "only the expectation that ran is resolved")
+		})
+
+		It("does not call a rule resolved that ran on part of a peer group", func() {
+			r := network.Report{Skipped: []network.Skipped{{Rule: network.RulePeerCoverage + " (hub)", Reason: "unread"}}}
+
+			c := network.Compare(r, network.DefaultConfig(), held(peerGap("BER-11")))
+
+			Expect(c.Resolved).To(BeEmpty())
+			Expect(c.NotCompared).To(Equal(1))
+		})
+
+		It("does not call config-drift resolved when there is no config file to drift from", func() {
+			drift := network.Finding{Rule: network.RuleConfigDrift, Subject: "HUB-01"}
+
+			c := network.Compare(network.Report{}, network.DefaultConfig(), held(drift))
+			Expect(c.Resolved).To(BeEmpty())
+			Expect(c.NotCompared).To(Equal(1))
+
+			cfg := network.DefaultConfig()
+			cfg.FromFile = true
+			c = network.Compare(network.Report{}, cfg, held(drift))
+			Expect(c.Resolved).To(Equal([]network.Finding{drift}), "with a file, the rule ran and found nothing")
+		})
+	})
+
+	It("does not call a finding the config now suppresses resolved", func() {
+		gap := peerGap("BER-11")
+
+		c := network.Compare(network.Report{Suppressed: []network.Finding{gap}}, network.DefaultConfig(), held(gap))
+
+		Expect(c.Resolved).To(BeEmpty())
+		Expect(c.NowSuppressed).To(Equal(1))
+	})
+})

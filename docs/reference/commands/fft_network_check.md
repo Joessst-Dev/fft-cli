@@ -16,6 +16,11 @@ runs in CI, offline, and as often as you like against the same data.
   fft network check --rule no-source --rule peer-coverage
   fft network check -o json | jq -r '.[] | select(.rule == "peer-coverage") | .subject'
 
+On a network with known gaps, keep one run and report only what changed since:
+
+  fft network check -o json > check.json
+  fft network check --baseline check.json
+
 The rules:
 
   no-source       a store no online source reaches, for some kind of order
@@ -66,6 +71,16 @@ stdout carries the findings and nothing else; -o json adds each one's evidence
 and next step. Exit 0 means no problems; exit 11 means the check ran and found
 some. Fixing a gap is a change to the network, and that is its owner's decision.
 
+With --baseline, stdout carries the new findings and the resolved ones, and
+stderr counts the unchanged. A finding is the same as the baseline's by its rule,
+its subject and its order profile, and by the connection, expectation or
+strategy node where the rule has several per subject; its text and counts may
+change. Exit 11 means a new finding, whatever else is open; --fail-on any
+brings back exit 11 for any finding. -o json prints one document, with each
+finding marked new or unchanged and the resolved ones listed apart, which is
+also readable as the next baseline. A baseline written by an fft that kept less
+cannot be matched, and is refused with exit 3.
+
 ## Usage
 
 ```
@@ -75,9 +90,12 @@ fft network check [flags]
 ## Flags
 
 ```
-      --config string      The config file; when it is the default and does not exist, the check infers everything (default "fft-network.yaml")
-      --rule stringArray   Run only this rule (repeatable): no-source, peer-coverage, expect, dangling-ref, offline-ref, duplicate-edge, strategy-in-use, strategy-category, strategy-inactive, strategy-expired, strategy-fallback, strategy-no-rating, toolkit-hardcoded-id, connection-never-delivers, connection-no-cutoff, connection-cost-outlier, config-drift
-      --snapshot string    Read this snapshot instead of the project's file in the cache directory
+      --baseline string        Compare with the output of an earlier check, and report only what changed
+      --baseline-show string   With --baseline, also list the findings that did not change: unchanged
+      --config string          The config file; when it is the default and does not exist, the check infers everything (default "fft-network.yaml")
+      --fail-on string         With --baseline, exit 11 for: new (a new finding) or any (any finding) (default "new")
+      --rule stringArray       Run only this rule (repeatable): no-source, peer-coverage, expect, dangling-ref, offline-ref, duplicate-edge, strategy-in-use, strategy-category, strategy-inactive, strategy-expired, strategy-fallback, strategy-no-rating, toolkit-hardcoded-id, connection-never-delivers, connection-no-cutoff, connection-cost-outlier, config-drift
+      --snapshot string        Read this snapshot instead of the project's file in the cache directory
 ```
 
 ## See also
