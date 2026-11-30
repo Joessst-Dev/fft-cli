@@ -54,6 +54,10 @@
     });
     return out;
   }
+  // profileLabel is what the page calls a kind of order: the name the config
+  // gives a declared profile, or else its tags. p.name stays the profile's
+  // identity, the string findings and suppressions use.
+  function profileLabel(p) { return p.alias || p.name; }
   var kindNames = { hub: "Hubs", supplier: "Suppliers", any: "Any source" };
   var kindNoun = { hub: "a hub", supplier: "a supplier", any: "some source" };
 
@@ -159,7 +163,8 @@
 
     var thead = el("tr", null, [el("th", { scope: "col", text: view.decided.peerBy })]);
     view.profiles.forEach(function (p) {
-      thead.appendChild(el("th", { scope: "col" }, [el("span", { class: "name" }, breakable(p.name)),
+      thead.appendChild(el("th", p.alias ? { scope: "col", title: p.name } : { scope: "col" },
+        [el("span", { class: "name" }, breakable(profileLabel(p))),
         el("span", { class: "orders", text: p.orders ? num(p.orders) + " orders" : "declared" })]));
     });
     var tbody = el("tbody");
@@ -170,7 +175,7 @@
         var c = m.cells[gi][pi];
         var missing = peer.size - c.have;
         var selected = state.cell && state.cell[0] === gi && state.cell[1] === pi;
-        var label = peer.key + ", " + p.name + ": " + kindNoun[m.kind] + " reaches " + num(c.have) + " of " +
+        var label = peer.key + ", " + profileLabel(p) + ": " + kindNoun[m.kind] + " reaches " + num(c.have) + " of " +
           num(peer.size) + " stores" + (missing ? "; " + num(missing) + " missing" : "") +
           (c.conditional ? ", " + num(c.conditional) + " of them only for some items or recipients" : "") +
           (c.flagged ? "; " + num(c.flagged) + " reported by the check" : "");
@@ -211,7 +216,8 @@
     var peer = view.peers[state.cell[0]], profile = view.profiles[state.cell[1]];
     var c = m.cells[state.cell[0]][state.cell[1]];
     var missing = peer.size - c.have;
-    detail.appendChild(el("h2", { text: peer.key + " · " + profile.name }));
+    detail.appendChild(el("h2", { text: peer.key + " · " + profileLabel(profile) }));
+    if (profile.alias) detail.appendChild(el("p", { class: "note" }, [el("code", { text: profile.name })]));
     detail.appendChild(el("p", { class: "note", text: missing ?
       num(missing) + " of " + num(peer.size) + " stores no " + (m.kind === "any" ? "source" : m.kind) +
         " reaches for this kind of order" + (c.conditional ? "; " + num(c.conditional) +
@@ -348,7 +354,7 @@
     });
     var select = el("select", { "aria-label": "Kind of order" });
     view.profiles.forEach(function (p, k) {
-      var o = el("option", { value: String(k), text: p.name });
+      var o = el("option", { value: String(k), text: profileLabel(p) });
       if (k === at.profile) o.selected = true;
       select.appendChild(o);
     });
@@ -373,7 +379,7 @@
 
     nb.appendChild(el("p", null, [el("strong", { text: at.label }), (f.name ? " — " + f.name : "") + ", " +
       [n.role || "no source role", f.status ? f.status.toLowerCase() : "", f.country || ""].filter(Boolean).join(", ") +
-      ". Connections for an order with " + profile.name + ": " + num(count.applies) + " apply, " +
+      ". Connections for " + (profile.alias ? profile.alias + " (" + profile.name + ")" : "an order with " + profile.name) + ": " + num(count.applies) + " apply, " +
       num(count.conditional) + " apply only for some items or recipients, " + num(count.excluded) + " excluded."]));
     if (f.rules && f.rules.length) {
       var r = el("p", { class: "note" }, ["Findings: "]);

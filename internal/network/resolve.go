@@ -108,6 +108,11 @@ type Profile struct {
 	// Recipient is where the order is going. Nil means the profile does not say,
 	// which leaves the recipient's address entries conditional.
 	Recipient *Recipient
+	// Alias is the name the config gives a declared profile, for output to show
+	// in place of String. It is a label only: String and TagKey leave it out,
+	// because findings, suppressions and drift tell profiles apart by those, and
+	// renaming a profile must not turn into a different one.
+	Alias string
 
 	values map[string]bool
 }

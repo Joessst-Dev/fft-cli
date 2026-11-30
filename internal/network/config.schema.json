@@ -142,7 +142,7 @@
       "additionalProperties": {"type": "string"}
     },
     "declaredProfile": {
-      "description": "One kind of order. Either a plain map of tag id to value, or an object with tags, categories and recipient. It is the object form only when every key is tags, categories or recipient, each with its own shape; a tag named tags with a scalar value is still a plain map.",
+      "description": "One kind of order. Either a plain map of tag id to value, or an object with name, tags, categories and recipient. It is the object form only when every key is name, tags, categories or recipient, each with its own shape, and one of them is not name; a tag named tags with a scalar value, or a lone tag named name, is still a plain map.",
       "oneOf": [
         {
           "title": "tags only",
@@ -150,11 +150,16 @@
           "additionalProperties": {"type": "string"}
         },
         {
-          "title": "tags, categories and recipient",
+          "title": "name, tags, categories and recipient",
           "type": "object",
           "additionalProperties": false,
-          "minProperties": 1,
+          "anyOf": [{"required": ["tags"]}, {"required": ["categories"]}, {"required": ["recipient"]}],
           "properties": {
+            "name": {
+              "description": "What the report and the check's output call this kind of order, in place of its tags. A label only: findings and suppressions still name the profile by its tags, categories and recipient. Each declared profile's name must be its own.",
+              "type": "string",
+              "minLength": 1
+            },
             "tags": {
               "description": "The tags the order carries, as tag id to value.",
               "type": "object",

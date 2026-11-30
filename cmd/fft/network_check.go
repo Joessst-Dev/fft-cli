@@ -232,9 +232,10 @@ func describeCheck(deps *Deps, path string, n *network.Network, cfg network.Conf
 			len(r.Profiles))
 	}
 
+	labels := newProfileLabels(r.Profiles)
 	for _, c := range r.Coverage {
 		note("Coverage: a %s reaches %d of %d stores in %s (%s, for %s).",
-			c.Kind, c.Have, c.Size, c.Group, pct(c.Have, c.Size), c.Profile)
+			c.Kind, c.Have, c.Size, c.Group, pct(c.Have, c.Size), labels.of(c.Profile))
 	}
 	if len(r.Suppressed) > 0 {
 		note("Suppressed by the config: %s.", countOf(len(r.Suppressed), "finding"))
@@ -283,9 +284,10 @@ func renderFindings(deps *Deps, r network.Report) error {
 		return nil
 	}
 
+	labels := newProfileLabels(r.Profiles)
 	rows := make([][]string, 0, len(r.Findings))
 	for _, f := range r.Findings {
-		rows = append(rows, []string{f.Rule, f.Subject, profilesCell(f.Profiles, len(r.Profiles)), f.Detail})
+		rows = append(rows, []string{f.Rule, f.Subject, profilesCell(f.Profiles, len(r.Profiles), labels), f.Detail})
 	}
 	table := output.Rows{Headers: []string{"RULE", "SUBJECT", "PROFILES", "DETAIL"}, Rows: rows}
 	if err := deps.Printer.Render(table, r.Findings); err != nil {
@@ -295,17 +297,41 @@ func renderFindings(deps *Deps, r network.Report) error {
 }
 
 // profilesCell fits a finding's order profiles in a table cell.
-func profilesCell(profiles []string, of int) string {
+func profilesCell(profiles []string, of int, labels profileLabels) string {
 	switch {
 	case len(profiles) == 0:
 		return "-"
 	case len(profiles) == of && of > 1:
 		return "all"
 	case len(profiles) == 1:
-		return profiles[0]
+		return labels.of(profiles[0])
 	default:
-		return fmt.Sprintf("%s +%d", profiles[0], len(profiles)-1)
+		return fmt.Sprintf("%s +%d", labels.of(profiles[0]), len(profiles)-1)
 	}
+}
+
+// profileLabels maps a profile, as a finding names it, to the name the config
+// gives it. Only the table and the notes read it: -o json keeps the profile
+// string, because that is what a suppression or a script matches on.
+type profileLabels map[string]string
+
+func newProfileLabels(profiles []network.ProfileCount) profileLabels {
+	l := profileLabels{}
+	for _, pc := range profiles {
+		if pc.Profile.Alias != "" {
+			l[pc.Profile.String()] = pc.Profile.Alias
+		}
+	}
+	return l
+}
+
+// of is what the person reads for profile: its name when the config gives it
+// one, otherwise the profile string itself.
+func (l profileLabels) of(profile string) string {
+	if name, ok := l[profile]; ok {
+		return name
+	}
+	return profile
 }
 
 // problemsError is a check that ran and found problems: exit 11, after the

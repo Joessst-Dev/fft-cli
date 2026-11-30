@@ -351,7 +351,7 @@ var _ = Describe("a declared profile in the config file", func() {
 
 			Expect(problems(err)).To(ConsistOf(And(
 				HaveField("Line", line),
-				HaveField("Message", Equal("a declared profile is either a map of tag id to value, or {tags, categories, recipient}")))))
+				HaveField("Message", Equal("a declared profile is either a map of tag id to value, or {name, tags, categories, recipient}")))))
 		},
 		Entry("a list under a key beside a tag",
 			"version: 1\nprofiles:\n  from: declared\n  declared:\n    - {orderType: restock, categories: [A], channel: web}\n", 5),

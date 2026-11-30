@@ -186,14 +186,15 @@ come from, and one `expect` per country a hub already covers.
 
 **Declared profiles.** `profiles: {from: declared, declared: [...]}` replaces the profiles
 taken from routed orders. An entry is either a plain map of tag id to value, or an object
-with `tags`, `categories` and `recipient`:
+with `name`, `tags`, `categories` and `recipient`:
 
 ```yaml
 profiles:
   from: declared
   declared:
     - { orderType: restock }
-    - tags: { orderType: restock }
+    - name: Hazmat restock DE
+      tags: { orderType: restock }
       categories: [HAZMAT]
       recipient: { country: DE }
 ```
@@ -210,9 +211,16 @@ profiles:
   `conditional`, as before.
 - `TARGET_POSTALCODE` stays `conditional` always: fft does not know whether its values are
   exact codes, prefixes or ranges.
-- The profile's name carries them, `orderType=restock category=HAZMAT recipient.country=DE`,
+- The profile string carries them, `orderType=restock category=HAZMAT recipient.country=DE`,
   which is how findings, `config-drift` and the report tell profiles apart.
-- `config validate` rejects an empty `categories` list or `recipient`, and with a snapshot
+- `name` is a label for people: the report's columns and `fft network check`'s `PROFILES`
+  column and coverage notes show it in place of the profile string. It changes nothing
+  else: `-o json` findings, suppressions and `expect[].profiles` still use the profile
+  string, so renaming a profile never turns it into a different one. Each name must be
+  unique and non-empty. An entry whose only key is `name` is still a plain map (a tag
+  called `name`); to name a profile without tags, write `{ name: Any order, tags: {} }`.
+- `config validate` rejects an empty `categories` list or `recipient`, an empty or repeated
+  `name`, and with a snapshot
   reports a category id no connection's `CATEGORY` entry names.
 
 ```yaml
