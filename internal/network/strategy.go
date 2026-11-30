@@ -345,6 +345,22 @@ func checked(all []strategyRead) []strategyRead {
 	return live
 }
 
+// unreadableStrategy is the id of the strategy a stand-in finding of
+// strategyRules says could not be read. Every other tree-rule finding names a
+// node, a condition, a facility or where it was found, which the stand-in
+// alone lacks.
+func unreadableStrategy(f Finding) (string, bool) {
+	if !slices.Contains(strategyTreeRules, f.Rule) || f.Evidence["strategy"] == nil {
+		return "", false
+	}
+	for _, k := range []string{"node", "condition", "facility", "in"} {
+		if f.Evidence[k] != nil {
+			return "", false
+		}
+	}
+	return evidenceKey(f.Evidence["strategy"]), true
+}
+
 // strategyRules runs the strategy-* rules.
 func (n *Network) strategyRules(run func(string) bool) []Finding {
 	all := n.strategies()

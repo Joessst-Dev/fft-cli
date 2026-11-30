@@ -392,6 +392,72 @@ var _ = Describe("Compare", func() {
 		})
 	})
 
+	Describe("a duplicate group that changes", func() {
+		dup := func(ids ...any) network.Finding {
+			return network.Finding{Rule: network.RuleDuplicateEdge, Subject: "BER-01",
+				Evidence: map[string]any{"connections": ids}}
+		}
+		compare := func(now, before network.Finding) network.Comparison {
+			return network.Compare(network.Report{Findings: []network.Finding{now}}, network.DefaultConfig(), held(before))
+		}
+
+		It("stays unchanged, and resolves nothing, when one copy is deleted and the others remain", func() {
+			c := compare(dup("a", "b"), dup("a", "b", "c"))
+
+			Expect(c.Counts).To(Equal(network.BaselineCounts{Unchanged: 1}))
+			Expect(c.Resolved).To(BeEmpty())
+		})
+
+		It("is new only because of the copy that was added", func() {
+			c := compare(dup("a", "b", "c"), dup("a", "b"))
+
+			Expect(c.Counts).To(Equal(network.BaselineCounts{New: 1}))
+			Expect(c.Resolved).To(BeEmpty())
+		})
+
+		It("does not mind the order the API listed the ids in", func() {
+			c := compare(dup("c", "a", "b"), dup([]any{"b", "c", "a"}...))
+
+			Expect(c.Counts).To(Equal(network.BaselineCounts{Unchanged: 1}))
+		})
+
+		It("is resolved once no copy of the old group is left", func() {
+			c := network.Compare(network.Report{}, network.DefaultConfig(), held(dup("a", "b")))
+
+			Expect(c.Counts).To(Equal(network.BaselineCounts{Resolved: 1}))
+		})
+	})
+
+	It("keeps a strategy finding unchanged when the strategy and its node are renamed", func() {
+		finding := func(subject string) network.Finding {
+			return network.Finding{Rule: network.RuleStrategyFallback, Subject: subject,
+				Evidence: map[string]any{"strategy": "s1", "node": "n1", "facility": "OLD-01"}}
+		}
+
+		c := network.Compare(network.Report{Findings: []network.Finding{finding("Winter › Fallback")}},
+			network.DefaultConfig(), held(finding("Summer › Backup")))
+
+		// The ids name the same node as before: only its label moved.
+		Expect(c.Counts).To(Equal(network.BaselineCounts{Unchanged: 1}))
+		Expect(c.Resolved).To(BeEmpty())
+	})
+
+	It("does not call a strategy's baseline findings resolved when its tree cannot be read now", func() {
+		before := network.Finding{Rule: network.RuleStrategyInactive, Subject: "Live › Branch",
+			Evidence: map[string]any{"strategy": "s1", "node": "n1", "nodes": 2}}
+		standIn := network.Finding{Rule: network.RuleStrategyCategory, Subject: "Live",
+			Detail:   "fft cannot read this routing strategy's tree, so its tree rules did not run: bad",
+			Evidence: map[string]any{"strategy": "s1"}}
+		elsewhere := network.Finding{Rule: network.RuleStrategyInactive, Subject: "Draft › Branch",
+			Evidence: map[string]any{"strategy": "s2", "node": "n9", "nodes": 1}}
+
+		c := network.Compare(network.Report{Findings: []network.Finding{standIn}}, network.DefaultConfig(),
+			held(before, elsewhere))
+
+		Expect(c.NotCompared).To(Equal(1), "the unreadable strategy's finding was not looked at")
+		Expect(c.Resolved).To(Equal([]network.Finding{elsewhere}), "another strategy was read, and is clean")
+	})
+
 	It("does not call a finding the config now suppresses resolved", func() {
 		gap := peerGap("BER-11")
 

@@ -165,8 +165,12 @@ The first keeps a run; the second reports what changed since it.
 
 - **How findings match.** By rule, subject and order profile, plus the connection, the
   expectation or the strategy node where a rule has several findings for one subject. A
-  finding's text, counts and evidence otherwise do not matter, so a gap that grows is still
-  the same gap. A finding that now holds for another order profile is **new**.
+  strategy finding goes by the ids of its strategy, node and condition, not by their names,
+  so a rename is not news. A duplicate group goes by each connection id: deleting one copy
+  of three leaves the gap unchanged, and only a copy that was added is new. A finding's text,
+  counts and evidence otherwise do not matter, so a gap that grows is still the same gap. A
+  finding that now holds for another order profile is **new**. A strategy whose tree cannot
+  be read is not compared: its baseline findings are neither resolved nor new.
 - **Three groups.** *New* and *resolved* are listed on stdout (`BASELINE` column); the
   *unchanged* are only counted on stderr, unless `--baseline-show unchanged` lists them too.
 - **Exit code.** 11 only if there is a new finding; 0 when everything is unchanged or
