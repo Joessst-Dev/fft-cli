@@ -54,11 +54,19 @@ func (l *CategoryList) UnmarshalYAML(n *yaml.Node) error {
 			continue
 		}
 		var ref string
+		seen := false
 		for i := 0; i+1 < len(item.Content); i += 2 {
 			k, v := item.Content[i], resolveAlias(item.Content[i+1])
 			if k.Value != "tenantCategoryId" {
 				return fmt.Errorf("line %d: %s: %s is not a field of it", k.Line, categoryFormHint, k.Value)
 			}
+			// Walking the mapping by hand bypasses yaml.v3's duplicate-key refusal,
+			// and the last key would otherwise win: in a suppression that silently
+			// changes which connections are switched off.
+			if seen {
+				return fmt.Errorf("line %d: %s: tenantCategoryId is given more than once", k.Line, categoryFormHint)
+			}
+			seen = true
 			if err := v.Decode(&ref); err != nil {
 				return err
 			}
