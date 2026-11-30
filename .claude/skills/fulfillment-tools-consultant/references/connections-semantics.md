@@ -39,6 +39,15 @@ appears in the upstream spec, `make generate` will show it and this note can go.
 - **Per facility only.** There is no tenant-wide connection list or search, so a whole network costs
   one paged GET per facility. The envelope is `{interFacilityConnections, total}`, not
   `{items, total}`; default `size` 25.
+- **No "changed since".** `GET /api/facilities/{facilityId}/connections` takes only
+  `targetFacilityRef`, `startAfterId`, `size` and `locale`: no filter or sort on time or
+  version. Each connection carries its own `VersionedResource` (`version`, `created`,
+  `lastModified`), and editing a connection does **not** bump its facility's `version`
+  (the user confirmed this; #385). `FacilitySearchQuery` has no `lastModified`/`version`
+  field, only `FacilitySort.lastModified`. `POST /api/audits/search` cannot filter by date,
+  and its `entityType` has no interfacility connection. No webhook event covers
+  connections either. An incremental crawl can therefore not find changed connections.
+  `fft network snapshot --scope managed` cuts the load by scope instead.
 - **Targets can be wildcards.** For `MANAGED_FACILITY` and `SUPPLIER` targets, `target.facilityRef`
   is optional, beside `excludedFacilityRefs` and `excludedFacilityGroupRefs`. A connection without
   `facilityRef` points at *every* facility of that type; which ones it really reaches is decided by

@@ -94,9 +94,10 @@ type Report struct {
 	// Suppressed are the findings a suppression in force accepted. They are
 	// counted on stderr, so a suppression can never hide that it is hiding.
 	Suppressed []Finding
-	// Skipped are the rules, and the expectations, the check could not run
-	// because the snapshot predates what they read. They are named on stderr: a
-	// rule that did not run found nothing, and the two must not look alike.
+	// Skipped are the rules, and the expectations, the check could not run, or
+	// ran on part of the network only, because the snapshot predates what they
+	// read or its scope left it out. They are named on stderr: a rule that did not
+	// run found nothing, and the two must not look alike.
 	Skipped []Skipped
 }
 
@@ -109,10 +110,19 @@ func (n *Network) Check(cfg Config) Report {
 	run := func(rule string) bool { return len(cfg.Rules) == 0 || slices.Contains(cfg.Rules, rule) }
 
 	if run(RuleNoSource) || run(RulePeerCoverage) {
-		noSource, peer, coverage := n.coverage(cfg, r)
+		kinds, skipped := n.scopeKinds(r, []Kind{KindHub, KindSupplier}, run)
+		r.Skipped = append(r.Skipped, skipped...)
+		noSource, peer, coverage := n.coverage(cfg, r, kinds)
 		r.Coverage = coverage
 		if run(RuleNoSource) {
-			r.Findings = append(r.Findings, noSource...)
+			// A store is unreached only if no source reaches it, which nobody can
+			// say while some sources' connections are unread: the one that reaches
+			// it may be among them.
+			if unread := n.unreadOf(r.Roles.Hubs, r.Roles.Stores, r.Roles.Suppliers); !unread.Empty() {
+				r.Skipped = append(r.Skipped, Skipped{Rule: RuleNoSource, Reason: n.scopeReason(unread)})
+			} else {
+				r.Findings = append(r.Findings, noSource...)
+			}
 		}
 		if run(RulePeerCoverage) {
 			r.Findings = append(r.Findings, peer...)
@@ -142,8 +152,11 @@ func (n *Network) Check(cfg Config) Report {
 		r.Skipped = append(r.Skipped, skipped...)
 	}
 	if run(RuleConfigDrift) && cfg.FromFile {
-		r.Findings = append(r.Findings, n.drift(cfg, r)...)
+		findings, skipped := n.drift(cfg, r)
+		r.Findings = append(r.Findings, findings...)
+		r.Skipped = append(r.Skipped, skipped...)
 	}
+	r.Skipped = append(r.Skipped, n.partialSkips(run)...)
 
 	conns := n.connectionMatchers(cfg, r)
 	kept := r.Findings[:0]
@@ -265,9 +278,11 @@ type gap struct {
 // coverage runs the two reachability rules: no-source (no online source
 // reaches a store at all) and peer-coverage (a store lacks a kind of source
 // nearly all of its peers have).
-func (n *Network) coverage(cfg Config, r Report) (noSource, peer []Finding, coverage []Coverage) {
+//
+// kinds are the source kinds peer-coverage judges: those whose connections the
+// snapshot holds in full.
+func (n *Network) coverage(cfg Config, r Report, kinds []Kind) (noSource, peer []Finding, coverage []Coverage) {
 	groups := n.coverGroups(r.Roles)
-	kinds := []Kind{KindHub, KindSupplier}
 
 	none := map[int]*gap{}
 	lacking := map[Kind]map[int]*gap{KindHub: {}, KindSupplier: {}}
@@ -781,6 +796,10 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 			skipped = append(skipped, Skipped{Rule: exp.Name, Reason: reason})
 			continue
 		}
+		if reason := n.cannotJudgeScope(exp, r); reason != "" {
+			skipped = append(skipped, Skipped{Rule: exp.Name, Reason: reason})
+			continue
+		}
 		forSet, ok := r.roleSet(exp.For.Role)
 		if !ok {
 			out = append(out, undefinedRole(exp, exp.For.Role))
@@ -1283,8 +1302,9 @@ func listed(labels []string) string {
 // drift compares what the config pins with what the heuristics see now. Each
 // difference is a question for the team — has the network changed, or was the
 // pin wrong? — and the config file is where the answer is written down.
-func (n *Network) drift(cfg Config, r Report) []Finding {
+func (n *Network) drift(cfg Config, r Report) ([]Finding, []Skipped) {
 	var out []Finding
+	var skipped []Skipped
 	add := func(subject, detail, next string, evidence map[string]any) {
 		out = append(out, Finding{Rule: RuleConfigDrift, Subject: subject, Detail: detail, Next: next, Evidence: evidence})
 	}
@@ -1311,8 +1331,14 @@ func (n *Network) drift(cfg Config, r Report) []Finding {
 					"Remove it from roles.hub if it is gone for good.", map[string]any{"status": n.Facility(i).Status})
 			}
 		}
+		if unread := n.unreadOf(r.Roles.Hubs); !unread.Empty() {
+			// A pinned hub whose connections were not read reaches nobody in the
+			// snapshot, which says nothing about whether it is still a hub.
+			skipped = append(skipped, Skipped{Rule: RuleConfigDrift + " (pinned hubs)",
+				Reason: n.scopeReason(unread)})
+		}
 		r.Roles.Hubs.Each(func(i int) {
-			if !inferred.Has(i) {
+			if !inferred.Has(i) && !n.unread.Has(i) {
 				reach := n.reachOf(i)
 				add(n.Facility(i).Label(),
 					fmt.Sprintf("pinned as a hub, but its connections reach %s, which the heuristics would not call a hub", plural(reach, "facility")),
@@ -1347,5 +1373,5 @@ func (n *Network) drift(cfg Config, r Report) []Finding {
 			}
 		}
 	}
-	return out
+	return out, skipped
 }

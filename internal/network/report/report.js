@@ -109,8 +109,23 @@
     (view.profiles.some(function (p) { return p.orders > 0; }) ? ", taken from routed orders" :
       ", one per tag value a connection asks for (the snapshot has no routed orders)"));
   fact("Config file", view.decided.fromFile ? "fft-network.yaml decided part of this" : "none; everything was inferred");
+  if (view.scope) {
+    fact("Snapshot scope", "--scope " + view.scope + ": the crawl read every facility, but only some facilities' " +
+      "connections, so the rules and columns that need the others are left out (see below)");
+  }
   decided.appendChild(facts);
   app.appendChild(decided);
+
+  // A rule that did not run found nothing, and must not look like one that ran
+  // and found nothing: the skipped ones are named, with why.
+  if (view.skipped && view.skipped.length) {
+    var skippedList = el("ul", { class: "rules" });
+    view.skipped.forEach(function (s) {
+      skippedList.appendChild(el("li", null, [el("code", { text: s.rule }),
+        el("span", { text: " " + (s.partial ? "ran on part of the network only: " : "not checked: ") + s.reason })]));
+    });
+    app.appendChild(el("section", { class: "card" }, [el("h2", { text: "Not fully checked" }), skippedList]));
+  }
 
   var rules = Object.keys(view.findings);
   if (rules.length) {
@@ -129,6 +144,11 @@
   if (!view.peers.length || !view.profiles.length) {
     app.appendChild(el("section", { class: "card" }, [el("h2", { text: "Coverage" }),
       el("p", { class: "note", text: "The network has no stores or no kinds of order to compare, so there is no coverage to draw." })]));
+    return;
+  }
+  if (!view.coverage.length) {
+    app.appendChild(el("section", { class: "card" }, [el("h2", { text: "Coverage" }),
+      el("p", { class: "note", text: "The snapshot's scope left out connections every coverage column needs, so there is no coverage to draw." })]));
     return;
   }
 

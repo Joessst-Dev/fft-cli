@@ -163,6 +163,7 @@ reads every facility's connections into a local snapshot, and then works on that
 ```sh
 fft network snapshot
 fft network snapshot --resume
+fft network snapshot --scope managed
 fft network check
 fft network check --rule peer-coverage -o json
 fft network reach --to BER-01 --tag orderType=express
@@ -173,9 +174,12 @@ fft network status
 ```
 
 - **`status` says where the snapshot, an interrupted crawl's journal, the report and
-  `fft-network.yaml` are, and which exist.** It looks at the files only.
+  `fft-network.yaml` are, and which exist.** Of the snapshot it reads only the header:
+  when it was taken and its scope.
 - **`snapshot` is a long crawl of reads**, an hour or more on a large network, and runs
-  under `--read-only`. If it stops, `--resume` continues it. **Never commit a snapshot.**
+  under `--read-only`. If it stops, `--resume` continues it. `--scope managed` skips the
+  suppliers' connections. A check of such a snapshot names on stderr each rule it skipped
+  or ran only in part, and none of those is clean. **Never commit a snapshot.**
 - **`check` sends no request.** Exit 11 means it ran and found problems, not that it
   failed. Read what it assumed on stderr, then `-o json` for each finding's evidence and
   next step.

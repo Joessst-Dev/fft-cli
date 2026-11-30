@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +36,19 @@ type fakeTenant struct {
 	fail func(r *http.Request) (int, bool)
 	// failBody is the body a failure carries; empty means a generic refusal.
 	failBody string
+	// extra are facilities, with their connections, a spec adds to the network.
+	extra            []any
+	extraConnections map[string][]any
+}
+
+// withSupplier adds an online supplier with one connection to the network.
+func (t *fakeTenant) withSupplier() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.extra = append(t.extra, rawFacility(supID, "SUP-01", network.TypeSupplier, network.StatusOnline))
+	t.extraConnections = map[string][]any{
+		supID: {rawConnection("c9", supID, map[string]any{"type": network.TypeManaged, "facilityRef": ber1ID})},
+	}
 }
 
 func (t *fakeTenant) requests() []string {
@@ -116,6 +131,9 @@ func newFakeTenant() *fakeTenant {
 		t.mu.Lock()
 		t.sent = append(t.sent, r.Method+" "+r.URL.Path)
 		fail, failBody := t.fail, t.failBody
+		facilities := append(append([]any{}, facilities...), t.extra...)
+		connections := maps.Clone(connections)
+		maps.Copy(connections, t.extraConnections)
 		t.mu.Unlock()
 
 		if fail != nil {
@@ -606,6 +624,48 @@ var _ = Describe("crawling a network", func() {
 			_, err := crawl(func(o *network.CrawlOptions) { o.Resume = true })
 
 			Expect(err).To(MatchError(ContainSubstring(`written for project "spec"`)))
+		})
+
+		It("refuses a journal written with another scope, before sending anything", func() {
+			interrupted()
+			before := len(tenant.requests())
+
+			_, err := crawl(func(o *network.CrawlOptions) {
+				o.Resume = true
+				o.Scope = network.ScopeManaged
+			})
+
+			Expect(err).To(MatchError(ContainSubstring("--scope all, not --scope managed")))
+			Expect(tenant.requests()[before:]).To(BeEmpty())
+		})
+	})
+
+	When("the scope is managed", func() {
+		BeforeEach(func() { tenant.withSupplier() })
+
+		It("reads the supplier as a facility and never walks its connections", func() {
+			s, err := crawl(func(o *network.CrawlOptions) { o.Scope = network.ScopeManaged })
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tenant.connectionsOf(supID)).To(BeZero())
+			Expect(tenant.connectionsOf(hubID)).To(Equal(1))
+			Expect(s.Facilities).To(ContainElement(HaveField("ID", supID)))
+			Expect(s.Edges).NotTo(ContainElement(HaveField("Source", supID)))
+
+			loaded, err := network.Load(out)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(loaded.Scope).To(Equal(network.ScopeManaged))
+			Expect(loaded.ConnectionsRead(loaded.Facilities[slices.IndexFunc(loaded.Facilities,
+				func(f network.Facility) bool { return f.ID == supID })])).To(BeFalse())
+		})
+
+		It("walks the supplier's connections too without a scope", func() {
+			s, err := crawl()
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tenant.connectionsOf(supID)).To(Equal(1))
+			Expect(s.Scope).To(BeEmpty())
+			Expect(s.Edges).To(ContainElement(HaveField("Source", supID)))
 		})
 	})
 })

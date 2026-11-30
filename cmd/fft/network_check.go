@@ -193,8 +193,13 @@ func describeCheck(deps *Deps, path string, n *network.Network, cfg network.Conf
 	s := n.Snapshot()
 	note := deps.Printer.Notef
 
-	note("Snapshot %s, taken %s (%s ago): %d facilities, %d connections.", path,
-		s.CreatedAt.Format(time.DateTime), time.Since(s.CreatedAt).Round(time.Minute), len(s.Facilities), len(s.Edges))
+	scope := ""
+	if s.Scoped() {
+		scope = ", scope " + s.ScopeName()
+	}
+	note("Snapshot %s, taken %s (%s ago%s): %d facilities, %d connections.", path,
+		s.CreatedAt.Format(time.DateTime), time.Since(s.CreatedAt).Round(time.Minute), scope,
+		len(s.Facilities), len(s.Edges))
 
 	switch hubs := r.Roles.Hubs.Count(); {
 	case r.Roles.HubCut == 0 && hubs > 0:
@@ -251,20 +256,31 @@ func describeCustomRoles(deps *Deps, roles network.Roles) {
 	}
 }
 
-// describeSkipped names on stderr the rules that did not run, one line per
-// reason. It is never on stdout, and not in -o json, whose shape is the findings:
-// "skipped" is how the check went, like the roles it assumed.
+// describeSkipped names on stderr the rules that did not run, and those that
+// ran on part of the network only, one line per reason. It is never on stdout,
+// and not in -o json, whose shape is the findings: "skipped" is how the check
+// went, like the roles it assumed.
 func describeSkipped(deps *Deps, skipped []network.Skipped) {
-	var reasons []string
-	byReason := map[string][]string{}
-	for _, s := range skipped {
-		if _, ok := byReason[s.Reason]; !ok {
-			reasons = append(reasons, s.Reason)
-		}
-		byReason[s.Reason] = append(byReason[s.Reason], s.Rule)
+	type key struct {
+		reason  string
+		partial bool
 	}
-	for _, reason := range reasons {
-		deps.Printer.Warnf("Skipped %s: %s.", strings.Join(byReason[reason], ", "), reason)
+	var keys []key
+	byKey := map[key][]string{}
+	for _, s := range skipped {
+		k := key{s.Reason, s.Partial}
+		if _, ok := byKey[k]; !ok {
+			keys = append(keys, k)
+		}
+		byKey[k] = append(byKey[k], s.Rule)
+	}
+	for _, k := range keys {
+		if k.partial {
+			deps.Printer.Warnf("Checked %s only on the connections the snapshot holds: %s.",
+				strings.Join(byKey[k], ", "), k.reason)
+			continue
+		}
+		deps.Printer.Warnf("Skipped %s: %s.", strings.Join(byKey[k], ", "), k.reason)
 	}
 }
 

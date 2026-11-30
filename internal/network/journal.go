@@ -41,6 +41,9 @@ type journal struct {
 type journalHeader struct {
 	Journal int    `json:"journal"`
 	Source  Source `json:"source"`
+	// Scope is the crawl's [Snapshot.Scope]. A journal from before scopes has
+	// none, which is the complete crawl it was.
+	Scope string `json:"scope,omitempty"`
 }
 
 type journalLine struct {
@@ -58,22 +61,24 @@ type journalLine struct {
 // there into b and returns the facilities it already holds.
 //
 // A journal from another tenant is refused rather than merged: two networks
-// stitched together would report every gap between them.
-func openJournal(path string, src Source, b *builder, resume bool) (*journal, map[string]bool, error) {
+// stitched together would report every gap between them. So is one of another
+// scope, whose snapshot would say it read connections it did not, or the reverse.
+func openJournal(path string, h journalHeader, b *builder, resume bool) (*journal, map[string]bool, error) {
+	h.Journal = journalVersion
 	done := map[string]bool{}
 	if !resume {
-		return createJournal(path, src, done)
+		return createJournal(path, h, done)
 	}
 
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return createJournal(path, src, done)
+		return createJournal(path, h, done)
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the crawl journal: %w", err)
 	}
 
-	good, err := replay(data, src, b, done)
+	good, err := replay(data, h, b, done)
 	if err != nil {
 		return nil, nil, fmt.Errorf("resume from %s: %w", path, err)
 	}
@@ -93,7 +98,7 @@ func openJournal(path string, src Source, b *builder, resume bool) (*journal, ma
 	return &journal{path: path, f: f, w: bufio.NewWriter(f)}, done, nil
 }
 
-func createJournal(path string, src Source, done map[string]bool) (*journal, map[string]bool, error) {
+func createJournal(path string, h journalHeader, done map[string]bool) (*journal, map[string]bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, nil, fmt.Errorf("create the snapshot directory: %w", err)
 	}
@@ -102,7 +107,7 @@ func createJournal(path string, src Source, done map[string]bool) (*journal, map
 		return nil, nil, fmt.Errorf("create the crawl journal: %w", err)
 	}
 	j := &journal{path: path, f: f, w: bufio.NewWriter(f)}
-	if err := j.write(journalHeader{Journal: journalVersion, Source: src}); err != nil {
+	if err := j.write(h); err != nil {
 		return nil, nil, errors.Join(err, j.close())
 	}
 	if err := j.w.Flush(); err != nil {
@@ -113,7 +118,7 @@ func createJournal(path string, src Source, done map[string]bool) (*journal, map
 
 // replay feeds data's lines into b and returns the length of the part that
 // parsed: everything after it is the torn tail of an interrupted write.
-func replay(data []byte, src Source, b *builder, done map[string]bool) (int64, error) {
+func replay(data []byte, want journalHeader, b *builder, done map[string]bool) (int64, error) {
 	line, rest, ok := bytes.Cut(data, []byte("\n"))
 	if !ok {
 		return 0, errors.New("the journal has no header")
@@ -122,9 +127,15 @@ func replay(data []byte, src Source, b *builder, done map[string]bool) (int64, e
 	if err := json.Unmarshal(line, &h); err != nil || h.Journal != journalVersion {
 		return 0, errors.New("it is not a journal this fft wrote")
 	}
-	if h.Source != src {
+	if h.Source != want.Source {
 		return 0, fmt.Errorf("it was written for project %q at %s, not %q at %s; "+
-			"run without --resume to start over", h.Source.Project, h.Source.BaseURL, src.Project, src.BaseURL)
+			"run without --resume to start over",
+			h.Source.Project, h.Source.BaseURL, want.Source.Project, want.Source.BaseURL)
+	}
+	if h.Scope != want.Scope {
+		return 0, fmt.Errorf("it was written by a crawl with --scope %s, not --scope %s; "+
+			"resume with --scope %[1]s, or run without --resume to start over",
+			(&Snapshot{Scope: h.Scope}).ScopeName(), (&Snapshot{Scope: want.Scope}).ScopeName())
 	}
 
 	good := int64(len(line) + 1)

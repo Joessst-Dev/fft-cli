@@ -29,6 +29,8 @@ type View struct {
 	Project    string    `json:"project"`
 	SnapshotAt time.Time `json:"snapshotAt"`
 	FFTVersion string    `json:"fftVersion"`
+	// Scope is the snapshot's --scope when it left some connections unread.
+	Scope string `json:"scope,omitempty"`
 
 	Counts  ViewCounts  `json:"counts"`
 	Decided ViewDecided `json:"decided"`
@@ -44,8 +46,8 @@ type View struct {
 	// suppression accepted, shown so that a report cannot hide them either.
 	Findings   map[string]int `json:"findings"`
 	Suppressed int            `json:"suppressed"`
-	// Skipped are the rules the check could not run on this snapshot, whose
-	// zero in Findings is not "found nothing".
+	// Skipped are the rules the check could not run on this snapshot, or ran on
+	// part of it only, whose zero in Findings is not "found nothing".
 	Skipped []Skipped `json:"skipped,omitempty"`
 
 	// Facilities describes every facility the view names, by label.
@@ -195,6 +197,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		Project:    s.Source.Project,
 		SnapshotAt: s.CreatedAt,
 		FFTVersion: opts.FFTVersion,
+		Scope:      s.Scope,
 		Counts: ViewCounts{
 			Facilities:  len(s.Facilities),
 			Connections: len(s.Edges),
@@ -280,14 +283,19 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		}
 	}
 
+	// A column is drawn only where the snapshot holds every connection it is
+	// about: on a scoped snapshot a supplier column would show the suppliers'
+	// unread connections as stores nobody reaches. The skipped rules say why.
 	kinds := []Kind{}
-	if !r.Roles.Hubs.Empty() {
+	if !r.Roles.Hubs.Empty() && n.unreadIn(r.Roles.Hubs) == 0 {
 		kinds = append(kinds, KindHub)
 	}
-	if !r.Roles.Suppliers.Empty() {
+	if !r.Roles.Suppliers.Empty() && n.unreadIn(r.Roles.Suppliers) == 0 {
 		kinds = append(kinds, KindSupplier)
 	}
-	kinds = append(kinds, KindAny)
+	if n.unreadIn(r.Roles.Hubs, r.Roles.Stores, r.Roles.Suppliers) == 0 {
+		kinds = append(kinds, KindAny)
+	}
 	for _, k := range kinds {
 		m := CoverageMatrix{Kind: k, Cells: make([][]Cell, len(r.Peers))}
 		for i := range m.Cells {

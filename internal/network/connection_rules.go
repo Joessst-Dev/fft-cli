@@ -55,6 +55,9 @@ type Skipped struct {
 	// Rule is a rule id, or the name of an expectation.
 	Rule   string `json:"rule"`
 	Reason string `json:"reason"`
+	// Partial says the rule did run, but not over everything: its findings are
+	// true, and the part Reason names it never saw.
+	Partial bool `json:"partial,omitempty"`
 }
 
 const snapshotPredatesDetails = "the snapshot predates cut-off times, costs and non-delivery days; take a new one with fft network snapshot"
@@ -81,13 +84,20 @@ func (n *Network) connectionRules(r Report, run func(string) bool) ([]Finding, [
 	if run(RuleConnectionNeverDelivers) {
 		out = append(out, n.neverDelivers()...)
 	}
+	// These two judge a connection against its peers, the connections of one
+	// source kind, so a kind with an unread member has no complete peer group:
+	// its connections are left out, and each rule says so.
+	unread := n.unreadKinds(r)
+	var skipped []Skipped
 	if run(RuleConnectionNoCutoff) {
-		out = append(out, n.noCutoff(r)...)
+		out = append(out, n.noCutoff(r, unread)...)
+		skipped = append(skipped, n.peerSkips(RuleConnectionNoCutoff, unread)...)
 	}
 	if run(RuleConnectionCostOutlier) {
-		out = append(out, n.costOutliers(r)...)
+		out = append(out, n.costOutliers(r, unread)...)
+		skipped = append(skipped, n.peerSkips(RuleConnectionCostOutlier, unread)...)
 	}
-	return out, nil
+	return out, skipped
 }
 
 // connectionMatcher is a suppression's [ConnectionMatch] with its ends resolved
@@ -359,9 +369,11 @@ type peerConnection struct {
 }
 
 // peerConnections is every connection leaving a source that has a role, in
-// snapshot order. A connection of an offline or unknown facility routes
-// nothing, and counting it among the peers would only dilute them.
-func (n *Network) peerConnections(r Report) []peerConnection {
+// snapshot order, except those of a kind in unread. A connection of an offline
+// or unknown facility routes nothing, and counting it among the peers would only
+// dilute them; a kind with an unread member is a peer group that is missing
+// some of its connections, and its median or share would be a guess.
+func (n *Network) peerConnections(r Report, unread map[Kind]Bitset) []peerConnection {
 	var out []peerConnection
 	for i := range n.snap.Edges {
 		e := &n.snap.Edges[i]
@@ -373,6 +385,9 @@ func (n *Network) peerConnections(r Report) []peerConnection {
 		if !ok {
 			continue
 		}
+		if _, partial := unread[kind]; partial {
+			continue
+		}
 		out = append(out, peerConnection{edge: e, source: n.Facility(src).Label(), kind: kind})
 	}
 	return out
@@ -380,8 +395,8 @@ func (n *Network) peerConnections(r Report) []peerConnection {
 
 // noCutoff reports connections with no cut-off where their peers have one:
 // the other connections from the same kind of source to the same type of target.
-func (n *Network) noCutoff(r Report) []Finding {
-	conns := n.peerConnections(r)
+func (n *Network) noCutoff(r Report, unread map[Kind]Bitset) []Finding {
+	conns := n.peerConnections(r, unread)
 
 	type group struct{ size, with int }
 	groups := map[string]*group{}
@@ -463,10 +478,10 @@ type costGroup struct {
 // nothing about a flat one. A zero is a finding only where the peers are not
 // zero too — a tenant that prices nothing has no outliers — and a group too
 // small to have a median says nothing.
-func (n *Network) costOutliers(r Report) []Finding {
+func (n *Network) costOutliers(r Report, unread map[Kind]Bitset) []Finding {
 	var samples []costSample
 	bySeries := map[string]*costGroup{}
-	for _, c := range n.peerConnections(r) {
+	for _, c := range n.peerConnections(r, unread) {
 		for _, cost := range c.edge.Costs {
 			series := strings.Join([]string{string(c.kind), c.edge.Target.Type, c.edge.Target.FacilityRef,
 				cost.Currency, cost.Unit}, "\x00")
