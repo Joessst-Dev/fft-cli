@@ -141,7 +141,8 @@ var _ = Describe("a snapshot of scope managed", func() {
 		It("names what it skipped and what it checked only in part on stderr", func() {
 			Expect(c.run("network", "check", "--snapshot", path)).To(Equal(exitcode.ProblemsFound))
 
-			Expect(c.errOut()).To(ContainSubstring("Skipped peer-coverage (supplier), no-source: " +
+			Expect(c.errOut()).To(ContainSubstring("Skipped peer-coverage (supplier), no-source, connection-no-cutoff (supplier), " +
+				"connection-cost-outlier (supplier): " +
 				"the snapshot has --scope managed, and did not read the connections of 1 supplier."))
 			Expect(c.errOut()).To(MatchRegexp(`Checked dangling-ref, offline-ref, duplicate-edge, .* only on the ` +
 				`connections the snapshot holds: the snapshot has --scope managed, and did not read the connections of 1 supplier`))

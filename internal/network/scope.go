@@ -13,11 +13,14 @@ const (
 	scopeUnaffected scopeEffect = iota + 1
 	// scopePartial rules judge each connection on its own: what they find in the
 	// connections that were read is true, and the rest they never saw. They run,
-	// and stderr says what they did not cover.
+	// and stderr says what they did not cover. A rule that compares a connection
+	// with its peers is not one of them: it is only as true as its peer group is
+	// complete.
 	scopePartial
-	// scopeNeedsAll rules judge a facility by every connection that reaches it, so
-	// one unread source can turn "reached" into a false finding, or a bound
-	// exceeded into a pass. They skip what depends on unread sources.
+	// scopeNeedsAll rules judge a facility by every connection that reaches it,
+	// or a connection by every peer of its source kind, so one unread source can
+	// turn "reached" into a false finding, or a bound exceeded into a pass. They
+	// skip what depends on unread sources.
 	scopeNeedsAll
 )
 
@@ -36,8 +39,11 @@ var ruleScope = map[string]scopeEffect{
 	RuleOfflineRef:              scopePartial,
 	RuleDuplicateEdge:           scopePartial,
 	RuleConnectionNeverDelivers: scopePartial,
-	RuleConnectionNoCutoff:      scopePartial,
-	RuleConnectionCostOutlier:   scopePartial,
+
+	// Peer groups are keyed by source kind, and a role selector can put a
+	// supplier among the hubs, so the groups are checked, not assumed whole.
+	RuleConnectionNoCutoff:    scopeNeedsAll,
+	RuleConnectionCostOutlier: scopeNeedsAll,
 
 	RuleStrategyInUse:     scopeUnaffected,
 	RuleStrategyCategory:  scopeUnaffected,
@@ -130,6 +136,35 @@ func (n *Network) scopeKinds(r Report, kinds []Kind, run func(string) bool) ([]K
 		read = append(read, k)
 	}
 	return read, skipped
+}
+
+// unreadKinds is the source kinds that have a member whose connections were not
+// read, with those members. Rules that compare a connection with the others of
+// its source kind cannot judge such a kind.
+func (n *Network) unreadKinds(r Report) map[Kind]Bitset {
+	if n.unread.Empty() {
+		return nil
+	}
+	out := map[Kind]Bitset{}
+	for _, k := range []Kind{KindHub, KindStore, KindSupplier} {
+		set, _ := r.Roles.set(string(k))
+		if unread := n.unreadOf(set); !unread.Empty() {
+			out[k] = unread
+		}
+	}
+	return out
+}
+
+// peerSkips is the notes for rule's peer groups that unread left out, in a
+// fixed order.
+func (n *Network) peerSkips(rule string, unread map[Kind]Bitset) []Skipped {
+	var out []Skipped
+	for _, k := range []Kind{KindHub, KindStore, KindSupplier} {
+		if u, ok := unread[k]; ok {
+			out = append(out, Skipped{Rule: rule + " (" + string(k) + ")", Reason: n.scopeReason(u)})
+		}
+	}
+	return out
 }
 
 // partialSkips is the notes for the partial rules that ran on a scoped snapshot.

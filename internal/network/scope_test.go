@@ -87,6 +87,47 @@ var _ = Describe("a check on a snapshot of scope managed", func() {
 			HaveField("Reason", ContainSubstring("supplier")))))
 	})
 
+	When("a role selector puts an unread supplier among the hubs", func() {
+		// The hub peer group is then HUB-01's connections and not SUP-01's, which
+		// the crawl never read: a share or a median over it is a guess. Peers are
+		// grouped by source kind, so the rules skip the kind instead of judging it.
+		mixedHubs := func() (*network.Network, network.Config) {
+			w := newWorld().hub("HUB-01").supplier("SUP-01").stores("BER", "DE", 1)
+			for _, edge := range numbered("p", 6) {
+				w.edge(edge, "HUB-01", network.Target{Type: network.TypeCustomer}).cutoff(edge, cutoffMonday).
+					cost(edge, 10, "EUR")
+			}
+			w.edge("odd", "HUB-01", network.Target{Type: network.TypeCustomer}).cost("odd", 1000, "EUR")
+			w.s.Scope = network.ScopeManaged
+			cfg := network.DefaultConfig()
+			cfg.Rules = []string{network.RuleConnectionNoCutoff, network.RuleConnectionCostOutlier}
+			cfg.Hub = &network.Selector{Facilities: []string{"HUB-01", "SUP-01"}}
+			return network.New(&w.s), cfg
+		}
+
+		It("judges neither connection-no-cutoff nor connection-cost-outlier on that peer group, and says so", func() {
+			n, cfg := mixedHubs()
+
+			r := n.Check(cfg)
+
+			Expect(r.Findings).To(BeEmpty())
+			for _, rule := range []string{network.RuleConnectionNoCutoff, network.RuleConnectionCostOutlier} {
+				Expect(r.Skipped).To(ContainElement(SatisfyAll(
+					HaveField("Rule", rule+" (hub)"),
+					HaveField("Partial", false),
+					HaveField("Reason", ContainSubstring("did not read the connections of 1 supplier")))))
+			}
+		})
+
+		It("judges them again once the unread supplier is not among the hubs", func() {
+			n, cfg := mixedHubs()
+			cfg.Hub = nil
+			full := n.Check(cfg)
+			Expect(rulesOf(full.Findings)).To(ConsistOf(network.RuleConnectionNoCutoff, network.RuleConnectionCostOutlier),
+				"the spec's premise: HUB-01's connections are findings once its peer group is whole")
+		})
+	})
+
 	DescribeTable("an expectation",
 		func(from network.ExpectFrom, skipped bool) {
 			cfg := network.DefaultConfig()
