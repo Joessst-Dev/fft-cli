@@ -1,5 +1,16 @@
 # fft
 
+## 0.13.0
+
+### Minor Changes
+
+- e009d81: A declared order profile in `fft-network.yaml` can now carry a `name`, such as `name: Hazmat restock DE`. `fft network report` shows it in the heatmap's columns, the kind-of-order picker and the detail headings, and `fft network check` shows it in the `PROFILES` column and the coverage notes, in place of the long `orderType=restock category=HAZMAT recipient.country=DE` string. The name is a label only: `-o json` findings, suppressions and `expect[].profiles` still match on the profile string, and `fft network config validate` rejects an empty or repeated name.
+- 49335aa: `fft-network.yaml`: an expectation's `profiles:` can now match the categories and the recipient country of a declared profile, not only its tags. Write the entry as `{tags: {orderType: restock}, categories: [CROSSDOCK], recipient: {country: DE}}` to pick one of several profiles that share their tags; the plain `{orderType: restock}` still means tags only, so existing files behave as before. `fft network config validate` rejects an empty `categories` or an invalid recipient country and, with a snapshot, names a category or country no profile has.
+
+### Patch Changes
+
+- 16287ab: `fft-network.yaml` declared profiles now accept YAML anchors and aliases. A profile whose `categories`, `tags` or `recipient` is an alias of an anchored one (`categories: *ordinary`) used to be read as a plain tag map and failed with `cannot unmarshal !!seq into string`, once per key and sometimes at the anchor's line. An entry that is neither a map of tag id to value nor `{tags, categories, recipient}` is now reported once by `fft network config validate`, at its own line, naming both forms.
+
 ## 0.12.0
 
 ### Minor Changes
