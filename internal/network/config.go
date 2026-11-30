@@ -234,7 +234,7 @@ func (d *DeclaredProfile) UnmarshalYAML(entry *yaml.Node) error {
 		var raw struct {
 			Name       *string           `yaml:"name"`
 			Tags       map[string]string `yaml:"tags"`
-			Categories *[]string         `yaml:"categories"`
+			Categories *CategoryList     `yaml:"categories"`
 			Recipient  *struct {
 				Country string `yaml:"country"`
 			} `yaml:"recipient"`
@@ -244,7 +244,7 @@ func (d *DeclaredProfile) UnmarshalYAML(entry *yaml.Node) error {
 		}
 		*d = DeclaredProfile{Name: raw.Name, Tags: raw.Tags}
 		if raw.Categories != nil {
-			d.Categories = *raw.Categories
+			d.Categories = []string(*raw.Categories)
 			if d.Categories == nil {
 				d.Categories = []string{}
 			}
@@ -412,7 +412,7 @@ func (d *DeclaredProfile) UnmarshalJSON(b []byte) error {
 	var raw struct {
 		Name       *string           `json:"name"`
 		Tags       map[string]string `json:"tags"`
-		Categories *[]string         `json:"categories"`
+		Categories *CategoryList     `json:"categories"`
 		Recipient  *Recipient        `json:"recipient"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -422,7 +422,7 @@ func (d *DeclaredProfile) UnmarshalJSON(b []byte) error {
 	}
 	*d = DeclaredProfile{Name: raw.Name, Tags: raw.Tags, Recipient: raw.Recipient}
 	if raw.Categories != nil {
-		d.Categories = *raw.Categories
+		d.Categories = []string(*raw.Categories)
 		if d.Categories == nil {
 			d.Categories = []string{}
 		}
@@ -554,7 +554,7 @@ type ConnectionMatch struct {
 	To *ConnectionEnd `yaml:"to,omitempty" json:"to,omitempty"`
 	// Categories matches a connection whose context has a CATEGORY entry, not
 	// a NOT one, naming at least one of them.
-	Categories []string `yaml:"categories,omitempty" json:"categories,omitempty"`
+	Categories CategoryList `yaml:"categories,omitempty" json:"categories,omitempty"`
 }
 
 // empty reports whether the match says nothing, and so would accept every
@@ -1238,8 +1238,8 @@ func (lf *LoadedFile) validateConnectionMatch(s Suppression, path string, bad fu
 		bad(path+".categories", "is empty: list a category id, or leave categories out")
 	}
 	for i, c := range m.Categories {
-		if strings.TrimSpace(c) == "" {
-			bad(fmt.Sprintf("%s.categories[%d]", path, i), "is empty: name a category id")
+		if msg := categoryProblem(c); msg != "" {
+			bad(fmt.Sprintf("%s.categories[%d]", path, i), "%s", msg)
 		}
 	}
 }
@@ -1301,6 +1301,9 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 		// others: "never runs" is true only when every entry is dead.
 		var dead []int
 		for j, m := range e.Profiles {
+			if slices.ContainsFunc(m.Categories, isTenantCategory) {
+				continue // unresolved: ResolveCategories has said why
+			}
 			if !slices.ContainsFunc(profiles, func(pc ProfileCount) bool { return m.Matches(pc.Profile) }) {
 				dead = append(dead, j)
 			}
@@ -1370,6 +1373,9 @@ func (lf *LoadedFile) unmatchedCategories(n *Network) []Problem {
 	var out []Problem
 	for i, d := range p.Declared {
 		for j, c := range d.Categories {
+			if _, unresolved := tenantCategory(c); unresolved {
+				continue // ResolveCategories has said why
+			}
 			if named == nil {
 				named = n.categoryNames()
 			}
@@ -1440,6 +1446,9 @@ func (lf *LoadedFile) unmatchedConnection(n *Network, path string, m *Connection
 	}
 	var named map[string]bool
 	for j, c := range m.Categories {
+		if _, unresolved := tenantCategory(c); unresolved {
+			continue // ResolveCategories has said why
+		}
 		if named == nil {
 			named = n.limitingCategories()
 		}
@@ -1532,8 +1541,8 @@ func (lf *LoadedFile) validateDeclared(path string, d DeclaredProfile, bad func(
 		bad(path+".categories", "is empty: list the category ids the order's items are in, or leave categories out")
 	}
 	for i, c := range d.Categories {
-		if strings.TrimSpace(c) == "" {
-			bad(fmt.Sprintf("%s.categories[%d]", path, i), "is empty: name a category id")
+		if msg := categoryProblem(c); msg != "" {
+			bad(fmt.Sprintf("%s.categories[%d]", path, i), "%s", msg)
 		}
 	}
 	if r := d.Recipient; r != nil {

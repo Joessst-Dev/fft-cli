@@ -20,8 +20,9 @@ It reports, each with its line:
     several predicates on a field;
   - suppressions that have expired, which no longer suppress anything;
   - with a snapshot (the project's, or --snapshot), every pinned facility,
-    selector and suppression that names nothing in the network, and every has
-    field that no facility carries.
+    selector and suppression that names nothing in the network, every has field
+    that no facility carries, and every category named by tenantCategoryId
+    (tenant:books-general) that matches no item category in it, or more than one.
 
 stdout carries the problems and nothing else. Exit 0 means the file is fine; exit
 3 means it has problems. It sends no request.

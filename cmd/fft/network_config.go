@@ -72,8 +72,9 @@ It reports, each with its line:
     several predicates on a field;
   - suppressions that have expired, which no longer suppress anything;
   - with a snapshot (the project's, or --snapshot), every pinned facility,
-    selector and suppression that names nothing in the network, and every has
-    field that no facility carries.
+    selector and suppression that names nothing in the network, every has field
+    that no facility carries, and every category named by tenantCategoryId
+    (tenant:books-general) that matches no item category in it, or more than one.
 
 stdout carries the problems and nothing else. Exit 0 means the file is fine; exit
 3 means it has problems. It sends no request.`
@@ -111,9 +112,15 @@ func newNetworkConfigValidateCmd(deps *Deps) *cobra.Command {
 			default:
 				problems = lf.Expired(time.Now())
 				if n := validationNetwork(deps, snapshot); n != nil {
+					// Resolved first, so that what Unmatched checks is the id a
+					// run would use.
+					problems = append(problems, lf.ResolveCategories(n)...)
 					problems = append(problems, lf.Unmatched(n)...)
 				} else {
 					deps.Printer.Notef("No snapshot to check it against, so what it names in the network is not checked.")
+					if lf.UsesTenantCategories() {
+						deps.Printer.Notef("Nor are the categories it names by tenantCategoryId resolved.")
+					}
 				}
 			}
 			slices.SortStableFunc(problems, func(a, b network.Problem) int { return a.Line - b.Line })
