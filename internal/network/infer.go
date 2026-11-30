@@ -18,7 +18,9 @@ type Config struct {
 	// reach nobody counts only when no such jump does, as for a lone hub over
 	// stores that supply nothing.) A fixed count would not survive the move from a
 	// pre-production network of a few dozen stores to a production one of
-	// thousands.
+	// thousands. A facility whose reach all comes through one connection much
+	// slower than the hubs' is then set aside and the ranking taken again without
+	// it (see [Roles.HubsSetAside]).
 	HubRatio float64
 	// PeerBy is the facility field stores are grouped by.
 	PeerBy string
@@ -82,6 +84,11 @@ type Roles struct {
 	// has no hub tier.
 	HubCut  int
 	HubJump float64
+	// HubsSetAside are the facilities that reached as far as the hubs and were
+	// not taken for hubs, because all of that reach came through one slow
+	// connection. Only an inferred hub tier sets any aside: a pinned one is the
+	// team's word.
+	HubsSetAside []HubSetAside
 	// Custom are the online members of each user-defined role. A facility may be
 	// in several of them and in a built-in role too. kind ignores them on
 	// purpose: a custom role must not change what the heuristics report.
@@ -113,8 +120,10 @@ func (r Roles) kind(i int) (Kind, bool) {
 // neighbours that both reach somebody, provided it is at least cfg.HubRatio. The
 // drop to the facilities that reach nobody counts only when no such jump does.
 // Reach counts facilities, not connections, because a wildcard target is one
-// connection that reaches
-// thousands.
+// connection that reaches thousands. How the reach comes matters too: a
+// facility above the cut that has a single connection, much slower than the
+// hubs', is a fallback catch-all and not a supply hub, and is set aside
+// before the cut is taken again (see [Network.inferHubs]).
 func (n *Network) InferRoles(cfg Config) Roles {
 	r := Roles{Stores: n.empty(), Suppliers: n.empty()}
 
@@ -134,7 +143,7 @@ func (n *Network) InferRoles(cfg Config) Roles {
 		// would still set where the cut falls, and the real hubs would be judged
 		// against a jump that only exists because of it.
 		n.withoutNotHubs(candidates, cfg.Hub)
-		r.Hubs, r.HubCut, r.HubJump = n.relativeHubs(candidates, cfg.HubRatio)
+		r.Hubs, r.HubCut, r.HubJump, r.HubsSetAside = n.inferHubs(candidates, cfg.HubRatio)
 	}
 
 	stores := n.Select(cmp.Or(cfg.Store, &Selector{Type: TypeManaged}))
@@ -230,6 +239,145 @@ func (n *Network) relativeHubs(candidates Bitset, ratio float64) (Bitset, int, f
 		hubs.Set(rk.index)
 	}
 	return hubs, ranks[at].reach, best
+}
+
+// slowFactor is how many times the hubs' median transit a facility's one
+// connection must exceed before the facility is set aside. Over the median
+// alone would set aside half of the real hubs that each have one connection,
+// to a group, say, just by being the slower half.
+const slowFactor = 2
+
+// HubSetAside is a facility that reached as far as a hub, and was not taken for
+// one: all of its reach came through one connection, more than twice as slow as
+// the hubs' median. A fallback catch-all to a whole facility group looks like
+// this, wide by reach and nobody's supply hub.
+type HubSetAside struct {
+	Index int
+	// Reach is how many online facilities the one connection reaches.
+	Reach int
+	// Connection is the id of that connection.
+	Connection string
+	// Reason says it in one line: "one connection to group G, 9-12 days, ...".
+	Reason string
+}
+
+// inferHubs is relativeHubs with the slow catch-alls taken out. A facility
+// set aside leaves the ranking, not only the result, for the reason a notHub
+// does: left in, it would still set where the cut falls. The ranking is then
+// taken again, until a pass sets nobody aside; each pass removes a candidate,
+// so it ends.
+func (n *Network) inferHubs(candidates Bitset, ratio float64) (Bitset, int, float64, []HubSetAside) {
+	candidates = candidates.Clone()
+	var aside []HubSetAside
+	for {
+		hubs, cut, jump := n.relativeHubs(candidates, ratio)
+		slow := n.slowCatchAlls(hubs)
+		if len(slow) == 0 {
+			return hubs, cut, jump, aside
+		}
+		for _, a := range slow {
+			candidates.AndNot(single(n.Len(), a.Index))
+		}
+		aside = append(aside, slow...)
+	}
+}
+
+// slowCatchAlls are the facilities among hubs whose reach all comes through one
+// connection with a transit over slowFactor times the hubs' median.
+//
+// The median is taken over the connections of the hubs that have more than
+// one: those are hubs by how they reach, whatever their transit, so a network
+// with more catch-alls than hubs cannot drag the median up to the catch-alls'.
+// Without such a hub there is no yardstick, and nothing is set aside: two hubs
+// of one connection each, one at 1 day and one at 3, are both hubs, and
+// measuring each against the other would set the slower aside. A connection
+// without a transit keeps the facility a hub too: only a connection known to
+// be slow is set aside.
+func (n *Network) slowCatchAlls(hubs Bitset) []HubSetAside {
+	if hubs.Empty() {
+		return nil
+	}
+	type conn struct {
+		edge  *Edge
+		reach int
+	}
+	by := map[int][]conn{}
+	for k := range n.snap.Edges {
+		e := &n.snap.Edges[k]
+		i, ok := n.refs[e.Source]
+		if !ok || !hubs.Has(i) || e.Target.Type != TypeManaged {
+			continue
+		}
+		reached := n.StaticTargets(e)
+		reached.And(n.online)
+		// A connection that reaches nobody online adds no reach, so it does not
+		// make the facility's reach come from more than one.
+		if c := reached.Count(); c > 0 {
+			by[i] = append(by[i], conn{e, c})
+		}
+	}
+
+	var proven []float64
+	for _, conns := range by {
+		if len(conns) < 2 {
+			continue
+		}
+		for _, c := range conns {
+			if c.edge.Transit != nil {
+				proven = append(proven, c.edge.Transit.Max)
+			}
+		}
+	}
+	if len(proven) == 0 {
+		return nil
+	}
+	slices.Sort(proven)
+	ref := median(proven)
+
+	var out []HubSetAside
+	hubs.Each(func(i int) {
+		conns := by[i]
+		if len(conns) != 1 || conns[0].edge.Transit == nil || conns[0].edge.Transit.Max <= slowFactor*ref {
+			return
+		}
+		e := conns[0].edge
+		out = append(out, HubSetAside{
+			Index:      i,
+			Reach:      conns[0].reach,
+			Connection: e.ID,
+			Reason: fmt.Sprintf("one connection %s, %s, over %d× the hubs' median of %g days",
+				n.connectionTarget(e), transitDays(e.Transit), slowFactor, ref),
+		})
+	})
+	return out
+}
+
+// connectionTarget is where a connection leads, for a sentence: to the group a
+// wildcard is narrowed to, when it is narrowed to one, as a fallback
+// connection usually is.
+func (n *Network) connectionTarget(e *Edge) string {
+	if e.Target.FacilityRef == "" {
+		for _, c := range e.Context {
+			if c.Type != ContextFacilityGroup || c.Operator != "" {
+				continue
+			}
+			if values := n.Values(c); len(values) == 1 {
+				return "to group " + n.groupLabel(values[0])
+			}
+		}
+	}
+	return toTarget(n.targetLabel(e), e)
+}
+
+// groupLabel names a facility group by its name, its tenant id, or the id it
+// was written as, whichever is there first.
+func (n *Network) groupLabel(ref string) string {
+	for _, g := range n.snap.Groups {
+		if g.ID == ref || g.TenantID == ref {
+			return cmp.Or(g.Name, g.TenantID, g.ID)
+		}
+	}
+	return ref
 }
 
 // reachOf counts the online facilities the connections of the facility at i

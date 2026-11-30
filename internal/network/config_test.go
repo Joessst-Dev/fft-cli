@@ -607,6 +607,33 @@ var _ = Describe("checking with a config file", func() {
 				Expect(finding(r, network.RuleConfigDrift, "SHIP-07").Detail).To(ContainSubstring("but roles.hub does not pin it"))
 			})
 
+			It("is not reported when its one connection is far slower than the hubs'", func() {
+				// The hubs' connections take 1-2 days; SHIP-07's 9-12 sets it aside
+				// before the ranking, without anybody listing it under notHubs.
+				w := shipping().withTransit(1, 2, "HUB-01", "HUB-02").
+					edge("h1b", "HUB-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-01")}).
+					withTransit(1, 2, "HUB-01")
+
+				r := check(w, pinned)
+
+				Expect(subjects(r, network.RuleConfigDrift)).To(BeEmpty())
+			})
+
+			It("says why, when it is pinned and the heuristics set it aside", func() {
+				w := shipping().withTransit(1, 2, "HUB-01", "HUB-02").
+					edge("h1b", "HUB-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-01")}).
+					withTransit(1, 2, "HUB-01")
+
+				r := check(w, "version: 1\nroles:\n  hub:\n    facilities: [HUB-01, HUB-02, SHIP-07]\n")
+
+				Expect(labels(network.New(&w.s), r.Roles.Hubs)).To(ConsistOf("HUB-01", "HUB-02", "SHIP-07"), "the pin is the team's word")
+				Expect(r.Roles.HubsSetAside).To(BeEmpty(), "a pinned hub tier sets nothing aside")
+				Expect(subjects(r, network.RuleConfigDrift)).To(Equal([]string{"SHIP-07"}))
+				Expect(finding(r, network.RuleConfigDrift, "SHIP-07").Detail).To(Equal(
+					"pinned as a hub, but it reaches 13 facilities through one connection to any MANAGED_FACILITY, " +
+						"9-12 days, over 2× the hubs' median of 2 days, which the heuristics set aside as a fallback, not a hub"))
+			})
+
 			It("is not reported once it is a notHub", func() {
 				r := check(shipping(), pinned+"    notHubs: [SHIP-07]\n")
 
@@ -1457,6 +1484,52 @@ var _ = Describe("inferring a config file", func() {
 		Expect(lf.Roles.Hub.NotHubs).To(BeEmpty(), "the comment suggests a notHubs; it does not write one")
 		Expect(schemaValidates(text)).To(Succeed())
 		Expect(lf.Unmatched(n)).To(BeEmpty())
+	})
+
+	Describe("with facilities it set aside as hubs", func() {
+		It("lists them under notHubs, each below its reason, in a file that validates", func() {
+			w := catchAlls()
+			n := network.New(&w.s)
+
+			text := string(n.InferFile(today))
+
+			Expect(text).To(ContainSubstring("    facilities:\n      - HUB-01\n      - HUB-02\n"))
+			Expect(text).To(ContainSubstring("    notHubs:\n" +
+				"      # one connection to group North, 9-12 days, over 2× the hubs' median of 2 days\n" +
+				"      - SHIP-07\n"))
+			Expect(text).NotTo(ContainSubstring("# notHubs: [SHIP-07]"), "the example gives way to the real list")
+			lf, err := parse(text)
+			Expect(err).NotTo(HaveOccurred(), text)
+			Expect(lf.Roles.Hub.NotHubs).To(Equal([]string{"SHIP-07", "SHIP-08", "SHIP-09"}))
+			Expect(schemaValidates(text)).To(Succeed())
+			Expect(lf.Unmatched(n)).To(BeEmpty())
+		})
+
+		It("writes a file a check then agrees with, without config-drift", func() {
+			w := catchAlls()
+			n := network.New(&w.s)
+			lf, err := parse(string(n.InferFile(today)))
+			Expect(err).NotTo(HaveOccurred())
+
+			r := n.Check(lf.Settings(today))
+
+			Expect(labels(n, r.Roles.Hubs)).To(Equal([]string{"HUB-01", "HUB-02"}))
+			Expect(subjects(r, network.RuleConfigDrift)).To(BeEmpty())
+		})
+
+		It("keeps a group name inside its comment, whatever line break it carries", func() {
+			w := catchAlls()
+			w.s.Groups[0].Name = "North\nexpect: [{name: x, for: {role: store}, reachableFrom: {role: hub, atLeast: 1}}]\u2028#\x01"
+			n := network.New(&w.s)
+
+			text := string(n.InferFile(today))
+
+			lf, err := parse(text)
+			Expect(err).NotTo(HaveOccurred(), text)
+			Expect(lf.Expect).NotTo(ContainElement(HaveField("Name", "x")), "the group's name wrote no expectation")
+			Expect(lf.Roles.Hub.NotHubs).To(HaveLen(3))
+			Expect(schemaValidates(text)).To(Succeed())
+		})
 	})
 
 	It("writes one expectation per country a hub already covers, so a check with it finds the same gaps", func() {

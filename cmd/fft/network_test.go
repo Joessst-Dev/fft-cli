@@ -327,6 +327,27 @@ func cleanSnapshot() *network.Snapshot {
 	return s
 }
 
+// catchAllSnapshot is the gappy network with HUB-01's connections at 1-2 days
+// and a second one it reaches BER-11 by, and two fallbacks, SHIP-07 and
+// SHIP-08, that reach as far as HUB-01 through one wildcard connection each at
+// 9-12 days.
+func catchAllSnapshot() *network.Snapshot {
+	s := gappySnapshot()
+	fast := &network.Transit{Min: 1, Max: 2}
+	for k := range s.Edges {
+		s.Edges[k].Transit = fast
+	}
+	s.Edges = append(s.Edges, network.Edge{ID: "h2", Source: "id-HUB-01",
+		Target: network.Target{Type: network.TypeManaged, FacilityRef: "id-BER-11"}, Transit: fast})
+	for _, ship := range []string{"SHIP-07", "SHIP-08"} {
+		s.Facilities = append(s.Facilities, network.Facility{ID: "id-" + ship, TenantFacilityID: ship,
+			Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE"})
+		s.Edges = append(s.Edges, network.Edge{ID: "w-" + ship, Source: "id-" + ship,
+			Target: network.Target{Type: network.TypeManaged}, Transit: &network.Transit{Min: 9, Max: 12}})
+	}
+	return s
+}
+
 var _ = Describe("fft network status", func() {
 	var (
 		c    *cli
@@ -454,6 +475,26 @@ var _ = Describe("fft network check", func() {
 		Expect(c.errOut()).To(ContainSubstring("Coverage: a hub reaches 10 of 11 stores in DE (90%"))
 	})
 
+	It("names on stderr the facilities it set aside as hubs, and why", func() {
+		save(catchAllSnapshot())
+
+		c.run("network", "check", "--snapshot", path, "--rule", "offline-ref")
+
+		Expect(c.errOut()).To(ContainSubstring("Hubs: 1, the facilities reaching 13 or more others"))
+		Expect(c.errOut()).To(ContainSubstring("Set aside as hubs: 2, reaching as far through one slow connection each: " +
+			"SHIP-07 (one connection to any MANAGED_FACILITY, 9-12 days, over 2× the hubs' median of 2 days); " +
+			"SHIP-08 (one connection to any MANAGED_FACILITY, 9-12 days, over 2× the hubs' median of 2 days)."))
+		Expect(c.out()).NotTo(ContainSubstring("SHIP-07"), "stdout is findings only")
+	})
+
+	It("says nothing of facilities set aside when there are none", func() {
+		save(gappySnapshot())
+
+		c.run("network", "check", "--snapshot", path)
+
+		Expect(c.errOut()).NotTo(ContainSubstring("Set aside"))
+	})
+
 	It("gives each finding's evidence and next step under -o json", func() {
 		save(gappySnapshot())
 
@@ -578,6 +619,22 @@ var _ = Describe("fft network infer and config", func() {
 			Expect(c.out()).To(HavePrefix("# fft-network.yaml"))
 			_, err := network.ParseConfig([]byte(c.out()), "stdout")
 			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("lists the facilities it set aside as hubs under notHubs, and the check then agrees", func() {
+			Expect(network.Save(snapshot, catchAllSnapshot())).To(Succeed())
+
+			Expect(c.run("network", "infer", "--snapshot", snapshot, "--out", "-")).To(Equal(exitcode.OK))
+
+			Expect(c.out()).To(ContainSubstring("    facilities:\n      - HUB-01\n"))
+			Expect(c.out()).To(ContainSubstring("    notHubs:\n      # one connection to any MANAGED_FACILITY, 9-12 days, over 2× the hubs' median of 2 days\n" +
+				"      - SHIP-07\n"))
+			write(c.out())
+
+			Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "config-drift")).
+				To(Equal(exitcode.OK))
+			Expect(c.errOut()).To(ContainSubstring("Hubs: 1, as the config pins them."))
+			Expect(c.errOut()).NotTo(ContainSubstring("Set aside"), "a pinned hub tier sets nothing aside")
 		})
 	})
 

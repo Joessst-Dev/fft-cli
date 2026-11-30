@@ -12,7 +12,9 @@ Write a starter fft-network.yaml from what a check infers about the network.
 Every value the check would otherwise guess goes into the file with the reason
 it was chosen, as a comment above it: the hubs, how stores are grouped into
 peers, where the kinds of order come from, and one expectation per country a
-hub already covers.
+hub already covers. A facility that reaches as far as a hub only through one
+slow catch-all connection is listed under notHubs, with that connection as the
+reason, for you to confirm.
 
   fft network infer
   fft network infer --out - > proposal.yaml
