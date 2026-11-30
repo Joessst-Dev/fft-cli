@@ -136,13 +136,14 @@ func (n *Network) connectionMatchers(cfg Config, r Report) map[int]connectionMat
 // matches reports whether e is a connection the matcher describes, every
 // field it gives holding.
 //
-// to holds only when every online facility e can lead to is in it. A connection
-// is often a wildcard narrowed by its context, so "leads to XD-01" has to mean
-// "leads to nothing but XD-01"; a wildcard that may also reach a store is not a
-// crossdock leg. A closed facility is not one a connection can lead to, and no
+// to holds only when e leads to something in it and every online facility e can
+// lead to is in it. A connection is often a wildcard narrowed by its context, so
+// "leads to XD-01" has to mean "leads to nothing but XD-01"; a wildcard that may
+// also reach a store is not a crossdock leg. A closed facility is not one a connection can lead to, and no
 // role holds one (the roles are online-only), so it is left out of what must be
-// covered; a connection that reaches only closed facilities still matches
-// nothing. [Network.StaticTargets] ignores the entries that depend on the
+// covered. It still has to lead to something the end names, so a connection
+// that reaches only closed facilities matches an end that names one of them
+// and no other. [Network.StaticTargets] ignores the entries that depend on the
 // order, so it can only name more facilities than the connection reaches, never
 // fewer: a suppression that is unsure suppresses nothing.
 func (m connectionMatcher) matches(n *Network, e *Edge) bool {
@@ -157,14 +158,19 @@ func (m connectionMatcher) matches(n *Network, e *Edge) bool {
 		if targets == nil {
 			return false
 		}
-		targets.And(n.online)
-		// Checked after the closed ones are gone, not before: otherwise a
-		// connection that reaches only closed facilities would be covered by
-		// any end, vacuously.
-		if targets.Empty() {
+		named := targets.Clone()
+		named.And(m.to)
+		// The connection has to lead to something the end names. This also
+		// refuses one that reaches only closed facilities the end leaves out,
+		// which any end would otherwise cover vacuously.
+		if named.Empty() {
 			return false
 		}
 		targets.AndNot(m.to)
+		// A closed facility the end leaves out is not one the connection can
+		// lead to, so it is not left uncovered; one the end names was covered
+		// above.
+		targets.And(n.online)
 		if !targets.Empty() {
 			return false
 		}

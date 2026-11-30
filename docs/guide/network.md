@@ -381,7 +381,10 @@ suppress:
   - `from` and `to` take a role, or `facilities`, `where` and `type`, as `reachableFrom`
     does. `to` matches only a connection whose every possible target is one it names, so a
     wildcard narrowed to `XD-01` by its context matches `to: {facilities: [XD-01]}`, and one
-    that may also reach a store does not. A connection to customers never matches `to`.
+    that may also reach a store does not. A closed facility counts only when `to` names it: a
+    connection that leads to `XD-01` and a closed `XD-02` matches `to` naming `XD-01` alone, and
+    one that leads only to the closed `XD-02` matches only a `to` that names `XD-02`. A connection
+    to customers never matches `to`.
   - `categories` matches a connection with a `CATEGORY` context entry naming one of them. A
     `NOT` entry, which keeps the category out, does not count.
 

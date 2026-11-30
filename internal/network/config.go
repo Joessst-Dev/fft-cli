@@ -524,8 +524,9 @@ type Suppression struct {
 // field left out matches every connection.
 type ConnectionMatch struct {
 	From *ConnectionEnd `yaml:"from,omitempty" json:"from,omitempty"`
-	// To matches a connection only when every online facility it can lead to
-	// is one the end names; a closed facility is not one it can lead to. See
+	// To matches a connection only when it leads to a facility the end names
+	// and every online facility it can lead to is one the end names; a closed
+	// facility the end leaves out is not one it can lead to. See
 	// [Network.StaticTargets].
 	To *ConnectionEnd `yaml:"to,omitempty" json:"to,omitempty"`
 	// Categories matches a connection whose context has a CATEGORY entry, not

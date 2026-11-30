@@ -149,6 +149,23 @@ var _ = Describe("suppressing connection-* findings by connection", func() {
 			Expect(connections(r.Suppressed)).NotTo(ContainElement("SUP-01-xd"))
 			Expect(connections(r.Findings)).To(ContainElement("SUP-01-xd"))
 		})
+
+		It("matches a connection that leads only to a closed facility the end names", func() {
+			// The finding names the closed target, so the suppression written
+			// from its text has to work: dropping the closed facility before
+			// consulting to would make it silently do nothing.
+			w := withOfflineXD()
+			w.s.ValueSets = append(w.s.ValueSets, []string{id("XD-02")})
+			at := len(w.s.ValueSets) - 1
+			for _, leg := range xdLegs {
+				w.edgeByID(leg).Context[0].Values = at
+			}
+
+			r := check(w, suppress("{to: {facilities: [XD-02]}}"))
+
+			Expect(r.Findings).To(BeEmpty())
+			Expect(connections(r.Suppressed)).To(ConsistOf(xdLegs))
+		})
 	})
 
 	Describe("by category", func() {
