@@ -590,8 +590,12 @@ func (n *Network) duplicateEdges() []Finding {
 			Subject:    source,
 			Facilities: []string{source},
 			Detail:     fmt.Sprintf("%d connections of %s are the same connection: %s", len(ids), source, strings.Join(capped(ids), ", ")),
-			Evidence:   map[string]any{"connections": capped(ids)},
-			Next:       "Keep one. Which one the router uses is not defined, so a later edit to one of them may not take effect.",
+			// Uncapped, unlike the other findings' evidence: a baseline matches the
+			// group id by id, and a capped window would shift when one copy is
+			// deleted, reading a shrunk group as new. A group is bounded by one
+			// facility's connections; only the prose is cut short.
+			Evidence: map[string]any{"connections": ids},
+			Next:     "Keep one. Which one the router uses is not defined, so a later edit to one of them may not take effect.",
 		}
 		// The transit time is not part of the key — the router cannot tell the
 		// connections apart either way — but "keep one" would silently drop one of

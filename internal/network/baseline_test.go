@@ -3,6 +3,7 @@ package network_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -419,6 +420,26 @@ var _ = Describe("Compare", func() {
 			c := compare(dup("c", "a", "b"), dup([]any{"b", "c", "a"}...))
 
 			Expect(c.Counts).To(Equal(network.BaselineCounts{Unchanged: 1}))
+		})
+
+		It("stays unchanged when a group larger than the evidence cap loses its first copy", func() {
+			group := func(skip int) network.Finding {
+				w := germany()
+				for i := range 12 {
+					if i != skip {
+						w.edge(fmt.Sprintf("c%02d", i), "HUB-01", network.Target{Type: network.TypeManaged},
+							in(network.ContextTag, "express"))
+					}
+				}
+				return finding(w.check(network.RuleDuplicateEdge), network.RuleDuplicateEdge, "HUB-01")
+			}
+			before, now := group(-1), group(0)
+			Expect(before.Evidence["connections"]).To(HaveLen(12), "the premise: the group is bigger than the cap")
+
+			c := compare(now, before)
+
+			Expect(c.Counts).To(Equal(network.BaselineCounts{Unchanged: 1}))
+			Expect(c.Resolved).To(BeEmpty())
 		})
 
 		It("is resolved once no copy of the old group is left", func() {
