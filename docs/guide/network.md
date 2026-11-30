@@ -60,11 +60,12 @@ finding is only as good as these:
   jump is at least 5×. Reach counts facilities, not connections: one wildcard connection
   reaches thousands. A facility above the cut whose reach all comes through one
   connection (a second one that adds nobody to its reach does not count), with a transit
-  more than twice the median of the hubs among the facilities that reach through several
-  connections, is a fallback catch-all, not a hub: it is **set aside**, the cut is taken
-  again without it, and stderr names it with that connection ("one connection to group
-  G, 9-12 days, ..."). A connection without a transit time is never judged slow, and with
-  no hub of several connections to measure by, nothing is set aside.
+  more than twice the median of the hubs that reach through several connections, is a
+  fallback catch-all, not a hub: it is **set aside**, the cut is taken again without it,
+  and stderr names it with that connection ("one connection to group G, 9-12 days,
+  ..."). A connection without a transit time is never judged slow, and with no hub of
+  several connections to measure by, nothing is set aside: fallbacks that reach ratio
+  times further than every real hub stay among the hubs.
 - **Stores and suppliers.** Stores are the other online managed facilities; suppliers are
   the online `SUPPLIER` facilities.
 - **Peer groups.** Stores are compared with the others in their country, and groups

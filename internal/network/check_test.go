@@ -274,10 +274,14 @@ var _ = Describe("checking a network", func() {
 				Expect(setAside(w, r)).To(HaveLen(3))
 			})
 
-			It("is set aside when it reaches further than the real hubs by the hub ratio", func() {
+			It("is a documented limit: fallbacks that reach further than the real hubs by the hub ratio stay hubs", func() {
 				// 30 stores; two regional hubs of six named connections each, and three
 				// unnarrowed fallbacks. The first cut falls between the fallbacks and the
-				// hubs, so no hub is above it to measure them by.
+				// hubs, so no hub is above it to measure them by. Ranking the several-
+				// connection facilities among themselves to find a yardstick would take
+				// ship-from-store stores for the hubs (next spec): a catch-all left among
+				// the hubs is a false positive to review, a real hub set aside inverts
+				// the network.
 				w := newWorld().hub("HUB-01").hub("HUB-02").hub("SHIP-07").hub("SHIP-08").hub("SHIP-09").stores("BER", "DE", 30)
 				for _, hub := range []string{"HUB-01", "HUB-02"} {
 					for k := 1; k <= 6; k++ {
@@ -291,8 +295,28 @@ var _ = Describe("checking a network", func() {
 
 				r := w.check()
 
+				Expect(hubs(w, r)).To(ConsistOf("SHIP-07", "SHIP-08", "SHIP-09"))
+				Expect(r.Roles.HubsSetAside).To(BeEmpty())
+			})
+
+			It("never sets the real hubs aside because a store has several lanes", func() {
+				// Each hub reaches all 30 stores through one wildcard connection at 3 days;
+				// BER-01 ships to six neighbours at 1 day. The store's lanes are not a hub
+				// tier to measure the hubs by: before this was fixed, both hubs were set
+				// aside and the store became the only hub.
+				w := newWorld().hub("HUB-01").hub("HUB-02").stores("BER", "DE", 30).
+					edge("h1", "HUB-01", network.Target{Type: network.TypeManaged}, in(network.ContextFacility, storeIDs(30)...)).
+					edge("h2", "HUB-02", network.Target{Type: network.TypeManaged}, in(network.ContextFacility, storeIDs(30)...)).
+					withTransit(3, 3)
+				for k := 2; k <= 7; k++ {
+					w.edge(fmt.Sprintf("st-%d", k), "BER-01", network.Target{Type: network.TypeManaged, FacilityRef: id(fmt.Sprintf("BER-%02d", k))})
+				}
+				w.withTransit(1, 1, "BER-01")
+
+				r := w.check()
+
 				Expect(hubs(w, r)).To(Equal([]string{"HUB-01", "HUB-02"}))
-				Expect(setAside(w, r)).To(HaveLen(3))
+				Expect(r.Roles.HubsSetAside).To(BeEmpty())
 			})
 
 			It("stays a hub when the transit times are unknown, as before", func() {

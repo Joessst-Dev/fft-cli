@@ -271,7 +271,7 @@ func (n *Network) inferHubs(candidates Bitset, ratio float64) (Bitset, int, floa
 	var aside []HubSetAside
 	for {
 		hubs, cut, jump := n.relativeHubs(candidates, ratio)
-		slow := n.slowCatchAlls(hubs, candidates, ratio)
+		slow := n.slowCatchAlls(hubs, candidates)
 		if len(slow) == 0 {
 			return hubs, cut, jump, aside
 		}
@@ -336,32 +336,33 @@ func (n *Network) connectionShapes(candidates Bitset) map[int]*connShape {
 // slowCatchAlls are the facilities among hubs whose reach all comes through one
 // connection with a transit over slowFactor times the median of the hubs' own.
 //
-// The yardstick is not taken from hubs: when the fallbacks reach ratio times
-// further than the real hubs, it is the fallbacks that stand above the cut, and
-// there would be no one to measure them by. It comes from the hubs of the
-// facilities with more than one connection, ranked among themselves: those are
-// hubs by how they reach, whatever their transit, so a network with more
-// catch-alls than hubs cannot drag the median up to the catch-alls'. Without
-// such a hub there is no yardstick, and nothing is set aside: two hubs of one
-// connection each, one at 1 day and one at 3, are both hubs, and measuring each
-// against the other would set the slower aside. A connection without a transit
-// keeps the facility a hub too: only a connection known to be slow is set aside.
-func (n *Network) slowCatchAlls(hubs, candidates Bitset, ratio float64) []HubSetAside {
+// The yardstick is the connections of the hubs that reach through more than
+// one: those are hubs by how they reach, whatever their transit, so a network
+// with more catch-alls than hubs cannot drag the median up to the catch-alls'.
+// Without such a hub there is no yardstick, and nothing is set aside: two hubs
+// of one connection each, one at 1 day and one at 3, are both hubs, and
+// measuring each against the other would set the slower aside. A connection
+// without a transit keeps the facility a hub too: only a connection known to
+// be slow is set aside.
+//
+// The yardstick stays inside hubs on purpose. Ranking the several-connection
+// facilities among themselves, to measure fallbacks that out-reach the real
+// hubs, takes ship-from-store stores with a few lanes for the hub tier, and
+// then sets the real hubs aside. Leaving a catch-all among the hubs costs a
+// false positive to review; setting the hubs aside inverts the network.
+func (n *Network) slowCatchAlls(hubs, candidates Bitset) []HubSetAside {
 	if hubs.Empty() {
 		return nil
 	}
 	shapes := n.connectionShapes(candidates)
 
-	several := candidates.Clone()
-	for i, s := range shapes {
-		if s.single() {
-			several.AndNot(single(n.Len(), i))
-		}
-	}
-	yard, _, _ := n.relativeHubs(several, ratio)
 	var proven []float64
-	yard.Each(func(i int) {
-		for _, c := range shapes[i].conns {
+	hubs.Each(func(i int) {
+		s := shapes[i]
+		if s == nil || s.single() {
+			return
+		}
+		for _, c := range s.conns {
 			if c.edge.Transit != nil {
 				proven = append(proven, c.edge.Transit.Max)
 			}
