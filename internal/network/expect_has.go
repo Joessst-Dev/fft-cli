@@ -1,8 +1,11 @@
 package network
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"math/big"
 	"regexp"
 	"slices"
 	"strings"
@@ -109,11 +112,13 @@ func (p Predicate) want() any {
 func (p Predicate) holds(vals []string) bool {
 	switch {
 	case p.Equals != nil:
-		return len(vals) > 0 && !slices.ContainsFunc(vals, func(v string) bool { return v != *p.Equals })
+		return len(vals) > 0 && !slices.ContainsFunc(vals, func(v string) bool { return !sameValue(v, *p.Equals) })
 	case p.Contains != nil:
-		return slices.Contains(vals, *p.Contains)
+		return slices.ContainsFunc(vals, func(v string) bool { return sameValue(v, *p.Contains) })
 	case p.In != nil:
-		return len(vals) > 0 && !slices.ContainsFunc(vals, func(v string) bool { return !slices.Contains(p.In, v) })
+		return len(vals) > 0 && !slices.ContainsFunc(vals, func(v string) bool {
+			return !slices.ContainsFunc(p.In, func(want string) bool { return sameValue(v, want) })
+		})
 	case p.Exists != nil:
 		return len(vals) > 0
 	case p.NotExists != nil:
@@ -152,6 +157,62 @@ func attrString(v any) string {
 	return string(b)
 }
 
+// jsonNumber is a number as JSON spells it. It is what decides that a text is
+// one, so that "0x10", "inf" and "1/2", which big.Rat would read, are not. The
+// exponent is capped at three digits because big.Rat materialises it: "1e999999999"
+// would allocate hundreds of megabytes.
+var jsonNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]{1,3})?$`)
+
+// sameValue reports whether a field's value and a predicate's value are the
+// same, as the file's author would see it: a number is its value, whatever its
+// spelling (1 and 1.0 and 1e0), and a boolean is true or false in any case,
+// since YAML reads True as a boolean and the file can say it so. Anything else
+// is text, compared as it is. Numbers go through big.Rat, never float64, so a
+// 64-bit id keeps its digits.
+func sameValue(have, want string) bool {
+	if have == want {
+		return true
+	}
+	if a, ok := canonValue(have); ok {
+		b, ok := canonValue(want)
+		return ok && a == b
+	}
+	return false
+}
+
+// canonValue is a spelling-independent key for a text that is a number or a
+// boolean, and false for any other text.
+func canonValue(s string) (string, bool) {
+	switch {
+	case strings.EqualFold(s, "true"):
+		return "bool:true", true
+	case strings.EqualFold(s, "false"):
+		return "bool:false", true
+	case len(s) <= 64 && jsonNumber.MatchString(s):
+		if r, ok := new(big.Rat).SetString(s); ok {
+			return "num:" + r.String(), true
+		}
+	}
+	return "", false
+}
+
+// decodeAttrs reads a facility's customAttributes document. Numbers stay
+// json.Number, the digits the API sent, because a float64 holds an integer
+// exactly only up to 2^53: an ERP id past that would be read as another one.
+func decodeAttrs(raw json.RawMessage) (any, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var root any
+	if dec.Decode(&root) != nil {
+		return nil, false
+	}
+	// Unmarshal refuses what follows the value; so does this.
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false
+	}
+	return root, true
+}
+
 // fieldValues is the values facility i has for a `has` path. A field with no
 // value, or an empty string, has none: the same line where draws between a
 // field a facility carries and one it does not. Nothing here sends a request.
@@ -167,8 +228,8 @@ func (n *Network) fieldValues(i int, path string) []string {
 	if len(raw) == 0 {
 		return nil
 	}
-	var root any
-	if json.Unmarshal(raw, &root) != nil {
+	root, ok := decodeAttrs(raw)
+	if !ok {
 		return nil
 	}
 	// The walk is iterative and visits each element of the document at most

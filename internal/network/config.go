@@ -447,9 +447,11 @@ type Expectation struct {
 	// Profiles scopes the expectation to the order profiles any of its entries
 	// matches. Without it every profile is evaluated.
 	Profiles []ProfileMatcher `yaml:"profiles,omitempty" json:"profiles,omitempty"`
-	// ReachableFrom is the reach each facility must have. omitzero, so that an
-	// expectation with only Has writes back without an empty reachableFrom.
-	ReachableFrom ExpectFrom `yaml:"reachableFrom,omitempty" json:"reachableFrom,omitzero"`
+	// ReachableFrom is the reach each facility must have; nil when the file
+	// leaves it out. A pointer, so that the file's `reachableFrom: {}` or
+	// `atLeast: 0` is told apart from it being left out: a written reach is
+	// validated as written, never silently dropped beside a has.
+	ReachableFrom *ExpectFrom `yaml:"reachableFrom,omitempty" json:"reachableFrom,omitempty"`
 	// Has is what each facility's own fields must hold, by field path; see
 	// [Predicate]. It reads the snapshot's facilities and sends no request.
 	Has map[string]Predicate `yaml:"has,omitempty" json:"has,omitempty"`
@@ -489,12 +491,19 @@ type ExpectFrom struct {
 	MaxCost *float64 `yaml:"maxCost,omitempty" json:"maxCost,omitempty"`
 }
 
-// given reports whether the expectation says anything about reach. An
-// expectation with only has leaves reachableFrom out, and a written
-// `reachableFrom: {}` reads as left out: the schema refuses it anyway.
-func (f ExpectFrom) given() bool {
-	return f.Role != "" || f.namesSet() || f.AtLeast != 0 || f.AtMost != nil || f.MaxTransitDays != nil || f.MaxCost != nil
+// reach is the expectation's reachableFrom, the zero value when it has none.
+// Callers read it only after [ExpectFrom.given] says there is one; it spares
+// them a nil check on the fields.
+func (e Expectation) reach() ExpectFrom {
+	if e.ReachableFrom == nil {
+		return ExpectFrom{}
+	}
+	return *e.ReachableFrom
 }
+
+// given reports whether the file wrote a reachableFrom at all, whatever is in
+// it: an empty one is a mistake to report, not a reach to ignore.
+func (f *ExpectFrom) given() bool { return f != nil }
 
 // namesSet reports whether the expectation spells out any selector field, even
 // an empty one: `facilities: []` is a selector that is wrong, not a role form.
@@ -1016,12 +1025,13 @@ func (lf *LoadedFile) Validate() []Problem {
 		}
 		switch {
 		case e.ReachableFrom.given():
-			out = append(out, lf.validReachableFrom(path+".reachableFrom", e.ReachableFrom)...)
-			validateBounds(e.ReachableFrom, path+".reachableFrom", bad)
-			if d := e.ReachableFrom.MaxTransitDays; d != nil && *d < 0 {
+			rf := *e.ReachableFrom
+			out = append(out, lf.validReachableFrom(path+".reachableFrom", rf)...)
+			validateBounds(rf, path+".reachableFrom", bad)
+			if d := rf.MaxTransitDays; d != nil && *d < 0 {
 				bad(path+".reachableFrom.maxTransitDays", "must not be negative")
 			}
-			if c := e.ReachableFrom.MaxCost; c != nil && *c < 0 {
+			if c := rf.MaxCost; c != nil && *c < 0 {
 				bad(path+".reachableFrom.maxCost", "must not be negative")
 			}
 		case e.Has == nil:
@@ -1382,7 +1392,7 @@ func (lf *LoadedFile) unmatchedSources(n *Network) []Problem {
 		out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf(format, args...)})
 	}
 	for i, e := range lf.Expect {
-		sel := e.ReachableFrom.selector()
+		sel := e.reach().selector()
 		if sel == nil {
 			continue
 		}
@@ -1772,10 +1782,11 @@ func (n *Network) field(i int, key string) string {
 		return f.PostalCode
 	}
 	if attr, ok := strings.CutPrefix(key, "customAttributes."); ok && len(f.CustomAttributes) > 0 {
-		var attrs map[string]any
-		if json.Unmarshal(f.CustomAttributes, &attrs) == nil {
-			if v, ok := attrs[attr]; ok && v != nil {
-				return attrString(v)
+		if root, ok := decodeAttrs(f.CustomAttributes); ok {
+			if attrs, ok := root.(map[string]any); ok {
+				if v, ok := attrs[attr]; ok && v != nil {
+					return attrString(v)
+				}
 			}
 		}
 	}

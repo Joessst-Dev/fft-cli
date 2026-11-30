@@ -817,17 +817,17 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 		// shrinks the work sourceCounts does. An expectation none of them matches
 		// yields no finding: validate warns about that against a snapshot.
 		profiles := expectationProfiles(exp, r.Profiles)
-		if sel := exp.ReachableFrom.selector(); sel != nil {
+		if sel := exp.reach().selector(); sel != nil {
 			out = append(out, n.expectFromSet(exp, sel, targets, profiles)...)
 			continue
 		}
 		// Only the role form names a role: a named set has none to look up.
-		sources, ok := r.roleSet(exp.ReachableFrom.Role)
+		sources, ok := r.roleSet(exp.reach().Role)
 		if !ok {
-			out = append(out, undefinedRole(exp, exp.ReachableFrom.Role))
+			out = append(out, undefinedRole(exp, exp.reach().Role))
 			continue
 		}
-		counts := n.sourceCounts(sources, targets, profiles, exp.ReachableFrom.MaxTransitDays, exp.ReachableFrom.MaxCost)
+		counts := n.sourceCounts(sources, targets, profiles, exp.reach().MaxTransitDays, exp.reach().MaxCost)
 
 		type short struct {
 			profiles []string
@@ -837,7 +837,7 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 		for p, pc := range profiles {
 			targets.Each(func(i int) {
 				have := counts[p][i]
-				if have >= exp.ReachableFrom.AtLeast {
+				if have >= exp.reach().AtLeast {
 					return
 				}
 				s, ok := shorts[i]
@@ -851,10 +851,10 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 		}
 
 		within := ""
-		if d := exp.ReachableFrom.MaxTransitDays; d != nil {
+		if d := exp.reach().MaxTransitDays; d != nil {
 			within = fmt.Sprintf(" within %g days", *d)
 		}
-		if c := exp.ReachableFrom.MaxCost; c != nil {
+		if c := exp.reach().MaxCost; c != nil {
 			within += fmt.Sprintf(" at a cost of at most %g", *c)
 		}
 		for _, i := range sortedKeys(shorts) {
@@ -866,13 +866,13 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 				Facilities: []string{f.Label()},
 				Profiles:   s.profiles,
 				Detail: fmt.Sprintf("%s: %s %s it%s, and at least %d should",
-					exp.Name, roleCount(s.least, exp.ReachableFrom.Role), verb(s.least, "reaches", "reach"),
-					within, exp.ReachableFrom.AtLeast),
+					exp.Name, roleCount(s.least, exp.reach().Role), verb(s.least, "reaches", "reach"),
+					within, exp.reach().AtLeast),
 				Evidence: map[string]any{"expectation": exp.Name, "have": s.least,
-					"want": exp.ReachableFrom.AtLeast, "profiles": len(s.profiles), "of": len(profiles)},
+					"want": exp.reach().AtLeast, "profiles": len(s.profiles), "of": len(profiles)},
 				Next: fmt.Sprintf("Find the %s whose connections should reach it and the context entry or "+
 					"exclusion that leaves it out — or, if the expectation is wrong for it, narrow its 'for'.",
-					roleNouns(exp.ReachableFrom.Role)),
+					roleNouns(exp.reach().Role)),
 			})
 		}
 		out = append(out, n.overReached(exp, profiles, sources, targets, counts)...)
@@ -893,7 +893,7 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 // them: judging the report's full list against it would read another
 // profile's counts, or past the end, once an expectation names profiles.
 func (n *Network) overReached(exp Expectation, profiles []ProfileCount, sources, targets Bitset, counts [][]int) []Finding {
-	most := exp.ReachableFrom.AtMost
+	most := exp.reach().AtMost
 	if most == nil {
 		return nil
 	}
@@ -931,24 +931,24 @@ func (n *Network) overReached(exp Expectation, profiles []ProfileCount, sources,
 	for i, x := range over {
 		failing[i] = x.failing
 	}
-	carriers := n.reachingEdges(sources, subjects, profiles, failing, exp.ReachableFrom.MaxTransitDays,
-		exp.ReachableFrom.MaxCost)
+	carriers := n.reachingEdges(sources, subjects, profiles, failing, exp.reach().MaxTransitDays,
+		exp.reach().MaxCost)
 
 	within := ""
-	if d := exp.ReachableFrom.MaxTransitDays; d != nil {
+	if d := exp.reach().MaxTransitDays; d != nil {
 		within = fmt.Sprintf(" within %g days", *d)
 	}
 	// The upper bound counts only connections within the ceiling, so the
 	// message must say so: without it, "at most 0 hubs should" reads as a ban
 	// on every hub, which is a stricter invariant than the one configured.
-	if c := exp.ReachableFrom.MaxCost; c != nil {
+	if c := exp.reach().MaxCost; c != nil {
 		within += fmt.Sprintf(" at a cost of at most %g", *c)
 	}
 	// The sources are a role's facilities, or the members of a named set. A
 	// custom role is the user's word, which is never inflected (see roleCount).
 	count, roles := func(n int) string { return plural(n, "facility") }, "facilities"
-	if !exp.ReachableFrom.namesSet() {
-		role := exp.ReachableFrom.Role
+	if !exp.reach().namesSet() {
+		role := exp.reach().Role
 		count, roles = func(n int) string { return roleCount(n, role) }, roleNouns(role)
 	}
 	var out []Finding
@@ -1161,7 +1161,7 @@ func (n *Network) eachSourceReach(sources, targets Bitset, profiles []ProfileCou
 // profile here, the reach and the counts the upper bound reads, is indexed by
 // them.
 func (n *Network) expectFromSet(exp Expectation, sel *Selector, targets Bitset, profiles []ProfileCount) []Finding {
-	rf := exp.ReachableFrom
+	rf := exp.reach()
 	// An offline facility supplies nothing, so a member that is offline cannot
 	// count toward atLeast, and is not reported as a member that fails to reach:
 	// the roles drop offline facilities the same way.

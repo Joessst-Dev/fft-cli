@@ -40,6 +40,13 @@ func hasBlock(field string) string {
 	return "version: 1\nexpect:\n  - name: e\n    for: {role: store}\n    has:\n      " + field + "\n"
 }
 
+// emptyReach and hasDE are an expectation's reachableFrom written with nothing
+// in it, and a has to put beside it.
+const (
+	emptyReach = "version: 1\nexpect:\n  - name: e\n    for: {role: store}\n    reachableFrom: {}\n"
+	hasDE      = "    has:\n      address.country: {equals: DE}\n"
+)
+
 var _ = Describe("an expectation on facility data (has)", func() {
 	Describe("the file format", func() {
 		It("reads a field path with [] and its predicate, with no reachableFrom", func() {
@@ -48,7 +55,7 @@ var _ = Describe("an expectation on facility data (has)", func() {
 			Expect(err).NotTo(HaveOccurred())
 			want := "XD-01"
 			Expect(lf.Expect[0].Has).To(Equal(map[string]network.Predicate{supplierPath: {Contains: &want}}))
-			Expect(lf.Expect[0].ReachableFrom.AtLeast).To(BeZero())
+			Expect(lf.Expect[0].ReachableFrom).To(BeNil())
 		})
 
 		It("reads a key with [] written in flow style when it is quoted", func() {
@@ -115,8 +122,16 @@ var _ = Describe("an expectation on facility data (has)", func() {
 				"is empty: name a field and what it must hold, or leave has out"),
 			Entry("neither reachableFrom nor has", "version: 1\nexpect:\n  - name: e\n    for: {role: store}\n", 3, "expect[0]",
 				"say what the facilities must meet: reachableFrom, has, or both"),
-			Entry("an empty reachableFrom, which reads as left out", "version: 1\nexpect:\n  - name: e\n    for: {role: store}\n    reachableFrom: {}\n", 3, "expect[0]",
-				"say what the facilities must meet: reachableFrom, has, or both"),
+			// A written reachableFrom is validated as written, with or without a
+			// has beside it, never read as left out.
+			Entry("an empty reachableFrom", "version: 1\nexpect:\n  - name: e\n    for: {role: store}\n    reachableFrom: {}\n", 5,
+				"expect[0].reachableFrom", "name the sources: a role (one of hub, store, supplier), or facilities, where or type"),
+			Entry("an empty reachableFrom beside a has", emptyReach+hasDE, 5,
+				"expect[0].reachableFrom", "name the sources: a role (one of hub, store, supplier), or facilities, where or type"),
+			Entry("an atLeast of 0", "version: 1\nexpect:\n  - name: e\n    for: {role: store}\n    reachableFrom: {role: hub, atLeast: 0}\n", 5,
+				"expect[0].reachableFrom.atLeast", "must be at least 1"),
+			Entry("an atLeast of 0 beside a has", "version: 1\nexpect:\n  - name: e\n    for: {role: store}\n    reachableFrom: {role: hub, atLeast: 0}\n"+hasDE, 5,
+				"expect[0].reachableFrom.atLeast", "must be at least 1"),
 			Entry("profiles without reachableFrom",
 				"version: 1\nexpect:\n  - name: e\n    for: {role: store}\n    profiles: [{orderType: restock}]\n    has:\n      customAttributes.k: {exists: true}\n",
 				5, "expect[0].profiles", "scopes reach to order profiles: add reachableFrom, or leave profiles out"),
@@ -341,6 +356,68 @@ var _ = Describe("an expectation on facility data (has)", func() {
 				Expect(subjects(r, network.RuleExpect)).To(BeEmpty())
 				Expect(r.Suppressed).To(HaveLen(2))
 			})
+		})
+	})
+
+	Describe("a number or a boolean in customAttributes", func() {
+		// An ERP id past 2^53 is not representable as a float64: read through one,
+		// it is another id, and a facility that holds the right one fails.
+		world := func() *world {
+			return germany().attrs("BER-01", `{"erp": 9007199254740993, "ratio": 1.0, "flag": true, "label": "1.0"}`)
+		}
+		holds := func(field, predicate string) []string {
+			GinkgoHelper()
+			r := checkWith(world(), "version: 1\nexpect:\n  - name: e\n    for: {role: store, where: {address.country: DE}}\n    has:\n      customAttributes."+
+				field+": "+predicate+"\n")
+			var failing []string
+			for _, f := range r.Findings {
+				if f.Rule == network.RuleExpect && f.Subject == "BER-01" {
+					failing = append(failing, f.Detail)
+				}
+			}
+			return failing
+		}
+
+		It("keeps the digits of a 64-bit integer", func() {
+			Expect(holds("erp", "{equals: 9007199254740993}")).To(BeEmpty())
+		})
+
+		It("does not take the neighbouring integer for it", func() {
+			// 9007199254740992 is what a float64 reads the id as.
+			Expect(holds("erp", "{equals: 9007199254740992}")).To(ConsistOf(
+				"e: customAttributes.erp is 9007199254740993, and should equal 9007199254740992"))
+		})
+
+		DescribeTable("meets a predicate however the file spells the value",
+			func(field, predicate string) { Expect(holds(field, predicate)).To(BeEmpty()) },
+			Entry("1.0 for a 1.0", "ratio", "{equals: 1.0}"),
+			Entry("1 for a 1.0", "ratio", "{equals: 1}"),
+			Entry("1e0 for a 1.0", "ratio", "{equals: 1e0}"),
+			Entry("a list holding the number", "ratio", "{in: [2, 1]}"),
+			Entry("a contains on the number", "ratio", "{contains: 1.00}"),
+			Entry("True for a true", "flag", "{equals: True}"),
+			Entry("TRUE in a list for a true", "flag", "{in: [false, TRUE]}"),
+			Entry("a string, as the string it is", "label", "{equals: \"1.0\"}"),
+		)
+
+		DescribeTable("still refuses a value that is not the one held",
+			func(field, predicate string) { Expect(holds(field, predicate)).NotTo(BeEmpty()) },
+			Entry("2 for a 1.0", "ratio", "{equals: 2}"),
+			Entry("false for a true", "flag", "{equals: False}"),
+			Entry("a word for a number", "ratio", "{equals: one}"),
+			Entry("a number for a boolean", "flag", "{equals: 1}"),
+		)
+
+		It("reads a number as text of the document, whatever its size", func() {
+			// An exponent big.Rat would expand to hundreds of megabytes is text.
+			Expect(holds("ratio", "{equals: 1e999999999}")).NotTo(BeEmpty())
+		})
+
+		It("keeps the digits in a where as well", func() {
+			r := checkWith(world(), "version: 1\nexpect:\n  - name: e\n    for: {role: store, where: {customAttributes.erp: 9007199254740993}}\n"+
+				"    has:\n      address.country: {equals: AT}\n")
+
+			Expect(subjects(r, network.RuleExpect)).To(ConsistOf("BER-01"))
 		})
 	})
 
