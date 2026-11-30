@@ -51,8 +51,9 @@ var baselineKeys = map[string][]string{
 	RuleExpect:       {"expectation"},
 	RuleConfigDrift:  nil,
 
-	RuleDanglingRef:   nil,
-	RuleOfflineRef:    nil,
+	RuleDanglingRef: nil,
+	RuleOfflineRef:  nil,
+	// The whole group of duplicates, matched id by id (see perElement).
 	RuleDuplicateEdge: {"connections"},
 
 	RuleConnectionNeverDelivers: {"connection"},
@@ -67,6 +68,23 @@ var baselineKeys = map[string][]string{
 	RuleStrategyFallback:  {"strategy", "node", "condition", "facility"},
 	RuleStrategyNoRating:  {"strategy", "node", "condition", "facility"},
 	RuleToolkitHardcodeID: {"strategy"},
+}
+
+// perElement names the evidence a finding is matched on one id at a time, so a
+// finding stands for several keys. A duplicate group is such a list: it shrinks
+// when the owner deletes one copy and grows when another is added, and either is
+// the same gap, not a fixed one and a new one.
+var perElement = map[string]string{RuleDuplicateEdge: "connections"}
+
+// nameSubject is the strategy rules whose Subject is a display name
+// (`Strategy › Node`) that a rename changes, while the ids in baselineKeys name
+// the same thing as before. The subject is left out of their key.
+var nameSubject = map[string]bool{
+	RuleStrategyCategory: true,
+	RuleStrategyInactive: true,
+	RuleStrategyExpired:  true,
+	RuleStrategyFallback: true,
+	RuleStrategyNoRating: true,
 }
 
 // BaselineError is a baseline that cannot be compared with. It exits 3, like a
@@ -226,12 +244,26 @@ func evidenceKey(v any) string {
 	}
 }
 
-// keysOf is how a finding is matched: its rule, its subject, what its rule tells
-// findings apart by, and one order profile each. A finding for several profiles
-// has a key for each, so a gap that spreads to another profile is news.
+// keysOf is how a finding is matched: its rule, its subject (unless a rename
+// would move it), what its rule tells findings apart by, and one order profile
+// each. A finding for several profiles has a key for each, so a gap that spreads
+// to another profile is news; a list matched per element (perElement) has one
+// key for each id likewise.
 func keysOf(f Finding) []string {
-	disc := make([]string, 0, len(baselineKeys[f.Rule]))
-	for _, k := range baselineKeys[f.Rule] {
+	each := perElement[f.Rule]
+	elements := []string{""}
+	disc := make([]string, 0, len(baselineKeys[f.Rule])+1)
+	slot := -1
+	for i, k := range baselineKeys[f.Rule] {
+		if k == each {
+			slot = i
+			// Sorted: the API's list order must not matter either.
+			if parts := evidenceParts(f.Evidence[k]); len(parts) > 0 {
+				elements = slices.Sorted(slices.Values(parts))
+			}
+			disc = append(disc, "")
+			continue
+		}
 		disc = append(disc, evidenceKey(f.Evidence[k]))
 	}
 	if f.Rule == RuleExpect {
@@ -244,16 +276,45 @@ func keysOf(f Finding) []string {
 		}
 		disc = append(disc, kind)
 	}
-	prefix := f.Rule + "\x00" + f.Subject + "\x00" + strings.Join(disc, "\x1f") + "\x00"
-
-	if len(f.Profiles) == 0 {
-		return []string{prefix}
+	subject := f.Subject
+	if nameSubject[f.Rule] {
+		subject = ""
 	}
-	keys := make([]string, len(f.Profiles))
-	for i, p := range f.Profiles {
-		keys[i] = prefix + p
+	profiles := f.Profiles
+	if len(profiles) == 0 {
+		profiles = []string{""}
+	}
+
+	var keys []string
+	for _, e := range elements {
+		if slot >= 0 {
+			disc[slot] = e
+		}
+		prefix := f.Rule + "\x00" + subject + "\x00" + strings.Join(disc, "\x1f") + "\x00"
+		for _, p := range profiles {
+			keys = append(keys, prefix+p)
+		}
 	}
 	return keys
+}
+
+// evidenceParts is a list in evidence as its elements, whatever the round trip
+// through JSON made of it.
+func evidenceParts(v any) []string {
+	switch v := v.(type) {
+	case nil:
+		return nil
+	case []string:
+		return slices.Clone(v)
+	case []any:
+		out := make([]string, len(v))
+		for i, e := range v {
+			out[i] = evidenceKey(e)
+		}
+		return out
+	default:
+		return []string{evidenceKey(v)}
+	}
 }
 
 // ComparedFinding is a current finding and what the baseline says of it.
@@ -351,6 +412,17 @@ func ranInFull(f Finding, r Report, cfg Config) bool {
 	}
 	if f.Rule == RuleConfigDrift && !cfg.FromFile {
 		return false
+	}
+	// A strategy this check could not read was judged by none of its tree rules,
+	// whichever rule the stand-in finding is filed under.
+	if slices.Contains(strategyTreeRules, f.Rule) {
+		id := evidenceKey(f.Evidence["strategy"])
+		if slices.ContainsFunc(slices.Concat(r.Findings, r.Suppressed), func(c Finding) bool {
+			unreadable, ok := unreadableStrategy(c)
+			return ok && unreadable == id
+		}) {
+			return false
+		}
 	}
 	expectation := ""
 	if f.Rule == RuleExpect {

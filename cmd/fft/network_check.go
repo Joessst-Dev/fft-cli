@@ -81,8 +81,9 @@ some. Fixing a gap is a change to the network, and that is its owner's decision.
 With --baseline, stdout carries the new findings and the resolved ones, and
 stderr counts the unchanged. A finding is the same as the baseline's by its rule,
 its subject and its order profile, and by the connection, expectation or
-strategy node where the rule has several per subject; its text and counts may
-change. Exit 11 means a new finding, whatever else is open; --fail-on any
+strategy node where the rule has several per subject (a strategy by its ids, so
+a rename is not news; a duplicate group by each connection id); its text and
+counts may change. Exit 11 means a new finding, whatever else is open; --fail-on any
 brings back exit 11 for any finding. -o json prints one document, with each
 finding marked new or unchanged and the resolved ones listed apart, which is
 also readable as the next baseline. A baseline written by an fft that kept less
