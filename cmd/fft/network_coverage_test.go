@@ -325,3 +325,61 @@ func writeConfig(path, text string) {
 	GinkgoHelper()
 	Expect(os.WriteFile(path, []byte(text), 0o600)).To(Succeed())
 }
+
+var _ = Describe("fft network coverage: a declared profile naming a category by tenantCategoryId", func() {
+	var (
+		c        *cli
+		dir      string
+		snapshot string
+	)
+
+	BeforeEach(func() {
+		c = newCLI()
+		dir = GinkgoT().TempDir()
+		snapshot = filepath.Join(dir, "s.json.gz")
+		Expect(network.Save(snapshot, categorySnapshot(true))).To(Succeed())
+	})
+
+	// config declares a hazmat and a bulky profile, the categories written as given.
+	config := func(hazmat, bulky string) string {
+		GinkgoHelper()
+		path := filepath.Join(dir, "fft-network.yaml")
+		writeConfig(path, "version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n"+
+			"profiles:\n  from: declared\n  declared:\n"+
+			"    - {name: Hazmat, categories: ["+hazmat+"]}\n"+
+			"    - {name: Bulky, categories: ["+bulky+"]}\n")
+		return path
+	}
+
+	cover := func(path string) int {
+		GinkgoHelper()
+		return c.run("network", "coverage", "--snapshot", snapshot, "--config", path,
+			"--from", "HUB-01", "--for", "address.country=DE", "-o", "json")
+	}
+
+	It("counts the target against the resolved profile, exactly as the platform id does", func() {
+		Expect(cover(config(hazmatID, bulkyID))).To(Equal(exitcode.OK), c.errOut())
+		want := c.out()
+
+		c = newCLI()
+		Expect(cover(config("tenant:dangerous-goods", "{tenantCategoryId: bulky-goods}"))).To(Equal(exitcode.OK))
+
+		// Unresolved, the string would match no connection and every profile would read 0.
+		Expect(c.out()).To(Equal(want))
+		var rows []network.CoverageRow
+		Expect(json.Unmarshal([]byte(c.out()), &rows)).To(Succeed())
+		reached := map[string]int{}
+		for _, r := range rows {
+			reached[r.Name] = r.Reached
+		}
+		Expect(reached).To(HaveKeyWithValue("Hazmat", 1))
+		Expect(reached).To(HaveKeyWithValue("Bulky", 0))
+	})
+
+	It("exits 3 with nothing on stdout when a reference matches no item category", func() {
+		Expect(cover(config("tenant:dangerous-good", "tenant:bulky-goods"))).To(Equal(exitcode.Config))
+
+		Expect(c.out()).To(BeEmpty())
+		Expect(c.errOut()).To(ContainSubstring("no item category in the snapshot has the tenantCategoryId dangerous-good"))
+	})
+})
