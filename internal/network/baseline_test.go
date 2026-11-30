@@ -267,6 +267,20 @@ var _ = Describe("Compare", func() {
 		Expect(c.Counts.New).NotTo(BeZero())
 	})
 
+	It("tells an expectation's reach finding from its has finding about the same facility", func() {
+		reach := network.Finding{Rule: network.RuleExpect, Subject: "BER-01",
+			Evidence: map[string]any{"expectation": "stocked", "have": 1, "want": 2}}
+		has := network.Finding{Rule: network.RuleExpect, Subject: "BER-01",
+			Evidence: map[string]any{"expectation": "stocked", "has": "customAttributes.kind"}}
+		b, err := network.ReadBaseline(writeBaseline(marshal([]network.Finding{reach})))
+		Expect(err).NotTo(HaveOccurred())
+
+		c := network.Compare(network.Report{Findings: []network.Finding{reach, has}}, network.DefaultConfig(), b)
+
+		Expect(statuses(c)).To(Equal([]string{"unchanged expect BER-01", "new expect BER-01"}))
+		Expect(c.Resolved).To(BeEmpty())
+	})
+
 	It("lists a baseline finding nothing matches any more as resolved", func() {
 		gone := network.Finding{Rule: network.RuleOfflineRef, Subject: "OLD-01", Detail: "it is offline"}
 

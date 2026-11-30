@@ -234,6 +234,16 @@ func keysOf(f Finding) []string {
 	for _, k := range baselineKeys[f.Rule] {
 		disc = append(disc, evidenceKey(f.Evidence[k]))
 	}
+	if f.Rule == RuleExpect {
+		// An expectation can fail in two ways about one facility: its reach is
+		// wrong, or a `has` condition is. Both carry the expectation and the
+		// subject, and only the second carries evidence.has.
+		kind := "reach"
+		if f.Evidence["has"] != nil {
+			kind = "has"
+		}
+		disc = append(disc, kind)
+	}
 	prefix := f.Rule + "\x00" + f.Subject + "\x00" + strings.Join(disc, "\x1f") + "\x00"
 
 	if len(f.Profiles) == 0 {
