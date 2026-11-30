@@ -609,10 +609,12 @@ var _ = Describe("checking with a config file", func() {
 
 			It("is not reported when its one connection is far slower than the hubs'", func() {
 				// The hubs' connections take 1-2 days; SHIP-07's 9-12 sets it aside
-				// before the ranking, without anybody listing it under notHubs.
+				// before the ranking, without anybody listing it under notHubs. HUB-02
+				// has a second connection, to the store its first leaves out, which is
+				// what makes it a yardstick: a hub's redundant second one would not.
 				w := shipping().withTransit(1, 2, "HUB-01", "HUB-02").
-					edge("h1b", "HUB-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-01")}).
-					withTransit(1, 2, "HUB-01")
+					edge("h2b", "HUB-02", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-11")}).
+					withTransit(1, 2, "HUB-02")
 
 				r := check(w, pinned)
 
@@ -621,8 +623,8 @@ var _ = Describe("checking with a config file", func() {
 
 			It("says why, when it is pinned and the heuristics set it aside", func() {
 				w := shipping().withTransit(1, 2, "HUB-01", "HUB-02").
-					edge("h1b", "HUB-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-01")}).
-					withTransit(1, 2, "HUB-01")
+					edge("h2b", "HUB-02", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-11")}).
+					withTransit(1, 2, "HUB-02")
 
 				r := check(w, "version: 1\nroles:\n  hub:\n    facilities: [HUB-01, HUB-02, SHIP-07]\n")
 

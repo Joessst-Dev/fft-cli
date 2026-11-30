@@ -271,7 +271,7 @@ func (n *Network) inferHubs(candidates Bitset, ratio float64) (Bitset, int, floa
 	var aside []HubSetAside
 	for {
 		hubs, cut, jump := n.relativeHubs(candidates, ratio)
-		slow := n.slowCatchAlls(hubs)
+		slow := n.slowCatchAlls(hubs, candidates, ratio)
 		if len(slow) == 0 {
 			return hubs, cut, jump, aside
 		}
@@ -282,52 +282,91 @@ func (n *Network) inferHubs(candidates Bitset, ratio float64) (Bitset, int, floa
 	}
 }
 
+// connShape is what the connections of one facility reach among the online
+// facilities: each connection's own reach, and the whole they add up to.
+type connShape struct {
+	conns  []connReach
+	widest int
+	total  int
+}
+
+type connReach struct {
+	edge  *Edge
+	reach int
+}
+
+// single reports whether the facility's reach all comes through one
+// connection: the widest one covers everything the facility reaches. Counting
+// connections instead would let a second one that adds nothing, to a facility
+// the first already reaches, make a fallback look like a hub with several.
+func (s *connShape) single() bool {
+	return len(s.conns) > 0 && s.widest == s.total
+}
+
+// connectionShapes reads the connections of the candidates. A connection that
+// reaches nobody online adds no reach, so it is left out.
+func (n *Network) connectionShapes(candidates Bitset) map[int]*connShape {
+	bySource := map[int][]*Edge{}
+	for k := range n.snap.Edges {
+		e := &n.snap.Edges[k]
+		if i, ok := n.refs[e.Source]; ok && candidates.Has(i) && e.Target.Type == TypeManaged {
+			bySource[i] = append(bySource[i], e)
+		}
+	}
+	out := make(map[int]*connShape, len(bySource))
+	buf := n.empty()
+	for i, edges := range bySource {
+		clear(buf)
+		s := &connShape{}
+		for _, e := range edges {
+			reached := n.StaticTargets(e)
+			reached.And(n.online)
+			buf.Or(reached)
+			if c := reached.Count(); c > 0 {
+				s.conns = append(s.conns, connReach{e, c})
+				s.widest = max(s.widest, c)
+			}
+		}
+		s.total = buf.Count()
+		out[i] = s
+	}
+	return out
+}
+
 // slowCatchAlls are the facilities among hubs whose reach all comes through one
-// connection with a transit over slowFactor times the hubs' median.
+// connection with a transit over slowFactor times the median of the hubs' own.
 //
-// The median is taken over the connections of the hubs that have more than
-// one: those are hubs by how they reach, whatever their transit, so a network
-// with more catch-alls than hubs cannot drag the median up to the catch-alls'.
-// Without such a hub there is no yardstick, and nothing is set aside: two hubs
-// of one connection each, one at 1 day and one at 3, are both hubs, and
-// measuring each against the other would set the slower aside. A connection
-// without a transit keeps the facility a hub too: only a connection known to
-// be slow is set aside.
-func (n *Network) slowCatchAlls(hubs Bitset) []HubSetAside {
+// The yardstick is not taken from hubs: when the fallbacks reach ratio times
+// further than the real hubs, it is the fallbacks that stand above the cut, and
+// there would be no one to measure them by. It comes from the hubs of the
+// facilities with more than one connection, ranked among themselves: those are
+// hubs by how they reach, whatever their transit, so a network with more
+// catch-alls than hubs cannot drag the median up to the catch-alls'. Without
+// such a hub there is no yardstick, and nothing is set aside: two hubs of one
+// connection each, one at 1 day and one at 3, are both hubs, and measuring each
+// against the other would set the slower aside. A connection without a transit
+// keeps the facility a hub too: only a connection known to be slow is set aside.
+func (n *Network) slowCatchAlls(hubs, candidates Bitset, ratio float64) []HubSetAside {
 	if hubs.Empty() {
 		return nil
 	}
-	type conn struct {
-		edge  *Edge
-		reach int
-	}
-	by := map[int][]conn{}
-	for k := range n.snap.Edges {
-		e := &n.snap.Edges[k]
-		i, ok := n.refs[e.Source]
-		if !ok || !hubs.Has(i) || e.Target.Type != TypeManaged {
-			continue
-		}
-		reached := n.StaticTargets(e)
-		reached.And(n.online)
-		// A connection that reaches nobody online adds no reach, so it does not
-		// make the facility's reach come from more than one.
-		if c := reached.Count(); c > 0 {
-			by[i] = append(by[i], conn{e, c})
-		}
-	}
+	shapes := n.connectionShapes(candidates)
 
-	var proven []float64
-	for _, conns := range by {
-		if len(conns) < 2 {
-			continue
+	several := candidates.Clone()
+	for i, s := range shapes {
+		if s.single() {
+			several.AndNot(single(n.Len(), i))
 		}
-		for _, c := range conns {
+	}
+	yard, _, _ := n.relativeHubs(several, ratio)
+	var proven []float64
+	yard.Each(func(i int) {
+		for _, c := range shapes[i].conns {
 			if c.edge.Transit != nil {
 				proven = append(proven, c.edge.Transit.Max)
 			}
 		}
-	}
+	})
 	if len(proven) == 0 {
 		return nil
 	}
@@ -336,14 +375,18 @@ func (n *Network) slowCatchAlls(hubs Bitset) []HubSetAside {
 
 	var out []HubSetAside
 	hubs.Each(func(i int) {
-		conns := by[i]
-		if len(conns) != 1 || conns[0].edge.Transit == nil || conns[0].edge.Transit.Max <= slowFactor*ref {
+		s := shapes[i]
+		if s == nil || !s.single() {
 			return
 		}
-		e := conns[0].edge
+		wide := slices.MaxFunc(s.conns, func(a, b connReach) int { return cmp.Compare(a.reach, b.reach) })
+		e := wide.edge
+		if e.Transit == nil || e.Transit.Max <= slowFactor*ref {
+			return
+		}
 		out = append(out, HubSetAside{
 			Index:      i,
-			Reach:      conns[0].reach,
+			Reach:      wide.reach,
 			Connection: e.ID,
 			Reason: fmt.Sprintf("one connection %s, %s, over %d× the hubs' median of %g days",
 				n.connectionTarget(e), transitDays(e.Transit), slowFactor, ref),

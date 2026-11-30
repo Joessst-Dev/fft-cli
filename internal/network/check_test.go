@@ -257,6 +257,44 @@ var _ = Describe("checking a network", func() {
 				Expect(setAside(w, r)).To(HaveLen(2))
 			})
 
+			It("is set aside when a second connection adds nothing to its reach", func() {
+				// BER-01 is inside group North already: the lane to it is redundant, so
+				// SHIP-07..09 still reach everything through their one wide connection.
+				// Counting connections would keep all three as hubs, and let their
+				// 9-12 days into the yardstick.
+				w := catchAlls()
+				for _, ship := range []string{"SHIP-07", "SHIP-08", "SHIP-09"} {
+					w.edge("lane-"+ship, ship, network.Target{Type: network.TypeManaged, FacilityRef: id("BER-01")}).
+						withTransit(9, 12, ship)
+				}
+
+				r := w.check()
+
+				Expect(hubs(w, r)).To(Equal([]string{"HUB-01", "HUB-02"}))
+				Expect(setAside(w, r)).To(HaveLen(3))
+			})
+
+			It("is set aside when it reaches further than the real hubs by the hub ratio", func() {
+				// 30 stores; two regional hubs of six named connections each, and three
+				// unnarrowed fallbacks. The first cut falls between the fallbacks and the
+				// hubs, so no hub is above it to measure them by.
+				w := newWorld().hub("HUB-01").hub("HUB-02").hub("SHIP-07").hub("SHIP-08").hub("SHIP-09").stores("BER", "DE", 30)
+				for _, hub := range []string{"HUB-01", "HUB-02"} {
+					for k := 1; k <= 6; k++ {
+						w.edge(fmt.Sprintf("%s-%d", hub, k), hub, network.Target{Type: network.TypeManaged, FacilityRef: id(fmt.Sprintf("BER-%02d", k))})
+					}
+				}
+				w.withTransit(1, 2)
+				for _, ship := range []string{"SHIP-07", "SHIP-08", "SHIP-09"} {
+					w.edge("wide-"+ship, ship, network.Target{Type: network.TypeManaged}).withTransit(9, 12, ship)
+				}
+
+				r := w.check()
+
+				Expect(hubs(w, r)).To(Equal([]string{"HUB-01", "HUB-02"}))
+				Expect(setAside(w, r)).To(HaveLen(3))
+			})
+
 			It("stays a hub when the transit times are unknown, as before", func() {
 				w := catchAlls()
 				for k := range w.s.Edges {
