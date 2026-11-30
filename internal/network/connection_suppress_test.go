@@ -107,6 +107,50 @@ var _ = Describe("suppressing connection-* findings by connection", func() {
 		Expect(connections(r.Suppressed)).To(ConsistOf(xdLegs))
 	})
 
+	Describe("when the connection's reach includes an offline facility", func() {
+		// The xd legs are narrowed to XD-01 and XD-02, and XD-02 is closed: a
+		// closed facility is not one a connection can lead to, and no role holds
+		// it, so naming only XD-01 has to be enough.
+		withOfflineXD := func() *world {
+			w := crossdockLegs()
+			w.facility("XD-02", network.TypeManaged, "OFFLINE", "DE")
+			w.s.ValueSets = append(w.s.ValueSets, []string{id("XD-01"), id("XD-02")})
+			at := len(w.s.ValueSets) - 1
+			for _, leg := range xdLegs {
+				w.edgeByID(leg).Context[0].Values = at
+			}
+			return w
+		}
+
+		It("matches a role that holds the online facility only", func() {
+			r := check(withOfflineXD(), "version: 1\nroles:\n  crossdock: {facilities: [XD-01, XD-02]}\nsuppress:\n"+
+				"  - {rule: connection-cost-outlier, connection: {to: {role: crossdock}}, reason: r, until: 2027-03-31}\n")
+
+			Expect(r.Findings).To(BeEmpty())
+			Expect(connections(r.Suppressed)).To(ConsistOf(xdLegs))
+		})
+
+		It("matches a selector that names the online facility only", func() {
+			r := check(withOfflineXD(), suppress("{to: {facilities: [XD-01]}}"))
+
+			Expect(r.Findings).To(BeEmpty())
+			Expect(connections(r.Suppressed)).To(ConsistOf(xdLegs))
+		})
+
+		It("still matches nothing when the connection reaches only closed facilities", func() {
+			w := withOfflineXD()
+			w.s.ValueSets = append(w.s.ValueSets, []string{id("XD-02")})
+			at := len(w.s.ValueSets) - 1
+			w.edgeByID("SUP-01-xd").Context[0].Values = at
+
+			r := check(w, "version: 1\nroles:\n  crossdock: {facilities: [XD-01]}\nsuppress:\n"+
+				"  - {rule: connection-cost-outlier, connection: {to: {role: crossdock}}, reason: r, until: 2027-03-31}\n")
+
+			Expect(connections(r.Suppressed)).NotTo(ContainElement("SUP-01-xd"))
+			Expect(connections(r.Findings)).To(ContainElement("SUP-01-xd"))
+		})
+	})
+
 	Describe("by category", func() {
 		// tagged gives the crossdock legs of SUP-01 and SUP-02 a CATEGORY entry, the
 		// first naming the category, the second keeping it out.

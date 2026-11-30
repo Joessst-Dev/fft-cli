@@ -136,10 +136,13 @@ func (n *Network) connectionMatchers(cfg Config, r Report) map[int]connectionMat
 // matches reports whether e is a connection the matcher describes, every
 // field it gives holding.
 //
-// to holds only when every facility e can lead to is in it. A connection is
-// often a wildcard narrowed by its context, so "leads to XD-01" has to mean
+// to holds only when every online facility e can lead to is in it. A connection
+// is often a wildcard narrowed by its context, so "leads to XD-01" has to mean
 // "leads to nothing but XD-01"; a wildcard that may also reach a store is not a
-// crossdock leg. [Network.StaticTargets] ignores the entries that depend on the
+// crossdock leg. A closed facility is not one a connection can lead to, and no
+// role holds one (the roles are online-only), so it is left out of what must be
+// covered; a connection that reaches only closed facilities still matches
+// nothing. [Network.StaticTargets] ignores the entries that depend on the
 // order, so it can only name more facilities than the connection reaches, never
 // fewer: a suppression that is unsure suppresses nothing.
 func (m connectionMatcher) matches(n *Network, e *Edge) bool {
@@ -151,7 +154,14 @@ func (m connectionMatcher) matches(n *Network, e *Edge) bool {
 	}
 	if m.to != nil {
 		targets := n.StaticTargets(e)
-		if targets == nil || targets.Empty() {
+		if targets == nil {
+			return false
+		}
+		targets.And(n.online)
+		// Checked after the closed ones are gone, not before: otherwise a
+		// connection that reaches only closed facilities would be covered by
+		// any end, vacuously.
+		if targets.Empty() {
 			return false
 		}
 		targets.AndNot(m.to)
