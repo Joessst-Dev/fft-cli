@@ -46,8 +46,10 @@ type CoverageQuery struct {
 //	profiles: [Profile]
 //	reachableFrom: {facilities: [Source], atLeast: 1, maxTransitDays: D}
 //
-// as Size-Reached findings, whose subjects are Missing; the source is left out
-// of the group it is in, as no facility is ever its own source.
+// as Size-Reached findings, whose subjects are Missing. One difference: a source
+// in the group is left out of Size, while the expectation reports it as a target
+// that nothing else in the set reaches, so it has one more finding than the row
+// has missing stores.
 type CoverageRow struct {
 	Source string `json:"source"`
 	Group  string `json:"group"`

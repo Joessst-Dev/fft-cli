@@ -355,4 +355,39 @@ var _ = Describe("Network.MeasureCoverage", func() {
 		Entry("within one day", days(1)),
 		Entry("within two days", days(2)),
 	)
+
+	// The one place a row and the expectation part: the expectation reports a
+	// source that is itself in the group as a target nothing else reaches, the row
+	// leaves it out of the count. The stores supplying stores case hits it on every
+	// row, so the difference is pinned rather than left to the documentation.
+	It("leaves a source out of the group it is in, where the equivalent expectation reports it", func() {
+		w, cfg := coverageWorld(), coverageConfig()
+		w.edge("st", "BER-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-02")})
+		n := network.New(&w.s)
+		from := network.ConnectionEnd{Facilities: []string{"BER-01"}}
+		restock := []network.ProfileMatcher{tagged("orderType", "restock")}
+
+		table, err := n.MeasureCoverage(cfg, network.CoverageQuery{From: from, Profiles: restock, Missing: true})
+		Expect(err).NotTo(HaveOccurred())
+		row := rowOf(table, "BER-01", "DE", "orderType=restock")
+
+		check := cfg
+		check.Rules = []string{network.RuleExpect}
+		check.Expect = []network.Expectation{{
+			Name:          "equivalent",
+			For:           network.ExpectFor{Role: "store", Where: map[string]string{"address.country": "DE"}},
+			Profiles:      restock,
+			ReachableFrom: network.ExpectFrom{Facilities: []string{"BER-01"}, AtLeast: 1},
+		}}
+		subjects := []string{}
+		for _, f := range n.Check(check).Findings {
+			subjects = append(subjects, f.Subject)
+		}
+
+		Expect(row.Size).To(Equal(2), "BER-02 and BER-03: the source is not counted")
+		Expect(row.Reached).To(Equal(1))
+		Expect(row.Missing).To(Equal([]string{"BER-03"}))
+		Expect(subjects).To(ConsistOf("BER-01", "BER-03"), "the expectation also reports the source itself")
+		Expect(row.Size - row.Reached).To(Equal(len(subjects) - 1))
+	})
 })

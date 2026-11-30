@@ -181,7 +181,8 @@ fft network status
   next step.
 - **`coverage` measures what an `expect` entry would see**: stores reached over stores in the
   group, the transit range, and with `--missing` the stores not reached, per source, group and
-  order profile. It equals the matching `reachableFrom`. It sends no request and exits 0.
+  order profile. It equals the matching `reachableFrom`, except that a source in the group it is
+  counted against is left out of that group's size. It sends no request and exits 0.
 - **`report` draws the coverage as an HTML page** for a person to open; `-o json` is the
   same data for you. Like the snapshot, it stays on the user's machine.
 - **Report findings; do not fix them, and never add a `suppress` entry to go green.**

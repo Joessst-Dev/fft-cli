@@ -43,9 +43,11 @@ The numbers are the expectation's: a row is what
 
 would report, as Size-Reached findings whose subjects are the missing stores. A
 store a source reaches with a connection that depends on an item's category or
-the recipient's address does not count, there or here, and a source is never one
-of the stores it is counted against. A source whose connections the snapshot's
-scope did not read has no rows, and an offline one has none either.
+the recipient's address does not count, there or here. One difference: a source
+that is itself one of the stores in the group is left out of the count, where the
+expectation would report it as unreached, so it has one more finding than the row
+has missing stores. A source whose connections the snapshot's scope did not read
+has no rows, and an offline one has none either.
 
 Rows whose profiles have the same numbers are folded into one in the table, as
 "every profile"; -o json has one record per source, group and profile. stdout
