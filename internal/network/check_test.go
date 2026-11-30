@@ -300,17 +300,28 @@ var _ = Describe("checking a network", func() {
 				Entry("slow connection first", false),
 			)
 
-			It("quotes the fastest connection when every one that reaches everything is slow", func() {
-				w := catchAlls()
-				quicker := w.s.Edges[slices.IndexFunc(w.s.Edges, func(e network.Edge) bool { return e.ID == "wide-SHIP-07" })]
-				quicker.ID = "quicker-SHIP-07"
-				quicker.Transit = &network.Transit{Min: 7, Max: 8}
-				w.s.Edges = append([]network.Edge{quicker}, w.s.Edges...)
+			DescribeTable("quotes the fastest connection when every one that reaches everything is slow, whatever order the API lists them in",
+				func(quickerFirst bool) {
+					// The reason must name the 7-8 day connection, not the 9-12 day one
+					// that happens to be listed first: first-wins selection quoted the
+					// slow one whenever it came earlier in the snapshot.
+					w := catchAlls()
+					quicker := w.s.Edges[slices.IndexFunc(w.s.Edges, func(e network.Edge) bool { return e.ID == "wide-SHIP-07" })]
+					quicker.ID = "quicker-SHIP-07"
+					quicker.Transit = &network.Transit{Min: 7, Max: 8}
+					if quickerFirst {
+						w.s.Edges = append([]network.Edge{quicker}, w.s.Edges...)
+					} else {
+						w.s.Edges = append(w.s.Edges, quicker)
+					}
 
-				r := w.check()
+					r := w.check()
 
-				Expect(setAside(w, r)).To(HaveKeyWithValue("SHIP-07", ContainSubstring("8 days")))
-			})
+					Expect(setAside(w, r)).To(HaveKeyWithValue("SHIP-07", And(ContainSubstring("7-8 days"), Not(ContainSubstring("9-12")))))
+				},
+				Entry("quicker connection first", true),
+				Entry("slower connection first", false),
+			)
 
 			It("is a documented limit: fallbacks that reach further than the real hubs by the hub ratio stay hubs", func() {
 				// 30 stores; two regional hubs of six named connections each, and three
