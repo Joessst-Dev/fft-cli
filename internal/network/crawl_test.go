@@ -171,6 +171,14 @@ func newFakeTenant() *fakeTenant {
 			answer(map[string]any{"tags": []any{map[string]any{"id": "orderType", "allowedValues": []any{"bulky", "express"}}}, "total": 1})
 		case r.Method == http.MethodGet && path == "/api/routing/strategies":
 			answer(map[string]any{"routingStrategies": []any{map[string]any{"id": "s1", "inUse": true, "rootNode": map[string]any{}}}, "total": 1})
+		case r.Method == http.MethodGet && path == "/api/categories":
+			// A bare array, no envelope: the endpoint answers that way.
+			cats := []any{map[string]any{"id": "0190d6e8-7f1a-4c55-9a2b-3c4d5e6f7a81", "tenantCategoryId": "books-general",
+				"nameLocalized": map[string]any{"de_DE": "Bücher"}, "version": 1}}
+			if r.URL.Query().Get("startAfterId") != "" {
+				cats = []any{}
+			}
+			answer(cats)
 		case r.Method == http.MethodGet && path == "/api/routing/nodeconfigcategories":
 			answer(map[string]any{"routingStrategyNodeConfigCategories": []any{map[string]any{"id": "cat-1"}}, "total": 1})
 		case r.Method == http.MethodGet && path == "/api/routing/decisionlogs":
@@ -262,6 +270,9 @@ var _ = Describe("crawling a network", func() {
 		Expect(loaded.Strategies).To(HaveLen(1))
 		Expect(loaded.CategoriesRead).To(BeTrue())
 		Expect(loaded.Categories).To(Equal([]network.Category{{ID: "cat-1"}}))
+		Expect(loaded.ItemCategoriesRead).To(BeTrue())
+		Expect(loaded.ItemCategories).To(Equal([]network.ItemCategory{
+			{ID: "0190d6e8-7f1a-4c55-9a2b-3c4d5e6f7a81", TenantID: "books-general"}}))
 		Expect(loaded.DecisionLogs).To(HaveLen(4))
 		Expect(loaded.DecisionLogs[0].OrderRef).To(Equal("o1"))
 		Expect(loaded.DecisionLogs[0].Connections).To(Equal([]string{"c1", "c3"}))
@@ -515,6 +526,34 @@ var _ = Describe("crawling a network", func() {
 			var crawlErr *network.CrawlError
 			Expect(errors.As(err, &crawlErr)).To(BeTrue())
 			Expect(crawlErr.Hint()).To(ContainSubstring("--resume"))
+		})
+	})
+
+	When("the user may not read the item categories", func() {
+		BeforeEach(func() {
+			tenant.fail = func(r *http.Request) (int, bool) {
+				return http.StatusForbidden, r.URL.Path == "/api/categories"
+			}
+		})
+
+		It("still writes the snapshot, says it has no categories, and why", func() {
+			var progress strings.Builder
+
+			s, err := crawl(func(o *network.CrawlOptions) { o.Progress = &progress })
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(s.ItemCategoriesRead).To(BeFalse())
+			Expect(s.ItemCategories).To(BeEmpty())
+			Expect(s.Edges).To(HaveLen(3))
+			Expect(progress.String()).To(ContainSubstring("CATEGORY_READ"))
+		})
+
+		It("fails as before when a proxy, not the tenant, refuses", func() {
+			tenant.failBody = "<html>forbidden</html>"
+
+			_, err := crawl()
+
+			Expect(exitcode.FromError(err)).To(Equal(exitcode.Forbidden))
 		})
 	})
 
