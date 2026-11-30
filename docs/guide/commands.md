@@ -167,6 +167,7 @@ fft network snapshot --scope managed
 fft network check
 fft network check --rule peer-coverage -o json
 fft network reach --to BER-01 --tag orderType=express
+fft network coverage --from role:hub --by address.country
 fft network report
 fft network infer
 fft network config validate
@@ -183,6 +184,9 @@ fft network status
 - **`check` sends no request.** Exit 11 means it ran and found problems, not that it
   failed. Read what it assumed on stderr, then `-o json` for each finding's evidence and
   next step.
+- **`coverage` measures what an `expect` entry would see**: stores reached over stores in the
+  group, the transit range, and with `--missing` the stores not reached, per source, group and
+  order profile. It equals the matching `reachableFrom`. It sends no request and exits 0.
 - **`report` draws the coverage as an HTML page** for a person to open; `-o json` is the
   same data for you. Like the snapshot, it stays on the user's machine.
 - **Report findings; do not fix them, and never add a `suppress` entry to go green.**
