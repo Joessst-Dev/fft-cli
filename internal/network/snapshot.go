@@ -83,6 +83,14 @@ type Snapshot struct {
 	Categories     []Category `json:"categories,omitempty"`
 	CategoriesRead bool       `json:"categoriesRead,omitempty"`
 
+	// ItemCategories are the categories an item is in, which is what a
+	// connection's CATEGORY entry names, by platform id. The config names one by
+	// its tenantCategoryId to stay portable between tenants, and these resolve it.
+	// ItemCategoriesRead says the crawl read them: it is false for a snapshot
+	// taken before fft did, and for one whose user may not read categories.
+	ItemCategories     []ItemCategory `json:"itemCategories,omitempty"`
+	ItemCategoriesRead bool           `json:"itemCategoriesRead,omitempty"`
+
 	DecisionLogs  []DecisionLog  `json:"decisionLogs"`
 	OrderProfiles []OrderProfile `json:"orderProfiles"`
 }
@@ -279,6 +287,13 @@ type Tag struct {
 // Category is a routing node config category.
 type Category struct {
 	ID string `json:"id"`
+}
+
+// ItemCategory is a category an item is in: GET /api/categories, not the
+// routing node config categories of [Category].
+type ItemCategory struct {
+	ID       string `json:"id"`
+	TenantID string `json:"tenantCategoryId,omitempty"`
 }
 
 // TagValue is one tag an order carries.

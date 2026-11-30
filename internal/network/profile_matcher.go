@@ -116,7 +116,7 @@ func (m *ProfileMatcher) UnmarshalYAML(node *yaml.Node) error {
 	}
 	var raw struct {
 		Tags       map[string]OneOrMany `yaml:"tags"`
-		Categories *[]string            `yaml:"categories"`
+		Categories *CategoryList        `yaml:"categories"`
 		Recipient  *struct {
 			Country string `yaml:"country"`
 		} `yaml:"recipient"`
@@ -129,7 +129,7 @@ func (m *ProfileMatcher) UnmarshalYAML(node *yaml.Node) error {
 	}
 	*m = ProfileMatcher{Tags: raw.Tags, nested: true}
 	if raw.Categories != nil {
-		m.Categories = *raw.Categories
+		m.Categories = []string(*raw.Categories)
 		if m.Categories == nil {
 			m.Categories = []string{}
 		}
@@ -277,7 +277,7 @@ func (m *ProfileMatcher) UnmarshalJSON(b []byte) error {
 	}
 	var raw struct {
 		Tags       map[string]OneOrMany `json:"tags"`
-		Categories *[]string            `json:"categories"`
+		Categories *CategoryList        `json:"categories"`
 		Recipient  *Recipient           `json:"recipient"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -287,7 +287,7 @@ func (m *ProfileMatcher) UnmarshalJSON(b []byte) error {
 	}
 	*m = ProfileMatcher{Tags: raw.Tags, Recipient: raw.Recipient, nested: true}
 	if raw.Categories != nil {
-		m.Categories = *raw.Categories
+		m.Categories = []string(*raw.Categories)
 		if m.Categories == nil {
 			m.Categories = []string{}
 		}
@@ -321,8 +321,8 @@ func (m ProfileMatcher) validate(path string, bad func(path, format string, args
 		bad(path+".categories", "is empty: list a category id the profile must carry, or leave categories out")
 	}
 	for i, c := range m.Categories {
-		if c == "" {
-			bad(fmt.Sprintf("%s.categories[%d]", path, i), "is empty: name a category id")
+		if msg := categoryProblem(c); msg != "" {
+			bad(fmt.Sprintf("%s.categories[%d]", path, i), "%s", msg)
 		}
 	}
 	if r := m.Recipient; r != nil {
@@ -342,6 +342,9 @@ func (m ProfileMatcher) validate(path string, bad func(path, format string, args
 func (m ProfileMatcher) missingFrom(profiles []ProfileCount) string {
 	var parts []string
 	for _, c := range m.Categories {
+		if _, unresolved := tenantCategory(c); unresolved {
+			continue // ResolveCategories has said why
+		}
 		if !slices.ContainsFunc(profiles, func(pc ProfileCount) bool { return slices.Contains(pc.Profile.Categories, c) }) {
 			parts = append(parts, "category "+c)
 		}

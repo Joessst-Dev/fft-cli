@@ -89,7 +89,7 @@ func newNetworkReachCmd(deps *Deps) *cobra.Command {
 			}
 
 			cfg := network.DefaultConfig()
-			lf, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"))
+			lf, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"), n)
 			if err != nil {
 				return err
 			}
