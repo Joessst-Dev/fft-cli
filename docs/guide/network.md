@@ -105,6 +105,11 @@ The three `connection-*` rules read each connection's `cutoffTimes`, `fallbackCo
   Single dates and recurring dates leave other days open.
 - Each finding's subject is the connection's source; `evidence.connection` is the connection
   id, and a cost finding adds the value, the peer median and the peer count.
+  `evidence.target` is where the connection leads: the tenant id of the facility it names,
+  or the one facility a wildcard is narrowed to, or `*` when it leads to several, or to
+  customers (`evidence.targetType` says which). The detail names it too. Many findings that
+  share one target are usually one decision, not many problems:
+  `jq 'group_by(.evidence.target) | map({target: .[0].evidence.target, n: length})'`.
 - **Snapshot version.** A snapshot taken before fft read these fields (format 1) still
   loads, but the three rules, and any expectation with `maxCost`, are skipped: stderr says
   `Skipped <rules>: <reason>.` and names them. `-o json` stays the findings array, so a script reads the
@@ -264,6 +269,11 @@ suppress:
     where: {customAttributes.kind: technical}
     reason: technical facilities are offline by design
     until: 2027-06-30
+  - rule: connection-cost-outlier
+    connection:
+      to: {facilities: [XD-01]}
+    reason: crossdock legs are priced at zero by design
+    until: 2027-03-31
 ```
 
 - **Roles of your own.** `roles` takes any other lower-case name beside `hub`, `store` and
@@ -358,12 +368,26 @@ suppress:
 - **A suppression needs a `reason` and an `until` date.** It applies through that day and
   then suppresses nothing; `check` warns about it and the finding comes back. Suppressed
   findings are counted on stderr, never hidden silently.
-- **A suppression names its subject with `facility` or with `where`, never both.** `where`
+- **A suppression names its subject one way: `facility`, `where` or `connection`.** `where`
   takes the fields a selector does (`address.country`, `address.postalCode`, `group`,
   `customAttributes.<key>`) and silences that rule's findings for every facility that
   matches. It only suits rules about a facility: `no-source`, `peer-coverage`, `expect`
   (and an expectation's name), `offline-ref` and `duplicate-edge`. `config validate`
-  refuses it on `dangling-ref`, `config-drift` and the `strategy-*` and `toolkit-*` rules.
+  refuses it on `dangling-ref`, `config-drift` and the `strategy-*`, `toolkit-*` and
+  `connection-*` rules.
+- **`connection` suppresses `connection-*` findings by the connections they are about**, not
+  by their source, and only for those three rules. Suppressing by `facility` would hide every
+  future finding on that source's other connections too. All the keys given must hold:
+  - `from` and `to` take a role, or `facilities`, `where` and `type`, as `reachableFrom`
+    does. `to` matches only a connection whose every possible target is one it names, so a
+    wildcard narrowed to `XD-01` by its context matches `to: {facilities: [XD-01]}`, and one
+    that may also reach a store does not. A connection to customers never matches `to`.
+  - `categories` matches a connection with a `CATEGORY` context entry naming one of them. A
+    `NOT` entry, which keeps the category out, does not count.
+
+  `config validate` refuses an empty `connection`, one beside `facility` or `where`, and one
+  on any other rule. With a snapshot it names a facility, role or category that matches
+  nothing.
 - **`offline.closedSince`** names the facility field (`customAttributes.<key>`) holding the
   day a facility closed, as `YYYY-MM-DD` or an RFC 3339 timestamp. Each `offline-ref`
   finding then carries a `state` (also in `evidence.state`), which you can branch on:

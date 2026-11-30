@@ -484,17 +484,16 @@ type ExpectFrom struct {
 
 // namesSet reports whether the expectation spells out any selector field, even
 // an empty one: `facilities: []` is a selector that is wrong, not a role form.
-func (f ExpectFrom) namesSet() bool {
-	return f.Type != "" || f.Facilities != nil || f.Where != nil
-}
+func (f ExpectFrom) namesSet() bool { return f.end().namesSet() }
 
 // selector is the set of facilities the expectation names, or nil in the role
 // form.
-func (f ExpectFrom) selector() *Selector {
-	if !f.namesSet() {
-		return nil
-	}
-	return &Selector{Type: f.Type, Facilities: f.Facilities, Where: f.Where}
+func (f ExpectFrom) selector() *Selector { return f.end().selector() }
+
+// end is the sources as a [ConnectionEnd], which carries the checks the two
+// share.
+func (f ExpectFrom) end() ConnectionEnd {
+	return ConnectionEnd{Role: f.Role, Type: f.Type, Facilities: f.Facilities, Where: f.Where}
 }
 
 // Suppression accepts one finding until a date. It needs a reason, so the next
@@ -507,11 +506,59 @@ type Suppression struct {
 	// such as orderType=express.
 	Facility string `yaml:"facility,omitempty" json:"facility,omitempty"`
 	// Where accepts the findings of every facility whose fields match, instead of
-	// one named facility: customAttributes.kind: technical. Exactly one of
-	// Facility and Where is set. Only a rule whose subject is a facility can match.
-	Where  map[string]string `yaml:"where,omitempty" json:"where,omitempty"`
-	Reason string            `yaml:"reason" json:"reason"`
-	Until  Date              `yaml:"until" json:"until"`
+	// one named facility: customAttributes.kind: technical. Only a rule whose
+	// subject is a facility can match.
+	Where map[string]string `yaml:"where,omitempty" json:"where,omitempty"`
+	// Connection accepts the findings of the connections it describes, for the
+	// connection-* rules. Their subject is the source, and a decision about a
+	// kind of connection (every leg into a crossdock is free) is not a decision
+	// about each source: naming the sources would take one entry per source and
+	// hide the source's other connections too. Exactly one of Facility, Where and
+	// Connection is set.
+	Connection *ConnectionMatch `yaml:"connection,omitempty" json:"connection,omitempty"`
+	Reason     string           `yaml:"reason" json:"reason"`
+	Until      Date             `yaml:"until" json:"until"`
+}
+
+// ConnectionMatch describes connections. Its fields combine with AND, and a
+// field left out matches every connection.
+type ConnectionMatch struct {
+	From *ConnectionEnd `yaml:"from,omitempty" json:"from,omitempty"`
+	// To matches a connection only when every facility it can lead to is one
+	// the end names; see [Network.StaticTargets].
+	To *ConnectionEnd `yaml:"to,omitempty" json:"to,omitempty"`
+	// Categories matches a connection whose context has a CATEGORY entry, not
+	// a NOT one, naming at least one of them.
+	Categories []string `yaml:"categories,omitempty" json:"categories,omitempty"`
+}
+
+// empty reports whether the match says nothing, and so would accept every
+// connection: never what the writer meant.
+func (m ConnectionMatch) empty() bool {
+	return m.From == nil && m.To == nil && m.Categories == nil
+}
+
+// ConnectionEnd names facilities the way an expectation's reachableFrom does: a
+// role, or the selector fields, flat. The two forms exclude each other.
+type ConnectionEnd struct {
+	Role       string            `yaml:"role,omitempty" json:"role,omitempty"`
+	Type       string            `yaml:"type,omitempty" json:"type,omitempty"`
+	Facilities []string          `yaml:"facilities,omitempty" json:"facilities,omitempty"`
+	Where      map[string]string `yaml:"where,omitempty" json:"where,omitempty"`
+}
+
+// namesSet reports whether the end spells out any selector field, even an
+// empty one: `facilities: []` is a selector that is wrong, not a role form.
+func (e ConnectionEnd) namesSet() bool {
+	return e.Type != "" || e.Facilities != nil || e.Where != nil
+}
+
+// selector is the set of facilities the end names, or nil in the role form.
+func (e ConnectionEnd) selector() *Selector {
+	if !e.namesSet() {
+		return nil
+	}
+	return &Selector{Type: e.Type, Facilities: e.Facilities, Where: e.Where}
 }
 
 // Date is a calendar day, written 2027-01-15.
@@ -973,7 +1020,7 @@ func (lf *LoadedFile) Validate() []Problem {
 		if !slices.Contains(RuleIDs(), s.Rule) && !names[s.Rule] {
 			bad(path+".rule", "%q is neither a rule id nor the name of an expectation", s.Rule)
 		}
-		validateSuppressionSubject(s, path, bad)
+		lf.validateSuppressionSubject(s, path, bad)
 		if strings.TrimSpace(s.Reason) == "" {
 			bad(path+".reason", "say why the finding is accepted, so the next person can judge whether it still is")
 		}
@@ -992,40 +1039,47 @@ func (lf *LoadedFile) validReachableFrom(path string, rf ExpectFrom) []Problem {
 	bad := func(path, format string, args ...any) {
 		out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf(format, args...)})
 	}
+	lf.validateEnd(path, "the sources", rf.end(), bad)
+	// Only a bare list bounds the set: with type or where the set is whatever
+	// they match, which the snapshot decides.
+	if n := len(rf.Facilities); rf.Role == "" && n > 0 && rf.Type == "" && rf.Where == nil && rf.AtLeast > n {
+		bad(path+".atLeast", "is %d, but facilities names only %d: no store could ever have that many", rf.AtLeast, n)
+	}
+	return out
+}
+
+// validateEnd checks that an end names its facilities one way, a role or a
+// selector, and that what it names can be read. what is the end as the
+// messages call it: "the sources", "the target".
+func (lf *LoadedFile) validateEnd(path, what string, e ConnectionEnd, bad func(path, format string, args ...any)) {
 	switch {
-	case rf.Role != "" && rf.namesSet():
+	case e.Role != "" && e.namesSet():
 		bad(path, "name a role, or select facilities with facilities, where or type, not both")
-	case rf.Role == "" && !rf.namesSet():
-		bad(path, "name the sources: a role (one of %s), or facilities, where or type", strings.Join(lf.validRoles(), ", "))
-	case rf.Role != "":
-		if !slices.Contains(lf.validRoles(), rf.Role) {
-			bad(path+".role", "must be one of %s, not %q", strings.Join(lf.validRoles(), ", "), rf.Role)
+	case e.Role == "" && !e.namesSet():
+		bad(path, "name %s: a role (one of %s), or facilities, where or type", what, strings.Join(lf.validRoles(), ", "))
+	case e.Role != "":
+		if !slices.Contains(lf.validRoles(), e.Role) {
+			bad(path+".role", "must be one of %s, not %q", strings.Join(lf.validRoles(), ", "), e.Role)
 		}
 	default:
 		// An empty list pins nothing, so on its own it would select every facility;
 		// it is a mistake whether or not type or where is also given.
-		if rf.Facilities != nil && len(rf.Facilities) == 0 {
+		if e.Facilities != nil && len(e.Facilities) == 0 {
 			bad(path+".facilities", "is empty: list a facility, or leave it out and select with where or type")
 		}
 		// where: {} is the same mistake: no field to match, so every facility.
-		if rf.Where != nil && len(rf.Where) == 0 {
+		if e.Where != nil && len(e.Where) == 0 {
 			bad(path+".where", "is empty: name a field to match, or leave it out and select with facilities or type")
 		}
-		// Only a bare list bounds the set: with type or where the set is whatever
-		// they match, which the snapshot decides.
-		if n := len(rf.Facilities); n > 0 && rf.Type == "" && rf.Where == nil && rf.AtLeast > n {
-			bad(path+".atLeast", "is %d, but facilities names only %d: no store could ever have that many", rf.AtLeast, n)
+		if e.Type != "" && e.Type != TypeManaged && e.Type != TypeSupplier {
+			bad(path+".type", "must be %s or %s, not %q", TypeManaged, TypeSupplier, e.Type)
 		}
-		if rf.Type != "" && rf.Type != TypeManaged && rf.Type != TypeSupplier {
-			bad(path+".type", "must be %s or %s, not %q", TypeManaged, TypeSupplier, rf.Type)
-		}
-		for key := range rf.Where {
+		for key := range e.Where {
 			if !validField(key) {
 				bad(path+".where."+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
 			}
 		}
 	}
-	return out
 }
 
 // validateMatchers checks an expectation's profile matchers on their own; see
@@ -1088,14 +1142,18 @@ func closedSinceProblem(key string) string {
 var facilitySubjectRules = []string{RuleNoSource, RulePeerCoverage, RuleExpect, RuleOfflineRef, RuleDuplicateEdge}
 
 // validateSuppressionSubject checks that a suppression names its subject one
-// way, and that a where can ever match what its rule reports.
-func validateSuppressionSubject(s Suppression, path string, bad func(path, format string, args ...any)) {
-	hasFacility, hasWhere := strings.TrimSpace(s.Facility) != "", len(s.Where) > 0
-	switch {
-	case hasFacility && hasWhere:
-		bad(path, "name the finding's subject with facility or with where, not both")
-	case !hasFacility && !hasWhere:
-		bad(path+".facility", "name the finding's subject: the facility's tenant id or the reference, or select facilities with where")
+// way, and that a where or a connection can ever match what its rule reports.
+func (lf *LoadedFile) validateSuppressionSubject(s Suppression, path string, bad func(path, format string, args ...any)) {
+	hasFacility, hasWhere, hasConnection := strings.TrimSpace(s.Facility) != "", len(s.Where) > 0, s.Connection != nil
+	switch given := btoi(hasFacility) + btoi(hasWhere) + btoi(hasConnection); {
+	case given > 1:
+		bad(path, "name the finding's subject one way, with facility, where or connection, not several")
+	case given == 0:
+		bad(path+".facility", "name the finding's subject: the facility's tenant id or the reference, or select facilities with where, "+
+			"or, for a connection-* rule, the connections with connection")
+	}
+	if hasConnection {
+		lf.validateConnectionMatch(s, path+".connection", bad)
 	}
 	for key := range s.Where {
 		if !validField(key) {
@@ -1105,9 +1163,54 @@ func validateSuppressionSubject(s Suppression, path string, bad func(path, forma
 	// An expectation's findings are about facilities, and its name is never a
 	// rule id, so only a rule id outside the list can be refused here; an
 	// unknown rule is reported on its own.
-	if hasWhere && slices.Contains(RuleIDs(), s.Rule) && !slices.Contains(facilitySubjectRules, s.Rule) {
-		bad(path+".where", "%s findings are not about a facility, so no facility field can match them: name the subject with facility", s.Rule)
+	if hasWhere && !hasConnection && slices.Contains(RuleIDs(), s.Rule) && !slices.Contains(facilitySubjectRules, s.Rule) {
+		instead := "name the subject with facility"
+		if slices.Contains(connectionRuleIDs, s.Rule) {
+			instead = "name the connections with connection, or the source with facility"
+		}
+		bad(path+".where", "%s findings are not about a facility, so no facility field can match them: %s", s.Rule, instead)
 	}
+}
+
+// validateConnectionMatch checks a suppression's connection: only a
+// connection-* rule reports a connection, and a match that says nothing, or
+// says it emptily, would accept every one.
+func (lf *LoadedFile) validateConnectionMatch(s Suppression, path string, bad func(path, format string, args ...any)) {
+	m := s.Connection
+	// An expectation's findings are about stores, not connections. A rule that is
+	// neither is reported on its own, and saying twice that it is wrong helps
+	// nobody find the typo.
+	known := slices.Contains(RuleIDs(), s.Rule) ||
+		slices.ContainsFunc(lf.Expect, func(e Expectation) bool { return e.Name == s.Rule })
+	if known && !slices.Contains(connectionRuleIDs, s.Rule) {
+		bad(path, "%s findings are not about a connection: connection is only for %s",
+			s.Rule, strings.Join(connectionRuleIDs, ", "))
+	}
+	if m.empty() {
+		bad(path, "is empty: describe the connections with from, to or categories")
+		return
+	}
+	if m.From != nil {
+		lf.validateEnd(path+".from", "the source", *m.From, bad)
+	}
+	if m.To != nil {
+		lf.validateEnd(path+".to", "the target", *m.To, bad)
+	}
+	if m.Categories != nil && len(m.Categories) == 0 {
+		bad(path+".categories", "is empty: list a category id, or leave categories out")
+	}
+	for i, c := range m.Categories {
+		if strings.TrimSpace(c) == "" {
+			bad(fmt.Sprintf("%s.categories[%d]", path, i), "is empty: name a category id")
+		}
+	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // Expired is every suppression whose date has passed on now: they no longer
@@ -1184,7 +1287,21 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 		miss("offline.closedSince", "no facility in the snapshot carries %s, so every offline-ref finding stays unknown", o.ClosedSince)
 	}
 	out = append(out, lf.unmatchedSources(n)...)
+	// Roles are inferred only when an end names one: inference reads the whole
+	// network, and most files have no such suppression.
+	var roles *Roles
+	inferred := func() Roles {
+		if roles == nil {
+			r := n.InferRoles(lf.Settings(time.Now()))
+			roles = &r
+		}
+		return *roles
+	}
 	for i, s := range lf.Suppress {
+		if s.Connection != nil {
+			lf.unmatchedConnection(n, fmt.Sprintf("suppress[%d].connection", i), s.Connection, inferred, miss)
+			continue
+		}
 		if len(s.Where) > 0 {
 			if n.Select(&Selector{Where: s.Where}).Empty() {
 				miss(fmt.Sprintf("suppress[%d].where", i), "selects no facility in the snapshot")
@@ -1240,20 +1357,57 @@ func (lf *LoadedFile) unmatchedSources(n *Network) []Problem {
 		if sel == nil {
 			continue
 		}
-		path := fmt.Sprintf("expect[%d].reachableFrom", i)
-		for j, ref := range sel.Facilities {
-			if _, ok := n.lookupAny(ref); !ok {
-				miss(fmt.Sprintf("%s.facilities[%d]", path, j), "%s is not a facility in the snapshot", ref)
-			}
-		}
-		if n.Select(sel).Empty() {
-			miss(path, "selects no facility in the snapshot")
-		}
-		if g, ok := sel.Where["group"]; ok && !n.HasGroup(g) {
-			miss(path+".where.group", "%s is not a facility group in the snapshot", g)
-		}
+		lf.unmatchedSelector(n, fmt.Sprintf("expect[%d].reachableFrom", i), sel, miss)
 	}
 	return out
+}
+
+// unmatchedSelector is what a selector names that the snapshot does not have.
+func (lf *LoadedFile) unmatchedSelector(n *Network, path string, sel *Selector, miss func(path, format string, args ...any)) {
+	for j, ref := range sel.Facilities {
+		if _, ok := n.lookupAny(ref); !ok {
+			miss(fmt.Sprintf("%s.facilities[%d]", path, j), "%s is not a facility in the snapshot", ref)
+		}
+	}
+	if n.Select(sel).Empty() {
+		miss(path, "selects no facility in the snapshot")
+	}
+	if g, ok := sel.Where["group"]; ok && !n.HasGroup(g) {
+		miss(path+".where.group", "%s is not a facility group in the snapshot", g)
+	}
+}
+
+// unmatchedConnection is what a suppression's connection names that the
+// snapshot does not have: a facility, a role no facility plays, a category no
+// connection is limited to. Any of them leaves the suppression silencing
+// nothing, which is the typo to catch before the findings come back.
+func (lf *LoadedFile) unmatchedConnection(n *Network, path string, m *ConnectionMatch, roles func() Roles,
+	miss func(path, format string, args ...any)) {
+	for _, end := range []struct {
+		key string
+		e   *ConnectionEnd
+	}{{"from", m.From}, {"to", m.To}} {
+		if end.e == nil {
+			continue
+		}
+		at := path + "." + end.key
+		if sel := end.e.selector(); sel != nil {
+			lf.unmatchedSelector(n, at, sel, miss)
+			continue
+		}
+		if set, ok := roles().set(end.e.Role); ok && set.Empty() {
+			miss(at+".role", "no facility in the snapshot plays %s", end.e.Role)
+		}
+	}
+	var named map[string]bool
+	for j, c := range m.Categories {
+		if named == nil {
+			named = n.limitingCategories()
+		}
+		if !named[c] {
+			miss(fmt.Sprintf("%s.categories[%d]", path, j), "%s is not named by any connection's CATEGORY entry in the snapshot", c)
+		}
+	}
 }
 
 // notHubProblems is what the snapshot adds to the notHubs checks: a facility it
@@ -1279,11 +1433,18 @@ func (lf *LoadedFile) notHubProblems(n *Network, name string, sel *Selector) []P
 }
 
 // categoryNames is every category id some connection's CATEGORY entry lists.
-func (n *Network) categoryNames() map[string]bool {
+func (n *Network) categoryNames() map[string]bool { return n.categories(false) }
+
+// limitingCategories is every category id some connection is limited to: one a
+// CATEGORY entry without NOT lists, which is what a suppression's categories
+// match.
+func (n *Network) limitingCategories() map[string]bool { return n.categories(true) }
+
+func (n *Network) categories(positiveOnly bool) map[string]bool {
 	names := map[string]bool{}
 	for _, e := range n.snap.Edges {
 		for _, c := range e.Context {
-			if c.Type != ContextCategory {
+			if c.Type != ContextCategory || (positiveOnly && c.Operator != "") {
 				continue
 			}
 			for _, v := range n.Values(c) {
