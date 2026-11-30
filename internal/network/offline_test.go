@@ -286,7 +286,7 @@ var _ = Describe("suppressing by selector", func() {
 			},
 			Entry("a facility and a selector together",
 				"{rule: offline-ref, facility: OLD-01, where: {customAttributes.kind: technical}, reason: r, until: 2027-01-01}",
-				"suppress[0]", "not both"),
+				"suppress[0]", "not several"),
 			Entry("neither a facility nor a selector",
 				"{rule: offline-ref, reason: r, until: 2027-01-01}",
 				"suppress[0].facility", "or select facilities with where"),

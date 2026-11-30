@@ -54,6 +54,10 @@ type Finding struct {
 	// names a field, and has none without it. Other rules leave it empty. It is also
 	// in Evidence["state"], where the other facts are.
 	State string `json:"state,omitempty"`
+
+	// edge is the connection a connection-* finding is about, for a connection
+	// suppression to match. It is not output: Evidence names it by id.
+	edge *Edge
 }
 
 // The states of an offline-ref finding.
@@ -141,9 +145,10 @@ func (n *Network) Check(cfg Config) Report {
 		r.Findings = append(r.Findings, n.drift(cfg, r)...)
 	}
 
+	conns := n.connectionMatchers(cfg, r)
 	kept := r.Findings[:0]
 	for _, f := range r.Findings {
-		if n.suppressed(cfg, f) {
+		if n.suppressed(cfg, conns, f) {
 			r.Suppressed = append(r.Suppressed, f)
 		} else {
 			kept = append(kept, f)
@@ -701,12 +706,20 @@ func sortedStrings[V any](m map[string]V) []string {
 }
 
 // suppressed reports whether a suppression in force accepts f: same rule (or
-// expectation name), and the same subject, or for a where suppression a
-// subject that is a facility the selector picks.
-func (n *Network) suppressed(cfg Config, f Finding) bool {
-	for _, s := range cfg.Suppress {
+// expectation name), and the same subject, for a where suppression a subject
+// that is a facility the selector picks, or for a connection suppression a
+// finding about a connection it describes. conns holds the connection
+// matchers, by the index of their suppression.
+func (n *Network) suppressed(cfg Config, conns map[int]connectionMatcher, f Finding) bool {
+	for i, s := range cfg.Suppress {
 		rule := s.Rule == f.Rule || (f.Rule == RuleExpect && f.Evidence["expectation"] == s.Rule)
 		if !rule {
+			continue
+		}
+		if s.Connection != nil {
+			if f.edge != nil && conns[i].matches(n, f.edge) {
+				return true
+			}
 			continue
 		}
 		if len(s.Where) > 0 {
@@ -728,16 +741,19 @@ func (n *Network) suppressed(cfg Config, f Finding) bool {
 // roleSet is the facilities a check decided play role, and whether role is one
 // at all. An undefined name must not read as some other role: that would check
 // an expectation against the wrong facilities and pass or fail it for nothing.
-func (r Report) roleSet(role string) (Bitset, bool) {
+func (r Report) roleSet(role string) (Bitset, bool) { return r.Roles.set(role) }
+
+// set is the facilities that play role; see [Report.roleSet].
+func (r Roles) set(role string) (Bitset, bool) {
 	switch Kind(role) {
 	case KindHub:
-		return r.Roles.Hubs, true
+		return r.Hubs, true
 	case KindSupplier:
-		return r.Roles.Suppliers, true
+		return r.Suppliers, true
 	case KindStore:
-		return r.Roles.Stores, true
+		return r.Stores, true
 	}
-	set, ok := r.Roles.Custom[role]
+	set, ok := r.Custom[role]
 	return set, ok
 }
 

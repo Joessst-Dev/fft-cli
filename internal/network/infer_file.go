@@ -152,8 +152,9 @@ func (n *Network) InferFile(now time.Time) []byte {
 	b.WriteString("\n")
 	comment(0, "A finding the team accepts for now: rule (or expectation name), the\n"+
 		"finding's subject, why, and until when. An expired one suppresses nothing.\n"+
-		"The subject is a facility (facility: BER-11) or every facility a selector\n"+
-		"picks (where: {customAttributes.kind: technical}).\n"+
+		"The subject is a facility (facility: BER-11), every facility a selector\n"+
+		"picks (where: {customAttributes.kind: technical}) or, for the connection-*\n"+
+		"rules, the connections a description fits (connection: {to: {facilities: [XD-01]}}).\n"+
 		"Only people add these; an agent may propose one, never add it to go green.")
 	line(0, "suppress: []")
 	return []byte(b.String())

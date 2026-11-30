@@ -161,7 +161,7 @@ var _ = Describe("fft network check, telling closed facilities from offline ones
 			got := validate()
 
 			Expect(got).To(HaveLen(2))
-			Expect(got[0]["message"]).To(ContainSubstring("not both"))
+			Expect(got[0]["message"]).To(ContainSubstring("not several"))
 			Expect(got[1]["message"]).To(ContainSubstring("dangling-ref findings are not about a facility"))
 		})
 

@@ -166,4 +166,68 @@ var _ = Describe("fft network check on connection details", func() {
 		Expect(findings[0]).To(HaveKeyWithValue("subject", "BER-01"))
 		Expect(findings[0]["evidence"]).To(HaveKeyWithValue("connection", "c1"))
 	})
+
+	Describe("a suppression by connection", func() {
+		var config string
+
+		// The free lane is limited to items of category FREIGHT: the decision the
+		// suppression records is about such lanes, not about BER-01.
+		BeforeEach(func() {
+			s := laneSnapshot()
+			s.ValueSets = append(s.ValueSets, []string{"FREIGHT"})
+			for i := range s.Edges {
+				if s.Edges[i].ID == "free" {
+					s.Edges[i].Context = append(s.Edges[i].Context,
+						network.ContextEntry{Type: network.ContextCategory, Values: len(s.ValueSets) - 1})
+				}
+			}
+			Expect(network.Save(path, s)).To(Succeed())
+			config = filepath.Join(GinkgoT().TempDir(), "fft-network.yaml")
+		})
+		write := func(text string) {
+			GinkgoHelper()
+			Expect(os.WriteFile(config, []byte(text), 0o600)).To(Succeed())
+		}
+
+		It("silences the connections it describes, counts them on stderr, and keeps the source's other findings", func() {
+			write("version: 1\nsuppress:\n  - rule: connection-cost-outlier\n" +
+				"    connection: {categories: [FREIGHT]}\n    reason: freight lanes are free by contract\n    until: 2999-01-01\n")
+
+			findings := connectionFindings("--config", config)
+
+			byConnection := map[string]any{}
+			for _, f := range findings {
+				evidence := f["evidence"].(map[string]any)
+				byConnection[evidence["connection"].(string)] = evidence["target"]
+			}
+			Expect(byConnection).To(Equal(map[string]any{"dead": "*", "no-cutoff": "*"}))
+			Expect(c.errOut()).To(ContainSubstring("Suppressed by the config: 1 finding."))
+		})
+
+		It("names the target in the table's detail", func() {
+			Expect(c.run("network", "check", "--snapshot", path, "--rule", "connection-cost-outlier")).
+				To(Equal(exitcode.ProblemsFound))
+
+			Expect(c.out()).To(ContainSubstring("connection free of BER-01 to customers has a fallback cost of 0 EUR"))
+		})
+
+		It("is refused on a rule that is not about a connection, and nothing is checked", func() {
+			write("version: 1\nsuppress:\n  - {rule: no-source, connection: {categories: [FREIGHT]}, reason: r, until: 2999-01-01}\n")
+
+			Expect(c.run("network", "check", "--snapshot", path, "--config", config)).To(Equal(exitcode.Config))
+			Expect(c.out()).To(BeEmpty())
+			Expect(c.errOut()).To(ContainSubstring("no-source findings are not about a connection"))
+		})
+
+		It("is named by config validate when its category is on no connection", func() {
+			write("version: 1\nsuppress:\n  - {rule: connection-cost-outlier, connection: {categories: [FREIGHTT]}, reason: r, until: 2999-01-01}\n")
+
+			Expect(c.run("network", "config", "validate", "--config", config, "--snapshot", path, "-o", "json")).
+				To(Equal(exitcode.Config))
+			var got []map[string]any
+			Expect(json.Unmarshal([]byte(c.out()), &got)).To(Succeed())
+			Expect(got).To(HaveLen(1))
+			Expect(got[0]).To(HaveKeyWithValue("path", "suppress[0].connection.categories[0]"))
+		})
+	})
 })

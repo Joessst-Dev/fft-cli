@@ -98,8 +98,10 @@ var _ = Describe("the connection rules", func() {
 
 			Expect(subjects(r, network.RuleConnectionNeverDelivers)).To(Equal([]string{"BER-01"}))
 			f := finding(r, network.RuleConnectionNeverDelivers, "BER-01")
-			Expect(f.Detail).To(Equal("connection dead of BER-01 never delivers to DE: all seven weekdays are non-delivery days"))
+			Expect(f.Detail).To(Equal("connection dead of BER-01 to customers never delivers to DE: all seven weekdays are non-delivery days"))
 			Expect(f.Evidence).To(HaveKeyWithValue("connection", "dead"))
+			Expect(f.Evidence).To(HaveKeyWithValue("target", "*"))
+			Expect(f.Evidence).To(HaveKeyWithValue("targetType", network.TypeCustomer))
 			Expect(f.Evidence).To(HaveKeyWithValue("countries", []string{"DE"}))
 			Expect(f.Next).NotTo(BeEmpty())
 		})
@@ -155,7 +157,7 @@ var _ = Describe("the connection rules", func() {
 
 			Expect(subjects(r, network.RuleConnectionNoCutoff)).To(Equal([]string{"BER-01"}))
 			f := finding(r, network.RuleConnectionNoCutoff, "BER-01")
-			Expect(f.Detail).To(Equal("connection odd of BER-01 has no cut-off time on any day, " +
+			Expect(f.Detail).To(Equal("connection odd of BER-01 to customers has no cut-off time on any day, " +
 				"though 100% of the other store connections to a CUSTOMER do"))
 			Expect(f.Evidence).To(HaveKeyWithValue("connection", "odd"))
 			Expect(f.Evidence).To(HaveKeyWithValue("peers", 6))
@@ -228,7 +230,7 @@ var _ = Describe("the connection rules", func() {
 
 			Expect(r.Findings).To(HaveLen(1))
 			f := finding(r, network.RuleConnectionCostOutlier, "BER-01")
-			Expect(f.Detail).To(Equal("connection p1 of BER-01 has a fallback cost of 0 EUR, which is zero (median 5 over 6 peers)"))
+			Expect(f.Detail).To(Equal("connection p1 of BER-01 to customers has a fallback cost of 0 EUR, which is zero (median 5 over 6 peers)"))
 			Expect(f.Evidence).To(HaveKeyWithValue("connection", "p1"))
 			Expect(f.Evidence).To(HaveKeyWithValue("cost", 0.0))
 			Expect(f.Evidence).To(HaveKeyWithValue("peerMedian", 5.0))

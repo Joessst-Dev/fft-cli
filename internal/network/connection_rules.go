@@ -90,6 +90,147 @@ func (n *Network) connectionRules(r Report, run func(string) bool) ([]Finding, [
 	return out, nil
 }
 
+// connectionMatcher is a suppression's [ConnectionMatch] with its ends resolved
+// to facilities, once per check: the case it exists for is thousands of
+// findings, each tested against it.
+type connectionMatcher struct {
+	// from and to are nil when the match leaves that end out.
+	from, to   Bitset
+	categories map[string]bool
+}
+
+// connectionMatchers resolves the connection suppressions of cfg, by their
+// index in cfg.Suppress. A role is the set the check decided; one it did not
+// define is the empty set, which matches nothing.
+func (n *Network) connectionMatchers(cfg Config, r Report) map[int]connectionMatcher {
+	resolve := func(e *ConnectionEnd) Bitset {
+		if e == nil {
+			return nil
+		}
+		if sel := e.selector(); sel != nil {
+			return n.Select(sel)
+		}
+		if set, ok := r.roleSet(e.Role); ok {
+			return set
+		}
+		return n.empty()
+	}
+	out := map[int]connectionMatcher{}
+	for i, s := range cfg.Suppress {
+		m := s.Connection
+		if m == nil {
+			continue
+		}
+		cm := connectionMatcher{from: resolve(m.From), to: resolve(m.To)}
+		if m.Categories != nil {
+			cm.categories = map[string]bool{}
+			for _, c := range m.Categories {
+				cm.categories[c] = true
+			}
+		}
+		out[i] = cm
+	}
+	return out
+}
+
+// matches reports whether e is a connection the matcher describes, every
+// field it gives holding.
+//
+// to holds only when e leads to something in it and every online facility e can
+// lead to is in it. A connection is often a wildcard narrowed by its context, so
+// "leads to XD-01" has to mean "leads to nothing but XD-01"; a wildcard that may
+// also reach a store is not a crossdock leg. A closed facility the end leaves
+// out is not one the connection can lead to, and no role holds one (the roles
+// are online-only), so it is left out of what must be covered. One the end
+// names still counts, so a connection that reaches only closed facilities
+// matches an end that names one of them, and no other end.
+// [Network.StaticTargets] ignores the entries that depend on the order, so it
+// can only name more facilities than the connection reaches, never fewer: a
+// suppression that is unsure suppresses nothing.
+func (m connectionMatcher) matches(n *Network, e *Edge) bool {
+	if m.from != nil {
+		src, ok := n.refs[e.Source]
+		if !ok || !m.from.Has(src) {
+			return false
+		}
+	}
+	if m.to != nil {
+		targets := n.StaticTargets(e)
+		if targets == nil {
+			return false
+		}
+		named := targets.Clone()
+		named.And(m.to)
+		// The connection has to lead to something the end names. This also
+		// refuses one that reaches only closed facilities the end leaves out,
+		// which any end would otherwise cover vacuously.
+		if named.Empty() {
+			return false
+		}
+		targets.AndNot(m.to)
+		// A closed facility the end leaves out is not one the connection can
+		// lead to, so it is not left uncovered; one the end names was covered
+		// above.
+		targets.And(n.online)
+		if !targets.Empty() {
+			return false
+		}
+	}
+	if m.categories != nil && !n.limitedTo(e, m.categories) {
+		return false
+	}
+	return true
+}
+
+// limitedTo reports whether a CATEGORY entry of e, without NOT, names one of
+// categories. A NOT entry names a category too, but to keep it out: it says
+// the opposite of what a suppression of category leg means.
+func (n *Network) limitedTo(e *Edge, categories map[string]bool) bool {
+	for _, c := range e.Context {
+		if c.Type != ContextCategory || c.Operator != "" {
+			continue
+		}
+		if slices.ContainsFunc(n.Values(c), func(v string) bool { return categories[v] }) {
+			return true
+		}
+	}
+	return false
+}
+
+// targetLabel is what a connection-* finding names as the connection's target:
+// the facility it names (as written, when it names nothing in the snapshot),
+// the one facility a wildcard is narrowed to, or "*" when it leads to more
+// than one, or to customers.
+func (n *Network) targetLabel(e *Edge) string {
+	if ref := e.Target.FacilityRef; ref != "" {
+		if i, ok := n.lookupAny(ref); ok {
+			return n.Facility(i).Label()
+		}
+		return ref
+	}
+	if targets := n.StaticTargets(e); targets != nil && targets.Count() == 1 {
+		label := ""
+		targets.Each(func(i int) { label = n.Facility(i).Label() })
+		return label
+	}
+	return anyTarget
+}
+
+// anyTarget is the target of a connection that leads to more than one facility.
+const anyTarget = "*"
+
+// toTarget is the detail's phrase for where a connection leads.
+func toTarget(target string, e *Edge) string {
+	switch {
+	case target != anyTarget:
+		return "to " + target
+	case e.Target.Type == TypeCustomer:
+		return "to customers"
+	default:
+		return "to any " + e.Target.Type
+	}
+}
+
 // schedule is the schedule at *i, nil when the connection has none.
 func (n *Network) schedule(i *int) json.RawMessage {
 	if i == nil {
@@ -129,17 +270,19 @@ func (n *Network) neverDelivers() []Finding {
 		if !ok {
 			continue
 		}
-		source := n.Facility(src).Label()
+		source, target := n.Facility(src).Label(), n.targetLabel(e)
 		out = append(out, Finding{
 			Rule:       RuleConnectionNeverDelivers,
 			Subject:    source,
 			Facilities: []string{source},
-			Detail: fmt.Sprintf("connection %s of %s never delivers to %s: all seven weekdays are non-delivery days",
-				e.ID, source, strings.Join(countries, ", ")),
-			Evidence: map[string]any{"connection": e.ID, "countries": countries},
+			Detail: fmt.Sprintf("connection %s of %s %s never delivers to %s: all seven weekdays are non-delivery days",
+				e.ID, source, toTarget(target, e), strings.Join(countries, ", ")),
+			Evidence: map[string]any{"connection": e.ID, "target": target, "targetType": e.Target.Type,
+				"countries": countries},
 			Next: "Read the connection's nonDeliveryDays for that country: a recurring weekday list that " +
 				"names every day is usually a lane switched off by hand and never switched back on. " +
 				"Delete the entry, or the connection if it is meant to be dead.",
+			edge: e,
 		})
 	}
 	return out
@@ -279,16 +422,19 @@ func (n *Network) noCutoff(r Report) []Finding {
 			continue
 		}
 		peerShare := share(g.with, peers)
+		target := n.targetLabel(c.edge)
 		out = append(out, Finding{
 			Rule:       RuleConnectionNoCutoff,
 			Subject:    c.source,
 			Facilities: []string{c.source},
-			Detail: fmt.Sprintf("connection %s of %s has no cut-off time on any day, though %s of the other %s connections to a %s do",
-				c.edge.ID, c.source, peerShare, c.kind, c.edge.Target.Type),
-			Evidence: map[string]any{"connection": c.edge.ID, "peerKind": string(c.kind), "targetType": c.edge.Target.Type,
-				"peers": peers, "peersWithCutoff": g.with, "peerShare": peerShare},
+			Detail: fmt.Sprintf("connection %s of %s %s has no cut-off time on any day, though %s of the other %s connections to a %s do",
+				c.edge.ID, c.source, toTarget(target, c.edge), peerShare, c.kind, c.edge.Target.Type),
+			Evidence: map[string]any{"connection": c.edge.ID, "target": target, "peerKind": string(c.kind),
+				"targetType": c.edge.Target.Type, "peers": peers, "peersWithCutoff": g.with, "peerShare": peerShare},
 			Next: "Compare it with a peer: a connection without a cut-off lets an order be promised for the same day " +
-				"however late it comes in. Add the cut-off, or, if it should have none, suppress this finding for the source.",
+				"however late it comes in. Add the cut-off, or, if it should have none, suppress it with a connection " +
+				"entry that names the connections it is right for, by target, source or category.",
+			edge: c.edge,
 		})
 	}
 	return out
@@ -367,8 +513,10 @@ func (n *Network) costOutliers(r Report) []Finding {
 		if s.cost.Unit != "" {
 			unit = " per " + s.cost.Unit
 		}
-		evidence := map[string]any{"connection": s.conn.edge.ID, "cost": s.cost.Amount, "currency": s.cost.Currency,
-			"peerMedian": med, "peers": peers, "peerKind": string(s.conn.kind), "targetType": s.conn.edge.Target.Type}
+		target := n.targetLabel(s.conn.edge)
+		evidence := map[string]any{"connection": s.conn.edge.ID, "target": target, "cost": s.cost.Amount,
+			"currency": s.cost.Currency, "peerMedian": med, "peers": peers, "peerKind": string(s.conn.kind),
+			"targetType": s.conn.edge.Target.Type}
 		if s.cost.Unit != "" {
 			evidence["unit"] = s.cost.Unit
 		}
@@ -376,12 +524,15 @@ func (n *Network) costOutliers(r Report) []Finding {
 			Rule:       RuleConnectionCostOutlier,
 			Subject:    s.conn.source,
 			Facilities: []string{s.conn.source},
-			Detail: fmt.Sprintf("connection %s of %s has a fallback cost of %g %s%s, which %s (median %g over %s)",
-				s.conn.edge.ID, s.conn.source, s.cost.Amount, s.cost.Currency, unit, why, med, plural(peers, "peer")),
+			Detail: fmt.Sprintf("connection %s of %s %s has a fallback cost of %g %s%s, which %s (median %g over %s)",
+				s.conn.edge.ID, s.conn.source, toTarget(target, s.conn.edge), s.cost.Amount, s.cost.Currency, unit,
+				why, med, plural(peers, "peer")),
 			Evidence: evidence,
 			Next: "A cost far below its peers wins every rating that weighs cost, and one far above never wins. " +
 				"Check the value and its decimal places in the connection's fallbackCosts; if it is meant, " +
-				"suppress this finding for the source.",
+				"suppress it with a connection entry that names the connections priced this way, by target, " +
+				"source or category.",
+			edge: s.conn.edge,
 		})
 	}
 	return out
