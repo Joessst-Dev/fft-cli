@@ -10,9 +10,12 @@ Read every facility and connection into a local snapshot
 Read the whole fulfillment network into a local snapshot file.
 
 The snapshot holds every facility, every facility's connections, the facility
-groups, the tags, the routing strategies, and the most recent routing decision
-logs together with the tags of the orders they routed. The other network
-commands work on it offline, so a check costs no requests and can run in CI.
+groups, the tags, the item categories, the routing strategies, and the most
+recent routing decision logs together with the tags of the orders they routed.
+The other network commands work on it offline, so a check costs no requests and
+can run in CI. A user who may not read categories (CATEGORY_READ) still gets a
+snapshot, without them; only a config that names a category by its
+tenantCategoryId needs them.
 
   fft network snapshot
   fft network snapshot --out network.json.gz --concurrency 2
