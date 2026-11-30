@@ -120,8 +120,10 @@ linters:
         text: G304
       # G304 flags opening a variable path. The path is a network snapshot, its
       # crawl journal, or the network config: the file the user named with --out,
-      # --snapshot or --config, or fft's own default for it. Reading it is the job.
-      - path: ^internal/network/(snapshot|journal|config)\.go$
+      # --snapshot or --config, or fft's own default for it, or the base that config
+      # names with extends (refused unless it resolves to a regular .yaml/.yml file,
+      # relative to the config). Reading it is the job.
+      - path: ^internal/network/(snapshot|journal|config|config_extends)\.go$
         linters:
           - gosec
         text: G304
