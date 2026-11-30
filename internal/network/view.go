@@ -110,8 +110,12 @@ type ViewPeer struct {
 // ViewProfile is one column of the coverage matrix: a kind of order, and how
 // many routed orders in the snapshot carried it.
 type ViewProfile struct {
-	Name string     `json:"name"`
-	Tags []TagValue `json:"tags"`
+	Name string `json:"name"`
+	// Alias is the name the config gives a declared profile, which the page
+	// shows in place of Name. Name stays the profile's identity: it is the
+	// string findings and suppressions name it by.
+	Alias string     `json:"alias,omitempty"`
+	Tags  []TagValue `json:"tags"`
 	// Categories and Recipient are what a declared profile says about its items
 	// and recipient. They are data here because Name spells them in a string
 	// that is ambiguous for a category id containing a comma or a space.
@@ -245,7 +249,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		}
 		flags, portable := reachFlags(pc.Profile)
 		v.Profiles[i] = ViewProfile{
-			Name: pc.Profile.String(), Tags: tags, Categories: pc.Profile.Categories, Recipient: pc.Profile.Recipient,
+			Name: pc.Profile.String(), Alias: pc.Profile.Alias, Tags: tags, Categories: pc.Profile.Categories, Recipient: pc.Profile.Recipient,
 			Orders: pc.Orders, ReachFlags: flags, Unportable: !portable,
 		}
 	}

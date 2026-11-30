@@ -97,3 +97,58 @@ var _ = Describe("fft network: an expectation scoped to some order profiles", fu
 		Expect(c.out()).To(ContainSubstring("drop profiles: instead"))
 	})
 })
+
+var _ = Describe("fft network: a declared profile with a name", func() {
+	var (
+		c        *cli
+		snapshot string
+		config   string
+	)
+
+	BeforeEach(func() {
+		c = newCLI()
+		dir := GinkgoT().TempDir()
+		snapshot = filepath.Join(dir, "s.json.gz")
+		config = filepath.Join(dir, network.DefaultConfigFile)
+		Expect(network.Save(snapshot, scopedSnapshot())).To(Succeed())
+		Expect(os.WriteFile(config, []byte("version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n"+
+			"profiles:\n  from: declared\n  declared:\n"+
+			"    - {name: Restock, tags: {orderType: restock}}\n"+
+			"    - {name: Online parcels, tags: {orderType: online}}\n"+
+			"expect:\n  - name: one-day\n    for: {role: store}\n"+
+			"    reachableFrom: {role: hub, atLeast: 1, maxTransitDays: 1}\n"), 0o600)).To(Succeed())
+	})
+
+	It("shows the name in the check's table instead of the tags", func() {
+		Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect")).
+			To(Equal(exitcode.ProblemsFound))
+
+		Expect(c.out()).To(MatchRegexp(`(?m)^expect\s+BER-01\s+Online parcels\s+one-day: `))
+		Expect(c.out()).NotTo(ContainSubstring("orderType=online"))
+	})
+
+	It("keeps the profile string in -o json, which suppressions and scripts match on", func() {
+		Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect", "-o", "json")).
+			To(Equal(exitcode.ProblemsFound))
+
+		Expect(c.out()).To(ContainSubstring(`"orderType=online"`))
+		Expect(c.out()).NotTo(ContainSubstring("Online parcels"))
+	})
+
+	It("carries the name beside the profile string in the report's data", func() {
+		Expect(c.run("network", "report", "--snapshot", snapshot, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
+
+		Expect(c.out()).To(MatchRegexp(`"name": "orderType=online",\s+"alias": "Online parcels"`))
+		Expect(c.out()).To(MatchRegexp(`"name": "orderType=restock",\s+"alias": "Restock"`))
+	})
+
+	It("refuses two profiles of one name as a config it cannot use", func() {
+		Expect(os.WriteFile(config, []byte("version: 1\nprofiles:\n  from: declared\n  declared:\n"+
+			"    - {name: Restock, tags: {orderType: restock}}\n"+
+			"    - {name: Restock, tags: {orderType: online}}\n"), 0o600)).To(Succeed())
+
+		Expect(c.run("network", "config", "validate", "--config", config)).To(Equal(exitcode.Config))
+
+		Expect(c.out()).To(ContainSubstring(`"Restock" already names profiles.declared[0]`))
+	})
+})

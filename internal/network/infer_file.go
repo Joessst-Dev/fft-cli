@@ -95,7 +95,8 @@ func (n *Network) InferFile(now time.Time) []byte {
 			"arrived yet; a declared list that misses a routed profile is config-drift.\n"+
 			"A declared profile can also say which categories its items are in and where\n"+
 			"its recipient lives, so that CATEGORY and TARGET_COUNTRY entries are\n"+
-			"evaluated instead of left conditional (see 'fft network config schema').",
+			"evaluated instead of left conditional, and give itself a name for the report\n"+
+			"to show (see 'fft network config schema').",
 			len(r.Profiles), orders, strings.Join(names, "; "))
 	} else {
 		comment(0, "The snapshot has no routed orders, so each tag value a connection asks for\n"+

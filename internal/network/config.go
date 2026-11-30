@@ -170,24 +170,33 @@ type ProfileSource struct {
 // DeclaredProfile is one declared kind of order: the tags it carries and, when
 // it says so, the categories of its items and where its recipient lives, which
 // is what lets a CATEGORY or TARGET_COUNTRY context entry be evaluated instead
-// of left conditional.
+// of left conditional. It may also carry a name, for the report and the check's
+// output to show in place of the tags.
 //
 // A file writes it in either of two forms:
 //
 //	declared:
 //	  - { orderType: restock }                     # the plain map: tags only
-//	  - tags: { orderType: restock }               # the structured form
+//	  - name: Hazmat restock                       # the structured form
+//	    tags: { orderType: restock }
 //	    categories: [HAZMAT]
 //	    recipient: { country: DE }
 //
 // The two are told apart by shape, never by guessing at intent: an entry is the
-// structured form only when every key is one of tags, categories or recipient
-// and each has the shape that form gives it (tags and recipient a mapping,
-// categories a list). A tag genuinely named "tags" with a scalar value is then
-// still a plain map, so no file written for the plain form changes meaning.
+// structured form only when every key is one of name, tags, categories or
+// recipient, each has the shape that form gives it (name a scalar, tags and
+// recipient a mapping, categories a list), and at least one key is not name. A
+// tag genuinely named "tags" with a scalar value, or an entry whose only key is
+// a tag named "name", is then still a plain map, so no file written for the
+// plain form changes meaning.
 // A value may be a YAML alias of an anchored one, so a long list of profiles can
 // share one category list; the shape is judged on what the alias stands for.
 type DeclaredProfile struct {
+	// Name is nil when the profile is not named, and non-nil but empty for
+	// `name: ""`, which Validate rejects. It labels the profile and nothing
+	// more: findings and suppressions still tell profiles apart by
+	// [Profile.String], which a rename must not change.
+	Name *string
 	Tags map[string]string
 	// Categories is nil when the profile does not declare any, and non-nil but
 	// empty for an explicit empty list, which Validate rejects: it would not say
@@ -198,7 +207,9 @@ type DeclaredProfile struct {
 
 // structured reports whether the profile was written, or must be written, in
 // the structured form.
-func (d DeclaredProfile) structured() bool { return d.Categories != nil || d.Recipient != nil }
+func (d DeclaredProfile) structured() bool {
+	return d.Name != nil || d.Categories != nil || d.Recipient != nil
+}
 
 // Profile is the order profile the declaration stands for.
 func (d DeclaredProfile) Profile() Profile {
@@ -206,7 +217,11 @@ func (d DeclaredProfile) Profile() Profile {
 	for _, id := range sortedStrings(d.Tags) {
 		tags = append(tags, TagValue{ID: id, Value: d.Tags[id]})
 	}
-	return NewProfile(tags).With(d.Categories, d.Recipient)
+	p := NewProfile(tags).With(d.Categories, d.Recipient)
+	if d.Name != nil {
+		p.Alias = *d.Name
+	}
+	return p
 }
 
 // UnmarshalYAML reads either form; see [DeclaredProfile] for how it tells them
@@ -217,6 +232,7 @@ func (d *DeclaredProfile) UnmarshalYAML(entry *yaml.Node) error {
 	node := resolveAlias(entry)
 	if node.Kind == yaml.MappingNode && structuredShape(node) {
 		var raw struct {
+			Name       *string           `yaml:"name"`
 			Tags       map[string]string `yaml:"tags"`
 			Categories *[]string         `yaml:"categories"`
 			Recipient  *struct {
@@ -226,7 +242,7 @@ func (d *DeclaredProfile) UnmarshalYAML(entry *yaml.Node) error {
 		if err := node.Decode(&raw); err != nil {
 			return err
 		}
-		*d = DeclaredProfile{Tags: raw.Tags}
+		*d = DeclaredProfile{Name: raw.Name, Tags: raw.Tags}
 		if raw.Categories != nil {
 			d.Categories = *raw.Categories
 			if d.Categories == nil {
@@ -245,7 +261,7 @@ func (d *DeclaredProfile) UnmarshalYAML(entry *yaml.Node) error {
 			// anchor's line. Say once, at the entry, what it should have been.
 			// Anything else (a duplicate key) is about a valid plain map, so
 			// the decoder's own message is the accurate one.
-			return fmt.Errorf("line %d: a declared profile is either a map of tag id to value, or {tags, categories, recipient}", entry.Line)
+			return fmt.Errorf("line %d: a declared profile is either a map of tag id to value, or {name, tags, categories, recipient}", entry.Line)
 		}
 		return err
 	}
@@ -289,14 +305,19 @@ func resolveAlias(n *yaml.Node) *yaml.Node {
 }
 
 // structuredShape reports whether a mapping is the structured form: only its
-// three keys, each as a mapping or list as the form needs.
+// four keys, each as a scalar, mapping or list as the form needs, and at least
+// one of them not name.
 func structuredShape(node *yaml.Node) bool {
-	if len(node.Content) == 0 {
-		return false
-	}
+	described := false
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		kind := resolveAlias(node.Content[i+1]).Kind
-		switch node.Content[i].Value {
+		key := node.Content[i].Value
+		described = described || key != "name"
+		switch key {
+		case "name":
+			if kind != yaml.ScalarNode {
+				return false
+			}
 		case "tags", "recipient":
 			if kind != yaml.MappingNode {
 				return false
@@ -309,7 +330,7 @@ func structuredShape(node *yaml.Node) bool {
 			return false
 		}
 	}
-	return true
+	return described
 }
 
 // rejectUnknownRecipientKeys makes a recipient field this fft does not know an
@@ -338,10 +359,11 @@ func (d DeclaredProfile) MarshalJSON() ([]byte, error) {
 		return json.Marshal(d.Tags)
 	}
 	return json.Marshal(struct {
+		Name       *string           `json:"name,omitempty"`
 		Tags       map[string]string `json:"tags,omitempty"`
 		Categories []string          `json:"categories,omitempty"`
 		Recipient  *Recipient        `json:"recipient,omitempty"`
-	}{d.Tags, d.Categories, d.Recipient})
+	}{d.Name, d.Tags, d.Categories, d.Recipient})
 }
 
 // UnmarshalJSON reads either form, by the same shape rule as the YAML.
@@ -350,13 +372,16 @@ func (d *DeclaredProfile) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &keys); err != nil {
 		return err
 	}
-	structured := len(keys) > 0
+	structured, described := true, false
 	for k, v := range keys {
 		first := byte(0)
 		if t := bytes.TrimSpace(v); len(t) > 0 {
 			first = t[0]
 		}
+		described = described || k != "name"
 		switch k {
+		case "name":
+			structured = structured && first == '"'
 		case "tags", "recipient":
 			structured = structured && first == '{'
 		case "categories":
@@ -365,7 +390,7 @@ func (d *DeclaredProfile) UnmarshalJSON(b []byte) error {
 			structured = false
 		}
 	}
-	if !structured {
+	if !structured || !described {
 		var tags map[string]string
 		if err := json.Unmarshal(b, &tags); err != nil {
 			return err
@@ -374,6 +399,7 @@ func (d *DeclaredProfile) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	var raw struct {
+		Name       *string           `json:"name"`
 		Tags       map[string]string `json:"tags"`
 		Categories *[]string         `json:"categories"`
 		Recipient  *Recipient        `json:"recipient"`
@@ -383,7 +409,7 @@ func (d *DeclaredProfile) UnmarshalJSON(b []byte) error {
 	if err := dec.Decode(&raw); err != nil {
 		return err
 	}
-	*d = DeclaredProfile{Tags: raw.Tags, Recipient: raw.Recipient}
+	*d = DeclaredProfile{Name: raw.Name, Tags: raw.Tags, Recipient: raw.Recipient}
 	if raw.Categories != nil {
 		d.Categories = *raw.Categories
 		if d.Categories == nil {
@@ -861,8 +887,20 @@ func (lf *LoadedFile) Validate() []Problem {
 			if len(p.Declared) == 0 {
 				bad("profiles.declared", "from: declared needs at least one profile")
 			}
+			named := map[string]int{}
 			for i, d := range p.Declared {
-				lf.validateDeclared(fmt.Sprintf("profiles.declared[%d]", i), d, bad)
+				path := fmt.Sprintf("profiles.declared[%d]", i)
+				lf.validateDeclared(path, d, bad)
+				// Two columns under one name could not be told apart, which is
+				// the one thing the name is for.
+				if d.Name == nil || strings.TrimSpace(*d.Name) == "" {
+					continue
+				}
+				if j, ok := named[*d.Name]; ok {
+					bad(path+".name", "%q already names profiles.declared[%d]; give each profile its own name", *d.Name, j)
+					continue
+				}
+				named[*d.Name] = i
 			}
 		default:
 			bad("profiles.from", "must be %s or %s, not %q", ProfilesFromDecisionLogs, ProfilesDeclared, p.From)
@@ -1261,8 +1299,12 @@ func (lf *LoadedFile) declaredProfiles() []Profile {
 }
 
 // validateDeclared reports a declared profile that says nothing it could mean:
-// an empty category list, an empty recipient, a country that is not a code.
+// an empty name, an empty category list, an empty recipient, a country that is
+// not a code.
 func (lf *LoadedFile) validateDeclared(path string, d DeclaredProfile, bad func(path, format string, args ...any)) {
+	if d.Name != nil && strings.TrimSpace(*d.Name) == "" {
+		bad(path+".name", "is empty: name the profile, or leave name out")
+	}
 	if d.Categories != nil && len(d.Categories) == 0 {
 		bad(path+".categories", "is empty: list the category ids the order's items are in, or leave categories out")
 	}
