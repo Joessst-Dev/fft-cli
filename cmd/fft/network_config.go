@@ -36,6 +36,12 @@ the facilities a selector picks (facilities, where, type). With a selector,
 atLeast counts within that set and a finding names the members that do not reach
 the store; the schema lets a role and a selector exclude each other.
 
+An expectation may instead, or as well, say what each facility holds in its own
+fields with has: a field path (address.country, address.postalCode, or
+customAttributes.<key>, where dots go into nested objects and [] takes each
+element of a list) and one predicate: equals, contains, in, exists or notExists.
+With both has and reachableFrom a facility must meet both.
+
 The schema checks the file's shape. 'fft network config validate' also checks
 what only fft can: that expectation names are unique, that suppressions have not
 expired, and that what the file names exists in the network.`
@@ -61,10 +67,13 @@ const networkConfigValidateLong = `Check fft-network.yaml and list every problem
 It reports, each with its line:
 
   - what the format does not allow: an unknown field, a value out of range, an
-    expectation named like a rule, a suppression without a reason or a date;
+    expectation named like a rule, a suppression without a reason or a date, an
+    expectation's has with an unknown predicate or field path, or with none or
+    several predicates on a field;
   - suppressions that have expired, which no longer suppress anything;
   - with a snapshot (the project's, or --snapshot), every pinned facility,
-    selector and suppression that names nothing in the network.
+    selector and suppression that names nothing in the network, and every has
+    field that no facility carries.
 
 stdout carries the problems and nothing else. Exit 0 means the file is fine; exit
 3 means it has problems. It sends no request.`

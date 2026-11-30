@@ -787,11 +787,24 @@ func undefinedRole(exp Expectation, role string) Finding {
 
 // expectations checks each declared expectation: every facility it is about
 // is reached by at least AtLeast, and at most AtMost, distinct sources of its
-// role, for every order profile.
+// role, for every order profile, and carries the data its Has says.
 func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 	var out []Finding
 	var skipped []Skipped
 	for _, exp := range cfg.Expect {
+		// The facilities the expectation is about come first: has is judged on
+		// them even when the reach part cannot be.
+		forSet, ok := r.roleSet(exp.For.Role)
+		if !ok {
+			out = append(out, undefinedRole(exp, exp.For.Role))
+			continue
+		}
+		targets := forSet.Clone()
+		targets.And(n.Select(&Selector{Where: exp.For.Where}))
+		out = append(out, n.expectHas(exp, targets)...)
+		if !exp.ReachableFrom.given() {
+			continue
+		}
 		if reason := n.cannotJudgeCost(exp); reason != "" {
 			skipped = append(skipped, Skipped{Rule: exp.Name, Reason: reason})
 			continue
@@ -800,13 +813,6 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 			skipped = append(skipped, Skipped{Rule: exp.Name, Reason: reason})
 			continue
 		}
-		forSet, ok := r.roleSet(exp.For.Role)
-		if !ok {
-			out = append(out, undefinedRole(exp, exp.For.Role))
-			continue
-		}
-		targets := forSet.Clone()
-		targets.And(n.Select(&Selector{Where: exp.For.Where}))
 		// Only the profiles the expectation is scoped to are evaluated, which also
 		// shrinks the work sourceCounts does. An expectation none of them matches
 		// yields no finding: validate warns about that against a snapshot.

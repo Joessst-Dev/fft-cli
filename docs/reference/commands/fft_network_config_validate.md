@@ -15,10 +15,13 @@ Check fft-network.yaml and list every problem in it.
 It reports, each with its line:
 
   - what the format does not allow: an unknown field, a value out of range, an
-    expectation named like a rule, a suppression without a reason or a date;
+    expectation named like a rule, a suppression without a reason or a date, an
+    expectation's has with an unknown predicate or field path, or with none or
+    several predicates on a field;
   - suppressions that have expired, which no longer suppress anything;
   - with a snapshot (the project's, or --snapshot), every pinned facility,
-    selector and suppression that names nothing in the network.
+    selector and suppression that names nothing in the network, and every has
+    field that no facility carries.
 
 stdout carries the problems and nothing else. Exit 0 means the file is fine; exit
 3 means it has problems. It sends no request.
