@@ -7,7 +7,7 @@
 A check of a scoped snapshot never reads a supplier's missing connections as a gap or as clean:
 
 - It skips `no-source`, supplier `peer-coverage`, and any expectation whose sources include a supplier.
-- It runs `dangling-ref`, `offline-ref`, `duplicate-edge` and the `connection-*` rules on the connections it read.
+- It runs `dangling-ref`, `offline-ref`, `duplicate-edge` and `connection-never-delivers` on the connections it read. `connection-no-cutoff` and `connection-cost-outlier` compare a connection with its peers, so they skip any source kind with a facility whose connections were not read.
 - On stderr it names each rule it skipped (`Skipped …`) or ran in part (`Checked … only on the connections the snapshot holds`).
 - `fft network report` leaves out the supplier and any-source coverage columns, and lists the rules it could not fully check. `fft network reach` warns that a supplier's route is not in the snapshot.
 
