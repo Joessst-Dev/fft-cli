@@ -127,16 +127,202 @@
     app.appendChild(el("section", { class: "card" }, [el("h2", { text: "Not fully checked" }), skippedList]));
   }
 
-  var rules = Object.keys(view.findings);
-  if (rules.length) {
-    var list = el("ul", { class: "rules" });
-    rules.forEach(function (r) {
-      list.appendChild(el("li", null, [el("span", { class: "count", text: num(view.findings[r]) }), el("code", { text: r })]));
+  if (Object.keys(view.findings).length) app.appendChild(findingsByRule());
+
+  // --- Findings by rule -------------------------------------------------------
+
+  // findingsByRule lists every finding of the check under its rule, as fft
+  // worked them out: the page groups and filters them, and decides nothing. A
+  // rule's rows are built when it is opened, and a long list shows its first
+  // FINDINGS_SHOWN until asked for the rest, so a check with thousands of
+  // findings does not build thousands of rows up front.
+  function findingsByRule() {
+    var FINDINGS_SHOWN = 50;
+    var list = view.findingList || [];
+    var own = Object.prototype.hasOwnProperty;
+    var byRule = {}, order = [];
+    list.forEach(function (f, i) {
+      if (!own.call(byRule, f.rule)) { byRule[f.rule] = []; order.push(f.rule); }
+      byRule[f.rule].push(i);
     });
-    app.appendChild(el("section", { class: "card" }, [
-      el("h2", { text: "Findings by rule" }), list,
-      el("p", { class: "note", text: "'fft network check' lists each one with its evidence and next step." })
-    ]));
+    Object.keys(view.findings).forEach(function (r) {
+      if (!own.call(byRule, r)) { byRule[r] = []; order.push(r); }
+    });
+    var profileByName = {};
+    view.profiles.forEach(function (p, k) { profileByName["=" + p.name] = k; });
+    function facilityOf(label) { return own.call(view.facilities, label) ? view.facilities[label] : null; }
+
+    var card = el("section", { class: "card", id: "findings" }, [el("h2", { text: "Findings by rule" })]);
+    var filter = el("select", { "aria-label": "Rule" }, [el("option", { value: "", text: "Every rule" })]);
+    order.forEach(function (r) { filter.appendChild(el("option", { value: r, text: r + " (" + num(view.findings[r] || 0) + ")" })); });
+    var search = el("input", { type: "search", placeholder: "Facility or name", "aria-label": "Search the findings by facility or name" });
+    card.appendChild(el("div", { class: "controls" }, [filter, search]));
+    var status = el("p", { class: "note", "aria-live": "polite" });
+    card.appendChild(status);
+
+    var groups = order.map(function (r) {
+      var g = { rule: r, all: byRule[r], shown: byRule[r], showAll: false, drawn: false };
+      g.count = el("span", { class: "count", text: num(view.findings[r] || 0) });
+      g.matched = el("span", { class: "note" });
+      g.body = el("div", { class: "finding-list" });
+      g.node = el("details", { class: "rule-findings" }, [el("summary", null, [g.count, el("code", { text: r }), " ", g.matched]), g.body]);
+      g.node.addEventListener("toggle", function () { if (g.node.open && !g.drawn) drawGroup(g); });
+      card.appendChild(g.node);
+      return g;
+    });
+    card.appendChild(el("p", { class: "note", text: "Open a rule to list its findings, each with its evidence and what to look at first. " +
+      "'fft network check' reports the same ones, and is the gate." }));
+
+    function matches(i, q) {
+      if (!q) return true;
+      var f = list[i];
+      var labels = [f.subject].concat(f.facilities || []);
+      return labels.some(function (label) {
+        var vf = facilityOf(label);
+        return label.toLowerCase().indexOf(q) >= 0 || (vf && vf.name && vf.name.toLowerCase().indexOf(q) >= 0);
+      });
+    }
+    function apply() {
+      var q = search.value.trim().toLowerCase(), only = filter.value, total = 0;
+      groups.forEach(function (g) {
+        g.shown = g.all.filter(function (i) { return matches(i, q); });
+        var visible = (!only || only === g.rule) && (!q || g.shown.length > 0);
+        g.node.hidden = !visible;
+        g.matched.textContent = q ? num(g.shown.length) + " matching" : "";
+        if (visible) total += g.shown.length;
+        // A filter or search names what the reader wants to see: show it open.
+        if (visible && (only || q)) g.node.open = true;
+        g.drawn = false;
+        if (g.node.open) drawGroup(g);
+      });
+      status.textContent = q || only ? num(total) + (total === 1 ? " finding matches." : " findings match.") : "";
+    }
+    filter.addEventListener("change", apply);
+    search.addEventListener("input", apply);
+
+    function drawGroup(g) {
+      g.drawn = true;
+      g.body.textContent = "";
+      var fs = g.shown.map(function (i) { return list[i]; });
+      if (!fs.length) {
+        g.body.appendChild(el("p", { class: "note", text: g.all.length ? "No finding of this rule matches." :
+          "The findings themselves are not in this report's data; 'fft network check' lists them." }));
+        return;
+      }
+      // Most rules give every finding the same next step: say it once.
+      var next = fs.every(function (f) { return f.next === fs[0].next; }) ? fs[0].next : null;
+      if (next) g.body.appendChild(el("p", { class: "next" }, [el("strong", { text: "Next: " }), next]));
+      var heads = ["Subject", "Name", "Detail"];
+      var withEvidence = fs.some(function (f) { return evidenceLines(f).length; });
+      var withProfiles = fs.some(function (f) { return f.profiles && f.profiles.length; });
+      if (withEvidence) heads.push("Evidence");
+      if (withProfiles) heads.push("Kinds of order");
+      var rows = el("tbody");
+      var shown = g.showAll ? fs : fs.slice(0, FINDINGS_SHOWN);
+      shown.forEach(function (f) {
+        var vf = facilityOf(f.subject);
+        // One child per cell, so the phone layout's two-column grid keeps the
+        // next step in the value column rather than under the label.
+        var text = el("span", null, [el("span", { text: f.detail })]);
+        if (!next && f.next) text.appendChild(el("span", { class: "next" }, [el("strong", { text: "Next: " }), f.next]));
+        var detail = el("td", { class: "detail" }, [text]);
+        var cells = [el("td", { class: "id" }, [subjectOf(f)]), el("td", { text: vf && vf.name ? vf.name : "" }), detail];
+        if (withEvidence) cells.push(el("td", { class: "evidence" }, [evidenceOf(f)]));
+        if (withProfiles) cells.push(el("td", null, [profilesOf(f)]));
+        rows.appendChild(labelled(heads, cells));
+      });
+      g.body.appendChild(listTable(heads, rows));
+      if (shown.length < fs.length) {
+        var more = el("button", { type: "button", class: "show-all", text: "Show all " + num(fs.length) });
+        more.addEventListener("click", function () { g.showAll = true; drawGroup(g); });
+        g.body.appendChild(el("p", { class: "note" }, ["Showing " + num(shown.length) + " of " + num(fs.length) + ". ", more]));
+      }
+    }
+
+    // subjectOf is the finding's subject: a facility, linked to its
+    // connections when the page explains it; a kind of order, by the name the
+    // page gives it; or the reference or id the check reported, as it is.
+    function subjectOf(f) {
+      var box = el("span", { class: "subject" });
+      var k = profileByName["=" + f.subject];
+      if (k !== undefined && !facilityOf(f.subject)) {
+        var p = view.profiles[k];
+        box.appendChild(el("span", { text: profileLabel(p) }));
+        if (p.alias) box.appendChild(el("code", { text: " " + p.name }));
+        return box;
+      }
+      box.appendChild(subjectLink(f.subject, firstColumn(f)));
+      var others = (f.facilities || []).filter(function (l) { return l !== f.subject; });
+      if (others.length) box.appendChild(el("span", { class: "note", text: " with " + others.join(", ") }));
+      return box;
+    }
+    function firstColumn(f) {
+      for (var j = 0; f.profiles && j < f.profiles.length; j++) {
+        var k = profileByName["=" + f.profiles[j]];
+        if (k !== undefined) return k;
+      }
+      return 0;
+    }
+    // A link only where the neighbourhood section is on the page to answer
+    // it: the page leaves it out when there is no coverage to draw.
+    function subjectLink(label, profile) {
+      var code = el("code", { text: label });
+      if (!own.call(view.neighbourhoods || {}, label) || !document.getElementById("neighbourhood")) return code;
+      return el("a", { href: hashFor(label, profile), title: "Show the connections that could lead to " + label }, [code]);
+    }
+    function profilesOf(f) {
+      var box = el("span");
+      (f.profiles || []).forEach(function (name, j) {
+        var k = profileByName["=" + name];
+        if (j) box.appendChild(document.createTextNode("; "));
+        box.appendChild(el("span", { text: k !== undefined ? profileLabel(view.profiles[k]) : name }));
+      });
+      return box;
+    }
+
+    function evidenceOf(f) {
+      var box = el("span");
+      evidenceLines(f).forEach(function (line) {
+        box.appendChild(el("span", { class: "ev" }, [el("span", { class: "k", text: line[0] + ": " }), line[1]]));
+      });
+      return box;
+    }
+    // evidenceLines picks, for the rules where some evidence is the point, that
+    // evidence first and by a readable name; any other key follows as it is.
+    var evidenceNames = {
+      "offline-ref": [["closedSince", "closed since"], ["state", "state"], ["status", "status"], ["connections", "connections"]],
+      "facility-ungrouped": [["peersInGroups", "peersInGroups"], ["peerGroup", "peer group"], ["peerShare", "grouped peers"]],
+      "config-drift": [["pinned", "pinned"], ["orders", "routed orders"], ["reach", "reaches"], ["heuristicCut", "hub cut"]]
+    };
+    function evidenceLines(f) {
+      var ev = f.evidence || {}, cut = f.cut || {}, lines = [], seen = {};
+      var add = function (key, name) {
+        seen[key] = true;
+        if (!own.call(ev, key)) return;
+        var text = evidenceText(ev[key]);
+        if (text === "") return;
+        if (own.call(cut, key)) text += " and " + num(cut[key]) + " more";
+        lines.push([name, text]);
+      };
+      (own.call(evidenceNames, f.rule) ? evidenceNames[f.rule] : []).forEach(function (kn) { add(kn[0], kn[1]); });
+      Object.keys(ev).forEach(function (key) { if (!seen[key]) add(key, key); });
+      return lines;
+    }
+    function evidenceText(v) {
+      if (v === null || v === undefined) return "";
+      if (Array.isArray(v)) return v.map(evidenceText).filter(function (s) { return s !== ""; }).join(", ");
+      if (typeof v === "object") {
+        return Object.keys(v).map(function (k) {
+          var inner = v[k];
+          if (typeof inner === "number") return k + " (" + num(inner) + ")";
+          return k + " " + evidenceText(inner);
+        }).join(", ");
+      }
+      if (typeof v === "number") return num(v);
+      return String(v);
+    }
+
+    return card;
   }
 
   // --- Coverage heatmap -------------------------------------------------------

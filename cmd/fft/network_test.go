@@ -1121,6 +1121,36 @@ var _ = Describe("fft network report", func() {
 		Expect(filepath.Join(dir, "s.report.html")).To(BeAnExistingFile())
 	})
 
+	It("lists under -o json exactly the findings 'fft network check -o json' prints, naming their facilities", func() {
+		s := gappySnapshot()
+		// A second copy of the supplier's connection adds a duplicate-edge finding,
+		// so the list spans three rules.
+		s.Edges = append(s.Edges, network.Edge{ID: "s2", Source: "id-SUP-01", Target: network.Target{Type: network.TypeManaged}})
+		s.Facilities[2].Name = "Old Town"
+		Expect(network.Save(path, s)).To(Succeed())
+
+		type key struct {
+			Rule     string   `json:"rule"`
+			Subject  string   `json:"subject"`
+			Profiles []string `json:"profiles"`
+		}
+		Expect(c.run("network", "check", "--snapshot", path, "-o", "json")).To(Equal(exitcode.ProblemsFound))
+		var checked []key
+		Expect(json.Unmarshal([]byte(c.out()), &checked)).To(Succeed())
+
+		c = newCLI()
+		Expect(c.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
+		var v struct {
+			FindingList []key                           `json:"findingList"`
+			Facilities  map[string]network.ViewFacility `json:"facilities"`
+		}
+		Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+
+		Expect(checked).To(HaveLen(3))
+		Expect(v.FindingList).To(Equal(checked))
+		Expect(v.Facilities).To(HaveKeyWithValue("OLD-01", HaveField("Name", "Old Town")))
+	})
+
 	It("says where the page went on stderr under -o json, so an agent can hand it over", func() {
 		Expect(c.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
 

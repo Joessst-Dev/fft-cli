@@ -2,6 +2,7 @@ package network
 
 import (
 	"cmp"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -46,6 +47,13 @@ type View struct {
 	// suppression accepted, shown so that a report cannot hide them either.
 	Findings   map[string]int `json:"findings"`
 	Suppressed int            `json:"suppressed"`
+	// FindingList is every finding of the check, once each and in the check's
+	// order (by rule, then subject), so the page can list them under their rule
+	// for a reader who does not run 'fft network check'. Each entry is the
+	// check's own finding, as 'fft network check -o json' prints it, with its
+	// evidence lists shortened where the check leaves them whole: the index of
+	// an entry is stable for a given snapshot and config.
+	FindingList []ViewFinding `json:"findingList"`
 	// Skipped are the rules the check could not run on this snapshot, or ran on
 	// part of it only, whose zero in Findings is not "found nothing".
 	Skipped []Skipped `json:"skipped,omitempty"`
@@ -157,6 +165,36 @@ type Cell struct {
 	Flagged int `json:"flagged,omitempty"`
 }
 
+// ViewFinding is one finding of the check, embedded so that its fields are the
+// ones 'fft network check -o json' prints and the two cannot drift apart.
+type ViewFinding struct {
+	Finding
+	// Cut counts, for each evidence list the view shortened to its first
+	// maxEvidence entries, how many it left out. The check caps most lists
+	// itself; a duplicate-edge group's connections it keeps whole for the
+	// baseline, and a report is a page a browser loads.
+	Cut map[string]int `json:"cut,omitempty"`
+}
+
+// viewFinding is f as the view carries it: its string-list evidence capped,
+// on a copy, so the check's own finding is left as the check made it.
+func viewFinding(f Finding) ViewFinding {
+	vf := ViewFinding{Finding: f}
+	for k, val := range f.Evidence {
+		ids, ok := val.([]string)
+		if !ok || len(ids) <= maxEvidence {
+			continue
+		}
+		if vf.Cut == nil {
+			vf.Evidence = maps.Clone(f.Evidence)
+			vf.Cut = map[string]int{}
+		}
+		vf.Evidence[k] = capped(ids)
+		vf.Cut[k] = len(ids) - maxEvidence
+	}
+	return vf
+}
+
 // ViewFacility describes one facility the view names.
 type ViewFacility struct {
 	Name    string `json:"name,omitempty"`
@@ -217,6 +255,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		Coverage:       []CoverageMatrix{},
 		Findings:       map[string]int{},
 		Suppressed:     len(r.Suppressed),
+		FindingList:    make([]ViewFinding, 0, len(r.Findings)),
 		Skipped:        r.Skipped,
 		Facilities:     map[string]ViewFacility{},
 		Neighbourhoods: map[string]Neighbourhood{},
@@ -337,6 +376,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	}
 
 	n.explain(&v, r, opts)
+	n.listFindings(&v, r, name)
 
 	// The findings come sorted by rule, so each facility's rules do too.
 	for _, f := range r.Findings {
@@ -348,6 +388,27 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		v.Facilities[f.Subject] = vf
 	}
 	return v
+}
+
+// listFindings carries every finding into the view, and describes each facility
+// one names, so the page can put a name next to every id whether or not the
+// facility is a store a cell lists or one the neighbourhood cap kept.
+func (n *Network) listFindings(v *View, r Report, name func(int) string) {
+	describe := func(label string) {
+		// Only a label that is the facility's own: a subject can be a reference
+		// that names no facility, or a profile, and a lookup that resolves some
+		// other spelling of an id would describe it under a different key.
+		if i, ok := n.Locate(label); ok && n.Facility(i).Label() == label {
+			name(i)
+		}
+	}
+	for _, f := range r.Findings {
+		v.FindingList = append(v.FindingList, viewFinding(f))
+		describe(f.Subject)
+		for _, label := range f.Facilities {
+			describe(label)
+		}
+	}
 }
 
 // reachFlags spells a profile as the flags of 'fft network reach' that rebuild

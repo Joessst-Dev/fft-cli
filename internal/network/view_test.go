@@ -452,3 +452,83 @@ var _ = Describe("a rendered report", func() {
 		Expect(v.Facilities["BER-11"].Name).To(Equal(hostile))
 	})
 })
+
+// troubled is europe with findings under three rules: BER-11's peer-coverage
+// gap, OLD-01 closed with two connections still leading to it, and a dozen
+// copies of one supplier connection, a group the check keeps whole.
+func troubled() *world {
+	w := europe().withAttrs("OLD-01", "OFFLINE", `{}`).
+		edge("o1", "HUB-01", network.Target{Type: network.TypeManaged, FacilityRef: id("OLD-01")}).
+		edge("o2", "HUB-02", network.Target{Type: network.TypeManaged, FacilityRef: id("OLD-01")})
+	w.s.Facilities[len(w.s.Facilities)-1].Name = "Old Town"
+	for i := range 12 {
+		w.edge(fmt.Sprintf("d%02d", i), "SUP-01", network.Target{Type: network.TypeManaged, FacilityRef: id("VIE-03")})
+	}
+	return w
+}
+
+var _ = Describe("a view's list of findings", func() {
+	It("holds every finding of the check once, in the check's order, as many per rule as it counts", func() {
+		w := troubled()
+		r := network.New(&w.s).Check(network.DefaultConfig())
+		v := w.view()
+
+		Expect(v.Findings).To(HaveLen(3), "the fixture must exercise several rules")
+		Expect(v.FindingList).To(HaveLen(len(r.Findings)))
+		perRule := map[string]int{}
+		for i, f := range v.FindingList {
+			Expect(f.Rule).To(Equal(r.Findings[i].Rule))
+			Expect(f.Subject).To(Equal(r.Findings[i].Subject))
+			Expect(f.Profiles).To(Equal(r.Findings[i].Profiles))
+			Expect(f.Detail).To(Equal(r.Findings[i].Detail))
+			Expect(f.Next).To(Equal(r.Findings[i].Next))
+			perRule[f.Rule]++
+		}
+		Expect(perRule).To(Equal(v.Findings))
+	})
+
+	It("describes each finding's facility, so the page can name it beside its id", func() {
+		v := troubled().view()
+
+		Expect(v.Facilities).To(HaveKeyWithValue("OLD-01", HaveField("Name", "Old Town")))
+		Expect(v.Facilities["OLD-01"].Rules).To(Equal([]string{network.RuleOfflineRef}))
+		for _, f := range v.FindingList {
+			Expect(v.Facilities).To(HaveKey(f.Subject), f.Rule)
+		}
+	})
+
+	It("names every finding's facility even when the neighbourhood cap leaves it unexplained", func() {
+		w := troubled()
+		v := network.New(&w.s).View(network.DefaultConfig(), network.ViewOptions{MaxFacilities: 1})
+
+		Expect(v.Neighbourhoods).NotTo(HaveKey("OLD-01"))
+		Expect(v.Facilities).To(HaveKeyWithValue("OLD-01", HaveField("Name", "Old Town")))
+	})
+
+	It("cuts an evidence list the check keeps whole, says how much it cut, and leaves the check's finding alone", func() {
+		w := troubled()
+		r := network.New(&w.s).Check(network.DefaultConfig())
+		v := w.view()
+
+		i := slices.IndexFunc(v.FindingList, func(f network.ViewFinding) bool { return f.Rule == network.RuleDuplicateEdge })
+		Expect(i).NotTo(Equal(-1))
+		Expect(v.FindingList[i].Evidence["connections"]).To(HaveLen(10))
+		Expect(v.FindingList[i].Cut).To(Equal(map[string]int{"connections": 2}))
+		Expect(r.Findings[i].Evidence["connections"]).To(HaveLen(12))
+	})
+
+	It("prints each entry with the check's own field names, beside the count by rule", func() {
+		b, err := json.Marshal(troubled().view())
+		Expect(err).NotTo(HaveOccurred())
+		var out struct {
+			FindingList []map[string]any `json:"findingList"`
+		}
+		Expect(json.Unmarshal(b, &out)).To(Succeed())
+
+		Expect(out.FindingList).NotTo(BeEmpty())
+		Expect(out.FindingList[0]).To(HaveKey("rule"))
+		Expect(out.FindingList[0]).To(HaveKey("subject"))
+		Expect(out.FindingList[0]).To(HaveKey("detail"))
+		Expect(out.FindingList[0]).To(HaveKey("next"))
+	})
+})
