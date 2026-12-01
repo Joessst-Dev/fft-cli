@@ -326,6 +326,10 @@ one column per kind of order, each cell the share of the group's stores a hub, a
 or any source reaches. A gap a whole country shares, which `peer-coverage` does not report
 because it is no outlier, is a dark row there.
 
+With a config file, a Suppressed section lists each suppression in force with what it
+matches, its reason, its `until` date and how many findings it suppressed, marks one whose
+date is within 30 days of the day the page is opened, and lists expired ones apart.
+
 Choosing a store opens its neighbourhood: what `reach` lists, counted into bundles of one
 kind of source, result and reason, and drawn as lines into the store. It explains every
 facility a finding names and the stores the cells list, up to `--max-facilities` (500);
@@ -335,7 +339,10 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
   `have`, `missing` (at most 200 labels, `more` counts the rest) and `flagged`, the missing
   stores the check reported; and `neighbourhoods[label]`, whose `sets[profiles[k]]` are
   the bundles for `profiles[k]`, each with `kind`, `result`, `reason`, `count` and up to
-  20 `sources`.
+  20 `sources`. `suppressions[]` are the config's suppressions in force, in file order,
+  each with `rule`, `matches`, `reason`, `until` and `count`, the findings it suppressed
+  (each finding counts for the first one that accepts it, so the counts add up to
+  `suppressed`); `expiredSuppressions[]` are those whose `until` has passed.
   Give the user the page's path to open.
 - It sends no request and exits 0 whatever it shows; `check` is the gate.
 - The page is the tenant's network, like the snapshot: never put it in a repository or
