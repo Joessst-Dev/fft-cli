@@ -341,6 +341,16 @@ var _ = Describe("Diff", func() {
 					ContainSubstring("CATEGORY"))))
 			})
 
+			It("does not report a CATEGORY connection as changed when the other side lacks them", func() {
+				older := otherTenantKeepingIDs(base)
+				older.ItemCategories, older.ItemCategoriesRead = nil, false
+
+				d := diffOf(&base.s, older)
+
+				Expect(d.Connections).To(BeEmpty())
+				Expect(d.Warnings).To(ConsistOf(ContainSubstring("other snapshot has no item categories")))
+			})
+
 			It("warns, naming both sides, when neither read them", func() {
 				a, b := otherTenantKeepingIDs(base), otherTenantKeepingIDs(base)
 				a.ItemCategories, a.ItemCategoriesRead = nil, false
@@ -348,7 +358,7 @@ var _ = Describe("Diff", func() {
 
 				d := diffOf(a, b)
 
-				Expect(d.Warnings).To(ConsistOf(ContainSubstring("base and other snapshot has no item categories")))
+				Expect(d.Warnings).To(ConsistOf(ContainSubstring("base and other snapshots have no item categories")))
 			})
 
 			It("says nothing when no connection names a category", func() {
@@ -357,38 +367,6 @@ var _ = Describe("Diff", func() {
 				w.s.ItemCategoriesRead = false
 
 				Expect(diffOf(&w.s, otherTenant(w)).Warnings).To(BeEmpty())
-			})
-		})
-
-		Context("when a snapshot has no item categories", func() {
-			// Mapping one side's CATEGORY values to tenant ids while the other stays on
-			// platform ids reported every such connection as changed, without a word.
-			It("compares CATEGORY values by platform id on both sides, and warns", func() {
-				w := newWorld().hub("HUB-01").stores("BER", "DE", 2).
-					edge("cat", "HUB-01", network.Target{Type: network.TypeManaged}, in(network.ContextCategory, id("cat-1"))).
-					withItemCategories(id("cat-1"), dangerousGoods)
-				base := &w.s
-				// The same tenant, an older snapshot taken before categories were read.
-				raw, err := json.Marshal(base)
-				Expect(err).NotTo(HaveOccurred())
-				older := &network.Snapshot{}
-				Expect(json.Unmarshal(raw, older)).To(Succeed())
-				older.ItemCategories = nil
-				older.ItemCategoriesRead = false
-
-				d := diffOf(base, older)
-
-				Expect(d.Connections).To(BeEmpty())
-				Expect(d.Warnings).To(ConsistOf(ContainSubstring("the other snapshot has no item categories")))
-			})
-
-			It("stays quiet when no connection uses a CATEGORY value", func() {
-				w := germany()
-				other := otherTenant(w)
-				other.ItemCategories = nil
-				other.ItemCategoriesRead = false
-
-				Expect(diffOf(&w.s, other).Warnings).To(BeEmpty())
 			})
 		})
 

@@ -339,9 +339,13 @@ func (d *differ) alignCategories() []string {
 			names = append(names, s.name)
 		}
 	}
+	subject := "the " + names[0] + " snapshot has"
+	if len(names) > 1 {
+		subject = "the " + strings.Join(names, " and ") + " snapshots have"
+	}
 	return []string{fmt.Sprintf(
-		"the %s snapshot has no item categories, so CATEGORY values are compared by platform id and differ between two tenants; take a new snapshot (needs CATEGORY_READ)",
-		strings.Join(names, " and "))}
+		"%s no item categories, so CATEGORY values are compared by platform id and differ between two tenants; take a new snapshot (needs CATEGORY_READ)",
+		subject)}
 }
 
 // usesCategory reports whether any connection of the side carries a CATEGORY entry.
