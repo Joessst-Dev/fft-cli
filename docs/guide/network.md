@@ -252,6 +252,7 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
 ```sh
 fft network infer
 fft network config validate
+fft network config show
 fft network config schema
 ```
 
@@ -264,6 +265,34 @@ come from, and one `expect` per country a hub already covers.
 - **What is deleted is inferred again** on every run.
 - `check` reads `./fft-network.yaml` when it exists. A file named with `--config` must
   exist, so CI cannot silently run without it.
+
+**One base, a file per tenant.** A file can extend one other, so that a test and a
+production tenant share their profiles and expectations, and each file holds only what
+differs:
+
+```yaml
+# fft-network.test.yaml
+version: 1
+extends: fft-network.base.yaml   # relative to this file
+roles:
+  hub: { facilities: [HUB-01] }  # replaces the base's roles.hub; its store stays
+expectAppend: [...]              # added to the base's expect
+```
+
+- A key the file does not write is the base's. Where both write a mapping (`roles`,
+  `peers`, `profiles`, `offline`), each key the file writes under it replaces the base's
+  value for that key whole. A list or scalar the file writes replaces the base's, and
+  `null` removes it.
+- `expectAppend` and `suppressAppend` add to the base's `expect` and `suppress`; a file
+  writes a list one way or the other, not both.
+- One level deep: a base that extends another file, or that appends, is refused. Both files
+  say `version: 1`, and the base is a relative path that leads, symlinks followed, to a regular `.yaml` or `.yml` file.
+- A problem in the base is reported with the base's file and line (`-o json`: `file`).
+- **`config show` prints the effective file**, the two merged, as YAML (`-o json` for
+  JSON), with categories named by tenant id as written. `--resolved` also resolves them
+  against the snapshot and prints the ids a check of it uses. Run it to review a change to
+  either file, and pair it with categories named by `tenantCategoryId` (below), whose
+  platform ids differ per tenant.
 
 **Declared profiles.** `profiles: {from: declared, declared: [...]}` replaces the profiles
 taken from routed orders. An entry is either a plain map of tag id to value, or an object
@@ -455,6 +484,8 @@ suppress:
   names, and roles, that match nothing in the network.
   Exit 3 means the file has problems.
 - `config schema` prints the JSON Schema, for an editor or before you write YAML.
+- `config show` prints the config a run uses, merged with its base; read it, not the two
+  files, before you reason about what a check will do.
 - **A suppression needs a `reason` and an `until` date.** It applies through that day and
   then suppresses nothing; `check` warns about it and the finding comes back. Suppressed
   findings are counted on stderr, never hidden silently.
@@ -536,6 +567,9 @@ fft network check --snapshot network.json.gz --config fft-network.yaml --baselin
 
 Exit 11 then means a new finding. The baseline names facilities, so keep it out of public
 artifacts, like the snapshot.
+
+A job per tenant names its own file (`--config fft-network.prod.yaml`), each extending the
+shared base.
 
 Exit 11 fails the job with the findings on stdout. Anything else non-zero is the job
 itself failing, not the network. Give the job a password-based session (see

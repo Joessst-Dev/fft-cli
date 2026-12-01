@@ -166,6 +166,7 @@ fft network reach --to BER-01 --tag orderType=express
 fft network report
 fft network infer
 fft network config validate
+fft network config show --resolved
 fft network status
 ```
 
@@ -179,6 +180,9 @@ fft network status
 - **`check` sends no request.** Exit 11 means it ran and found problems, not that it
   failed. Read what it assumed on stderr, then `-o json` for each finding's evidence and
   next step.
+- **`config show` prints the config a run uses**: the file merged with the base it
+  `extends`, and with `--resolved` its tenant category references resolved against the
+  snapshot. Read it before you reason about what a check does.
 - **`report` draws the coverage as an HTML page** for a person to open; `-o json` is the
   same data for you. Like the snapshot, it stays on the user's machine.
 - **Report findings; do not fix them, and never add a `suppress` entry to go green.**
