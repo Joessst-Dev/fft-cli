@@ -1194,4 +1194,92 @@ var _ = Describe("fft network report", func() {
 
 		Expect(api.recorded()).To(BeEmpty())
 	})
+
+	// The page's "Config file" line once read fft-network.yaml whatever --config
+	// named, and never the base; with one config per tenant, a report did not
+	// say which it was drawn with. These read the JSON by its names, which are
+	// the interface jq scripts use.
+	Describe("the config file it names", func() {
+		write := func(name, text string) {
+			GinkgoHelper()
+			file := filepath.Join(dir, name)
+			Expect(os.MkdirAll(filepath.Dir(file), 0o700)).To(Succeed())
+			Expect(os.WriteFile(file, []byte(text), 0o600)).To(Succeed())
+		}
+		decided := func(args ...string) map[string]any {
+			GinkgoHelper()
+			Expect(c.run(append([]string{"network", "report", "--snapshot", path, "-o", "json"}, args...)...)).
+				To(Equal(exitcode.OK))
+			var v struct{ Decided map[string]any }
+			Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+			return v.Decided
+		}
+
+		BeforeEach(func() {
+			// --config is relative to where fft runs, as a user types it.
+			GinkgoT().Chdir(dir)
+		})
+
+		It("is the file --config named, not the default", func() {
+			write("other.yaml", "version: 1\n")
+
+			d := decided("--config", "other.yaml")
+
+			Expect(d).To(HaveKeyWithValue("fromFile", true))
+			Expect(d).To(HaveKeyWithValue("configFile", "other.yaml"))
+			Expect(d).NotTo(HaveKey("configBase"))
+		})
+
+		It("is the default file when --config is not given and it exists", func() {
+			write(network.DefaultConfigFile, "version: 1\n")
+
+			Expect(decided()).To(HaveKeyWithValue("configFile", network.DefaultConfigFile))
+		})
+
+		It("names the base the config extends, as its extends: wrote it", func() {
+			write("base.yaml", "version: 1\n")
+			write(filepath.Join("tenants", "test.yaml"), "version: 1\nextends: ../base.yaml\n")
+
+			d := decided("--config", filepath.Join("tenants", "test.yaml"))
+
+			Expect(d).To(HaveKeyWithValue("configFile", filepath.Join("tenants", "test.yaml")))
+			Expect(d).To(HaveKeyWithValue("configBase", "../base.yaml"))
+		})
+
+		It("names an absolute --config by its file name, so a shared page carries no home directory", func() {
+			write("base.yaml", "version: 1\n")
+			write("other.yaml", "version: 1\nextends: base.yaml\n")
+
+			d := decided("--config", filepath.Join(dir, "other.yaml"))
+
+			Expect(d).To(HaveKeyWithValue("configFile", "other.yaml"))
+			Expect(d).To(HaveKeyWithValue("configBase", "base.yaml"))
+			Expect(c.out()).NotTo(ContainSubstring(dir))
+		})
+
+		It("names none without a config file, and says nothing came from one", func() {
+			d := decided()
+
+			Expect(d).To(HaveKeyWithValue("fromFile", false))
+			Expect(d).NotTo(HaveKey("configFile"))
+			Expect(d).NotTo(HaveKey("configBase"))
+		})
+
+		It("counts the expectations and the suppressions in force as check does on stderr", func() {
+			write("base.yaml", "version: 1\nsuppress:\n"+
+				"  - {rule: offline-ref, facility: OLD-01, reason: reopens in spring, until: 2099-03-01}\n"+
+				"  - {rule: peer-coverage, facility: BER-11, reason: expired, until: 2020-03-01}\n")
+			write("other.yaml", "version: 1\nextends: base.yaml\nexpect:\n"+
+				"  - name: both\n    for: {role: store}\n    reachableFrom: {facilities: [HUB-01, SUP-01], atLeast: 2}\n")
+
+			c.run("network", "check", "--snapshot", path, "--config", "other.yaml")
+			Expect(c.errOut()).To(ContainSubstring("1 expectation, 1 suppression in force."))
+			c = newCLI()
+
+			d := decided("--config", "other.yaml")
+
+			Expect(d).To(HaveKeyWithValue("expectations", BeNumerically("==", 1)))
+			Expect(d).To(HaveKeyWithValue("suppressions", BeNumerically("==", 1)))
+		})
+	})
 })

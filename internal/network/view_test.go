@@ -130,6 +130,36 @@ var _ = Describe("a network's view", func() {
 		Expect(v.Findings).To(Equal(map[string]int{network.RulePeerCoverage: 1}))
 		Expect(v.Suppressed).To(BeZero())
 	})
+
+	Context("when a config file decided part of it", func() {
+		It("names the file and its base, and counts the expectations and suppressions it ran with", func() {
+			w := europe()
+			cfg := network.DefaultConfig()
+			cfg.FromFile = true
+			cfg.Expect = []network.Expectation{{Name: "one"}, {Name: "two"}}
+			cfg.Suppress = []network.Suppression{{Rule: network.RulePeerCoverage, Facility: "BER-11"}}
+
+			v := network.New(&w.s).View(cfg, network.ViewOptions{ConfigFile: "test.yaml", ConfigBase: "../base.yaml"})
+
+			Expect(v.Decided.FromFile).To(BeTrue())
+			Expect(v.Decided.ConfigFile).To(Equal("test.yaml"))
+			Expect(v.Decided.ConfigBase).To(Equal("../base.yaml"))
+			Expect(v.Decided.Expectations).To(Equal(2))
+			Expect(v.Decided.Suppressions).To(Equal(1))
+		})
+	})
+
+	Context("when no config file did", func() {
+		It("names none, whatever the caller passed", func() {
+			w := europe()
+
+			v := network.New(&w.s).View(network.DefaultConfig(), network.ViewOptions{ConfigFile: "test.yaml"})
+
+			Expect(v.Decided.FromFile).To(BeFalse())
+			Expect(v.Decided.ConfigFile).To(BeEmpty())
+			Expect(v.Decided.ConfigBase).To(BeEmpty())
+		})
+	})
 })
 
 // Declared profiles carry no routed orders, so the page once read their zero
