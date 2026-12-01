@@ -260,6 +260,52 @@ to know: a source is never counted among its own group (it is left out of `size`
 the expectation would report it as unreached); and the `(none)` group, the stores with no
 value for the field, cannot be written as a `where`.
 
+## Comparing two snapshots
+
+```sh
+fft network diff --base prod.snapshot.json.gz --other test.snapshot.json.gz
+fft network diff --base last-week.snapshot.json.gz
+fft network diff --base a.json.gz --other b.json.gz --fields status,customAttributes.kind
+fft network diff --base a.json.gz --other b.json.gz --from HUB-01,HUB-02 -o json
+```
+
+`diff` answers "what is different between test and production?" and "what changed since
+last week?". `--other` is the project's current snapshot when left out. Nothing is matched
+by platform id, which differs on every tenant: a facility is the same by its
+`tenantFacilityId` (one without it, by its platform id), a group by its tenant group id, a
+category by its `tenantCategoryId`. Two facilities of one side with the same tenant id: the
+first is compared, and stderr says so.
+
+- **Facilities**: present on one side only, or a compared field differs. `--fields` takes
+  `status`, `type`, `name`, `address.country`, `address.postalCode` and
+  `customAttributes.<key>`; the default is `status,type,address.country`.
+- **Connections**, per source both sides have and both read. A connection has no natural
+  key, so it is the same connection when its source, its target and its context's shape
+  (the types and operators of its entries) are the same; its id is not. Several connections
+  of one shape are paired by the values they share. A changed one gives `differs`
+  (`transit`, `context FACILITY`, `excludedFacilities`, ...) and, per list, the values only
+  one side has, by tenant id: a `FACILITY` list that is shorter on one side names the
+  facilities it misses.
+- **Reach**, per source, group of stores and order profile: how many stores each side
+  reaches, the transit range (as `coverage` measures them, so the same numbers), and the
+  stores only one side reaches. `--from` names the sources as `coverage` does; the default
+  is the role `hub`, taken from either side and measured on both.
+- **Order profiles are the same on both sides.** With `profiles.declared` in the config, the
+  i-th profile of one side is compared with the i-th of the other, each side's `tenant:`
+  categories resolved against its own snapshot. Without them each side infers its kinds of
+  order from its own connections and orders, which differ between tenants, so both are
+  measured on the union of them, as tag-only profiles.
+- The table has the columns `SECTION SUBJECT FIELD BASE OTHER` and a row per difference, so
+  `grep ^reach` picks out one section; reach rows that differ the same way across profiles
+  are folded into "every profile". `-o json` is one object with `base`, `other`,
+  `facilities`, `connections` and `reach`, whose entries carry both sides' values; an empty
+  section is `[]`, never missing.
+- **It exits 0 whatever it finds**: tenants are expected to differ, and `set -e` scripts
+  want the data. A source whose connections a snapshot's scope did not read is skipped, and
+  stderr says so. It compares facilities, connections' targets, context, exclusions and
+  transit times and reach; costs, cut-offs, non-delivery days, packaging and facility group
+  membership are not compared.
+
 ## Seeing it
 
 ```sh

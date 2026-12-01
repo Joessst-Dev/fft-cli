@@ -1,6 +1,6 @@
 ---
 name: fft
-description: Drive the fft CLI against a fulfillmenttools tenant - read and change orders, facilities, interfacility connections, listings, stock, pick jobs, pack jobs and handovers, manage and activate routing strategies, simulate how an order would be routed, snapshot a whole fulfillment network, find its routing gaps offline and measure how many stores each hub reaches per country and order profile, and reach any of the API's 576 operations. Use whenever the user mentions fulfillmenttools, fft, an order, a pickjob or packjob, a handover, a listing, stock levels, a routing strategy, or a facility or warehouse in that system - and whenever they ask why an order was routed or sourced the way it was, why a store is not supplied, where an order would be fulfilled from, or how a fulfillmenttools concept works (a handover or pick job lifecycle, routing fences and ratings).
+description: Drive the fft CLI against a fulfillmenttools tenant - read and change orders, facilities, interfacility connections, listings, stock, pick jobs, pack jobs and handovers, manage and activate routing strategies, simulate how an order would be routed, snapshot a whole fulfillment network, find its routing gaps offline and measure how many stores each hub reaches per country and order profile, compare two network snapshots (two tenants, or one tenant over time), and reach any of the API's 576 operations. Use whenever the user mentions fulfillmenttools, fft, an order, a pickjob or packjob, a handover, a listing, stock levels, a routing strategy, or a facility or warehouse in that system - and whenever they ask why an order was routed or sourced the way it was, why a store is not supplied, where an order would be fulfilled from, or how a fulfillmenttools concept works (a handover or pick job lifecycle, routing fences and ratings).
 ---
 
 # Driving fft
@@ -164,11 +164,14 @@ fft network snapshot
 fft network check -o json
 fft network reach --to BER-01
 fft network coverage --from role:hub
+fft network diff --base prod.snapshot.json.gz
 fft network report
 ```
 
 When the question is how many stores a hub reaches, per country and kind of order, within how many
 days, `fft network coverage` measures it without writing an `expect` entry per number.
+When the question is what differs between test and production, or what changed since last
+week, `fft network diff` compares two snapshots by tenant ids and exits 0 whatever it finds.
 When the user wants to see the coverage rather than read findings, `fft network report`
 writes a page they open in a browser. A network with known gaps is checked against an earlier
 run with `fft network check --baseline check.json`, which reports only what is new or resolved. Exit 11 from `check` means it found problems. Report them; **fixing one is a change to
