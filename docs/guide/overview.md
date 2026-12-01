@@ -164,11 +164,14 @@ fft network snapshot
 fft network check -o json
 fft network reach --to BER-01
 fft network coverage --from role:hub
+fft network diff --base prod.snapshot.json.gz
 fft network report
 ```
 
 When the question is how many stores a hub reaches, per country and kind of order, within how many
 days, `fft network coverage` measures it without writing an `expect` entry per number.
+When the question is what differs between test and production, or what changed since last
+week, `fft network diff` compares two snapshots by tenant ids and exits 0 whatever it finds.
 When the user wants to see the coverage rather than read findings, `fft network report`
 writes a page they open in a browser. Exit 11 from `check` means it found problems. Report them; **fixing one is a change to
 where real orders go, and that is the network owner's decision.** Read
