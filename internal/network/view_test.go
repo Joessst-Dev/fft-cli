@@ -162,6 +162,75 @@ var _ = Describe("a network's view", func() {
 	})
 })
 
+// Declared profiles carry no routed orders, so the page once read their zero
+// as "the snapshot has no routed orders" (#401). Where the profiles came from is
+// decided once, in Go, and check, coverage and the report all ask it.
+var _ = Describe("where a view's kinds of order came from", func() {
+	declared := func() network.Config {
+		cfg := network.DefaultConfig()
+		cfg.Declared = []network.Profile{network.NewProfile([]network.TagValue{{ID: "orderType", Value: "bulky"}})}
+		return cfg
+	}
+
+	When("the config declares them, though the snapshot holds routed orders", func() {
+		It("names the config, and counts no routed orders", func() {
+			w := europe()
+			v := network.New(&w.s).View(declared(), network.ViewOptions{})
+
+			Expect(v.Decided.ProfilesFrom).To(Equal(network.ProfileOriginDeclared))
+			Expect(v.Decided.RoutedOrders).To(BeZero())
+		})
+	})
+
+	When("the snapshot holds routed orders", func() {
+		It("names the routed orders, and counts them", func() {
+			v := europe().view()
+
+			Expect(v.Decided.ProfilesFrom).To(Equal(network.ProfileOriginOrders))
+			Expect(v.Decided.RoutedOrders).To(Equal(5))
+		})
+	})
+
+	When("the snapshot holds no routed orders", func() {
+		It("names the connections' tags", func() {
+			w := europe()
+			w.s.OrderProfiles = nil
+			v := w.view()
+
+			Expect(v.Decided.ProfilesFrom).To(Equal(network.ProfileOriginConnections))
+			Expect(v.Decided.RoutedOrders).To(BeZero())
+		})
+	})
+
+	DescribeTable("agrees with the check's own profiles",
+		func(cfg func() network.Config, orders []network.OrderProfile) {
+			w := europe()
+			w.s.OrderProfiles = orders
+			n := network.New(&w.s)
+			src, routed := network.ProfileOriginOf(cfg(), n.Check(cfg()).Profiles)
+			v := n.View(cfg(), network.ViewOptions{})
+
+			Expect(v.Decided.ProfilesFrom).To(Equal(src))
+			Expect(v.Decided.RoutedOrders).To(Equal(routed))
+		},
+		Entry("declared", declared, europe().s.OrderProfiles),
+		Entry("routed orders", network.DefaultConfig, europe().s.OrderProfiles),
+		Entry("connections", network.DefaultConfig, nil),
+	)
+
+	It("is worded on the page as the check words it on stderr", func() {
+		// The script has no harness, so this holds its shape: each phrase the
+		// check prints is the one the page prints.
+		script := regexp.MustCompile(`(?s)<script>(.*?)</script>`).FindStringSubmatch(render(europe().view()))[1]
+
+		Expect(script).To(ContainSubstring(`"` + network.ProfileOriginDeclared.Describe(0) + `"`))
+		Expect(script).To(ContainSubstring(`"` + network.ProfileOriginConnections.Describe(0) + `"`))
+		Expect(network.ProfileOriginOrders.Describe(5)).To(Equal("from 5 routed orders"))
+		Expect(script).To(ContainSubstring(`"from " + `))
+		Expect(script).To(ContainSubstring(`" routed orders"`))
+	})
+})
+
 var _ = Describe("the command a report offers to paste", func() {
 	// The page shows 'fft network reach ...' for every store a cell misses, for a
 	// user to paste into a shell. A tenant id and a tag value are text a stranger

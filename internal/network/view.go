@@ -101,6 +101,11 @@ type ViewDecided struct {
 	// FromFile says a config file decided some of it, rather than inference
 	// alone.
 	FromFile bool `json:"fromFile"`
+	// ProfilesFrom is where the kinds of order came from, and RoutedOrders how
+	// many routed orders they were read from: the page cannot tell declared
+	// profiles, which carry no orders, from a snapshot without any.
+	ProfilesFrom ProfileOrigin `json:"profilesFrom"`
+	RoutedOrders int           `json:"routedOrders,omitempty"`
 	// ConfigFile names that file, and ConfigBase the base it extends, as
 	// ViewOptions gave them: a report is drawn per tenant, and has to say which
 	// file it was drawn with. Both are empty without one.
@@ -264,6 +269,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	for i, pg := range r.Peers {
 		v.Peers[i] = ViewPeer{Key: pg.Key, Size: pg.Size}
 	}
+	v.Decided.ProfilesFrom, v.Decided.RoutedOrders = ProfileOriginOf(cfg, r.Profiles)
 	for i, pc := range r.Profiles {
 		tags := pc.Profile.Tags
 		if tags == nil {

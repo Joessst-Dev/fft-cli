@@ -113,9 +113,15 @@
     fact("", details);
   }
   fact("Peer groups", "stores grouped by " + view.decided.peerBy + ": " + view.peers.length + " groups");
-  fact("Order profiles", view.profiles.length + " kinds of order" +
-    (view.profiles.some(function (p) { return p.orders > 0; }) ? ", taken from routed orders" :
-      ", one per tag value a connection asks for (the snapshot has no routed orders)"));
+  // Worded as fft network check words it on stderr, from the source Go decided:
+  // declared profiles carry no orders, which is not a snapshot without any.
+  var profilesFrom = {
+    declared: "as the config declares them",
+    orders: "from " + num(view.decided.routedOrders || 0) + " routed orders",
+    connections: "one per tag value a connection asks for (the snapshot has no routed orders)"
+  };
+  fact("Order profiles", view.profiles.length + " kinds of order, " +
+    (profilesFrom[view.decided.profilesFrom] || profilesFrom.connections));
   fact("Config file", configFact(view.decided));
   if (view.scope) {
     fact("Snapshot scope", "--scope " + view.scope + ": the crawl read every facility, but only some facilities' " +
