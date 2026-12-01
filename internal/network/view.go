@@ -81,6 +81,9 @@ type View struct {
 	// reach' explains any of them.
 	Neighbourhoods map[string]Neighbourhood `json:"neighbourhoods"`
 	Omitted        int                      `json:"omitted,omitempty"`
+	// Explained counts the neighbourhoods by why each facility is explained,
+	// which the page states, so a reader knows what the search box can find.
+	Explained ViewExplained `json:"explained"`
 }
 
 // Neighbourhood is every connection that could lead to one facility, counted
@@ -276,7 +279,7 @@ type ViewOptions struct {
 	// FFTVersion is the version of fft that draws the report.
 	FFTVersion string
 	// Facilities are explained first, whatever the check found: the ones the
-	// reader asked for, by index.
+	// reader asked for, by index, with --facility or --explain ([Network.Selected]).
 	Facilities []int
 	// MaxFacilities caps the neighbourhoods; zero or less is
 	// DefaultMaxFacilities.
@@ -524,26 +527,27 @@ func (n *Network) explain(v *View, r Report, opts ViewOptions) {
 	}
 	seen := map[int]bool{}
 	var chosen []int
-	choose := func(i int) {
+	choose := func(i int, reason *int) {
 		if seen[i] {
 			return
 		}
 		seen[i] = true
 		if len(chosen) < limit {
 			chosen = append(chosen, i)
+			*reason++
 		} else {
 			v.Omitted++
 		}
 	}
 	for _, i := range opts.Facilities {
-		choose(i)
+		choose(i, &v.Explained.Asked)
 	}
 	for _, f := range r.Findings {
 		if !slices.Contains(facilityRules, f.Rule) {
 			continue
 		}
 		if i, ok := n.Locate(f.Subject); ok {
-			choose(i)
+			choose(i, &v.Explained.Findings)
 		}
 	}
 	for _, m := range v.Coverage {
@@ -551,7 +555,7 @@ func (n *Network) explain(v *View, r Report, opts ViewOptions) {
 			for _, c := range row {
 				for _, label := range c.Missing {
 					if i, ok := n.Locate(label); ok {
-						choose(i)
+						choose(i, &v.Explained.Cells)
 					}
 				}
 			}

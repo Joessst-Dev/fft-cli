@@ -346,9 +346,20 @@ matches, its reason, its `until` date and how many findings it suppressed, marks
 date is within 30 days of the day the page is opened, and lists expired ones apart.
 
 Choosing a store opens its neighbourhood: what `reach` lists, counted into bundles of one
-kind of source, result and reason, and drawn as lines into the store. It explains every
-facility a finding names and the stores the cells list, up to `--max-facilities` (500);
-`--facility BER-01` adds one.
+kind of source, result and reason, and drawn as lines into the store. It explains the
+facilities asked for first, then every facility a finding names, then the stores the cells
+list, up to `--max-facilities` (500), and the page says how many it explains for each
+reason. `--facility BER-01` adds one; `--explain` adds every facility a selector picks, in
+the grammar of `coverage --from` (comma-separated items all match; repeat for any of them):
+
+```sh
+fft network report --explain role:hub --explain type:SUPPLIER
+fft network report --explain type:MANAGED_FACILITY,address.country=AT
+```
+
+Each explained facility makes the page larger; stderr says how many it explains by reason,
+and the page's size. An id typed into the page that it does not explain gets a message with
+the `fft network reach --to` line that does, and the `--facility` line that adds it.
 
 - **You read `-o json`**, the data the page draws: `coverage[].cells[peer][profile]` with
   `have`, `missing` (at most 200 labels, `more` counts the rest) and `flagged`, the missing
@@ -364,7 +375,9 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
   `label`, `group` and `from`.
   `neighbourhoods[label]`, whose `sets[profiles[k]]` are
   the bundles for `profiles[k]`, each with `kind`, `result`, `reason`, `count` and up to
-  20 `sources`. `decided.profilesFrom` says where the kinds of order came from
+  20 `sources`. `explained` counts the neighbourhoods as `asked`, `findings` and `cells`,
+  and `omitted` the ones the cap left out.
+  `decided.profilesFrom` says where the kinds of order came from
   (`declared`, `orders` with `decided.routedOrders`, or `connections`), as `check`'s
   `Order profiles:` line on stderr does.
   `decided` says what the page drew with: `configFile` as `--config` gave it (an absolute

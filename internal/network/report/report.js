@@ -650,14 +650,16 @@
   // command shows a shell line with a button that copies it. Each word is kept
   // whole when the line wraps: a break inside "--to" reads as two flags.
   function command(facility, profile) {
-    var line = reachCommandLine(facility, profile);
+    return commandBox(reachCommandLine(facility, profile), facility.unportable || profile.unportable);
+  }
+  function commandBox(line, unportable) {
     var code = el("code", { class: "cmd" });
     line.split(" ").forEach(function (word, k) {
       if (k) code.appendChild(document.createTextNode(" "));
       code.appendChild(el("span", { text: word }));
     });
     var box = el("span", { class: "command" }, [code]);
-    if (facility.unportable || profile.unportable) {
+    if (unportable) {
       box.appendChild(el("span", { class: "note", text: "cannot be copied safely" }));
       return box;
     }
@@ -684,6 +686,42 @@
   function reachCommandLine(facility, profile) {
     return "fft network reach --to " + facility.reachArg + profile.reachFlags;
   }
+
+  // shellQuote is internal/shellquote.Quote, rule for rule, for the one value
+  // the page has to quote itself: an id typed into the search box, which Go
+  // never saw. It returns what Go would: the spelling, and whether every shell
+  // reads it back intact. A spec in internal/network runs it against the Go
+  // function, so change the two together.
+  // BEGIN shellQuote
+  function shellQuote(s) {
+    var chars = Array.from(s);
+    // Go walks runes; a lone UTF-16 surrogate is not one, so it fails closed.
+    function unquotable(c) {
+      return "'\\\u2018\u2019\u201a\u201b".indexOf(c) >= 0 || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(c);
+    }
+    function numberLike(t) {
+      t = t.replace(/^[+-]+/, "");
+      if (t.charAt(0) === ".") t = t.slice(1);
+      return /^[0-9]/.test(t);
+    }
+    // output.SanitizeCell: what a terminal would act on goes, tab and newline
+    // fold to a space.
+    function sanitizeCell(cs) {
+      return cs.map(function (c) {
+        var r = c.codePointAt(0);
+        if (c === "\t" || c === "\n") return " ";
+        if (r < 0x20 || r === 0x7f || (r >= 0x80 && r <= 0x9f)) return "";
+        if ((r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069)) return "";
+        return c;
+      }).join("");
+    }
+    if (s === "") return { quoted: "''", portable: true };
+    var needsQuoting = !/^[A-Za-z0-9\-_.\/:+=]*$/.test(s) || (numberLike(s) && !/^(0|[1-9][0-9]*)$/.test(s));
+    if (!needsQuoting) return { quoted: s, portable: true };
+    if (chars.some(unquotable)) return { quoted: "'" + sanitizeCell(chars).split("'").join("'\\''") + "'", portable: false };
+    return { quoted: "'" + s + "'", portable: true };
+  }
+  // END shellQuote
 
   // --- Neighbourhood ----------------------------------------------------------
 
@@ -722,7 +760,7 @@
     var label = params.get("facility");
     var profile = parseInt(params.get("profile") || "0", 10);
     if (!(profile >= 0 && profile < view.profiles.length)) profile = 0;
-    return { label: explained(label) ? label : null, profile: profile };
+    return { label: explained(label) ? label : null, asked: label || null, profile: profile };
   }
 
   function drawNeighbourhood() {
@@ -736,11 +774,14 @@
     }
 
     var search = el("input", { type: "search", list: "nb-facilities", placeholder: "Facility", "aria-label": "Facility",
-      value: at.label || "" });
+      value: at.asked || "" });
     var options = el("datalist", { id: "nb-facilities" });
     neighbourhoods.forEach(function (l) { options.appendChild(el("option", { value: l })); });
+    // Any id goes into the hash, explained or not: one the page does not
+    // explain gets a message saying so, from a link as from the box.
     search.addEventListener("change", function () {
-      if (explained(search.value)) location.hash = hashFor(search.value, at.profile);
+      var label = explained(search.value) ? search.value : search.value.trim();
+      location.hash = label ? hashFor(label, at.profile) : "";
     });
     var select = el("select", { "aria-label": "Kind of order" });
     view.profiles.forEach(function (p, k) {
@@ -749,14 +790,15 @@
       select.appendChild(o);
     });
     select.addEventListener("change", function () {
-      if (at.label) location.hash = hashFor(at.label, select.value);
+      if (at.asked) location.hash = hashFor(at.asked, select.value);
       else at.profile = parseInt(select.value, 10);
     });
     nb.appendChild(el("div", { class: "controls" }, [search, options, select]));
     var omitted = view.omitted ? " " + num(view.omitted) + " more were left out; 'fft network reach' explains them." : "";
     if (!at.label) {
-      nb.appendChild(el("p", { class: "note", text: "Choose a facility: " + num(neighbourhoods.length) +
-        " are explained here, every one a finding names and the stores the coverage cells list." + omitted }));
+      if (at.asked) nb.appendChild(unlisted(at.asked, view.profiles[at.profile]));
+      nb.appendChild(el("p", { class: "note" }, ["Choose a facility: " + num(neighbourhoods.length) +
+        " are explained here"].concat(explainedBy(), ["." + omitted])));
       return;
     }
 
@@ -786,6 +828,46 @@
     drawGraph();
     nb.appendChild(bundleTable(bundles));
     nb.appendChild(el("p", { class: "note" }, ["Each connection, with its id: ", command(f, profile)]));
+  }
+
+  // explainedBy says why the page explains the facilities it does, as counts:
+  // what the search box can find. It is a list of nodes for a note to hold.
+  function explainedBy() {
+    var e = view.explained;
+    if (!e) return [];
+    var parts = [];
+    if (e.asked) parts.push([num(e.asked) + " asked for with ", flag("--facility"), " or ", flag("--explain")]);
+    if (e.findings) parts.push([num(e.findings) + (e.findings === 1 ? " that a finding names" : " that findings name")]);
+    if (e.cells) parts.push([num(e.cells) + (e.cells === 1 ? " store a coverage cell lists" : " stores the coverage cells list")]);
+    var out = [];
+    parts.forEach(function (p, k) {
+      out.push(k === 0 ? ": " : k === parts.length - 1 ? " and " : ", ");
+      out.push.apply(out, p);
+    });
+    return out;
+  }
+  // flag is a flag's name in prose, kept whole: a break after "--" reads as two.
+  function flag(name) { return el("span", { class: "nowrap", text: name }); }
+
+  // unlisted is the answer to an id the page does not explain: that it does
+  // not, why, and the two lines that would. The id is the reader's own text,
+  // quoted here as Go quotes tenant text, since a user pastes these lines.
+  function unlisted(label, profile) {
+    var q = shellQuote(label);
+    // Own property only: 'constructor' is no facility.
+    var known = hasOwn.call(view.facilities, label);
+    return el("div", { class: "unlisted", role: "status" }, [
+      el("p", null, [el("strong", { text: label }), known ?
+        " is a facility of this snapshot, but this report does not explain its connections: it explains only " :
+        " is not in this report: it explains only ",
+        "the facilities asked for with ", flag("--facility"), " or ", flag("--explain"),
+        ", the ones a finding names and the stores the coverage cells list",
+        view.omitted ? ", up to " : null, view.omitted ? flag("--max-facilities") : null, "."]),
+      el("p", null, ["This explains it, for " + (profile.alias || "an order with " + profile.name) + ":"]),
+      commandBox(reachCommandLine({ reachArg: q.quoted }, profile), !q.portable || !!profile.unportable),
+      el("p", null, ["Or draw the report again with it:"]),
+      commandBox("fft network report --facility " + q.quoted, !q.portable)
+    ]);
   }
 
   function bundleText(b) {
@@ -891,11 +973,11 @@
 
   window.addEventListener("hashchange", function () {
     drawNeighbourhood();
-    if (parseHash().label && nb.scrollIntoView) nb.scrollIntoView({ block: "start" });
+    if (parseHash().asked && nb.scrollIntoView) nb.scrollIntoView({ block: "start" });
   });
 
   drawHeat();
   drawDetail();
   drawNeighbourhood();
-  if (parseHash().label && nb.scrollIntoView) nb.scrollIntoView({ block: "start" });
+  if (parseHash().asked && nb.scrollIntoView) nb.scrollIntoView({ block: "start" });
 })();
