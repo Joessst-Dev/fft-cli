@@ -576,6 +576,55 @@ func (n *Network) InferProfiles(cfg Config) []ProfileCount {
 	return out
 }
 
+// ProfileOrigin is where a check's kinds of order came from, which decides how
+// far a reader can trust them: declared ones are the team's word, inferred ones
+// only as good as the orders or the connections they were read from.
+type ProfileOrigin string
+
+const (
+	// ProfileOriginDeclared is profiles.declared in the config. Such a profile
+	// counts no routed orders, though the snapshot may hold many.
+	ProfileOriginDeclared ProfileOrigin = "declared"
+	// ProfileOriginOrders is the tag combinations of the snapshot's routed orders.
+	ProfileOriginOrders ProfileOrigin = "orders"
+	// ProfileOriginConnections is the fallback for a snapshot without routed
+	// orders: one profile per tag value a connection asks for.
+	ProfileOriginConnections ProfileOrigin = "connections"
+)
+
+// ProfileOriginOf says where the profiles [Network.InferProfiles] gave for cfg
+// came from, and how many routed orders they carry between them. It is the one
+// place that decides it, so that check, coverage and the report, which each say
+// it, cannot disagree: a declared profile's zero orders is not "the snapshot has
+// no routed orders".
+func ProfileOriginOf(cfg Config, profiles []ProfileCount) (ProfileOrigin, int) {
+	orders := 0
+	for _, p := range profiles {
+		orders += p.Orders
+	}
+	switch {
+	case len(cfg.Declared) > 0:
+		return ProfileOriginDeclared, orders
+	case orders > 0:
+		return ProfileOriginOrders, orders
+	default:
+		return ProfileOriginConnections, orders
+	}
+}
+
+// Describe is how check and coverage say where the profiles came from on
+// stderr, after their count; the report's page words it the same way.
+func (s ProfileOrigin) Describe(orders int) string {
+	switch s {
+	case ProfileOriginDeclared:
+		return "as the config declares them"
+	case ProfileOriginOrders:
+		return fmt.Sprintf("from %d routed orders", orders)
+	default:
+		return "one per tag value a connection asks for (the snapshot has no routed orders)"
+	}
+}
+
 // tagOf names the tag a value is allowed for, or "tag" when no tag allows it —
 // which the dangling-ref rule reports separately.
 func (n *Network) tagOf(value string) string {

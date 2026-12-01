@@ -345,6 +345,18 @@ facilities share one heatmap. An expectation that names a role is that role's he
 The page carries at most 50 of these; it and stderr name the sources it leaves out, and the
 sources the snapshot's scope did not read.
 
+The heatmap's source can also be one hub on its own (when there are several), a custom role,
+or a set of sources an expectation's `reachableFrom` names by facilities, type or where:
+"some hub" hides a store HUB-02 misses as long as HUB-01 reaches it, and HUB-02's own
+heatmap shows it. These count what `fft network coverage --from <source>` counts. A store
+counts as reached when some member of the role or set reaches it, and reach that depends
+on an item's category or the recipient's address does not count. A store that is itself
+in the set counts as missed unless another member reaches it. The expectation's
+`maxTransitDays` and `maxCost` are not applied, and expectations that name the same
+facilities share one heatmap. An expectation that names a role is that role's heatmap.
+The page carries at most 50 of these; it and stderr name the sources it leaves out, and the
+sources the snapshot's scope did not read.
+
 Choosing a store opens its neighbourhood: what `reach` lists, counted into bundles of one
 kind of source, result and reason, and drawn as lines into the store. It explains every
 facility a finding names and the stores the cells list, up to `--max-facilities` (500);
@@ -366,7 +378,12 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
   `label`, `group` and `from`.
   `neighbourhoods[label]`, whose `sets[profiles[k]]` are
   the bundles for `profiles[k]`, each with `kind`, `result`, `reason`, `count` and up to
-  20 `sources`.
+  20 `sources`. `decided.profilesFrom` says where the kinds of order came from
+  (`declared`, `orders` with `decided.routedOrders`, or `connections`), as `check`'s
+  `Order profiles:` line on stderr does.
+  `decided` says what the page drew with: `configFile` as `--config` gave it (an absolute
+  path by its file name only), `configBase` as its `extends:` wrote it, and how many
+  `expectations` and `suppressions` in force, the counts `check` prints on stderr.
   Give the user the page's path to open.
 - It sends no request and exits 0 whatever it shows; `check` is the gate.
 - The page is the tenant's network, like the snapshot: never put it in a repository or

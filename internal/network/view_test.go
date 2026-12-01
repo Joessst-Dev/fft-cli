@@ -130,6 +130,105 @@ var _ = Describe("a network's view", func() {
 		Expect(v.Findings).To(Equal(map[string]int{network.RulePeerCoverage: 1}))
 		Expect(v.Suppressed).To(BeZero())
 	})
+
+	Context("when a config file decided part of it", func() {
+		It("names the file and its base, and counts the expectations and suppressions it ran with", func() {
+			w := europe()
+			cfg := network.DefaultConfig()
+			cfg.FromFile = true
+			cfg.Expect = []network.Expectation{{Name: "one"}, {Name: "two"}}
+			cfg.Suppress = []network.Suppression{{Rule: network.RulePeerCoverage, Facility: "BER-11"}}
+
+			v := network.New(&w.s).View(cfg, network.ViewOptions{ConfigFile: "test.yaml", ConfigBase: "../base.yaml"})
+
+			Expect(v.Decided.FromFile).To(BeTrue())
+			Expect(v.Decided.ConfigFile).To(Equal("test.yaml"))
+			Expect(v.Decided.ConfigBase).To(Equal("../base.yaml"))
+			Expect(v.Decided.Expectations).To(Equal(2))
+			Expect(v.Decided.Suppressions).To(Equal(1))
+		})
+	})
+
+	Context("when no config file did", func() {
+		It("names none, whatever the caller passed", func() {
+			w := europe()
+
+			v := network.New(&w.s).View(network.DefaultConfig(), network.ViewOptions{ConfigFile: "test.yaml"})
+
+			Expect(v.Decided.FromFile).To(BeFalse())
+			Expect(v.Decided.ConfigFile).To(BeEmpty())
+			Expect(v.Decided.ConfigBase).To(BeEmpty())
+		})
+	})
+})
+
+// Declared profiles carry no routed orders, so the page once read their zero
+// as "the snapshot has no routed orders" (#401). Where the profiles came from is
+// decided once, in Go, and check, coverage and the report all ask it.
+var _ = Describe("where a view's kinds of order came from", func() {
+	declared := func() network.Config {
+		cfg := network.DefaultConfig()
+		cfg.Declared = []network.Profile{network.NewProfile([]network.TagValue{{ID: "orderType", Value: "bulky"}})}
+		return cfg
+	}
+
+	When("the config declares them, though the snapshot holds routed orders", func() {
+		It("names the config, and counts no routed orders", func() {
+			w := europe()
+			v := network.New(&w.s).View(declared(), network.ViewOptions{})
+
+			Expect(v.Decided.ProfilesFrom).To(Equal(network.ProfileOriginDeclared))
+			Expect(v.Decided.RoutedOrders).To(BeZero())
+		})
+	})
+
+	When("the snapshot holds routed orders", func() {
+		It("names the routed orders, and counts them", func() {
+			v := europe().view()
+
+			Expect(v.Decided.ProfilesFrom).To(Equal(network.ProfileOriginOrders))
+			Expect(v.Decided.RoutedOrders).To(Equal(5))
+		})
+	})
+
+	When("the snapshot holds no routed orders", func() {
+		It("names the connections' tags", func() {
+			w := europe()
+			w.s.OrderProfiles = nil
+			v := w.view()
+
+			Expect(v.Decided.ProfilesFrom).To(Equal(network.ProfileOriginConnections))
+			Expect(v.Decided.RoutedOrders).To(BeZero())
+		})
+	})
+
+	DescribeTable("agrees with the check's own profiles",
+		func(cfg func() network.Config, orders []network.OrderProfile) {
+			w := europe()
+			w.s.OrderProfiles = orders
+			n := network.New(&w.s)
+			src, routed := network.ProfileOriginOf(cfg(), n.Check(cfg()).Profiles)
+			v := n.View(cfg(), network.ViewOptions{})
+
+			Expect(v.Decided.ProfilesFrom).To(Equal(src))
+			Expect(v.Decided.RoutedOrders).To(Equal(routed))
+		},
+		Entry("declared", declared, europe().s.OrderProfiles),
+		Entry("routed orders", network.DefaultConfig, europe().s.OrderProfiles),
+		Entry("connections", network.DefaultConfig, nil),
+	)
+
+	It("is worded on the page as the check words it on stderr", func() {
+		// The script has no harness, so this holds its shape: each phrase the
+		// check prints is the one the page prints.
+		script := regexp.MustCompile(`(?s)<script>(.*?)</script>`).FindStringSubmatch(render(europe().view()))[1]
+
+		Expect(script).To(ContainSubstring(`"` + network.ProfileOriginDeclared.Describe(0) + `"`))
+		Expect(script).To(ContainSubstring(`"` + network.ProfileOriginConnections.Describe(0) + `"`))
+		Expect(network.ProfileOriginOrders.Describe(5)).To(Equal("from 5 routed orders"))
+		Expect(script).To(ContainSubstring(`"from " + `))
+		Expect(script).To(ContainSubstring(`" routed orders"`))
+	})
 })
 
 var _ = Describe("the command a report offers to paste", func() {
