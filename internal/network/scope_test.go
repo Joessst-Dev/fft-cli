@@ -132,7 +132,7 @@ var _ = Describe("a check on a snapshot of scope managed", func() {
 		func(from network.ExpectFrom, skipped bool) {
 			cfg := network.DefaultConfig()
 			cfg.Expect = []network.Expectation{{Name: "reached",
-				For: network.ExpectFor{Role: string(network.KindStore)}, ReachableFrom: from}}
+				For: network.ExpectFor{Role: string(network.KindStore)}, ReachableFrom: &from}}
 
 			r := network.New(scoped(hubToBer1)).Check(cfg)
 
@@ -179,7 +179,7 @@ var _ = Describe("a check on a snapshot of scope managed", func() {
 			}
 			cfg.Expect = []network.Expectation{{Name: "from-suppliers",
 				For:           network.ExpectFor{Role: string(network.KindStore)},
-				ReachableFrom: network.ExpectFrom{Role: string(network.KindSupplier), AtLeast: 1}}}
+				ReachableFrom: &network.ExpectFrom{Role: string(network.KindSupplier), AtLeast: 1}}}
 
 			r := network.New(scoped(hubToBer1)).Check(cfg)
 

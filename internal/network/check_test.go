@@ -103,6 +103,59 @@ func germany() *world {
 		edge("st", "BER-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-02")})
 }
 
+// catchAlls is two hubs with a named connection to each of 12 stores, 1-2 days
+// each, and three fallbacks, SHIP-07 to SHIP-09, that reach the same 12 stores
+// through one connection each to their group, North, at 9-12 days. By reach
+// all five stand 12× above the one store that ships to a neighbour.
+func catchAlls() *world {
+	w := newWorld().hub("HUB-01").hub("HUB-02").hub("SHIP-07").hub("SHIP-08").hub("SHIP-09").stores("BER", "DE", 12)
+	group := network.Group{ID: "grp-north", TenantID: "G", Name: "North"}
+	for i := 1; i <= 12; i++ {
+		store := fmt.Sprintf("BER-%02d", i)
+		group.Members = append(group.Members, id(store))
+		to := network.Target{Type: network.TypeManaged, FacilityRef: id(store)}
+		w.edge(fmt.Sprintf("h1-%d", i), "HUB-01", to).edge(fmt.Sprintf("h2-%d", i), "HUB-02", to)
+	}
+	w.s.Groups = []network.Group{group}
+	w.withTransit(1, 2)
+	for _, ship := range []string{"SHIP-07", "SHIP-08", "SHIP-09"} {
+		w.edge("wide-"+ship, ship, network.Target{Type: network.TypeManaged}, in(network.ContextFacilityGroup, "G"))
+	}
+	w.withTransit(9, 12, "SHIP-07", "SHIP-08", "SHIP-09")
+	return w.edge("st", "BER-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-02")})
+}
+
+// storeIDs are the platform ids of BER-01 to BER-n.
+func storeIDs(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = id(fmt.Sprintf("BER-%02d", i+1))
+	}
+	return out
+}
+
+// withTransit gives the connections of the named sources, or every connection
+// when none is named, a transit of min to max days.
+func (w *world) withTransit(minDays, maxDays float64, sources ...string) *world {
+	for k := range w.s.Edges {
+		e := &w.s.Edges[k]
+		if len(sources) == 0 || slices.ContainsFunc(sources, func(s string) bool { return id(s) == e.Source }) {
+			e.Transit = &network.Transit{Min: minDays, Max: maxDays}
+		}
+	}
+	return w
+}
+
+// setAside is what a report set aside as hubs, by label and reason.
+func setAside(w *world, r network.Report) map[string]string {
+	n := network.New(&w.s)
+	out := map[string]string{}
+	for _, a := range r.Roles.HubsSetAside {
+		out[n.Facility(a.Index).Label()] = a.Reason
+	}
+	return out
+}
+
 var _ = Describe("checking a network", func() {
 	Describe("the roles it infers", func() {
 		It("takes the facilities whose reach stands far above the rest as hubs", func() {
@@ -148,6 +201,201 @@ var _ = Describe("checking a network", func() {
 			r.Roles.Hubs.Each(func(i int) { hubs = append(hubs, n.Facility(i).Label()) })
 			Expect(hubs).To(Equal([]string{"HUB-01", "HUB-02"}))
 			Expect(r.Roles.Stores.Count()).To(Equal(40))
+		})
+
+		Describe("a facility that reaches as far as a hub through one slow connection", func() {
+			hubs := func(w *world, r network.Report) []string { return labels(network.New(&w.s), r.Roles.Hubs) }
+
+			It("is set aside, with the connection as the reason, and the hubs are the rest", func() {
+				w := catchAlls()
+
+				r := w.check()
+
+				Expect(hubs(w, r)).To(Equal([]string{"HUB-01", "HUB-02"}))
+				Expect(setAside(w, r)).To(Equal(map[string]string{
+					"SHIP-07": "one connection to group North, 9-12 days, over 2× the hubs' median of 2 days",
+					"SHIP-08": "one connection to group North, 9-12 days, over 2× the hubs' median of 2 days",
+					"SHIP-09": "one connection to group North, 9-12 days, over 2× the hubs' median of 2 days",
+				}))
+				Expect(labels(network.New(&w.s), r.Roles.Stores)).To(ContainElements("SHIP-07", "SHIP-08", "SHIP-09"))
+				Expect(r.Roles.HubCut).To(Equal(12))
+			})
+
+			It("takes the cut again without it, when it reaches further than the hubs", func() {
+				// Unnarrowed, the fallbacks reach 16 (every other facility): the first cut
+				// is 12/1 under all five; without them the hubs stand 12× above the store.
+				w := catchAlls()
+				for k := range w.s.Edges {
+					w.s.Edges[k].Context = nil
+				}
+
+				r := w.check()
+
+				Expect(hubs(w, r)).To(Equal([]string{"HUB-01", "HUB-02"}))
+				Expect(setAside(w, r)).To(HaveKeyWithValue("SHIP-07",
+					"one connection to any MANAGED_FACILITY, 9-12 days, over 2× the hubs' median of 2 days"))
+				Expect(r.Roles.HubCut).To(Equal(12))
+				Expect(r.Roles.HubJump).To(Equal(12.0))
+			})
+
+			It("stays a hub when its transit is at most twice the hubs' median", func() {
+				w := catchAlls().withTransit(3, 4, "SHIP-07", "SHIP-08", "SHIP-09")
+
+				r := w.check()
+
+				Expect(hubs(w, r)).To(ConsistOf("HUB-01", "HUB-02", "SHIP-07", "SHIP-08", "SHIP-09"))
+				Expect(r.Roles.HubsSetAside).To(BeEmpty())
+			})
+
+			It("stays a hub when a second connection adds to its reach, however slow", func() {
+				w := catchAlls().edge("more", "SHIP-07", network.Target{Type: network.TypeManaged, FacilityRef: id("HUB-01")}).
+					withTransit(9, 12, "SHIP-07")
+
+				r := w.check()
+
+				Expect(hubs(w, r)).To(ConsistOf("HUB-01", "HUB-02", "SHIP-07"))
+				Expect(setAside(w, r)).To(HaveLen(2))
+			})
+
+			It("is set aside when a second connection adds nothing to its reach", func() {
+				// BER-01 is inside group North already: the lane to it is redundant, so
+				// SHIP-07..09 still reach everything through their one wide connection.
+				// Counting connections would keep all three as hubs, and let their
+				// 9-12 days into the yardstick.
+				w := catchAlls()
+				for _, ship := range []string{"SHIP-07", "SHIP-08", "SHIP-09"} {
+					w.edge("lane-"+ship, ship, network.Target{Type: network.TypeManaged, FacilityRef: id("BER-01")}).
+						withTransit(9, 12, ship)
+				}
+
+				r := w.check()
+
+				Expect(hubs(w, r)).To(Equal([]string{"HUB-01", "HUB-02"}))
+				Expect(setAside(w, r)).To(HaveLen(3))
+			})
+
+			DescribeTable("judges the fastest of several connections that each reach everything, whatever order the API lists them in",
+				func(fastFirst bool) {
+					// SHIP-07 has a 9-12 day connection and a 1-2 day one to the same group.
+					// Judging whichever came first set it aside or kept it by edge order,
+					// and quoted the slow connection in the reason.
+					w := catchAlls()
+					slow := w.s.Edges[slices.IndexFunc(w.s.Edges, func(e network.Edge) bool { return e.ID == "wide-SHIP-07" })]
+					w.s.Edges = slices.DeleteFunc(w.s.Edges, func(e network.Edge) bool { return e.ID == "wide-SHIP-07" })
+					fast := slow
+					fast.ID = "fast-SHIP-07"
+					fast.Transit = &network.Transit{Min: 1, Max: 2}
+					if fastFirst {
+						w.s.Edges = append(w.s.Edges, fast, slow)
+					} else {
+						w.s.Edges = append(w.s.Edges, slow, fast)
+					}
+
+					r := w.check()
+
+					Expect(hubs(w, r)).To(ConsistOf("HUB-01", "HUB-02", "SHIP-07"))
+					Expect(setAside(w, r)).To(HaveLen(2))
+				},
+				Entry("fast connection first", true),
+				Entry("slow connection first", false),
+			)
+
+			DescribeTable("quotes the fastest connection when every one that reaches everything is slow, whatever order the API lists them in",
+				func(quickerFirst bool) {
+					// The reason must name the 7-8 day connection, not the 9-12 day one
+					// that happens to be listed first: first-wins selection quoted the
+					// slow one whenever it came earlier in the snapshot.
+					w := catchAlls()
+					quicker := w.s.Edges[slices.IndexFunc(w.s.Edges, func(e network.Edge) bool { return e.ID == "wide-SHIP-07" })]
+					quicker.ID = "quicker-SHIP-07"
+					quicker.Transit = &network.Transit{Min: 7, Max: 8}
+					if quickerFirst {
+						w.s.Edges = append([]network.Edge{quicker}, w.s.Edges...)
+					} else {
+						w.s.Edges = append(w.s.Edges, quicker)
+					}
+
+					r := w.check()
+
+					Expect(setAside(w, r)).To(HaveKeyWithValue("SHIP-07", And(ContainSubstring("7-8 days"), Not(ContainSubstring("9-12")))))
+				},
+				Entry("quicker connection first", true),
+				Entry("slower connection first", false),
+			)
+
+			It("is a documented limit: fallbacks that reach further than the real hubs by the hub ratio stay hubs", func() {
+				// 30 stores; two regional hubs of six named connections each, and three
+				// unnarrowed fallbacks. The first cut falls between the fallbacks and the
+				// hubs, so no hub is above it to measure them by. Ranking the several-
+				// connection facilities among themselves to find a yardstick would take
+				// ship-from-store stores for the hubs (next spec): a catch-all left among
+				// the hubs is a false positive to review, a real hub set aside inverts
+				// the network.
+				w := newWorld().hub("HUB-01").hub("HUB-02").hub("SHIP-07").hub("SHIP-08").hub("SHIP-09").stores("BER", "DE", 30)
+				for _, hub := range []string{"HUB-01", "HUB-02"} {
+					for k := 1; k <= 6; k++ {
+						w.edge(fmt.Sprintf("%s-%d", hub, k), hub, network.Target{Type: network.TypeManaged, FacilityRef: id(fmt.Sprintf("BER-%02d", k))})
+					}
+				}
+				w.withTransit(1, 2)
+				for _, ship := range []string{"SHIP-07", "SHIP-08", "SHIP-09"} {
+					w.edge("wide-"+ship, ship, network.Target{Type: network.TypeManaged}).withTransit(9, 12, ship)
+				}
+
+				r := w.check()
+
+				Expect(hubs(w, r)).To(ConsistOf("SHIP-07", "SHIP-08", "SHIP-09"))
+				Expect(r.Roles.HubsSetAside).To(BeEmpty())
+			})
+
+			It("never sets the real hubs aside because a store has several lanes", func() {
+				// Each hub reaches all 30 stores through one wildcard connection at 3 days;
+				// BER-01 ships to six neighbours at 1 day. The store's lanes are not a hub
+				// tier to measure the hubs by: before this was fixed, both hubs were set
+				// aside and the store became the only hub.
+				w := newWorld().hub("HUB-01").hub("HUB-02").stores("BER", "DE", 30).
+					edge("h1", "HUB-01", network.Target{Type: network.TypeManaged}, in(network.ContextFacility, storeIDs(30)...)).
+					edge("h2", "HUB-02", network.Target{Type: network.TypeManaged}, in(network.ContextFacility, storeIDs(30)...)).
+					withTransit(3, 3)
+				for k := 2; k <= 7; k++ {
+					w.edge(fmt.Sprintf("st-%d", k), "BER-01", network.Target{Type: network.TypeManaged, FacilityRef: id(fmt.Sprintf("BER-%02d", k))})
+				}
+				w.withTransit(1, 1, "BER-01")
+
+				r := w.check()
+
+				Expect(hubs(w, r)).To(Equal([]string{"HUB-01", "HUB-02"}))
+				Expect(r.Roles.HubsSetAside).To(BeEmpty())
+			})
+
+			It("stays a hub when the transit times are unknown, as before", func() {
+				w := catchAlls()
+				for k := range w.s.Edges {
+					w.s.Edges[k].Transit = nil
+				}
+
+				r := w.check()
+
+				Expect(hubs(w, r)).To(ConsistOf("HUB-01", "HUB-02", "SHIP-07", "SHIP-08", "SHIP-09"))
+				Expect(r.Roles.HubsSetAside).To(BeEmpty())
+			})
+
+			It("is not judged when no hub has more than one connection to measure it by", func() {
+				// Every facility above the cut has one connection: no yardstick, so
+				// SHIP-07's 12 days is not held against HUB-01's and HUB-02's 2.
+				w := newWorld().hub("HUB-01").hub("HUB-02").hub("SHIP-07").stores("BER", "DE", 12).
+					edge("h1", "HUB-01", network.Target{Type: network.TypeManaged}, in(network.ContextFacility, storeIDs(12)...)).
+					edge("h2", "HUB-02", network.Target{Type: network.TypeManaged}, in(network.ContextFacility, storeIDs(12)...)).
+					withTransit(1, 2).
+					edge("wide", "SHIP-07", network.Target{Type: network.TypeManaged}, in(network.ContextFacility, storeIDs(12)...)).
+					withTransit(9, 12, "SHIP-07").
+					edge("st", "BER-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-02")})
+
+				r := w.check()
+
+				Expect(hubs(w, r)).To(ConsistOf("HUB-01", "HUB-02", "SHIP-07"))
+				Expect(r.Roles.HubsSetAside).To(BeEmpty())
+			})
 		})
 
 		It("groups the stores by country, largest group first", func() {

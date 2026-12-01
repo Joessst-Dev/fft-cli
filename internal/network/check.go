@@ -26,7 +26,7 @@ const (
 
 // RuleIDs are the rules a check runs, in the order it reports them.
 func RuleIDs() []string {
-	return []string{RuleNoSource, RulePeerCoverage, RuleExpect, RuleDanglingRef, RuleOfflineRef,
+	return []string{RuleNoSource, RulePeerCoverage, RuleFacilityUngrouped, RuleExpect, RuleDanglingRef, RuleOfflineRef,
 		RuleDuplicateEdge, RuleStrategyInUse, RuleStrategyCategory, RuleStrategyInactive, RuleStrategyExpired,
 		RuleStrategyFallback, RuleStrategyNoRating, RuleToolkitHardcodeID,
 		RuleConnectionNeverDelivers, RuleConnectionNoCutoff, RuleConnectionCostOutlier, RuleConfigDrift}
@@ -127,6 +127,9 @@ func (n *Network) Check(cfg Config) Report {
 		if run(RulePeerCoverage) {
 			r.Findings = append(r.Findings, peer...)
 		}
+	}
+	if run(RuleFacilityUngrouped) {
+		r.Findings = append(r.Findings, n.ungrouped(cfg, r)...)
 	}
 	if run(RuleDanglingRef) {
 		r.Findings = append(r.Findings, n.danglingRefs()...)
@@ -590,8 +593,12 @@ func (n *Network) duplicateEdges() []Finding {
 			Subject:    source,
 			Facilities: []string{source},
 			Detail:     fmt.Sprintf("%d connections of %s are the same connection: %s", len(ids), source, strings.Join(capped(ids), ", ")),
-			Evidence:   map[string]any{"connections": capped(ids)},
-			Next:       "Keep one. Which one the router uses is not defined, so a later edit to one of them may not take effect.",
+			// Uncapped, unlike the other findings' evidence: a baseline matches the
+			// group id by id, and a capped window would shift when one copy is
+			// deleted, reading a shrunk group as new. A group is bounded by one
+			// facility's connections; only the prose is cut short.
+			Evidence: map[string]any{"connections": ids},
+			Next:     "Keep one. Which one the router uses is not defined, so a later edit to one of them may not take effect.",
 		}
 		// The transit time is not part of the key — the router cannot tell the
 		// connections apart either way — but "keep one" would silently drop one of
@@ -613,7 +620,7 @@ func distinctTransits(edges []*Edge) []string {
 	for _, e := range edges {
 		t := "none"
 		if e.Transit != nil {
-			t = fmt.Sprintf("%g-%g days", e.Transit.Min, e.Transit.Max)
+			t = transitDays(e.Transit)
 		}
 		if !slices.Contains(out, t) {
 			out = append(out, t)
@@ -621,6 +628,9 @@ func distinctTransits(edges []*Edge) []string {
 	}
 	return out
 }
+
+// transitDays is a transit time for a sentence, as "1-2 days".
+func transitDays(t *Transit) string { return fmt.Sprintf("%g-%g days", t.Min, t.Max) }
 
 // edgeKey is what makes two connections the same connection.
 func (n *Network) edgeKey(e *Edge) string {
@@ -787,11 +797,24 @@ func undefinedRole(exp Expectation, role string) Finding {
 
 // expectations checks each declared expectation: every facility it is about
 // is reached by at least AtLeast, and at most AtMost, distinct sources of its
-// role, for every order profile.
+// role, for every order profile, and carries the data its Has says.
 func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 	var out []Finding
 	var skipped []Skipped
 	for _, exp := range cfg.Expect {
+		// The facilities the expectation is about come first: has is judged on
+		// them even when the reach part cannot be.
+		forSet, ok := r.roleSet(exp.For.Role)
+		if !ok {
+			out = append(out, undefinedRole(exp, exp.For.Role))
+			continue
+		}
+		targets := forSet.Clone()
+		targets.And(n.Select(&Selector{Where: exp.For.Where}))
+		out = append(out, n.expectHas(exp, targets)...)
+		if !exp.ReachableFrom.given() {
+			continue
+		}
 		if reason := n.cannotJudgeCost(exp); reason != "" {
 			skipped = append(skipped, Skipped{Rule: exp.Name, Reason: reason})
 			continue
@@ -800,28 +823,21 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 			skipped = append(skipped, Skipped{Rule: exp.Name, Reason: reason})
 			continue
 		}
-		forSet, ok := r.roleSet(exp.For.Role)
-		if !ok {
-			out = append(out, undefinedRole(exp, exp.For.Role))
-			continue
-		}
-		targets := forSet.Clone()
-		targets.And(n.Select(&Selector{Where: exp.For.Where}))
 		// Only the profiles the expectation is scoped to are evaluated, which also
 		// shrinks the work sourceCounts does. An expectation none of them matches
 		// yields no finding: validate warns about that against a snapshot.
 		profiles := expectationProfiles(exp, r.Profiles)
-		if sel := exp.ReachableFrom.selector(); sel != nil {
+		if sel := exp.reach().selector(); sel != nil {
 			out = append(out, n.expectFromSet(exp, sel, targets, profiles)...)
 			continue
 		}
 		// Only the role form names a role: a named set has none to look up.
-		sources, ok := r.roleSet(exp.ReachableFrom.Role)
+		sources, ok := r.roleSet(exp.reach().Role)
 		if !ok {
-			out = append(out, undefinedRole(exp, exp.ReachableFrom.Role))
+			out = append(out, undefinedRole(exp, exp.reach().Role))
 			continue
 		}
-		counts := n.sourceCounts(sources, targets, profiles, exp.ReachableFrom.MaxTransitDays, exp.ReachableFrom.MaxCost)
+		counts := n.sourceCounts(sources, targets, profiles, exp.reach().MaxTransitDays, exp.reach().MaxCost)
 
 		type short struct {
 			profiles []string
@@ -831,7 +847,7 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 		for p, pc := range profiles {
 			targets.Each(func(i int) {
 				have := counts[p][i]
-				if have >= exp.ReachableFrom.AtLeast {
+				if have >= exp.reach().AtLeast {
 					return
 				}
 				s, ok := shorts[i]
@@ -845,10 +861,10 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 		}
 
 		within := ""
-		if d := exp.ReachableFrom.MaxTransitDays; d != nil {
+		if d := exp.reach().MaxTransitDays; d != nil {
 			within = fmt.Sprintf(" within %g days", *d)
 		}
-		if c := exp.ReachableFrom.MaxCost; c != nil {
+		if c := exp.reach().MaxCost; c != nil {
 			within += fmt.Sprintf(" at a cost of at most %g", *c)
 		}
 		for _, i := range sortedKeys(shorts) {
@@ -860,13 +876,13 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 				Facilities: []string{f.Label()},
 				Profiles:   s.profiles,
 				Detail: fmt.Sprintf("%s: %s %s it%s, and at least %d should",
-					exp.Name, roleCount(s.least, exp.ReachableFrom.Role), verb(s.least, "reaches", "reach"),
-					within, exp.ReachableFrom.AtLeast),
+					exp.Name, roleCount(s.least, exp.reach().Role), verb(s.least, "reaches", "reach"),
+					within, exp.reach().AtLeast),
 				Evidence: map[string]any{"expectation": exp.Name, "have": s.least,
-					"want": exp.ReachableFrom.AtLeast, "profiles": len(s.profiles), "of": len(profiles)},
+					"want": exp.reach().AtLeast, "profiles": len(s.profiles), "of": len(profiles)},
 				Next: fmt.Sprintf("Find the %s whose connections should reach it and the context entry or "+
 					"exclusion that leaves it out — or, if the expectation is wrong for it, narrow its 'for'.",
-					roleNouns(exp.ReachableFrom.Role)),
+					roleNouns(exp.reach().Role)),
 			})
 		}
 		out = append(out, n.overReached(exp, profiles, sources, targets, counts)...)
@@ -887,7 +903,7 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 // them: judging the report's full list against it would read another
 // profile's counts, or past the end, once an expectation names profiles.
 func (n *Network) overReached(exp Expectation, profiles []ProfileCount, sources, targets Bitset, counts [][]int) []Finding {
-	most := exp.ReachableFrom.AtMost
+	most := exp.reach().AtMost
 	if most == nil {
 		return nil
 	}
@@ -925,24 +941,24 @@ func (n *Network) overReached(exp Expectation, profiles []ProfileCount, sources,
 	for i, x := range over {
 		failing[i] = x.failing
 	}
-	carriers := n.reachingEdges(sources, subjects, profiles, failing, exp.ReachableFrom.MaxTransitDays,
-		exp.ReachableFrom.MaxCost)
+	carriers := n.reachingEdges(sources, subjects, profiles, failing, exp.reach().MaxTransitDays,
+		exp.reach().MaxCost)
 
 	within := ""
-	if d := exp.ReachableFrom.MaxTransitDays; d != nil {
+	if d := exp.reach().MaxTransitDays; d != nil {
 		within = fmt.Sprintf(" within %g days", *d)
 	}
 	// The upper bound counts only connections within the ceiling, so the
 	// message must say so: without it, "at most 0 hubs should" reads as a ban
 	// on every hub, which is a stricter invariant than the one configured.
-	if c := exp.ReachableFrom.MaxCost; c != nil {
+	if c := exp.reach().MaxCost; c != nil {
 		within += fmt.Sprintf(" at a cost of at most %g", *c)
 	}
 	// The sources are a role's facilities, or the members of a named set. A
 	// custom role is the user's word, which is never inflected (see roleCount).
 	count, roles := func(n int) string { return plural(n, "facility") }, "facilities"
-	if !exp.ReachableFrom.namesSet() {
-		role := exp.ReachableFrom.Role
+	if !exp.reach().namesSet() {
+		role := exp.reach().Role
 		count, roles = func(n int) string { return roleCount(n, role) }, roleNouns(role)
 	}
 	var out []Finding
@@ -1155,7 +1171,7 @@ func (n *Network) eachSourceReach(sources, targets Bitset, profiles []ProfileCou
 // profile here, the reach and the counts the upper bound reads, is indexed by
 // them.
 func (n *Network) expectFromSet(exp Expectation, sel *Selector, targets Bitset, profiles []ProfileCount) []Finding {
-	rf := exp.ReachableFrom
+	rf := exp.reach()
 	// An offline facility supplies nothing, so a member that is offline cannot
 	// count toward atLeast, and is not reported as a member that fails to reach:
 	// the roles drop offline facilities the same way.
@@ -1318,7 +1334,11 @@ func (n *Network) drift(cfg Config, r Report) ([]Finding, []Skipped) {
 		// between the hubs and the stores.
 		n.withoutNotHubs(candidates, cfg.Hub)
 		// The file's minJump, when it sets one, is already in cfg.HubRatio.
-		inferred, cut, _ := n.relativeHubs(candidates, cfg.HubRatio)
+		inferred, cut, _, aside := n.inferHubs(candidates, cfg.HubRatio)
+		setAside := map[int]HubSetAside{}
+		for _, a := range aside {
+			setAside[a.Index] = a
+		}
 
 		for _, ref := range cfg.Hub.Facilities {
 			i, ok := n.lookupAny(ref)
@@ -1338,6 +1358,16 @@ func (n *Network) drift(cfg Config, r Report) ([]Finding, []Skipped) {
 				Reason: n.scopeReason(unread)})
 		}
 		r.Roles.Hubs.Each(func(i int) {
+			if a, ok := setAside[i]; ok {
+				// Not "would not call a hub": by reach it is one, and the detail must
+				// say what the heuristics held against it.
+				add(n.Facility(i).Label(),
+					fmt.Sprintf("pinned as a hub, but it reaches %s through %s, which the heuristics set aside as a fallback, not a hub",
+						plural(a.Reach, "facility"), a.Reason),
+					"If it is a supply hub after all, suppress this finding; otherwise take it out of roles.hub and list it under notHubs.",
+					map[string]any{"reach": a.Reach, "connection": a.Connection})
+				return
+			}
 			if !inferred.Has(i) && !n.unread.Has(i) {
 				reach := n.reachOf(i)
 				add(n.Facility(i).Label(),

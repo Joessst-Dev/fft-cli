@@ -55,15 +55,30 @@ func (n *Network) InferFile(now time.Time) []byte {
 		line(1, "hub:")
 		line(2, "facilities:")
 		r.Roles.Hubs.Each(func(i int) { line(3, "- %s", quote(n.Facility(i).Label())) })
-		comment(2, "A facility that reaches many others through one wide connection, and\n"+
-			"that you reviewed as not a hub, is not pinned. List it under notHubs\n"+
-			"instead: it is then never reported as an unpinned hub, nor counted as one.\n"+
-			"notHubs: [SHIP-07]")
+		if len(r.Roles.HubsSetAside) == 0 {
+			comment(2, "A facility that reaches many others through one wide connection, and\n"+
+				"that you reviewed as not a hub, is not pinned. List it under notHubs\n"+
+				"instead: it is then never reported as an unpinned hub, nor counted as one.\n"+
+				"notHubs: [SHIP-07]")
+		}
 	} else {
 		comment(1, "No facility's connections reach %g× more facilities than the next one's,\n"+
 			"so the network has no hub tier. Chosen by reach until you pin some.", cfg.HubRatio)
 		line(1, "hub:")
 		line(2, "outDegree: %s", OutDegreeRelative)
+	}
+	if aside := r.Roles.HubsSetAside; len(aside) > 0 {
+		// Written out rather than left to the next run, which would set them aside
+		// again anyway: the reviewer sees each one and its reason in one place, and
+		// a pinned hub list is held to a ranking without them.
+		comment(2, "%s as far as a hub, all of it through one connection much\n"+
+			"slower than the hubs': fallbacks, not supply hubs. Delete an entry that is\n"+
+			"a hub after all, and pin it above.", reachCount(len(aside)))
+		line(2, "notHubs:")
+		for _, a := range aside {
+			comment(3, "%s", a.Reason)
+			line(3, "- %s", quote(n.Facility(a.Index).Label()))
+		}
 	}
 	comment(1, "Other kinds of facility can be named here too, and then used in expect, as in\n"+
 		"  webshop: {type: MANAGED_FACILITY, where: {customAttributes.kind: online}}\n"+
@@ -195,6 +210,14 @@ var notSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
 func slug(s string) string {
 	return strings.Trim(notSlug.ReplaceAllString(strings.ToLower(s), "-"), "-")
+}
+
+// reachCount opens the notHubs comment: "1 facility reaches", "3 facilities reach".
+func reachCount(n int) string {
+	if n == 1 {
+		return "1 facility reaches"
+	}
+	return fmt.Sprintf("%d facilities reach", n)
 }
 
 // quote writes s as a YAML scalar, quoted only when it has to be.

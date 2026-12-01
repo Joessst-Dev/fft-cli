@@ -23,15 +23,22 @@ runs in CI, offline, and as often as you like against the same data.
   fft network check --rule no-source --rule peer-coverage
   fft network check -o json | jq -r '.[] | select(.rule == "peer-coverage") | .subject'
 
+On a network with known gaps, keep one run and report only what changed since:
+
+  fft network check -o json > check.json
+  fft network check --baseline check.json
+
 The rules:
 
-  no-source       a store no online source reaches, for some kind of order
-  peer-coverage   a store no hub (or supplier) reaches, although one reaches at
-                  least 90% of the stores in its country (groups of 10 or more)
-  dangling-ref    a target, exclusion or context value that names a facility,
-                  group or tag value the network does not have
-  offline-ref     an offline facility that connections still lead to
-  duplicate-edge  connections of one source that are the same connection
+  no-source           a store no online source reaches, for some kind of order
+  peer-coverage       a store no hub (or supplier) reaches, although one reaches at
+                      least 90% of the stores in its country (groups of 10 or more)
+  facility-ungrouped  a store in no facility group, although at least 90% of the
+                      stores in its country are in one (groups of 10 or more)
+  dangling-ref        a target, exclusion or context value that names a facility,
+                      group or tag value the network does not have
+  offline-ref         an offline facility that connections still lead to
+  duplicate-edge      connections of one source that are the same connection
 
 With fft-network.yaml, also:
 
@@ -64,20 +71,36 @@ rules are skipped, stderr names them, and 'fft network snapshot' takes a new one
 
 A kind of order is the tags it carries, as far as any connection reads them,
 taken from the orders the snapshot's decision logs routed. Hubs are the facilities
-whose connections reach far more facilities than anybody else's. What the check
+whose connections reach far more facilities than anybody else's, unless all of
+that reach comes through one connection much slower than the hubs': such a
+fallback catch-all is set aside, and stderr says which and why. What the check
 decided about both is printed on stderr, with how many of each country's stores a
 hub and a supplier reach: a gap most of a country shares is no outlier, and only
 that line shows it.
 
 stdout carries the findings and nothing else; -o json adds each one's evidence
 and next step. Exit 0 means no problems; exit 11 means the check ran and found
-some. Fixing a gap is a change to the network, and that is its owner's decision.`
+some. Fixing a gap is a change to the network, and that is its owner's decision.
+
+With --baseline, stdout carries the new findings and the resolved ones, and
+stderr counts the unchanged. A finding is the same as the baseline's by its rule,
+its subject and its order profile, and by the connection, expectation or
+strategy node where the rule has several per subject (a strategy by its ids, so
+a rename is not news; a duplicate group by each connection id); its text and
+counts may change. Exit 11 means a new finding, whatever else is open; --fail-on any
+brings back exit 11 for any finding. -o json prints one document, with each
+finding marked new or unchanged and the resolved ones listed apart, which is
+also readable as the next baseline. A baseline written by an fft that kept less
+cannot be matched, and is refused with exit 3.`
 
 func newNetworkCheckCmd(deps *Deps) *cobra.Command {
 	var (
 		snapshot   string
 		configPath string
 		rules      []string
+		baseline   string
+		show       string
+		failOn     string
 	)
 
 	cmd := &cobra.Command{
@@ -87,10 +110,23 @@ func newNetworkCheckCmd(deps *Deps) *cobra.Command {
 		Args:  usageArgs(cobra.NoArgs),
 
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateBaselineFlags(cmd, baseline, show, failOn); err != nil {
+				return err
+			}
 			for _, r := range rules {
 				if !slices.Contains(network.RuleIDs(), r) {
 					return exitcode.UsageError{Err: fmt.Errorf("unknown --rule %q: want one of %s",
 						r, strings.Join(network.RuleIDs(), ", "))}
+				}
+			}
+
+			// Read before the check: a baseline that cannot be matched fails
+			// at once, not after the work.
+			var base *network.Baseline
+			if baseline != "" {
+				var err error
+				if base, err = network.ReadBaseline(baseline); err != nil {
+					return err
 				}
 			}
 
@@ -120,6 +156,9 @@ func newNetworkCheckCmd(deps *Deps) *cobra.Command {
 
 			describeCheck(deps, path, n, cfg, report)
 			describeSkipped(deps, report.Skipped)
+			if base != nil {
+				return renderComparison(deps, report, network.Compare(report, cfg, base), base.Path, show, failOn)
+			}
 			return renderFindings(deps, report)
 		},
 	}
@@ -130,8 +169,40 @@ func newNetworkCheckCmd(deps *Deps) *cobra.Command {
 		"The config file; when it is the default and does not exist, the check infers everything")
 	f.StringArrayVar(&rules, "rule", nil, "Run only this rule (repeatable): "+strings.Join(network.RuleIDs(), ", "))
 	registerEnumCompletion(cmd, "rule", network.RuleIDs())
+	f.StringVar(&baseline, "baseline", "",
+		"Compare with the output of an earlier check, and report only what changed")
+	f.StringVar(&show, "baseline-show", "", "With --baseline, also list the findings that did not change: unchanged")
+	registerEnumCompletion(cmd, "baseline-show", []string{baselineShowUnchanged})
+	f.StringVar(&failOn, "fail-on", failOnNew, "With --baseline, exit 11 for: new (a new finding) or any (any finding)")
+	registerEnumCompletion(cmd, "fail-on", []string{failOnNew, failOnAny})
 
 	return cmd
+}
+
+const (
+	baselineShowUnchanged = "unchanged"
+	failOnNew             = "new"
+	failOnAny             = "any"
+)
+
+// validateBaselineFlags refuses what could only be a mistake before any work is
+// done: a value that is no choice, or an option about a baseline without one,
+// which would read as a comparison that was never made.
+func validateBaselineFlags(cmd *cobra.Command, baseline, show, failOn string) error {
+	if show != "" && show != baselineShowUnchanged {
+		return exitcode.UsageError{Err: fmt.Errorf("unknown --baseline-show %q: want %s", show, baselineShowUnchanged)}
+	}
+	if failOn != failOnNew && failOn != failOnAny {
+		return exitcode.UsageError{Err: fmt.Errorf("unknown --fail-on %q: want %s or %s", failOn, failOnNew, failOnAny)}
+	}
+	if baseline == "" {
+		for _, name := range []string{"baseline-show", "fail-on"} {
+			if cmd.Flags().Changed(name) {
+				return exitcode.UsageError{Err: fmt.Errorf("--%s compares with an earlier check: name one with --baseline", name)}
+			}
+		}
+	}
+	return nil
 }
 
 // snapshotPath is --snapshot, or the active project's snapshot. Naming a file
@@ -199,6 +270,10 @@ func countOf(n int, noun string) string {
 	return strconv.Itoa(n) + " " + noun + "s"
 }
 
+// maxSetAside is how many facilities set aside as hubs the stderr note names,
+// each with its reason; 'fft network infer' writes all of them out.
+const maxSetAside = 3
+
 // describeCheck tells the person on stderr what the check assumed. A finding is
 // only as good as the roles and kinds of order behind it, and those were guessed.
 func describeCheck(deps *Deps, path string, n *network.Network, cfg network.Config, r network.Report) {
@@ -221,6 +296,17 @@ func describeCheck(deps *Deps, path string, n *network.Network, cfg network.Conf
 			hubs, r.Roles.HubCut, r.Roles.HubJump)
 	default:
 		note("Hubs: none. No facility's connections reach %g× more facilities than the next one's.", cfg.HubRatio)
+	}
+	if aside := r.Roles.HubsSetAside; len(aside) > 0 {
+		reasons := make([]string, 0, min(len(aside), maxSetAside))
+		for _, a := range aside[:min(len(aside), maxSetAside)] {
+			reasons = append(reasons, fmt.Sprintf("%s (%s)", n.Facility(a.Index).Label(), a.Reason))
+		}
+		if more := len(aside) - len(reasons); more > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d more", more))
+		}
+		note("Set aside as hubs: %d, reaching as far through one slow connection each: %s.",
+			len(aside), strings.Join(reasons, "; "))
 	}
 	note("Stores: %d. Suppliers: %d.", r.Roles.Stores.Count(), r.Roles.Suppliers.Count())
 	describeCustomRoles(deps, r.Roles)
@@ -324,6 +410,58 @@ func renderFindings(deps *Deps, r network.Report) error {
 	return &problemsError{findings: len(r.Findings)}
 }
 
+// renderComparison prints what changed since the baseline and turns a new
+// finding into exit 11. The unchanged are counted on stderr, and listed only on
+// request: the point of a baseline is that they do not drown the news.
+func renderComparison(deps *Deps, r network.Report, c network.Comparison, baseline, show, failOn string) error {
+	note := deps.Printer.Notef
+	note("Baseline %s: %d new, %d resolved, %d unchanged.", baseline, c.Counts.New, c.Counts.Resolved, c.Counts.Unchanged)
+	if c.NotCompared > 0 {
+		note("Not compared: %s of the baseline whose rule did not run in full.", countOf(c.NotCompared, "finding"))
+	}
+	if c.NowSuppressed > 0 {
+		note("Now suppressed by the config: %s of the baseline.", countOf(c.NowSuppressed, "finding"))
+	}
+
+	labels := newProfileLabels(r.Profiles)
+	var rows [][]string
+	row := func(status string, f network.Finding) {
+		rows = append(rows, []string{status, f.Rule, f.Subject, profilesCell(f.Profiles, len(r.Profiles), labels), f.Detail})
+	}
+	for _, f := range c.Findings {
+		if f.Baseline == network.BaselineNew {
+			row(f.Baseline, f.Finding)
+		}
+	}
+	for _, f := range c.Resolved {
+		row(network.BaselineResolved, f)
+	}
+	if show == baselineShowUnchanged {
+		for _, f := range c.Findings {
+			if f.Baseline == network.BaselineUnchanged {
+				row(f.Baseline, f.Finding)
+			}
+		}
+	}
+
+	table := output.Rows{Headers: []string{"BASELINE", "RULE", "SUBJECT", "PROFILES", "DETAIL"}, Rows: rows}
+	if len(rows) == 0 && deps.Printer.Format() == output.Table {
+		// Not Printer.Empty: that is for a list, and under -o json this is a
+		// document with counts, which is printed below.
+		note("No changes since the baseline.")
+	} else if err := deps.Printer.Render(table, c); err != nil {
+		return err
+	}
+
+	switch {
+	case c.Counts.New > 0:
+		return &problemsError{findings: c.Counts.New, qualifier: "new "}
+	case failOn == failOnAny && len(r.Findings) > 0:
+		return &problemsError{findings: len(r.Findings)}
+	}
+	return nil
+}
+
 // profilesCell fits a finding's order profiles in a table cell.
 func profilesCell(profiles []string, of int, labels profileLabels) string {
 	switch {
@@ -364,13 +502,17 @@ func (l profileLabels) of(profile string) string {
 
 // problemsError is a check that ran and found problems: exit 11, after the
 // findings are on stdout.
-type problemsError struct{ findings int }
+type problemsError struct {
+	findings int
+	// qualifier is "new " when only what changed since a baseline counts.
+	qualifier string
+}
 
 func (e *problemsError) Error() string {
 	if e.findings == 1 {
-		return "the check found 1 problem"
+		return "the check found 1 " + e.qualifier + "problem"
 	}
-	return fmt.Sprintf("the check found %d problems", e.findings)
+	return fmt.Sprintf("the check found %d %sproblems", e.findings, e.qualifier)
 }
 
 // ExitCode is 11: the check worked, and its answer is no.

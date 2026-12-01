@@ -468,16 +468,25 @@ const (
 	ProfilesDeclared         = "declared"
 )
 
-// Expectation is an invariant the team declares: every store a selector picks
-// is reachable from at least AtLeast, and at most AtMost, sources of a role, or
-// of a set of facilities the expectation names.
+// Expectation is an invariant the team declares about the facilities a selector
+// picks: each is reachable from at least AtLeast, and at most AtMost, sources
+// of a role, or of a set of facilities the expectation names (ReachableFrom),
+// and/or each carries the data Has says. It names at least one of the two; with
+// both, a facility must meet both.
 type Expectation struct {
 	Name string    `yaml:"name" json:"name"`
 	For  ExpectFor `yaml:"for" json:"for"`
 	// Profiles scopes the expectation to the order profiles any of its entries
 	// matches. Without it every profile is evaluated.
-	Profiles      []ProfileMatcher `yaml:"profiles,omitempty" json:"profiles,omitempty"`
-	ReachableFrom ExpectFrom       `yaml:"reachableFrom" json:"reachableFrom"`
+	Profiles []ProfileMatcher `yaml:"profiles,omitempty" json:"profiles,omitempty"`
+	// ReachableFrom is the reach each facility must have; nil when the file
+	// leaves it out. A pointer, so that the file's `reachableFrom: {}` or
+	// `atLeast: 0` is told apart from it being left out: a written reach is
+	// validated as written, never silently dropped beside a has.
+	ReachableFrom *ExpectFrom `yaml:"reachableFrom,omitempty" json:"reachableFrom,omitempty"`
+	// Has is what each facility's own fields must hold, by field path; see
+	// [Predicate]. It reads the snapshot's facilities and sends no request.
+	Has map[string]Predicate `yaml:"has,omitempty" json:"has,omitempty"`
 }
 
 // ExpectFor is which facilities an expectation is about.
@@ -513,6 +522,20 @@ type ExpectFrom struct {
 	// where the snapshot's costs are all in one.
 	MaxCost *float64 `yaml:"maxCost,omitempty" json:"maxCost,omitempty"`
 }
+
+// reach is the expectation's reachableFrom, the zero value when it has none.
+// Callers read it only after [ExpectFrom.given] says there is one; it spares
+// them a nil check on the fields.
+func (e Expectation) reach() ExpectFrom {
+	if e.ReachableFrom == nil {
+		return ExpectFrom{}
+	}
+	return *e.ReachableFrom
+}
+
+// given reports whether the file wrote a reachableFrom at all, whatever is in
+// it: an empty one is a mistake to report, not a reach to ignore.
+func (f *ExpectFrom) given() bool { return f != nil }
 
 // namesSet reports whether the expectation spells out any selector field, even
 // an empty one: `facilities: []` is a selector that is wrong, not a role form.
@@ -1062,13 +1085,26 @@ func (lf *LoadedFile) Validate() []Problem {
 				bad(path+".for.where."+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
 			}
 		}
-		out = append(out, lf.validReachableFrom(path+".reachableFrom", e.ReachableFrom)...)
-		validateBounds(e.ReachableFrom, path+".reachableFrom", bad)
-		if d := e.ReachableFrom.MaxTransitDays; d != nil && *d < 0 {
-			bad(path+".reachableFrom.maxTransitDays", "must not be negative")
+		switch {
+		case e.ReachableFrom.given():
+			rf := *e.ReachableFrom
+			out = append(out, lf.validReachableFrom(path+".reachableFrom", rf)...)
+			validateBounds(rf, path+".reachableFrom", bad)
+			if d := rf.MaxTransitDays; d != nil && *d < 0 {
+				bad(path+".reachableFrom.maxTransitDays", "must not be negative")
+			}
+			if c := rf.MaxCost; c != nil && *c < 0 {
+				bad(path+".reachableFrom.maxCost", "must not be negative")
+			}
+		case e.Has == nil:
+			bad(path, "say what the facilities must meet: reachableFrom, has, or both")
+		case len(e.Profiles) > 0:
+			// A facility's fields are the same for every order, so there is no
+			// profile to scope a has to.
+			bad(path+".profiles", "scopes reach to order profiles: add reachableFrom, or leave profiles out")
 		}
-		if c := e.ReachableFrom.MaxCost; c != nil && *c < 0 {
-			bad(path+".reachableFrom.maxCost", "must not be negative")
+		if e.Has != nil {
+			lf.validateHas(path+".has", e.Has, bad)
 		}
 		lf.validateMatchers(path, e.Profiles, bad)
 	}
@@ -1202,7 +1238,7 @@ func closedSinceProblem(key string) string {
 // that a where suppression can resolve the subject and match it. The others
 // are about a reference, a strategy, a script or a profile, which no facility
 // field describes.
-var facilitySubjectRules = []string{RuleNoSource, RulePeerCoverage, RuleExpect, RuleOfflineRef, RuleDuplicateEdge}
+var facilitySubjectRules = []string{RuleNoSource, RulePeerCoverage, RuleFacilityUngrouped, RuleExpect, RuleOfflineRef, RuleDuplicateEdge}
 
 // validateSuppressionSubject checks that a suppression names its subject one
 // way, and that a where or a connection can ever match what its rule reports.
@@ -1321,6 +1357,7 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 		if n.Select(&Selector{Where: e.For.Where}).Empty() {
 			miss(fmt.Sprintf("expect[%d].for.where", i), "selects no facility in the snapshot")
 		}
+		lf.unmatchedHas(n, i, e, miss)
 		// Entries are ORed, so one dead entry leaves the expectation running for the
 		// others: "never runs" is true only when every entry is dead.
 		var dead []int
@@ -1421,7 +1458,7 @@ func (lf *LoadedFile) unmatchedSources(n *Network) []Problem {
 		out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf(format, args...)})
 	}
 	for i, e := range lf.Expect {
-		sel := e.ReachableFrom.selector()
+		sel := e.reach().selector()
 		if sel == nil {
 			continue
 		}
@@ -1655,12 +1692,18 @@ type pathPart struct {
 
 // splitPath splits roles.hub.facilities[2] into its keys and indices. A where
 // key is itself dotted (address.country), so everything after "where." is one
-// key.
+// key, and so is a has key (customAttributes.suppliers[].id), whose [] must not
+// read as an index. "has." names a field only directly under an expectation, so
+// a role called has still splits as usual.
 func splitPath(path string) []pathPart {
 	var out []pathPart
 	for path != "" {
 		if rest, ok := strings.CutPrefix(path, "where."); ok {
 			out = append(out, pathPart{key: "where", index: -1}, pathPart{key: rest, index: -1})
+			return out
+		}
+		if rest, ok := strings.CutPrefix(path, "has."); ok && len(out) > 0 && out[len(out)-1].index >= 0 {
+			out = append(out, pathPart{key: "has", index: -1}, pathPart{key: rest, index: -1})
 			return out
 		}
 		seg, rest, _ := strings.Cut(path, ".")
@@ -1812,7 +1855,7 @@ func (n *Network) anyFacilityHas(key string) bool {
 // matches reports whether the facility at i has every field where names.
 func (n *Network) matches(i int, where map[string]string) bool {
 	for key, want := range where {
-		if n.field(i, key) != want {
+		if !n.fieldVal(i, key).is(want) {
 			if key == "group" && n.groups[want].Has(i) {
 				continue
 			}
@@ -1823,27 +1866,28 @@ func (n *Network) matches(i int, where map[string]string) bool {
 }
 
 // field is a facility's value for a config field name.
-func (n *Network) field(i int, key string) string {
+func (n *Network) field(i int, key string) string { return n.fieldVal(i, key).text }
+
+// fieldVal is field with the type the document held it as, so where and has
+// compare a number by value, and a string as the text it is.
+func (n *Network) fieldVal(i int, key string) fieldVal {
 	f := n.Facility(i)
 	switch key {
 	case "address.country":
-		return f.Country
+		return fieldVal{text: f.Country}
 	case "address.postalCode":
-		return f.PostalCode
+		return fieldVal{text: f.PostalCode}
 	}
 	if attr, ok := strings.CutPrefix(key, "customAttributes."); ok && len(f.CustomAttributes) > 0 {
-		var attrs map[string]any
-		if json.Unmarshal(f.CustomAttributes, &attrs) == nil {
-			if v, ok := attrs[attr]; ok && v != nil {
-				if s, ok := v.(string); ok {
-					return s
+		if root, ok := decodeAttrs(f.CustomAttributes); ok {
+			if attrs, ok := root.(map[string]any); ok {
+				if v, ok := attrs[attr]; ok && v != nil {
+					return attrValue(v)
 				}
-				b, _ := json.Marshal(v)
-				return string(b)
 			}
 		}
 	}
-	return ""
+	return fieldVal{}
 }
 
 // IsNotExist reports whether err is a config file that is not there.

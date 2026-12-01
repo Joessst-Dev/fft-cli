@@ -31,6 +31,8 @@ var ruleScope = map[string]scopeEffect{
 	RuleNoSource:     scopeNeedsAll,
 	RulePeerCoverage: scopeNeedsAll,
 	RuleExpect:       scopeNeedsAll,
+	// Group membership and the roles, which every scope reads.
+	RuleFacilityUngrouped: scopeUnaffected,
 	// Hub drift reads the connections of the online managed facilities it
 	// ranks, which every scope reads; a pinned hub that is not one is skipped.
 	RuleConfigDrift: scopeNeedsAll,
@@ -187,10 +189,10 @@ func (n *Network) partialSkips(run func(string) bool) []Skipped {
 // reach that breaks it.
 func (n *Network) cannotJudgeScope(exp Expectation, r Report) string {
 	var sources Bitset
-	if sel := exp.ReachableFrom.selector(); sel != nil {
+	if sel := exp.reach().selector(); sel != nil {
 		sources = n.Select(sel)
 		sources.And(n.online)
-	} else if set, ok := r.roleSet(exp.ReachableFrom.Role); ok {
+	} else if set, ok := r.roleSet(exp.reach().Role); ok {
 		sources = set
 	} else {
 		// An undefined role is a finding of its own, whatever the scope.

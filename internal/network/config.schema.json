@@ -56,7 +56,7 @@
           ]
         },
         "minSize": {"type": "integer", "minimum": 1, "description": "Smaller groups are not compared."},
-        "share": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "How many of a group must have a kind of source before one without it is reported."}
+        "share": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "How many of a group must have a kind of source, or be in a facility group, before one without it is reported."}
       }
     },
     "profiles": {
@@ -77,7 +77,9 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "for", "reachableFrom"],
+        "required": ["name", "for"],
+        "anyOf": [{"required": ["reachableFrom"]}, {"required": ["has"]}],
+        "dependentRequired": {"profiles": ["reachableFrom"]},
         "properties": {
           "name": {"type": "string", "minLength": 1, "description": "Used by its findings and by suppressions. Must not be a rule id."},
           "for": {
@@ -94,8 +96,15 @@
             "type": "array",
             "items": {"$ref": "#/$defs/profileMatcher"}
           },
+          "has": {
+            "description": "What each facility the expectation is about must hold in its own fields, by field path: address.country, address.postalCode, or customAttributes.<key>. Unlike where, a customAttributes path goes into nested objects with dots, and a [] after a key takes each element of a list (customAttributes.suppliers[].tenantFacilityId). Each field names one predicate. equals and in need a value and say every value is the one named or listed; contains says some value is; exists and notExists say the field has a value or has none. One finding per facility that fails, naming the field and its value. Reads the snapshot and sends no request. Alone or with reachableFrom: with both, a facility must meet both. In flow style, quote a key that holds [].",
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {"pattern": "^(address\\.country|address\\.postalCode|customAttributes(\\.[^.\\[\\]]+(\\[\\])?)+)$"},
+            "additionalProperties": {"$ref": "#/$defs/predicate"}
+          },
           "reachableFrom": {
-            "description": "What must reach each store: the facilities of a role, or the facilities this names with facilities, where and type. A role and a selector exclude each other. With a selector, atLeast and atMost count within the named set, and an atLeast finding names the members that do not reach the store.",
+            "description": "What must reach each store (leave it out for an expectation that only says has): the facilities of a role, or the facilities this names with facilities, where and type. A role and a selector exclude each other. With a selector, atLeast and atMost count within the named set, and an atLeast finding names the members that do not reach the store.",
             "type": "object",
             "additionalProperties": false,
             "anyOf": [{"required": ["atLeast"]}, {"required": ["atMost"]}],
@@ -143,7 +152,7 @@
         "properties": {
           "rule": {"type": "string", "minLength": 1, "description": "A rule id, or the name of an expectation."},
           "facility": {"type": "string", "minLength": 1, "description": "The finding's subject: a facility's tenant id, the reference a dangling-ref finding names, or, for config-drift, an order profile such as orderType=express."},
-          "where": {"$ref": "#/$defs/where", "minProperties": 1, "description": "Instead of facility: accept the findings of every facility whose fields match, all of them. Only for rules about a facility: no-source, peer-coverage, expect (and an expectation's name), offline-ref, duplicate-edge."},
+          "where": {"$ref": "#/$defs/where", "minProperties": 1, "description": "Instead of facility: accept the findings of every facility whose fields match, all of them. Only for rules about a facility: no-source, peer-coverage, facility-ungrouped, expect (and an expectation's name), offline-ref, duplicate-edge."},
           "connection": {
             "description": "Instead of facility: accept the findings of the connections this describes. Only for connection-never-delivers, connection-no-cutoff and connection-cost-outlier, whose subject is the source. Every key given must hold.",
             "type": "object",
@@ -175,7 +184,7 @@
         }
       ]
     },
-    "rule": {"enum": ["no-source", "peer-coverage", "expect", "dangling-ref", "offline-ref", "duplicate-edge", "strategy-in-use", "strategy-category", "strategy-inactive", "strategy-expired", "strategy-fallback", "strategy-no-rating", "toolkit-hardcoded-id", "connection-never-delivers", "connection-no-cutoff", "connection-cost-outlier", "config-drift"]},
+    "rule": {"enum": ["no-source", "peer-coverage", "facility-ungrouped", "expect", "dangling-ref", "offline-ref", "duplicate-edge", "strategy-in-use", "strategy-category", "strategy-inactive", "strategy-expired", "strategy-fallback", "strategy-no-rating", "toolkit-hardcoded-id", "connection-never-delivers", "connection-no-cutoff", "connection-cost-outlier", "config-drift"]},
     "role": {
       "description": "hub, store, supplier, or a role defined under roles.",
       "type": "string",
@@ -185,7 +194,21 @@
       "description": "Facility fields to match, all of them: address.country, address.postalCode, group (a facility group id), customAttributes.<key>.",
       "type": "object",
       "propertyNames": {"pattern": "^(address\\.country|address\\.postalCode|group|customAttributes\\..+)$"},
-      "additionalProperties": {"type": "string"}
+      "additionalProperties": {"type": ["string", "number", "boolean"], "description": "The value as the facility's field reads as text: a number or a boolean is compared as its JSON, so true and 5 can be written unquoted."}
+    },
+    "predicate": {
+      "description": "What a facility field must hold: exactly one of equals, contains, in, exists, notExists.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "equals": {"type": ["string", "number", "boolean"], "description": "The field has a value, and every value it has is this."},
+        "contains": {"type": ["string", "number", "boolean"], "description": "Some value of the field is this. On a field that is not a list, plain equality, never a substring."},
+        "in": {"type": "array", "minItems": 1, "items": {"type": ["string", "number", "boolean"]}, "description": "The field has a value, and every value it has is one of these."},
+        "exists": {"const": true, "description": "The field has a value."},
+        "notExists": {"const": true, "description": "The field has no value."}
+      }
     },
     "declaredProfile": {
       "description": "One kind of order. Either a plain map of tag id to value, or an object with name, tags, categories and recipient. It is the object form only when every key is name, tags, categories or recipient, each with its own shape, and one of them is not name; a tag named tags with a scalar value, or a lone tag named name, is still a plain map.",
@@ -315,7 +338,7 @@
         "where": {"$ref": "#/$defs/where"},
         "outDegree": {"const": "relative", "description": "Choose hubs by reach, as the heuristics do."},
         "minJump": {"type": "number", "minimum": 1, "description": "How many times more facilities a hub must reach than the next one. With outDegree: relative it picks the hubs; with pinned facilities it is the ratio config-drift uses to spot a hub the list leaves out."},
-        "notHubs": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Facilities reviewed and found not to be hubs, although their connections reach as many facilities as a hub's (one wide connection with a long transit time, say). Never reported by config-drift as an unpinned hub and never counted as one. A facility may not also be in facilities."}
+        "notHubs": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Facilities reviewed and found not to be hubs, although their connections reach as many facilities as a hub's (one wide connection with a long transit time, say). 'fft network infer' lists here the facilities its heuristic set aside for that reason. Never reported by config-drift as an unpinned hub and never counted as one. A facility may not also be in facilities."}
       },
       "not": {"required": ["outDegree", "facilities"]}
     }
