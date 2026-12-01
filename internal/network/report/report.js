@@ -61,6 +61,13 @@
   var kindNoun = { hub: "a hub", supplier: "a supplier", any: "some source" };
   // sourceWords is how a sentence names a matrix's source: as reaching a store,
   // and as missing one. A kind's matrix and a set's count "some member reaches".
+  // flagNote and flagSplit say what a flag counts: the rules whose findings
+  // Go matched to the cell (see Cell.FlaggedBy), so the legend cannot read as
+  // if the check had nothing to say about a store it did report.
+  var flagNote = "a finding of the check names (no-source, peer-coverage or expect)";
+  function flagSplit(c) {
+    return Object.keys(c.flaggedBy || {}).sort().map(function (r) { return r + ": " + num(c.flaggedBy[r]); }).join(", ");
+  }
   function sourceWords(m) {
     switch (m.group) {
       case "hubs": return { reaches: m.label + " reaches", misses: m.label + " does not reach" };
@@ -243,8 +250,9 @@
     var note = "Each cell: the share of the group's stores " + words.reaches +
       ", whatever the order's items and recipient. The darker the cell, the more stores it misses. ";
     if (m.group === "kinds") {
-      note += "A flag counts the missing stores the check reported.";
+      note += "A flag counts the missing stores " + flagNote + ".";
     } else {
+      note += "A flag counts the missing stores " + flagNote + " about these sources. ";
       note += "Counted as 'fft network coverage --from' counts them";
       if (m.sources) {
         note += ", over " + m.sources.join(", ") +
@@ -274,7 +282,7 @@
         var label = peer.key + ", " + profileLabel(p) + ": " + words.reaches + " " + num(c.have) + " of " +
           num(peer.size) + " stores" + (missing ? "; " + num(missing) + " missing" : "") +
           (c.conditional ? ", " + num(c.conditional) + " of them only for some items or recipients" : "") +
-          (c.flagged ? "; " + num(c.flagged) + " reported by the check" : "");
+          (c.flagged ? "; " + num(c.flagged) + " reported by the check (" + flagSplit(c) + ")" : "");
         var b = el("button", { type: "button", class: bucket(missing, peer.size), title: label, "aria-label": label,
           "aria-pressed": String(!!selected) }, [
           el("span", { class: "share", text: pct(c.have, peer.size) }),
@@ -288,19 +296,17 @@
       tbody.appendChild(row);
     });
     heat.appendChild(el("div", { class: "scroll" }, [el("table", { class: "heat" }, [el("thead", null, [thead]), tbody])]));
-    heat.appendChild(legend(m.group === "kinds"));
+    heat.appendChild(legend());
   }
 
-  // legend explains the flag only where the check's findings flag cells: on the
-  // kinds' matrices.
-  function legend(flags) {
+  function legend() {
     var steps = [["", "none"], ["g1", "≤5%"], ["g2", "≤10%"], ["g3", "≤25%"], ["g4", "≤50%"], ["g5", "≤75%"], ["g6", "more"]];
     var ramp = el("span", { class: "ramp" });
     steps.forEach(function (s) {
       ramp.appendChild(el("span", { class: "step" }, [el("span", { class: "swatch " + s[0] }), el("span", { text: s[1] })]));
     });
     var l = el("div", { class: "legend" }, [el("span", { text: "Stores missed:" }), ramp]);
-    if (flags) l.appendChild(el("span", { class: "gap" }, [el("span", { class: "flag", text: "⚑ n" }), " reported by the check"]));
+    l.appendChild(el("span", { class: "gap" }, [el("span", { class: "flag", text: "⚑ n" }), " missing stores " + flagNote]));
     return l;
   }
 
@@ -319,7 +325,9 @@
     detail.appendChild(el("p", { class: "note", text: missing ?
       num(missing) + " of " + num(peer.size) + " stores " + sourceWords(m).misses +
         " for this kind of order" + (c.conditional ? "; " + num(c.conditional) +
-        " of them are reached only for some items or recipients" : "") + "." :
+        " of them are reached only for some items or recipients" : "") + "." +
+        (c.flagged ? " The check reports " + num(c.flagged) + " of them about these sources (" + flagSplit(c) +
+        "). Findings lists every rule with a finding about the store, whatever its source." : "") :
       "Every store in the group is reached." }));
     if (!missing) return;
 

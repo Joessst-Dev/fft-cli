@@ -324,7 +324,11 @@ fft network report -o json
 directory, mode 0600): what the check assumed, and a heatmap with one row per peer group,
 one column per kind of order, each cell the share of the group's stores a hub, a supplier
 or any source reaches. A gap a whole country shares, which `peer-coverage` does not report
-because it is no outlier, is a dark row there.
+because it is no outlier, is a dark row there. A flag (⚑ n) counts the missing stores a
+finding names about a source of that heatmap: `no-source` (every heatmap), `peer-coverage`
+(the kind of source it names) or an `expect` finding that a store is reached too rarely (the
+sources its `reachableFrom` names, so an expectation on HUB-01 flags the hubs' cells and
+HUB-01's, not HUB-02's). The cell's tooltip splits the count by rule.
 
 The heatmap's source can also be one hub on its own (when there are several), a custom role,
 or a set of sources an expectation's `reachableFrom` names by facilities, type or where:
@@ -344,15 +348,16 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
 `--facility BER-01` adds one.
 
 - **You read `-o json`**, the data the page draws: `coverage[].cells[peer][profile]` with
-  `have`, `missing` (at most 200 labels, `more` counts the rest) and `flagged`, the missing
-  stores the check reported. Each matrix has a `source` (`kind:hub`, `hub:HUB-02`,
-  `role:<name>`, `expect:<name>`), a `label` and a `group` (`kinds`, `hubs`, `roles`,
-  `expectations`). The others also carry `from`, the argument that makes
+  `have`, `missing` (at most 200 labels, `more` counts the rest), `flagged`, the missing
+  stores a finding names about the matrix's sources, and `flaggedBy`, that count by rule (a
+  store two rules name counts once in `flagged` and under both). Each matrix has a
+  `source` (`kind:hub`, `hub:HUB-02`, `role:<name>`, `expect:<name>`), a `label` and a
+  `group` (`kinds`, `hubs`, `roles`, `expectations`). The others also carry `from`, the argument that makes
   `fft network coverage --from` count the same matrix (`HUB-02`, `role:xd`,
   `type:SUPPLIER`); it is absent when the sources have no portable spelling, and a role's
   bare `label` is not a valid `--from`. Only the kinds' matrices carry `kind`, so
   `select(.kind == "hub")` still finds the one for all hubs. The others name at most 20
-  missing stores per cell and leave `flagged` and `conditional` at 0.
+  missing stores per cell and leave `conditional` at 0.
   `sourcesOmitted` and `sourcesUnread` list the sources with no matrix, each with its
   `label`, `group` and `from`.
   `neighbourhoods[label]`, whose `sets[profiles[k]]` are

@@ -13,8 +13,9 @@ The page shows what 'fft network check' assumed (the hubs, the peer groups, the
 kinds of order) and a coverage heatmap: one row per peer group of stores, one
 column per kind of order, each cell the share of the group's stores a hub (or a
 supplier, or any source) reaches. A gap most of a country shares, which no
-outlier rule reports, is the dark row. Choose a cell to list the stores it
-misses.
+outlier rule reports, is the dark row. A flag counts the missing stores a
+finding names about the cell's sources: no-source, peer-coverage, or an
+expectation's reachableFrom. Choose a cell to list the stores it misses.
 
 The heatmap's source can also be each hub on its own, each custom role, and
 each set of sources an expectation's reachableFrom names: "some hub" hides a

@@ -75,7 +75,8 @@ var _ = Describe("a network's view", func() {
 		hub := matrixOf(v, network.KindHub)
 
 		Expect(hub.Cells[0][0]).To(Equal(network.Cell{Have: 11}))
-		Expect(hub.Cells[0][1]).To(Equal(network.Cell{Have: 10, Missing: []string{"BER-11"}, Flagged: 1}))
+		Expect(hub.Cells[0][1]).To(Equal(network.Cell{Have: 10, Missing: []string{"BER-11"}, Flagged: 1,
+			FlaggedBy: map[string]int{network.RulePeerCoverage: 1}}))
 		Expect(hub.Cells[1][1]).To(Equal(network.Cell{Have: 10}))
 		Expect(v.Facilities).To(HaveKeyWithValue("BER-11", network.ViewFacility{
 			Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE",

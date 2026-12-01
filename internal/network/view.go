@@ -185,12 +185,16 @@ type Cell struct {
 	// matrix: MaxSourceMissing, sorted); More counts the rest.
 	Missing []string `json:"missing,omitempty"`
 	More    int      `json:"more,omitempty"`
-	// Flagged is how many of the missing stores the check reported for this
-	// kind of source and order. A cell can miss stores no finding names: a gap
-	// most of a group shares is no outlier, and the matrix is what shows it.
-	// A per-source matrix leaves it zero: which findings flag a store for one
-	// hub, role or set is not decided here yet.
+	// Flagged is how many of the missing stores a finding of the check reports
+	// for this kind of order and about a source of this matrix: no-source (about
+	// every source), peer-coverage (about the kind of source it names) or an
+	// expectation's lower bound (about the sources its reachableFrom names). A
+	// cell can miss stores no finding names: a gap most of a group shares is no
+	// outlier, and the matrix is what shows it.
 	Flagged int `json:"flagged,omitempty"`
+	// FlaggedBy counts Flagged by rule. A store two rules name counts once in
+	// Flagged and once under each rule here, so these can add up to more.
+	FlaggedBy map[string]int `json:"flaggedBy,omitempty"`
 }
 
 // ViewFacility describes one facility the view names.
@@ -293,31 +297,10 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		}
 	}
 
-	// flagged answers "did the check report this store, for this kind of
-	// source and this kind of order?" A no-source finding is the any column's;
-	// a peer-coverage finding names its kind in the evidence.
-	type flag struct {
-		kind    Kind
-		label   string
-		profile string
-	}
-	flagged := map[flag]bool{}
 	for _, f := range r.Findings {
 		v.Findings[f.Rule]++
-		var kind Kind
-		switch f.Rule {
-		case RuleNoSource:
-			kind = KindAny
-		case RulePeerCoverage:
-			k, _ := f.Evidence["kind"].(string)
-			kind = Kind(k)
-		default:
-			continue
-		}
-		for _, p := range f.Profiles {
-			flagged[flag{kind, f.Subject, p}] = true
-		}
 	}
+	flags := n.flags(cfg, r)
 
 	// A column is drawn only where the snapshot holds every connection it is
 	// about: on a scoped snapshot a supplier column would show the suppliers'
@@ -340,6 +323,14 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		}
 		v.Coverage = append(v.Coverage, m)
 	}
+	anySource := r.Roles.Hubs.Clone()
+	anySource.Or(r.Roles.Stores)
+	anySource.Or(r.Roles.Suppliers)
+	kindSources := map[Kind]Bitset{KindHub: r.Roles.Hubs, KindSupplier: r.Roles.Suppliers, KindAny: anySource}
+	hits := make([][]bool, len(kinds))
+	for ki, k := range kinds {
+		hits[ki] = flags.hits(kindSources[k], "kind:"+string(k))
+	}
 
 	groups := n.coverGroups(r.Roles)
 	for pi, pc := range r.Profiles {
@@ -359,10 +350,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 					if conditional.Has(i) {
 						c.Conditional++
 					}
-					label := n.Facility(i).Label()
-					if flagged[flag{k, label, profile}] {
-						c.Flagged++
-					}
+					flags.count(c, hits[ki], n.Facility(i).Label(), profile)
 					if len(c.Missing) < MaxMissing {
 						c.Missing = append(c.Missing, name(i))
 					} else {
@@ -373,7 +361,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		}
 	}
 
-	n.sourceMatrices(&v, cfg, r)
+	n.sourceMatrices(&v, cfg, r, flags)
 
 	n.explain(&v, r, opts)
 
