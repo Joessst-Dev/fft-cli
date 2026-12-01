@@ -26,7 +26,9 @@ kinds of order) and a coverage heatmap: one row per peer group of stores, one
 column per kind of order, each cell the share of the group's stores a hub (or a
 supplier, or any source) reaches. A gap most of a country shares, which no
 outlier rule reports, is the dark row. Choose a cell to list the stores it
-misses.
+misses. Under "Findings by rule" each rule opens into its findings, every one
+'fft network check' reports, with the facility's name, the evidence and the
+next step, a filter by rule and a search over ids and names.
 
 The heatmap's source can also be each hub on its own, each custom role, and
 each set of sources an expectation's reachableFrom names: "some hub" hides a

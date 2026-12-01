@@ -230,3 +230,25 @@ a { color: var(--accent); }
   table.list td::before { content: attr(data-label); color: var(--text-secondary); }
   table.list td.num { text-align: left; }
 }
+
+/* Findings by rule: one disclosure per rule, its findings listed inside. */
+details.rule-findings { border-top: 1px solid var(--grid); padding: 6px 0; }
+details.rule-findings summary { cursor: pointer; padding: 2px 0; }
+details.rule-findings summary .count { display: inline-block; min-width: 3em; text-align: right; margin-right: 8px;
+  font-variant-numeric: tabular-nums; font-weight: 600; }
+details.rule-findings summary .note { margin-left: 8px; }
+.finding-list { margin: 8px 0 4px; }
+.finding-list .next { display: block; color: var(--text-secondary); margin: 4px 0; }
+.finding-list td.detail .next { font-size: 13px; }
+.finding-list td.evidence .ev { display: block; }
+.finding-list td.evidence .k { color: var(--text-secondary); }
+.finding-list td { vertical-align: top; overflow-wrap: break-word; }
+.finding-list td.id { white-space: normal; }
+.finding-list td.id code { white-space: nowrap; }
+button.show-all {
+  font: inherit; font-size: 13px; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--axis); border-radius: 4px; padding: 2px 10px; cursor: pointer;
+}
+@media (max-width: 640px) {
+  .finding-list td.id code { white-space: normal; }
+}

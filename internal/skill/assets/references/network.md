@@ -324,7 +324,10 @@ fft network report -o json
 directory, mode 0600): what the check assumed, and a heatmap with one row per peer group,
 one column per kind of order, each cell the share of the group's stores a hub, a supplier
 or any source reaches. A gap a whole country shares, which `peer-coverage` does not report
-because it is no outlier, is a dark row there.
+because it is no outlier, is a dark row there. Under "Findings by rule" each rule opens
+into its findings, every one `check` reports for the same snapshot and config: the subject
+with the facility's name, the detail, the evidence and the `next` step, with a rule filter
+and a search over ids and names.
 
 The heatmap's source can also be one hub on its own (when there are several), a custom role,
 or a set of sources an expectation's `reachableFrom` names by facilities, type or where:
@@ -371,6 +374,9 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
   `rule`, `matches`, `reason`, `until` and `count`, the findings it suppressed (each
   finding counts for the first one that accepts it, so the counts add up to
   `suppressed`); `expiredSuppressions[]` are those whose `until` has passed.
+  `findingList` is every finding of the check once, in its order, with the fields
+  `check -o json` prints (an evidence list the check keeps whole is cut to 10, and
+  `cut[key]` counts the rest).
   Give the user the page's path to open.
 - It sends no request and exits 0 whatever it shows; `check` is the gate.
 - The page is the tenant's network, like the snapshot: never put it in a repository or
