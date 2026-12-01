@@ -71,7 +71,9 @@ rules are skipped, stderr names them, and 'fft network snapshot' takes a new one
 
 A kind of order is the tags it carries, as far as any connection reads them,
 taken from the orders the snapshot's decision logs routed. Hubs are the facilities
-whose connections reach far more facilities than anybody else's. What the check
+whose connections reach far more facilities than anybody else's, unless all of
+that reach comes through one connection much slower than the hubs': such a
+fallback catch-all is set aside, and stderr says which and why. What the check
 decided about both is printed on stderr, with how many of each country's stores a
 hub and a supplier reach: a gap most of a country shares is no outlier, and only
 that line shows it.
@@ -268,6 +270,10 @@ func countOf(n int, noun string) string {
 	return strconv.Itoa(n) + " " + noun + "s"
 }
 
+// maxSetAside is how many facilities set aside as hubs the stderr note names,
+// each with its reason; 'fft network infer' writes all of them out.
+const maxSetAside = 3
+
 // describeCheck tells the person on stderr what the check assumed. A finding is
 // only as good as the roles and kinds of order behind it, and those were guessed.
 func describeCheck(deps *Deps, path string, n *network.Network, cfg network.Config, r network.Report) {
@@ -290,6 +296,17 @@ func describeCheck(deps *Deps, path string, n *network.Network, cfg network.Conf
 			hubs, r.Roles.HubCut, r.Roles.HubJump)
 	default:
 		note("Hubs: none. No facility's connections reach %g× more facilities than the next one's.", cfg.HubRatio)
+	}
+	if aside := r.Roles.HubsSetAside; len(aside) > 0 {
+		reasons := make([]string, 0, min(len(aside), maxSetAside))
+		for _, a := range aside[:min(len(aside), maxSetAside)] {
+			reasons = append(reasons, fmt.Sprintf("%s (%s)", n.Facility(a.Index).Label(), a.Reason))
+		}
+		if more := len(aside) - len(reasons); more > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d more", more))
+		}
+		note("Set aside as hubs: %d, reaching as far through one slow connection each: %s.",
+			len(aside), strings.Join(reasons, "; "))
 	}
 	note("Stores: %d. Suppliers: %d.", r.Roles.Stores.Count(), r.Roles.Suppliers.Count())
 	describeCustomRoles(deps, r.Roles)

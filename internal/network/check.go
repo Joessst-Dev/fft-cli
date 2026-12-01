@@ -620,7 +620,7 @@ func distinctTransits(edges []*Edge) []string {
 	for _, e := range edges {
 		t := "none"
 		if e.Transit != nil {
-			t = fmt.Sprintf("%g-%g days", e.Transit.Min, e.Transit.Max)
+			t = transitDays(e.Transit)
 		}
 		if !slices.Contains(out, t) {
 			out = append(out, t)
@@ -628,6 +628,9 @@ func distinctTransits(edges []*Edge) []string {
 	}
 	return out
 }
+
+// transitDays is a transit time for a sentence, as "1-2 days".
+func transitDays(t *Transit) string { return fmt.Sprintf("%g-%g days", t.Min, t.Max) }
 
 // edgeKey is what makes two connections the same connection.
 func (n *Network) edgeKey(e *Edge) string {
@@ -1331,7 +1334,11 @@ func (n *Network) drift(cfg Config, r Report) ([]Finding, []Skipped) {
 		// between the hubs and the stores.
 		n.withoutNotHubs(candidates, cfg.Hub)
 		// The file's minJump, when it sets one, is already in cfg.HubRatio.
-		inferred, cut, _ := n.relativeHubs(candidates, cfg.HubRatio)
+		inferred, cut, _, aside := n.inferHubs(candidates, cfg.HubRatio)
+		setAside := map[int]HubSetAside{}
+		for _, a := range aside {
+			setAside[a.Index] = a
+		}
 
 		for _, ref := range cfg.Hub.Facilities {
 			i, ok := n.lookupAny(ref)
@@ -1351,6 +1358,16 @@ func (n *Network) drift(cfg Config, r Report) ([]Finding, []Skipped) {
 				Reason: n.scopeReason(unread)})
 		}
 		r.Roles.Hubs.Each(func(i int) {
+			if a, ok := setAside[i]; ok {
+				// Not "would not call a hub": by reach it is one, and the detail must
+				// say what the heuristics held against it.
+				add(n.Facility(i).Label(),
+					fmt.Sprintf("pinned as a hub, but it reaches %s through %s, which the heuristics set aside as a fallback, not a hub",
+						plural(a.Reach, "facility"), a.Reason),
+					"If it is a supply hub after all, suppress this finding; otherwise take it out of roles.hub and list it under notHubs.",
+					map[string]any{"reach": a.Reach, "connection": a.Connection})
+				return
+			}
 			if !inferred.Has(i) && !n.unread.Has(i) {
 				reach := n.reachOf(i)
 				add(n.Facility(i).Label(),

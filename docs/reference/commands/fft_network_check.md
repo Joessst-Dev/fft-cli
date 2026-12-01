@@ -64,7 +64,9 @@ rules are skipped, stderr names them, and 'fft network snapshot' takes a new one
 
 A kind of order is the tags it carries, as far as any connection reads them,
 taken from the orders the snapshot's decision logs routed. Hubs are the facilities
-whose connections reach far more facilities than anybody else's. What the check
+whose connections reach far more facilities than anybody else's, unless all of
+that reach comes through one connection much slower than the hubs': such a
+fallback catch-all is set aside, and stderr says which and why. What the check
 decided about both is printed on stderr, with how many of each country's stores a
 hub and a supplier reach: a gap most of a country shares is no outlier, and only
 that line shows it.

@@ -68,7 +68,14 @@ finding is only as good as these:
 - **Hubs.** These are the facilities whose connections reach far more facilities than
   anybody else's. The cut goes at the largest jump in reach between neighbours, if that
   jump is at least 5×. Reach counts facilities, not connections: one wildcard connection
-  reaches thousands.
+  reaches thousands. A facility above the cut whose reach all comes through one
+  connection (a second one that adds nobody to its reach does not count), with a transit
+  more than twice the median of the hubs that reach through several connections, is a
+  fallback catch-all, not a hub: it is **set aside**, the cut is taken again without it,
+  and stderr names it with that connection ("one connection to group G, 9-12 days,
+  ..."). A connection without a transit time is never judged slow, and with no hub of
+  several connections to measure by, nothing is set aside: fallbacks that reach ratio
+  times further than every real hub stay among the hubs.
 - **Stores and suppliers.** Stores are the other online managed facilities; suppliers are
   the online `SUPPLIER` facilities.
 - **Peer groups.** Stores are compared with the others in their country, and groups
@@ -350,7 +357,9 @@ fft network config schema
 
 `infer` writes a starter file next to the code, with the reason for every value as a
 comment above it. It pins the hubs it found, the peer grouping, where the order profiles
-come from, and one `expect` per country a hub already covers.
+come from, and one `expect` per country a hub already covers. The facilities it set aside
+as catch-alls go under `roles.hub.notHubs`, each with its reason as a comment above it:
+delete an entry that is a hub after all, and pin it.
 
 - **What stays in the file is pinned.** `check` follows it, and reports `config-drift` when
   the network moves away from it, so a changed result is a reviewed change to the file.
@@ -555,6 +564,9 @@ suppress:
   time is no supply hub: record that review with `roles.hub.notHubs: [SHIP-07]`, not by
   pinning it. It is then never reported as an unpinned hub and never counted as a hub,
   with pinned hubs or with `outDegree: relative`. A facility cannot be in both lists.
+  `infer` already writes the facilities the heuristic sets aside there, and
+  `config-drift` does not report a set-aside facility as unpinned; one you pin anyway
+  is reported with the reason.
   `minJump` is the ratio the reach heuristic uses, for `outDegree: relative` and for
   `config-drift` alongside pinned hubs; the default is 5.
 - **`reachableFrom` names its sources one way**: a `role`, which counts any facility of
