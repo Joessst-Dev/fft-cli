@@ -166,6 +166,15 @@ button.copy {
 }
 button.copy:hover { border-color: var(--text-secondary); }
 
+/* The answer to an id the page does not explain: set off from the note below
+   it, since it answers what the reader just typed. A typed id can be longer
+   than a phone is wide, so it alone may break anywhere. */
+.unlisted { border-left: 3px solid var(--warning); padding: 2px 0 2px 12px; margin: 0 0 12px; }
+.unlisted p { margin: 6px 0; }
+.unlisted strong { overflow-wrap: anywhere; }
+.unlisted code.cmd span { white-space: normal; overflow-wrap: anywhere; }
+.nowrap { white-space: nowrap; }
+
 .controls input, .controls select {
   font: inherit; color: var(--text-primary); background: var(--surface-1);
   border: 1px solid var(--axis); border-radius: 6px; padding: 4px 8px;
