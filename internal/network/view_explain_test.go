@@ -25,16 +25,18 @@ var _ = Describe("why a view explains a facility", func() {
 		return w
 	}
 
-	It("counts the facilities a finding names", func() {
+	It("counts the facilities a finding names apart from the stores only a cell lists", func() {
+		// HUB-01's own heatmap misses every store for a bulky order; only
+		// BER-11, which HUB-02 misses too, is a finding.
 		v := europe().view()
 
-		Expect(v.Explained).To(Equal(network.ViewExplained{Findings: 1}))
+		Expect(v.Explained).To(Equal(network.ViewExplained{Findings: 1, Cells: 20}))
 	})
 
 	It("counts the stores a coverage cell lists that no finding names", func() {
 		v := hubless().view()
 
-		Expect(v.Explained).To(Equal(network.ViewExplained{Findings: 1, Cells: 10}))
+		Expect(v.Explained).To(Equal(network.ViewExplained{Findings: 1, Cells: 20}))
 		Expect(v.Neighbourhoods).To(HaveKey("VIE-01"))
 	})
 
@@ -46,7 +48,7 @@ var _ = Describe("why a view explains a facility", func() {
 		hub, _ := n.Locate("HUB-01")
 		v := n.View(network.DefaultConfig(), network.ViewOptions{Facilities: []int{ber11, vie1, hub}})
 
-		Expect(v.Explained).To(Equal(network.ViewExplained{Asked: 3, Cells: 9}))
+		Expect(v.Explained).To(Equal(network.ViewExplained{Asked: 3, Cells: 19}))
 		e := v.Explained
 		Expect(e.Asked + e.Findings + e.Cells).To(Equal(len(v.Neighbourhoods)))
 	})
@@ -58,7 +60,7 @@ var _ = Describe("why a view explains a facility", func() {
 		v := n.View(network.DefaultConfig(), network.ViewOptions{Facilities: []int{hub}, MaxFacilities: 2})
 
 		Expect(v.Explained).To(Equal(network.ViewExplained{Asked: 1, Findings: 1}))
-		Expect(v.Omitted).To(Equal(10))
+		Expect(v.Omitted).To(Equal(20))
 	})
 })
 
