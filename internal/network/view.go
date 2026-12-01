@@ -43,12 +43,11 @@ type View struct {
 	// source a reader may want on its own: each hub, each custom role, each set
 	// of sources an expectation's reachableFrom names (see [CoverageMatrix.Group]).
 	Coverage []CoverageMatrix `json:"coverage"`
-	// SourcesOmitted are the labels of the per-source matrices MaxSourceMatrices
-	// left out, and SourcesUnread those the snapshot's scope did: a matrix of a
-	// source whose connections were not read would show stores it does reach as
-	// missed.
-	SourcesOmitted []string `json:"sourcesOmitted,omitempty"`
-	SourcesUnread  []string `json:"sourcesUnread,omitempty"`
+	// SourcesOmitted are the per-source matrices MaxSourceMatrices left out, and
+	// SourcesUnread those the snapshot's scope did: a matrix of a source whose
+	// connections were not read would show stores it does reach as missed.
+	SourcesOmitted []LeftOutSource `json:"sourcesOmitted,omitempty"`
+	SourcesUnread  []LeftOutSource `json:"sourcesUnread,omitempty"`
 
 	// Findings counts the check's findings by rule; Suppressed is how many a
 	// suppression accepted, shown so that a report cannot hide them either.
@@ -140,6 +139,15 @@ type ViewProfile struct {
 	Unportable bool   `json:"unportable,omitempty"`
 }
 
+// LeftOutSource names a source the view has no matrix for. From is the
+// 'fft network coverage --from' argument that measures it, as on
+// [CoverageMatrix.From].
+type LeftOutSource struct {
+	Label string `json:"label"`
+	Group string `json:"group"`
+	From  string `json:"from,omitempty"`
+}
+
 // CoverageMatrix is how many of each peer group's stores one kind of source
 // reaches, for each kind of order. Cells is indexed [peer][profile], in the
 // order of [View.Peers] and [View.Profiles].
@@ -153,6 +161,11 @@ type CoverageMatrix struct {
 	Source string `json:"source"`
 	Label  string `json:"label"`
 	Group  string `json:"group"`
+	// From is the argument that makes 'fft network coverage --from' count this
+	// matrix, shell-quoted: Source and Label are not it (a role's label is a bare
+	// name that --from reads as a facility id). Empty on the kinds' matrices,
+	// which have no such argument, and where no portable spelling exists.
+	From string `json:"from,omitempty"`
 	// Sources names the facilities a role or an expectation's set holds, up to
 	// MaxBundleSources; SourceCount counts them all.
 	Sources     []string `json:"sources,omitempty"`

@@ -347,10 +347,14 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
   `have`, `missing` (at most 200 labels, `more` counts the rest) and `flagged`, the missing
   stores the check reported. Each matrix has a `source` (`kind:hub`, `hub:HUB-02`,
   `role:<name>`, `expect:<name>`), a `label` and a `group` (`kinds`, `hubs`, `roles`,
-  `expectations`). Only the kinds' matrices carry `kind`, so
+  `expectations`). The others also carry `from`, the argument that makes
+  `fft network coverage --from` count the same matrix (`HUB-02`, `role:xd`,
+  `type:SUPPLIER`); it is absent when the sources have no portable spelling, and a role's
+  bare `label` is not a valid `--from`. Only the kinds' matrices carry `kind`, so
   `select(.kind == "hub")` still finds the one for all hubs. The others name at most 20
   missing stores per cell and leave `flagged` and `conditional` at 0.
-  `sourcesOmitted` and `sourcesUnread` name the sources with no matrix.
+  `sourcesOmitted` and `sourcesUnread` list the sources with no matrix, each with its
+  `label`, `group` and `from`.
   `neighbourhoods[label]`, whose `sets[profiles[k]]` are
   the bundles for `profiles[k]`, each with `kind`, `result`, `reason`, `count` and up to
   20 `sources`.

@@ -1228,6 +1228,73 @@ expect:
 		Expect(hubs).To(Equal(1))
 	})
 
+	// A hint that names a source must name it in the form 'coverage --from'
+	// reads: the label of a role is a bare name that --from takes for a facility
+	// id, and answers with an empty table and exit 0, not an error.
+	It("gives each per-source matrix the --from argument that measures it, and it counts the same", func() {
+		s := gappySnapshot()
+		s.Facilities = append(s.Facilities, network.Facility{ID: "id-HUB-02", TenantFacilityID: "HUB-02",
+			Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE"})
+		s.Edges = append(s.Edges, network.Edge{ID: "h2", Source: "id-HUB-02",
+			Target: network.Target{Type: network.TypeManaged, ExcludedFacilities: []string{"id-BER-10", "id-BER-11"}}})
+		Expect(network.Save(path, s)).To(Succeed())
+		config := filepath.Join(dir, network.DefaultConfigFile)
+		Expect(os.WriteFile(config, []byte(`version: 1
+roles:
+  xd: {facilities: [SUP-01]}
+expect:
+  - name: hub-02-lane
+    for: {role: store}
+    reachableFrom: {facilities: [HUB-02], atLeast: 1}
+  - name: any-supplier
+    for: {role: store}
+    reachableFrom: {type: SUPPLIER, atLeast: 1}
+`), 0o600)).To(Succeed())
+		Expect(c.run("network", "report", "--snapshot", path, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
+		var v network.View
+		Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+
+		from := map[string]string{}
+		for _, m := range v.Coverage {
+			from[m.Source] = m.From
+		}
+		Expect(from).To(Equal(map[string]string{
+			"kind:hub": "", "kind:supplier": "", "kind:any": "",
+			"hub:HUB-01": "HUB-01", "hub:HUB-02": "HUB-02", "role:xd": "role:xd",
+			"expect:hub-02-lane": "HUB-02", "expect:any-supplier": "type:SUPPLIER",
+		}))
+
+		// Each source here has one member, so a coverage row is the matrix's cell.
+		for _, m := range v.Coverage {
+			if m.From == "" {
+				continue
+			}
+			c.stderr.Reset()
+			c.stdout.Reset()
+			Expect(c.run("network", "coverage", "--snapshot", path, "--config", config, "--from", m.From, "-o", "json")).
+				To(Equal(exitcode.OK), m.Source)
+			var rows []network.CoverageRow
+			Expect(json.Unmarshal([]byte(c.out()), &rows)).To(Succeed(), m.Source)
+			Expect(rows).NotTo(BeEmpty(), m.Source)
+			for _, row := range rows {
+				pi, gi := -1, -1
+				for k, p := range v.Profiles {
+					if p.Name == row.Profile {
+						pi = k
+					}
+				}
+				for k, p := range v.Peers {
+					if p.Key == row.Group {
+						gi = k
+					}
+				}
+				Expect(pi).To(BeNumerically(">=", 0), m.Source)
+				Expect(gi).To(BeNumerically(">=", 0), m.Source)
+				Expect(m.Cells[gi][pi].Have).To(Equal(row.Reached), m.Source+" / "+row.Group+" / "+row.Profile)
+			}
+		}
+	})
+
 	It("says on stderr which sources the heatmap has no matrix of, when there are too many to carry", func() {
 		s := gappySnapshot()
 		for i := 1; i <= network.MaxSourceMatrices+1; i++ {
@@ -1241,7 +1308,9 @@ expect:
 		Expect(c.run("network", "report", "--snapshot", path)).To(Equal(exitcode.OK))
 
 		Expect(c.errOut()).To(ContainSubstring(fmt.Sprintf(
-			"The heatmap shows %d sources on their own; 2 more are left out (HUB-X50, HUB-X51)", network.MaxSourceMatrices)))
+			"The heatmap shows %d sources on their own; 2 more are left out, and "+
+				"fft network coverage --from <source> measures any of them: --from HUB-X50; --from HUB-X51.",
+			network.MaxSourceMatrices)))
 	})
 
 	It("says on stderr how many facilities --max-facilities left out", func() {

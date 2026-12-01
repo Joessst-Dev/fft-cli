@@ -239,8 +239,40 @@ var _ = Describe("a view's matrices per source", func() {
 			Expect(sourcesOf(v)).To(ContainElements("role:xd", "expect:bulky-lane", "hub:HUB-01"))
 			// 52 hubs, a role and a set compete for 50 places: the last four hubs
 			// by label lose them.
-			Expect(v.SourcesOmitted).To(Equal([]string{"HUB-X47", "HUB-X48", "HUB-X49", "HUB-X50"}))
+			Expect(v.SourcesOmitted).To(Equal([]network.LeftOutSource{
+				{Label: "HUB-X47", Group: network.SourceGroupHubs, From: "HUB-X47"},
+				{Label: "HUB-X48", Group: network.SourceGroupHubs, From: "HUB-X48"},
+				{Label: "HUB-X49", Group: network.SourceGroupHubs, From: "HUB-X49"},
+				{Label: "HUB-X50", Group: network.SourceGroupHubs, From: "HUB-X50"},
+			}))
 		})
+	})
+
+	When("a role is among the sources left out", func() {
+		It("names it as role:<name>, the form --from reads, not by its bare label", func() {
+			w := perHub()
+			cfg := network.DefaultConfig()
+			cfg.Custom = map[string]*network.Selector{}
+			for i := 0; i <= network.MaxSourceMatrices; i++ {
+				cfg.Custom[fmt.Sprintf("lane%02d", i)] = &network.Selector{Facilities: []string{"HUB-02"}}
+			}
+			v := network.New(&w.s).View(cfg, network.ViewOptions{})
+
+			Expect(v.SourcesOmitted).To(Equal([]network.LeftOutSource{
+				{Label: "lane50", Group: network.SourceGroupRoles, From: "role:lane50"},
+				{Label: "HUB-01", Group: network.SourceGroupHubs, From: "HUB-01"},
+				{Label: "HUB-02", Group: network.SourceGroupHubs, From: "HUB-02"},
+			}))
+		})
+	})
+
+	It("leaves --from empty for a hub whose id --from would read as a selector, rather than name another source", func() {
+		w := perHub().hub("REGION=EU")
+		w.edge("hx", "REGION=EU", network.Target{Type: network.TypeManaged})
+		v := network.New(&w.s).View(network.DefaultConfig(), network.ViewOptions{})
+
+		Expect(sourceMatrix(v, "hub:REGION=EU").From).To(BeEmpty())
+		Expect(sourceMatrix(v, "hub:HUB-01").From).To(Equal("HUB-01"))
 	})
 
 	It("names at most MaxSourceMissing stores in a per-source cell, the first by label, and counts the rest", func() {
@@ -265,7 +297,10 @@ var _ = Describe("a view's matrices per source", func() {
 			v := network.New(&w.s).View(laneConfig(), network.ViewOptions{})
 
 			Expect(sourcesOf(v)).To(Equal([]string{"kind:hub", "hub:HUB-01", "hub:HUB-02"}))
-			Expect(v.SourcesUnread).To(Equal([]string{"xd", "bulky-lane, any-supplier"}))
+			Expect(v.SourcesUnread).To(Equal([]network.LeftOutSource{
+				{Label: "xd", Group: network.SourceGroupRoles, From: "role:xd"},
+				{Label: "bulky-lane, any-supplier", Group: network.SourceGroupExpectations, From: "SUP-01"},
+			}))
 		})
 	})
 

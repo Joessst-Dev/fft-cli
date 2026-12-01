@@ -211,16 +211,26 @@
     return controls;
   }
 
+  // fromName names a left-out source by its --from argument where it has one: a
+  // role's label is a bare name that 'coverage --from' reads as a facility id,
+  // and answers with an empty table, not an error.
+  function fromName(s, flag) {
+    if (s.from) return (flag ? "--from " : "") + s.from;
+    return s.label + (flag ? " (" + (s.group === "expectations" ? "the sources its reachableFrom names" :
+      "no --from spelling: name its facilities") + ")" : "");
+  }
   // leftOut says which sources have no matrix, so one missing from the picker
   // is never taken for one the page forgot.
   function leftOut() {
     var parts = [];
     if (view.sourcesOmitted && view.sourcesOmitted.length) {
-      parts.push(num(view.sourcesOmitted.length) + " more sources are left out, to keep the page small: " +
-        view.sourcesOmitted.join(", ") + ". 'fft network coverage --from <source>' measures any of them.");
+      parts.push(num(view.sourcesOmitted.length) + " more sources are left out, to keep the page small. " +
+        "'fft network coverage --from <source>' measures any of them: " +
+        view.sourcesOmitted.map(function (s) { return fromName(s, true); }).join("; ") + ".");
     }
     if (view.sourcesUnread && view.sourcesUnread.length) {
-      parts.push("No view of " + view.sourcesUnread.join(", ") + ": the snapshot's scope did not read their connections.");
+      parts.push("No view of " + view.sourcesUnread.map(function (s) { return fromName(s, false); }).join("; ") +
+        ": the snapshot's scope did not read their connections.");
     }
     return parts.length ? el("p", { class: "note", text: parts.join(" ") }) : null;
   }
@@ -329,7 +339,10 @@
     detail.appendChild(listTable(heads, rows));
     if (c.more) {
       detail.appendChild(el("p", { class: "note", text: "… and " + num(c.more) + " more. " + (m.group === "kinds" ?
-        "'fft network check -o json' lists them all." : "'fft network coverage --from <source> --missing' lists them all.") }));
+        "'fft network check -o json' lists them all." : m.from ?
+        "'fft network coverage --from " + m.from + " --missing' lists them all." :
+        "'fft network coverage --from <source> --missing' lists them all, naming the sources " +
+        "(" + (m.sources || []).join(", ") + (m.sourceCount > (m.sources || []).length ? ", …" : "") + ") as its facilities.") }));
     }
   }
 

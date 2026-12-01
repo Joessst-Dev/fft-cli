@@ -3,6 +3,7 @@ package network
 import (
 	"cmp"
 	"encoding/binary"
+	"maps"
 	"slices"
 	"strings"
 
@@ -35,7 +36,10 @@ var kindLabels = map[Kind]string{KindHub: "Hubs", KindSupplier: "Suppliers", Kin
 // viewSource is one per-source matrix to be: who is in it, and what it is called.
 type viewSource struct {
 	key, label, group string
-	members           Bitset
+	// from is the 'coverage --from' argument that counts this source, or empty
+	// when it has no portable spelling.
+	from    string
+	members Bitset
 	// named says the matrix lists its members: a role or a set, where a hub is
 	// its own label.
 	named bool
@@ -63,7 +67,7 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report) {
 	var sources []viewSource
 	for _, s := range all {
 		if n.unreadIn(s.members) > 0 {
-			v.SourcesUnread = append(v.SourcesUnread, s.label)
+			v.SourcesUnread = append(v.SourcesUnread, s.leftOut())
 			continue
 		}
 		sources = append(sources, s)
@@ -79,7 +83,7 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report) {
 		if k < MaxSourceMatrices {
 			kept[s.key] = true
 		} else {
-			v.SourcesOmitted = append(v.SourcesOmitted, s.label)
+			v.SourcesOmitted = append(v.SourcesOmitted, s.leftOut())
 		}
 	}
 	sources = slices.DeleteFunc(sources, func(s viewSource) bool { return !kept[s.key] })
@@ -115,7 +119,7 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report) {
 	})
 
 	for s, src := range sources {
-		m := CoverageMatrix{Source: src.key, Label: src.label, Group: src.group, Cells: make([][]Cell, len(r.Peers))}
+		m := CoverageMatrix{Source: src.key, Label: src.label, Group: src.group, From: src.from, Cells: make([][]Cell, len(r.Peers))}
 		if src.named {
 			m.SourceCount = src.members.Count()
 			m.Sources = make([]string, 0, min(m.SourceCount, MaxBundleSources))
@@ -162,14 +166,15 @@ func (n *Network) viewSources(cfg Config, roles Roles) []viewSource {
 			set := n.empty()
 			set.Set(i)
 			label := n.Facility(i).Label()
-			hubs = append(hubs, viewSource{key: "hub:" + label, label: label, group: SourceGroupHubs, members: set})
+			hubs = append(hubs, viewSource{key: "hub:" + label, label: label, group: SourceGroupHubs,
+				from: fromArg(fromItem{label, fromFacility}), members: set})
 		})
 		slices.SortFunc(hubs, func(a, b viewSource) int { return strings.Compare(a.label, b.label) })
 		out = append(out, hubs...)
 	}
 	for _, name := range roles.CustomNames() {
 		out = append(out, viewSource{key: "role:" + name, label: name, group: SourceGroupRoles,
-			members: roles.Custom[name], named: true})
+			from: fromArg(fromItem{"role:" + name, fromRole}), members: roles.Custom[name], named: true})
 	}
 
 	bySet := map[string]int{}
@@ -192,9 +197,79 @@ func (n *Network) viewSources(cfg Config, roles Roles) []viewSource {
 		}
 		bySet[key] = len(out)
 		out = append(out, viewSource{key: "expect:" + exp.Name, label: exp.Name, group: SourceGroupExpectations,
-			members: set, named: true})
+			from: fromArg(selectorItems(rf.end())...), members: set, named: true})
 	}
 	return out
+}
+
+func (s viewSource) leftOut() LeftOutSource {
+	return LeftOutSource{Label: s.label, Group: s.group, From: s.from}
+}
+
+// fromItem is one item of a --from argument, and what it is meant to read back
+// as. --from splits on commas, trims blanks, and takes any item with a role: or
+// type: prefix, or an =, for a selector, so a facility id spelled like one cannot
+// be named: a hint that named it would measure something else without a word.
+type fromItem struct{ text, kind string }
+
+const (
+	fromFacility = "facility"
+	fromRole     = "role"
+	fromType     = "type"
+	fromWhere    = "where"
+)
+
+// selectorItems spells a selector the way 'coverage --from' reads it.
+func selectorItems(e ConnectionEnd) []fromItem {
+	var items []fromItem
+	if e.Type != "" {
+		items = append(items, fromItem{"type:" + e.Type, fromType})
+	}
+	for _, field := range slices.Sorted(maps.Keys(e.Where)) {
+		items = append(items, fromItem{field + "=" + e.Where[field], fromWhere})
+	}
+	for _, id := range e.Facilities {
+		items = append(items, fromItem{id, fromFacility})
+	}
+	return items
+}
+
+// fromArg is items as one shell-quoted --from argument, or "" when some item
+// would not be read back as what it is, or has no portable spelling. Not naming
+// a source is the honest answer there; the page and stderr say how to name it.
+func fromArg(items ...fromItem) string {
+	if len(items) == 0 {
+		return ""
+	}
+	texts := make([]string, len(items))
+	for i, it := range items {
+		if it.text == "" || strings.TrimSpace(it.text) != it.text || strings.Contains(it.text, ",") {
+			return ""
+		}
+		_, isRole := strings.CutPrefix(it.text, "role:")
+		isType := strings.HasPrefix(it.text, "type:")
+		field, value, isWhere := strings.Cut(it.text, "=")
+		var ok bool
+		switch it.kind {
+		case fromFacility:
+			ok = !isRole && !isType && !isWhere
+		case fromRole:
+			ok = isRole && len(it.text) > len("role:")
+		case fromType:
+			ok = isType && len(it.text) > len("type:")
+		case fromWhere:
+			ok = !isRole && !isType && isWhere && field != "" && value != ""
+		}
+		if !ok {
+			return ""
+		}
+		texts[i] = it.text
+	}
+	arg, portable := shellquote.Quote(strings.Join(texts, ","))
+	if !portable {
+		return ""
+	}
+	return arg
 }
 
 // setKey is a set as a map key.

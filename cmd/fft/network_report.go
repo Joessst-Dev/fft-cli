@@ -220,18 +220,42 @@ const maxSourcesNamed = 10
 
 // describeSourcesLeftOut names the heatmap sources the page has no matrix for,
 // so a source missing from its picker is never taken for one it forgot.
+//
+// A source is named by the --from argument that measures it, not by its label: a
+// role's label is a bare name that --from reads as a facility id, and
+// 'coverage --from xd' answers an empty table with exit 0 instead of an error.
 func describeSourcesLeftOut(deps *Deps, v network.View) {
 	if len(v.SourcesOmitted) > 0 {
-		names := v.SourcesOmitted
+		names := leftOutNames(v.SourcesOmitted, true)
 		if len(names) > maxSourcesNamed {
 			names = append(names[:maxSourcesNamed:maxSourcesNamed], "…")
 		}
-		deps.Printer.Notef("The heatmap shows %d sources on their own; %d more are left out (%s), and "+
-			"fft network coverage --from <source> measures any of them.",
-			network.MaxSourceMatrices, len(v.SourcesOmitted), strings.Join(names, ", "))
+		deps.Printer.Notef("The heatmap shows %d sources on their own; %d more are left out, and "+
+			"fft network coverage --from <source> measures any of them: %s.",
+			network.MaxSourceMatrices, len(v.SourcesOmitted), strings.Join(names, "; "))
 	}
 	if len(v.SourcesUnread) > 0 {
 		deps.Printer.Notef("The heatmap has no view of %s: the snapshot's scope did not read their connections.",
-			strings.Join(v.SourcesUnread, ", "))
+			strings.Join(leftOutNames(v.SourcesUnread, false), "; "))
 	}
+}
+
+// leftOutNames is each source as its --from argument (with the flag, when
+// asked), or, where it has no portable spelling, as its label and what to name
+// by hand.
+func leftOutNames(sources []network.LeftOutSource, flag bool) []string {
+	out := make([]string, len(sources))
+	for i, s := range sources {
+		switch {
+		case s.From != "" && flag:
+			out[i] = "--from " + s.From
+		case s.From != "":
+			out[i] = s.From
+		case s.Group == network.SourceGroupExpectations:
+			out[i] = s.Label + " (the sources its reachableFrom names)"
+		default:
+			out[i] = s.Label + " (no --from spelling: name its facilities)"
+		}
+	}
+	return out
 }
