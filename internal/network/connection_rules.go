@@ -632,7 +632,7 @@ func withinCost(e *Edge, ceiling float64) bool {
 // the snapshot rather than the network, and an atMost would pass silently, the
 // worse failure for an exclusion invariant.
 func (n *Network) cannotJudgeCost(exp Expectation) string {
-	if exp.ReachableFrom.MaxCost == nil {
+	if exp.reach().MaxCost == nil {
 		return ""
 	}
 	if !n.snap.HasConnectionDetails() {

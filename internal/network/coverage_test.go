@@ -333,7 +333,7 @@ var _ = Describe("Network.MeasureCoverage", func() {
 					Name:     "equivalent",
 					For:      network.ExpectFor{Role: "store", Where: map[string]string{"address.country": row.Group}},
 					Profiles: []network.ProfileMatcher{tagged("orderType", value)},
-					ReachableFrom: network.ExpectFrom{Facilities: []string{row.Source}, AtLeast: 1,
+					ReachableFrom: &network.ExpectFrom{Facilities: []string{row.Source}, AtLeast: 1,
 						MaxTransitDays: maxDays},
 				}}
 
@@ -377,7 +377,7 @@ var _ = Describe("Network.MeasureCoverage", func() {
 			Name:          "equivalent",
 			For:           network.ExpectFor{Role: "store", Where: map[string]string{"address.country": "DE"}},
 			Profiles:      restock,
-			ReachableFrom: network.ExpectFrom{Facilities: []string{"BER-01"}, AtLeast: 1},
+			ReachableFrom: &network.ExpectFrom{Facilities: []string{"BER-01"}, AtLeast: 1},
 		}}
 		subjects := []string{}
 		for _, f := range n.Check(check).Findings {
