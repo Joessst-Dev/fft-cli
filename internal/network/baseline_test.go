@@ -46,7 +46,7 @@ func baselineConfig() network.Config {
 	for _, name := range []string{"two-hubs", "three-hubs"} {
 		cfg.Expect = append(cfg.Expect, network.Expectation{Name: name,
 			For:           network.ExpectFor{Role: string(network.KindStore)},
-			ReachableFrom: network.ExpectFrom{Role: string(network.KindHub), AtLeast: 2}})
+			ReachableFrom: &network.ExpectFrom{Role: string(network.KindHub), AtLeast: 2}})
 	}
 	return cfg
 }
@@ -277,7 +277,7 @@ var _ = Describe("Compare", func() {
 		cfg.Hub = &network.Selector{Facilities: []string{"HUB-01", "HUB-02"}}
 		cfg.Expect = []network.Expectation{{Name: "one-hub",
 			For:           network.ExpectFor{Role: string(network.KindStore)},
-			ReachableFrom: network.ExpectFrom{Role: string(network.KindHub), AtLeast: 1, AtMost: &one}}}
+			ReachableFrom: &network.ExpectFrom{Role: string(network.KindHub), AtLeast: 1, AtMost: &one}}}
 		expectFor := func(w *world, subject string) network.Finding {
 			GinkgoHelper()
 			r := network.New(&w.s).Check(cfg)
@@ -303,6 +303,99 @@ var _ = Describe("Compare", func() {
 		Expect(statuses(c)).To(Equal([]string{"new expect BER-01"}))
 		Expect(c.Resolved).To(HaveLen(1), "the under-reach is gone")
 	})
+
+	It("keeps the kind of an expectation's finding in its key even when both carry the same profiles", func() {
+		// Today a has finding has no profile and a reach finding has one, so the
+		// profile already parts them; the kind must not depend on that.
+		reach := network.Finding{Rule: network.RuleExpect, Subject: "BER-01",
+			Evidence: map[string]any{"expectation": "dual", "have": 1, "want": 2}}
+		has := network.Finding{Rule: network.RuleExpect, Subject: "BER-01",
+			Evidence: map[string]any{"expectation": "dual", "has": []any{map[string]any{"field": "customAttributes.tier"}}}}
+
+		c := network.Compare(network.Report{Findings: []network.Finding{reach}}, network.DefaultConfig(), held(reach, has))
+
+		Expect(c.Resolved).To(Equal([]network.Finding{has}))
+		Expect(statuses(c)).To(Equal([]string{"unchanged expect BER-01"}))
+	})
+
+	// An expectation with both a reach and a has fails a facility twice. The
+	// findings share rule, subject, expectation and profile, and are told apart
+	// only by the evidence each carries, so this is built from real checks.
+	DescribeTable("tells an expectation's has finding from its reach finding about one facility",
+		func(fixHas bool) {
+			gold := "gold"
+			expectation := func(atLeast int) network.Config {
+				cfg := network.DefaultConfig()
+				cfg.Expect = []network.Expectation{{Name: "dual",
+					For:           network.ExpectFor{Role: string(network.KindStore)},
+					ReachableFrom: &network.ExpectFrom{Role: string(network.KindHub), AtLeast: atLeast},
+					Has:           map[string]network.Predicate{"customAttributes.tier": {Equals: &gold}}}}
+				return cfg
+			}
+			ber1 := func(w *world) *network.Facility {
+				for i := range w.s.Facilities {
+					if w.s.Facilities[i].TenantFacilityID == "BER-01" {
+						return &w.s.Facilities[i]
+					}
+				}
+				Fail("no BER-01")
+				return nil
+			}
+			about := func(r network.Report, key string) []network.Finding {
+				var out []network.Finding
+				for _, f := range r.Findings {
+					if f.Rule == network.RuleExpect && f.Subject == "BER-01" && f.Evidence[key] != nil {
+						out = append(out, f)
+					}
+				}
+				return out
+			}
+
+			w := baselineWorld()
+			ber1(w).CustomAttributes = json.RawMessage(`{"tier":"silver"}`)
+			before := network.New(&w.s).Check(expectation(2))
+			Expect(about(before, "has")).To(HaveLen(1), "the spec's premise: BER-01 fails the has")
+			Expect(about(before, "have")).To(HaveLen(1), "the spec's premise: and the reach")
+			b, err := network.ReadBaseline(writeBaseline(marshal(before.Findings)))
+			Expect(err).NotTo(HaveOccurred())
+
+			// One is fixed, the other is not.
+			cfg := expectation(2)
+			if fixHas {
+				ber1(w).CustomAttributes = json.RawMessage(`{"tier":"gold"}`)
+			} else {
+				cfg = expectation(1)
+			}
+			after := network.New(&w.s).Check(cfg)
+			fixed, kept := "has", "have"
+			if !fixHas {
+				fixed, kept = kept, fixed
+			}
+			Expect(about(after, fixed)).To(BeEmpty(), "the spec's premise: the %s finding is gone", fixed)
+			Expect(about(after, kept)).To(HaveLen(1))
+
+			c := network.Compare(after, cfg, b)
+
+			// The reach fix applies to every store, so look at BER-01 alone.
+			var resolved []network.Finding
+			for _, f := range c.Resolved {
+				if f.Rule == network.RuleExpect && f.Subject == "BER-01" {
+					resolved = append(resolved, f)
+				}
+			}
+			Expect(resolved).To(HaveLen(1))
+			Expect(resolved[0].Evidence).To(HaveKey(fixed))
+			Expect(c.Counts.New).To(BeZero())
+			for _, f := range c.Findings {
+				if f.Rule == network.RuleExpect && f.Subject == "BER-01" {
+					Expect(f.Baseline).To(Equal(network.BaselineUnchanged))
+					Expect(f.Evidence).To(HaveKey(kept))
+				}
+			}
+		},
+		Entry("when the has is fixed and the reach is not", true),
+		Entry("when the reach is fixed and the has is not", false),
+	)
 
 	It("lists a baseline finding nothing matches any more as resolved", func() {
 		gone := network.Finding{Rule: network.RuleOfflineRef, Subject: "OLD-01", Detail: "it is offline"}

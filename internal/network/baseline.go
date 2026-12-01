@@ -269,12 +269,17 @@ func keysOf(f Finding) []string {
 		disc = append(disc, evidenceKey(f.Evidence[k]))
 	}
 	if f.Rule == RuleExpect {
-		// An expectation bounds a facility's reach from both sides, and the two
-		// failures share the rule, subject, expectation and profile: a facility
-		// that was under-reached and is now over-reached is a different problem,
-		// not an unchanged one. Only the upper bound's finding carries evidence.max.
+		// An expectation can fail a facility three ways under one rule, subject,
+		// expectation and profile: its fields (has), too little reach (atLeast) or
+		// too much (atMost). Fixing one must not read as fixing another, and a
+		// facility that was under-reached and is now over-reached is a different
+		// problem, not an unchanged one. Only a has finding carries evidence.has,
+		// and only the upper bound's carries evidence.max.
 		kind := "atLeast"
-		if f.Evidence["max"] != nil {
+		switch {
+		case f.Evidence["has"] != nil:
+			kind = "has"
+		case f.Evidence["max"] != nil:
 			kind = "atMost"
 		}
 		disc = append(disc, kind)
