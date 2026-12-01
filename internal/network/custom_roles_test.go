@@ -356,7 +356,7 @@ var _ = Describe("user-defined roles", func() {
 		It("reports an expectation naming a role nobody defined, rather than passing it", func() {
 			cfg := network.DefaultConfig()
 			cfg.Expect = []network.Expectation{{Name: "x", For: network.ExpectFor{Role: "outlet"},
-				ReachableFrom: network.ExpectFrom{Role: "hub", AtLeast: 1}}}
+				ReachableFrom: &network.ExpectFrom{Role: "hub", AtLeast: 1}}}
 
 			r := network.New(&shopNetwork().s).Check(cfg)
 

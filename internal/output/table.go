@@ -50,7 +50,7 @@ func (p *Printer) table(t Rows) error {
 
 	style := p.Style()
 
-	lines := make([][]string, 0, len(t.Rows)+1)
+	lines := make([][]string, 0, len(t.Rows))
 	if len(t.Headers) > 0 {
 		header := make([]string, len(t.Headers))
 		for i, h := range t.Headers {
