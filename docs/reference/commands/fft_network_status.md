@@ -14,8 +14,9 @@ Say where the network's files are, and which of them exist.
 
 It names the snapshot, the journal an interrupted crawl leaves behind (if there
 is one, 'fft network snapshot --resume' continues it), the report page, and the
-config file. It looks at the files only: it does not read the snapshot, and it
-sends no request.
+config file. Of the snapshot it reads the header only: when it was taken, by
+which fft, and its scope ("all", or "managed" for a crawl that read only the
+managed facilities' connections). It sends no request.
 
 ## Usage
 

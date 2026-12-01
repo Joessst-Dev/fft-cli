@@ -1,9 +1,12 @@
 package main
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -20,7 +23,7 @@ func newNetworkConfigCmd(deps *Deps) *cobra.Command {
 
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	cmd.AddCommand(newNetworkConfigSchemaCmd(deps), newNetworkConfigValidateCmd(deps))
+	cmd.AddCommand(newNetworkConfigSchemaCmd(deps), newNetworkConfigValidateCmd(deps), newNetworkConfigShowCmd(deps))
 	return cmd
 }
 
@@ -35,6 +38,12 @@ An expectation's reachableFrom names its sources one way: a role (role: hub), or
 the facilities a selector picks (facilities, where, type). With a selector,
 atLeast counts within that set and a finding names the members that do not reach
 the store; the schema lets a role and a selector exclude each other.
+
+An expectation may instead, or as well, say what each facility holds in its own
+fields with has: a field path (address.country, address.postalCode, or
+customAttributes.<key>, where dots go into nested objects and [] takes each
+element of a list) and one predicate: equals, contains, in, exists or notExists.
+With both has and reachableFrom a facility must meet both.
 
 The schema checks the file's shape. 'fft network config validate' also checks
 what only fft can: that expectation names are unique, that suppressions have not
@@ -61,16 +70,21 @@ const networkConfigValidateLong = `Check fft-network.yaml and list every problem
 It reports, each with its line:
 
   - what the format does not allow: an unknown field, a value out of range, an
-    expectation named like a rule, a suppression without a reason or a date;
+    expectation named like a rule, a suppression without a reason or a date, an
+    expectation's has with an unknown predicate or field path, or with none or
+    several predicates on a field;
   - suppressions that have expired, which no longer suppress anything;
   - with a snapshot (the project's, or --snapshot), every pinned facility,
-    selector and suppression that names nothing in the network.
+    selector and suppression that names nothing in the network, every has field
+    that no facility carries, and every category named by tenantCategoryId
+    (tenant:books-general) that matches no item category in it, or more than one.
 
 stdout carries the problems and nothing else. Exit 0 means the file is fine; exit
 3 means it has problems. It sends no request.`
 
 // configProblem is one row of `config validate`'s answer.
 type configProblem struct {
+	File    string `json:"file,omitempty" yaml:"file,omitempty"`
 	Line    int    `json:"line,omitempty" yaml:"line,omitempty"`
 	Path    string `json:"path,omitempty" yaml:"path,omitempty"`
 	Message string `json:"message" yaml:"message"`
@@ -102,12 +116,21 @@ func newNetworkConfigValidateCmd(deps *Deps) *cobra.Command {
 			default:
 				problems = lf.Expired(time.Now())
 				if n := validationNetwork(deps, snapshot); n != nil {
+					// Resolved first, so that what Unmatched checks is the id a
+					// run would use.
+					problems = append(problems, lf.ResolveCategories(n)...)
 					problems = append(problems, lf.Unmatched(n)...)
 				} else {
 					deps.Printer.Notef("No snapshot to check it against, so what it names in the network is not checked.")
+					if lf.UsesTenantCategories() {
+						deps.Printer.Notef("Nor are the categories it names by tenantCategoryId resolved.")
+					}
 				}
 			}
-			slices.SortStableFunc(problems, func(a, b network.Problem) int { return a.Line - b.Line })
+			// The file's own problems first, then its base's, each by line.
+			slices.SortStableFunc(problems, func(a, b network.Problem) int {
+				return cmp.Or(strings.Compare(a.File, b.File), a.Line-b.Line)
+			})
 
 			if len(problems) == 0 {
 				deps.Printer.Notef("%s is valid.", configPath)
@@ -119,6 +142,16 @@ func newNetworkConfigValidateCmd(deps *Deps) *cobra.Command {
 				line := "-"
 				if p.Line > 0 {
 					line = strconv.Itoa(p.Line)
+				}
+				if p.File != "" {
+					// A problem in the base is at a line of that file, which the
+					// LINE column must not pass off as one of this file's. One with
+					// no line (a scanner error, an oversized file) is of the file.
+					if p.Line > 0 {
+						line = p.File + ":" + line
+					} else {
+						line = p.File
+					}
 				}
 				rows[i] = []string{line, p.Path, p.Message}
 				data[i] = configProblem(p)
@@ -152,4 +185,81 @@ func validationNetwork(deps *Deps, flag string) *network.Network {
 		return nil
 	}
 	return network.New(s)
+}
+
+const networkConfigShowLong = `Print the config a run actually uses.
+
+  fft network config show
+  fft network config show --config fft-network.test.yaml --resolved
+
+A file that extends a base (extends: fft-network.base.yaml) is printed merged
+with it: every key the file does not write is the base's, a mapping such as roles
+merges one level deep, a list replaces the base's, and expectAppend and
+suppressAppend add to the base's expect and suppress. This is what a reviewer
+needs to see to judge a change to either file.
+
+Categories named by tenantCategoryId (tenant:books-general) are printed as
+written, so the output stays portable. --resolved also resolves them against the
+snapshot (the project's, or --snapshot) and prints the platform ids a check of
+that snapshot uses; it exits 3 if one does not resolve.
+
+stdout carries the file as YAML (-o json for JSON), and nothing else; comments are
+not carried over. It sends no request.`
+
+func newNetworkConfigShowCmd(deps *Deps) *cobra.Command {
+	var (
+		configPath string
+		snapshot   string
+		resolved   bool
+	)
+
+	cmd := &cobra.Command{
+		Use:   "show",
+		Short: "Print the effective fft-network.yaml, merged with its base",
+		Long:  networkConfigShowLong,
+		Args:  usageArgs(cobra.NoArgs),
+
+		RunE: func(_ *cobra.Command, _ []string) error {
+			lf, err := network.ReadConfig(configPath)
+			switch {
+			case network.IsNotExist(err):
+				return &network.ConfigError{Path: configPath, Problems: []network.Problem{{
+					Message: "there is no config file there; write one with fft network infer"}}}
+			case err != nil:
+				return err
+			}
+			if lf.Base != "" {
+				deps.Printer.Notef("%s extends %s; this is the two merged.", lf.Path, lf.Base)
+			}
+			if resolved {
+				path, err := snapshotPath(deps, snapshot)
+				if err != nil {
+					return err
+				}
+				s, err := network.Load(path)
+				if err != nil {
+					return err
+				}
+				if problems := lf.ResolveCategories(network.New(s)); len(problems) > 0 {
+					return &network.ConfigError{Path: configPath, Problems: problems}
+				}
+				deps.Printer.Notef("Categories resolved against the snapshot %s.", path)
+			}
+
+			if deps.Printer.Format() == output.JSON {
+				raw, err := json.Marshal(lf.File)
+				if err != nil {
+					return err
+				}
+				return deps.Printer.RenderDocument(raw)
+			}
+			return lf.WriteYAML(deps.Printer.Out())
+		},
+	}
+
+	f := cmd.Flags()
+	f.StringVar(&configPath, "config", network.DefaultConfigFile, "The config file to print")
+	f.BoolVar(&resolved, "resolved", false, "Resolve the categories named by tenantCategoryId against the snapshot")
+	f.StringVar(&snapshot, "snapshot", "", "With --resolved, resolve against this snapshot instead of the project's")
+	return cmd
 }

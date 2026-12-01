@@ -58,6 +58,7 @@ func newNetworkInferCmd(deps *Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			describeScope(deps, s)
 			text := network.New(s).InferFile(time.Now())
 
 			if out == "-" {

@@ -24,8 +24,10 @@ fft network config validate
 ```
 
 1. **`snapshot`** crawls every facility and every facility's connections, plus the facility
-   groups, tags, routing strategies, node config categories, and one page of recent routing
-   decision logs with the tags of the orders they routed.
+   groups, tags, item categories, routing strategies, node config categories, and one page of
+   recent routing decision logs with the tags of the orders they routed.
+   - A user without `CATEGORY_READ` still gets a snapshot, without the item categories, and
+     stderr says so. Only a config that names a category by `tenantCategoryId` needs them.
    - It is one paged request per facility, so a large network takes an hour or more.
    - It allows itself 4h unless `--timeout` is set, reads `--concurrency` facilities at a
      time (3 by default), and backs off when a gateway throttles.
@@ -35,6 +37,14 @@ fft network config validate
    - The file goes to the cache directory, one per project and base URL, readable by its
      owner only. **Never commit a snapshot or paste it anywhere: it is the tenant's whole
      network.**
+   - `--scope managed` still reads every facility, but only the managed facilities'
+     connections. Use it when suppliers make up most of the network and the question is
+     what the hubs reach: it skips most of the crawl. A check of such a snapshot runs the
+     rules it can, and names the rest on stderr (see "Scoped snapshots"). Never read a
+     skipped rule as clean.
+   - There is no incremental snapshot. The API cannot list the connections that changed
+     since a given time, and a connection's version is its own: editing one does not change
+     its facility. Every snapshot reads the connections in its scope afresh.
 2. **`check`** runs the rules over the snapshot and sends no request. **Exit 0 means no
    problems; exit 11 means it ran and found some.** Any other code means it could not run,
    for example 3 when there is no snapshot.
@@ -78,7 +88,8 @@ next}`, plus `state` on a rule that tells its cases apart (`offline-ref`, with
 | --- | --- |
 | `no-source` | a store no online source reaches, for some order profile; the most severe |
 | `peer-coverage` | a store no hub (or supplier) reaches, though one reaches at least 90% of its peers |
-| `expect` | a declared expectation a facility does not meet: too few sources reach it (`atLeast`), or too many (`atMost`) (needs a config) |
+| `facility-ungrouped` | a store in no facility group, though at least 90% of its peers are in one; connections that target a group never reach it. A country where no store is in a group gives no finding |
+| `expect` | a declared expectation a facility does not meet: too few sources reach it (`atLeast`), or too many (`atMost`), or a facility field fails its `has` (needs a config) |
 | `dangling-ref` | a target, exclusion or `context` value naming a facility, group or tag value that does not exist |
 | `offline-ref` | an offline facility that connections still lead to, once per facility; with `offline.closedSince` set, its `state` tells `closed` from `temporary` |
 | `duplicate-edge` | connections of one source that are the same connection |
@@ -117,10 +128,71 @@ The three `connection-*` rules read each connection's `cutoffTimes`, `fallbackCo
   `Skipped <rules>: <reason>.` and names them. `-o json` stays the findings array, so a script reads the
   skip from stderr, or checks that the snapshot is current. Take a new snapshot to run them.
 
+### Scoped snapshots
+
+A snapshot taken with `--scope managed` holds no connections of suppliers. `check`,
+`report` and `reach` never read that absence as "no connection".
+
+- **Skipped** (stderr: `Skipped <rules>: <reason>.`):
+  - `no-source`, because the store a hub misses may be reached by a supplier;
+  - `peer-coverage (supplier)`;
+  - `connection-no-cutoff (<kind>)` and `connection-cost-outlier (<kind>)` for each source
+    kind with a facility whose connections were not read (by default `supplier`): they
+    compare a connection with its peers, and a partial peer group says nothing;
+  - each expectation whose sources include a supplier, by its name;
+  - `config-drift (pinned hubs)` when a pinned hub is a supplier.
+- **Checked in part** (stderr: `Checked <rules> only on the connections the snapshot holds: <reason>.`):
+  `dangling-ref`, `offline-ref`, `duplicate-edge` and `connection-never-delivers`. What
+  they find is real. What a supplier's connection would have shown, they never saw.
+- **Run in full:** `peer-coverage` for hubs, `facility-ungrouped`, expectations sourced from hubs or other
+  managed facilities, the `strategy-*` rules and `toolkit-hardcoded-id`.
+- **The report** draws no supplier and no any-source column. `reach` warns that a
+  supplier's route is not in the snapshot.
+- **Which scope?** `fft network status` and `check`'s stderr say which scope a snapshot has.
+  `-o json` stays the findings array.
+
 A connection whose `context` depends on an item's category or the recipient's address is
 **conditional**: it is never counted as coverage, and a finding says when one exists. A
 declared profile can say what the order has, which turns those entries into a verdict (see
 "Declared profiles").
+
+## Comparing with an earlier check
+
+On a network with known gaps, `check` prints the same findings every run, and a new one is
+easy to miss. Keep a run, and compare with it:
+
+```sh
+fft network check -o json > check.json
+fft network check --baseline check.json
+```
+
+The first keeps a run; the second reports what changed since it.
+
+- **How findings match.** By rule, subject and order profile, plus the connection, the
+  expectation or the strategy node where a rule has several findings for one subject. A
+  strategy finding goes by the ids of its strategy, node and condition, not by their names,
+  so a rename is not news. A duplicate group goes by each connection id: deleting one copy
+  of three leaves the gap unchanged, and only a copy that was added is new. A finding's text,
+  counts and evidence otherwise do not matter, so a gap that grows is still the same gap. A
+  finding that now holds for another order profile is **new**. A strategy whose tree cannot
+  be read is not compared: its baseline findings are neither resolved nor new.
+- **Three groups.** *New* and *resolved* are listed on stdout (`BASELINE` column); the
+  *unchanged* are only counted on stderr, unless `--baseline-show unchanged` lists them too.
+- **Exit code.** 11 only if there is a new finding; 0 when everything is unchanged or
+  resolved. `--fail-on any` keeps exit 11 for any finding at all.
+- **`-o json`** is one document, not the findings array: `findings` holds every current
+  finding with `"baseline": "new"` or `"unchanged"`, `resolved` the baseline's own findings
+  that are gone, and `counts` the three numbers. That document is also accepted as the
+  next `--baseline`. Without `--baseline`, `-o json` is still the plain array.
+- **Never resolved by a rule that did not run in full.** A finding of a rule left out with
+  `--rule`, skipped, run on part of the network (`--scope managed`, an old snapshot), or
+  `config-drift` without a config file is not called resolved: stderr counts it as `Not
+  compared`. A finding the config now suppresses is counted as `Now suppressed`, not
+  resolved either.
+- **Refused, exit 3.** A file that is not what `check -o json` prints, a `baselineFormat`
+  newer than this fft reads, a rule this fft does not know, or a finding written without
+  the evidence needed to match it. Run `fft network check -o json > check.json` again with
+  this fft.
 
 ## Explaining a finding
 
@@ -149,6 +221,97 @@ The `context` rules `reach` applies are the router's:
 - `FACILITY` and `FACILITY_GROUP` match the **receiving** facility;
 - `NOT` means none of its values may match;
 - a tag the order lacks fails a positive entry and passes a `NOT`.
+
+## Measuring coverage
+
+```sh
+fft network coverage --from HUB-01,HUB-02,XD-01
+fft network coverage --from role:hub --by address.country
+fft network coverage --from HUB-01 --for role:store --profiles orderType=restock
+fft network coverage --from role:hub --max-transit-days 2 --missing -o json
+```
+
+`coverage` is the numbers behind an `expect` entry, one row per source, group of stores
+and order profile, without writing an expectation per row. Reach for it before writing or
+loosening an `expect`, and to answer "how many of Germany's stores does HUB-01 reach, for
+which orders, within how many days?".
+
+- **`--from`** names the sources as `reachableFrom` does: `role:<name>`, or `type:<TYPE>`,
+  `<field>=<value>` and facility ids, which all must match. A role and a selector exclude
+  each other. **`--for`** is the stores counted (default `role:store`), **`--by`** the field
+  they are grouped by (the config's `peers.by`, else `address.country`).
+- **`--profiles`** takes `id=value[,id=value]` (every tag must match), repeated for "any of
+  these". Without it every profile `check` uses is shown, declared or from the decision logs.
+- **`REACHED`** is `118/120`: stores reached, over the stores in the group. **`TRANSIT`**
+  is the smallest and largest `maxTransitDays` at which the source still reaches a reached
+  store (`1-2d`, or `1d`). A store reached only through connections that declare no transit
+  time is `untimed`: `maxTransitDays` would not count it, so `--max-transit-days` leaves
+  it out. `--missing` names the stores not reached.
+- Profiles with identical numbers are **folded** into one table line ("every profile");
+  `-o json` is one record per source, group and profile, unfolded.
+- It sends no request, and exits 0 whatever the numbers: it measures, `check` judges. A
+  source whose connections the snapshot's scope did not read, or that is offline, has no
+  rows, and stderr says so.
+
+**A row is an expectation's answer.** `HUB-01`, group `DE`, profile `orderType=restock`,
+within 2 days is the expectation
+
+```yaml
+for: {role: store, where: {address.country: DE}}
+profiles: [{orderType: restock}]
+reachableFrom: {facilities: [HUB-01], atLeast: 1, maxTransitDays: 2}
+```
+
+with `size - reached` findings, and the missing stores as their subjects. Two differences
+to know: a source is never counted among its own group (it is left out of `size`, where
+the expectation would report it as unreached); and the `(none)` group, the stores with no
+value for the field, cannot be written as a `where`.
+
+## Comparing two snapshots
+
+```sh
+fft network diff --base prod.snapshot.json.gz --other test.snapshot.json.gz
+fft network diff --base last-week.snapshot.json.gz
+fft network diff --base a.json.gz --other b.json.gz --fields status,customAttributes.kind
+fft network diff --base a.json.gz --other b.json.gz --from HUB-01,HUB-02 -o json
+```
+
+`diff` answers "what is different between test and production?" and "what changed since
+last week?". `--other` is the project's current snapshot when left out. Nothing is matched
+by platform id, which differs on every tenant: a facility is the same by its
+`tenantFacilityId` (one without it, by its platform id), a group by its tenant group id, a
+category by its `tenantCategoryId`. Two facilities of one side with the same tenant id: the
+first is compared, and stderr says so.
+
+- **Facilities**: present on one side only, or a compared field differs. `--fields` takes
+  `status`, `type`, `name`, `address.country`, `address.postalCode` and
+  `customAttributes.<key>`; the default is `status,type,address.country`.
+- **Connections**, per source both sides have and both read. A connection has no natural
+  key, so it is the same connection when its source, its target and its context's shape
+  (the types and operators of its entries) are the same; its id is not. Several connections
+  of one shape are paired by the values they share. A changed one gives `differs`
+  (`transit`, `context FACILITY`, `excludedFacilities`, ...) and, per list, the values only
+  one side has, by tenant id: a `FACILITY` list that is shorter on one side names the
+  facilities it misses.
+- **Reach**, per source, group of stores and order profile: how many stores each side
+  reaches, the transit range (as `coverage` measures them, so the same numbers), and the
+  stores only one side reaches. `--from` names the sources as `coverage` does; the default
+  is the role `hub`, taken from either side and measured on both.
+- **Order profiles are the same on both sides.** With `profiles.declared` in the config, the
+  i-th profile of one side is compared with the i-th of the other, each side's `tenant:`
+  categories resolved against its own snapshot. Without them each side infers its kinds of
+  order from its own connections and orders, which differ between tenants, so both are
+  measured on the union of them, as tag-only profiles.
+- The table has the columns `SECTION SUBJECT FIELD BASE OTHER` and a row per difference, so
+  `grep ^reach` picks out one section; reach rows that differ the same way across profiles
+  are folded into "every profile". `-o json` is one object with `base`, `other`,
+  `facilities`, `connections` and `reach`, whose entries carry both sides' values; an empty
+  section is `[]`, never missing.
+- **It exits 0 whatever it finds**: tenants are expected to differ, and `set -e` scripts
+  want the data. A source whose connections a snapshot's scope did not read is skipped, and
+  stderr says so. It compares facilities, connections' targets, context, exclusions and
+  transit times and reach; costs, cut-offs, non-delivery days, packaging and facility group
+  membership are not compared.
 
 ## Seeing it
 
@@ -183,6 +346,7 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
 ```sh
 fft network infer
 fft network config validate
+fft network config show
 fft network config schema
 ```
 
@@ -197,6 +361,34 @@ delete an entry that is a hub after all, and pin it.
 - **What is deleted is inferred again** on every run.
 - `check` reads `./fft-network.yaml` when it exists. A file named with `--config` must
   exist, so CI cannot silently run without it.
+
+**One base, a file per tenant.** A file can extend one other, so that a test and a
+production tenant share their profiles and expectations, and each file holds only what
+differs:
+
+```yaml
+# fft-network.test.yaml
+version: 1
+extends: fft-network.base.yaml   # relative to this file
+roles:
+  hub: { facilities: [HUB-01] }  # replaces the base's roles.hub; its store stays
+expectAppend: [...]              # added to the base's expect
+```
+
+- A key the file does not write is the base's. Where both write a mapping (`roles`,
+  `peers`, `profiles`, `offline`), each key the file writes under it replaces the base's
+  value for that key whole. A list or scalar the file writes replaces the base's, and
+  `null` removes it.
+- `expectAppend` and `suppressAppend` add to the base's `expect` and `suppress`; a file
+  writes a list one way or the other, not both.
+- One level deep: a base that extends another file, or that appends, is refused. Both files
+  say `version: 1`, and the base is a relative path that leads, symlinks followed, to a regular `.yaml` or `.yml` file.
+- A problem in the base is reported with the base's file and line (`-o json`: `file`).
+- **`config show` prints the effective file**, the two merged, as YAML (`-o json` for
+  JSON), with categories named by tenant id as written. `--resolved` also resolves them
+  against the snapshot and prints the ids a check of it uses. Run it to review a change to
+  either file, and pair it with categories named by `tenantCategoryId` (below), whose
+  platform ids differ per tenant.
 
 **Declared profiles.** `profiles: {from: declared, declared: [...]}` replaces the profiles
 taken from routed orders. An entry is either a plain map of tag id to value, or an object
@@ -236,6 +428,25 @@ profiles:
 - `config validate` rejects an empty `categories` list or `recipient`, an empty or repeated
   `name`, and with a snapshot
   reports a category id no connection's `CATEGORY` entry names.
+
+**Categories by tenant id.** A category's platform id differs on every tenant, so a file
+that names it cannot be shared between a test and a production tenant. Wherever a category
+is written (`profiles.declared[].categories`, `expect[].profiles[].categories`,
+`suppress[].connection.categories`), name it by its `tenantCategoryId` instead:
+
+```yaml
+categories: [tenant:books-general]              # the short form
+categories: [{ tenantCategoryId: books-general }]
+```
+
+- `check`, `reach` and `report` resolve each one against the snapshot's item categories
+  before anything else, and refuse to run (exit 3) on one that matches no category or more
+  than one, or on a snapshot that has no item categories (taken before fft read them, or
+  without `CATEGORY_READ`): a profile with an unresolved category would match nothing.
+- The resolved platform id is what the profile string carries, so findings and
+  suppressions are the same as with the id written out; `name` still labels the profile.
+- `config validate` resolves them when it has a snapshot and lists each one that does not
+  resolve with its line; without a snapshot it checks only their spelling, and says so.
 
 ```yaml
 version: 1
@@ -368,17 +579,21 @@ suppress:
   `facilities` list, is a problem `config validate` reports.
 - Run **`config validate`** before you propose any change to the file. It lists every
   problem with its line: unknown fields, values out of range, expectation names that clash,
-  expired suppressions, an expectation naming a role nobody defined, and, with a snapshot,
-  names, and roles, that match nothing in the network.
+  expired suppressions, an expectation naming a role nobody defined, an expectation's `has`
+  with an unknown predicate or field path or with none or several predicates on a field,
+  and, with a snapshot, names, and roles, that match nothing in the network, and a `has`
+  field no facility carries.
   Exit 3 means the file has problems.
 - `config schema` prints the JSON Schema, for an editor or before you write YAML.
+- `config show` prints the config a run uses, merged with its base; read it, not the two
+  files, before you reason about what a check will do.
 - **A suppression needs a `reason` and an `until` date.** It applies through that day and
   then suppresses nothing; `check` warns about it and the finding comes back. Suppressed
   findings are counted on stderr, never hidden silently.
 - **A suppression names its subject one way: `facility`, `where` or `connection`.** `where`
   takes the fields a selector does (`address.country`, `address.postalCode`, `group`,
   `customAttributes.<key>`) and silences that rule's findings for every facility that
-  matches. It only suits rules about a facility: `no-source`, `peer-coverage`, `expect`
+  matches. It only suits rules about a facility: `no-source`, `peer-coverage`, `facility-ungrouped`, `expect`
   (and an expectation's name), `offline-ref` and `duplicate-edge`. `config validate`
   refuses it on `dangling-ref`, `config-drift` and the `strategy-*`, `toolkit-*` and
   `connection-*` rules.
@@ -393,7 +608,8 @@ suppress:
     one that leads only to the closed `XD-02` matches only a `to` that names `XD-02`. A connection
     to customers never matches `to`.
   - `categories` matches a connection with a `CATEGORY` context entry naming one of them. A
-    `NOT` entry, which keeps the category out, does not count.
+    `NOT` entry, which keeps the category out, does not count. A category can be named by its
+    `tenantCategoryId` (`tenant:crossdock`), as in a declared profile.
 
   `config validate` refuses an empty `connection`, one beside `facility` or `where`, and one
   on any other rule. With a snapshot it names a facility, role or category that matches
@@ -434,6 +650,54 @@ expect:
   category or the recipient applies to some orders and not others, so it counts toward
   neither bound. An exclusion that is broken only for such a connection is not reported.
 
+### Facility data: `has`
+
+Many reach gaps start as a data gap: a field on a facility that the network's owner turns into
+connection context (a `FACILITY` whitelist built from each store's list of suppliers) lacks an
+entry, and the connection leaves the store out. `check` reports the missing reach eventually;
+`has` reports the missing entry directly, from the facilities already in the snapshot:
+
+```yaml
+expect:
+  - name: crossdock-supplier-listed
+    for: {role: store, where: {address.country: DE, customAttributes.crossdockEnabled: true}}
+    has:
+      customAttributes.suppliers[].tenantFacilityId: {contains: XD-01}
+```
+
+- A `has` key is a field path: `address.country`, `address.postalCode` or
+  `customAttributes.<key>`. Unlike `where`, a `customAttributes` path **goes into nested
+  objects** with dots, and a `[]` after a key **takes each element of a list**
+  (`customAttributes.suppliers[].tenantFacilityId`). Indices such as `[0]` and `group` are
+  refused. In flow style (`has: {...}`) quote a key that holds `[]`.
+- Each field names **one predicate**, read over the values the path yields:
+  - `equals: v`: the field has a value and every value is `v`.
+  - `contains: v`: some value is `v`. On a field that is not a list this is plain equality,
+    never a substring match.
+  - `in: [a, b]`: the field has a value and every value is listed.
+  - `exists: true` / `notExists: true`: the field has a value, or has none. There is no
+    `exists: false`; write `notExists: true`.
+
+  A field that is missing, `null` or an empty string has no value, so does a list that is empty
+  or a `[]` over something that is not a list. Numbers and booleans compare as `where` compares
+  them (`equals: 5`, `contains: true`). Two conditions on one field are two expectations.
+- The facilities are the `for` set: the role's online members, narrowed by `for.where`. No
+  request is sent.
+- **One `expect` finding per failing facility**, whatever the number of fields that fail: its
+  `detail` names each field and its value, and `evidence.has` lists `field`, `predicate`, `want`
+  and `value` (capped) for each, so a script can read the actual value. Its `next` points at
+  `fft facility get <facility>`.
+- **`has` and `reachableFrom` can be used alone or together.** Together the facility must meet
+  both and each part reports its own finding; a part the check cannot judge (a `maxCost` with
+  no costs in the snapshot) is skipped and named, and `has` still runs. A `has` finding is told
+  from a reach finding by `evidence.has` (a reach one has `have` and `want`).
+  An expectation with neither is a problem `config validate` reports. `profiles` needs
+  `reachableFrom`: a facility's fields are the same for every order.
+- A `suppress` entry by the expectation's name and `facility` (or `where`) accepts the `has`
+  finding of that facility and its reach finding alike.
+- With a snapshot, `config validate` names a `has` field that no facility carries: a typo, or a
+  field since renamed. Every facility then fails it (`notExists` always holds).
+
 ## In CI
 
 Commit `fft-network.yaml`, take a snapshot in the job, and gate on the check:
@@ -442,6 +706,19 @@ Commit `fft-network.yaml`, take a snapshot in the job, and gate on the check:
 fft network snapshot --out network.json.gz
 fft network check --snapshot network.json.gz --config fft-network.yaml
 ```
+
+To fail only on what a change introduced, keep the last accepted run (`check.json`, from
+`fft network check -o json`) and compare:
+
+```sh
+fft network check --snapshot network.json.gz --config fft-network.yaml --baseline check.json
+```
+
+Exit 11 then means a new finding. The baseline names facilities, so keep it out of public
+artifacts, like the snapshot.
+
+A job per tenant names its own file (`--config fft-network.prod.yaml`), each extending the
+shared base.
 
 Exit 11 fails the job with the findings on stdout. Anything else non-zero is the job
 itself failing, not the network. Give the job a password-based session (see

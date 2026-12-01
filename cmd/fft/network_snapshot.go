@@ -22,13 +22,17 @@ import (
 const networkSnapshotLong = `Read the whole fulfillment network into a local snapshot file.
 
 The snapshot holds every facility, every facility's connections, the facility
-groups, the tags, the routing strategies, and the most recent routing decision
-logs together with the tags of the orders they routed. The other network
-commands work on it offline, so a check costs no requests and can run in CI.
+groups, the tags, the item categories, the routing strategies, and the most
+recent routing decision logs together with the tags of the orders they routed.
+The other network commands work on it offline, so a check costs no requests and
+can run in CI. A user who may not read categories (CATEGORY_READ) still gets a
+snapshot, without them; only a config that names a category by its
+tenantCategoryId needs them.
 
   fft network snapshot
   fft network snapshot --out network.json.gz --concurrency 2
   fft network snapshot --resume
+  fft network snapshot --scope managed
 
 There is no tenant-wide connection list, so a crawl is one paged request per
 facility: a large network takes an hour or more. It reads --concurrency
@@ -36,6 +40,14 @@ facilities at a time, backs off for a minute (then longer) when a gateway
 throttles, and records each facility as it finishes. If it stops — an expired
 session, a gateway that will not recover, Ctrl-C — run it again with --resume to
 continue where it stopped.
+
+--scope managed reads every facility, but only the managed facilities'
+connections: on a network where suppliers are most of the facilities, most of
+the crawl. Such a snapshot answers what the hubs and stores reach: check runs
+peer-coverage for hubs, the strategy rules, and the connection rules on the
+connections it read, and skips no-source, supplier peer-coverage and any
+expectation whose sources include a supplier, naming each on stderr. A rule
+that did not run never reports "no problems".
 
 The global --timeout bounds the whole crawl, and its 30-second default would end
 any real one, so unless you set --timeout yourself the crawl allows itself 4h.
@@ -58,6 +70,7 @@ func newNetworkSnapshotCmd(deps *Deps) *cobra.Command {
 		concurrency  int
 		decisionLogs int
 		noOrders     bool
+		scope        string
 	)
 
 	cmd := &cobra.Command{
@@ -81,7 +94,12 @@ func newNetworkSnapshotCmd(deps *Deps) *cobra.Command {
 				return exitcode.UsageError{Err: fmt.Errorf(
 					"--decision-logs must be between 0 and %d, not %d", client.MaxSize, decisionLogs)}
 			}
+			stored, err := network.ParseScope(scope)
+			if err != nil {
+				return exitcode.UsageError{Err: err}
+			}
 			return runNetworkSnapshot(cmd, deps, network.CrawlOptions{
+				Scope:        stored,
 				Out:          out,
 				Resume:       resume,
 				Concurrency:  concurrency,
@@ -99,6 +117,9 @@ func newNetworkSnapshotCmd(deps *Deps) *cobra.Command {
 	f.IntVar(&decisionLogs, "decision-logs", client.MaxSize,
 		"How many recent routing decision logs to read; 0 skips them and the orders")
 	f.BoolVar(&noOrders, "no-orders", false, "Do not read the orders the decision logs name (their tags make up the order profiles)")
+	f.StringVar(&scope, "scope", network.ScopeAll,
+		"Whose connections to read: "+strings.Join(network.Scopes, " or ")+" (managed facilities' only)")
+	registerEnumCompletion(cmd, "scope", network.Scopes)
 
 	return cmd
 }
@@ -168,6 +189,7 @@ func snapshotContext(cmd *cobra.Command, deps *Deps) (context.Context, context.C
 type snapshotSummary struct {
 	Path          string    `json:"path" yaml:"path"`
 	CreatedAt     time.Time `json:"createdAt" yaml:"createdAt"`
+	Scope         string    `json:"scope" yaml:"scope"`
 	Facilities    int       `json:"facilities" yaml:"facilities"`
 	Online        int       `json:"online" yaml:"online"`
 	Connections   int       `json:"connections" yaml:"connections"`
@@ -186,6 +208,7 @@ func renderSnapshotSummary(deps *Deps, path string, s *network.Snapshot) error {
 	sum := snapshotSummary{
 		Path:          path,
 		CreatedAt:     s.CreatedAt,
+		Scope:         s.ScopeName(),
 		Facilities:    len(s.Facilities),
 		Connections:   len(s.Edges),
 		ValueSets:     len(s.ValueSets),
@@ -215,5 +238,6 @@ func renderSnapshotSummary(deps *Deps, path string, s *network.Snapshot) error {
 	if deps.Printer.Format() == output.Table {
 		deps.Printer.Notef("Snapshot written to %s (%s).", path, sum.Duration)
 	}
+	describeScope(deps, s)
 	return deps.Printer.Render(table, sum)
 }

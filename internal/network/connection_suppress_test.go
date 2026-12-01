@@ -283,7 +283,7 @@ var _ = Describe("a connection suppression in the config file", func() {
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(lf.Suppress[0].Connection.To.Facilities).To(Equal([]string{"XD-01"}))
-		Expect(lf.Suppress[0].Connection.Categories).To(Equal([]string{"CROSSDOCK"}))
+		Expect(lf.Suppress[0].Connection.Categories).To(Equal(network.CategoryList{"CROSSDOCK"}))
 		Expect(schemaValidates(file(valid))).To(Succeed())
 	})
 

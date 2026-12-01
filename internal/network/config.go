@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -234,7 +233,7 @@ func (d *DeclaredProfile) UnmarshalYAML(entry *yaml.Node) error {
 		var raw struct {
 			Name       *string           `yaml:"name"`
 			Tags       map[string]string `yaml:"tags"`
-			Categories *[]string         `yaml:"categories"`
+			Categories *CategoryList     `yaml:"categories"`
 			Recipient  *struct {
 				Country string `yaml:"country"`
 			} `yaml:"recipient"`
@@ -244,7 +243,7 @@ func (d *DeclaredProfile) UnmarshalYAML(entry *yaml.Node) error {
 		}
 		*d = DeclaredProfile{Name: raw.Name, Tags: raw.Tags}
 		if raw.Categories != nil {
-			d.Categories = *raw.Categories
+			d.Categories = []string(*raw.Categories)
 			if d.Categories == nil {
 				d.Categories = []string{}
 			}
@@ -377,6 +376,39 @@ func (d DeclaredProfile) MarshalJSON() ([]byte, error) {
 	}{d.Name, tags, d.Categories, d.Recipient})
 }
 
+// MarshalYAML writes the form the profile was declared in, as MarshalJSON does.
+func (d DeclaredProfile) MarshalYAML() (any, error) {
+	if !d.structured() {
+		return d.Tags, nil
+	}
+	var tags *map[string]string
+	if len(d.Tags) > 0 || (d.Categories == nil && d.Recipient == nil) {
+		t := d.Tags
+		if t == nil {
+			t = map[string]string{}
+		}
+		tags = &t
+	}
+	return struct {
+		Name       *string            `yaml:"name,omitempty"`
+		Tags       *map[string]string `yaml:"tags,omitempty"`
+		Categories []string           `yaml:"categories,omitempty"`
+		Recipient  *Recipient         `yaml:"recipient,omitempty"`
+	}{d.Name, tags, d.Categories, d.Recipient}, nil
+}
+
+// WriteYAML writes the file as YAML, in the order the format documents its
+// keys. It is what `fft network config show` prints: the effective file, which
+// reads back as the same config. Comments are not part of it.
+func (f File) WriteYAML(w io.Writer) error {
+	enc := yaml.NewEncoder(w)
+	enc.SetIndent(2)
+	if err := enc.Encode(f); err != nil {
+		return fmt.Errorf("render YAML: %w", err)
+	}
+	return enc.Close()
+}
+
 // UnmarshalJSON reads either form, by the same shape rule as the YAML.
 func (d *DeclaredProfile) UnmarshalJSON(b []byte) error {
 	var keys map[string]json.RawMessage
@@ -412,7 +444,7 @@ func (d *DeclaredProfile) UnmarshalJSON(b []byte) error {
 	var raw struct {
 		Name       *string           `json:"name"`
 		Tags       map[string]string `json:"tags"`
-		Categories *[]string         `json:"categories"`
+		Categories *CategoryList     `json:"categories"`
 		Recipient  *Recipient        `json:"recipient"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -422,7 +454,7 @@ func (d *DeclaredProfile) UnmarshalJSON(b []byte) error {
 	}
 	*d = DeclaredProfile{Name: raw.Name, Tags: raw.Tags, Recipient: raw.Recipient}
 	if raw.Categories != nil {
-		d.Categories = *raw.Categories
+		d.Categories = []string(*raw.Categories)
 		if d.Categories == nil {
 			d.Categories = []string{}
 		}
@@ -436,16 +468,25 @@ const (
 	ProfilesDeclared         = "declared"
 )
 
-// Expectation is an invariant the team declares: every store a selector picks
-// is reachable from at least AtLeast, and at most AtMost, sources of a role, or
-// of a set of facilities the expectation names.
+// Expectation is an invariant the team declares about the facilities a selector
+// picks: each is reachable from at least AtLeast, and at most AtMost, sources
+// of a role, or of a set of facilities the expectation names (ReachableFrom),
+// and/or each carries the data Has says. It names at least one of the two; with
+// both, a facility must meet both.
 type Expectation struct {
 	Name string    `yaml:"name" json:"name"`
 	For  ExpectFor `yaml:"for" json:"for"`
 	// Profiles scopes the expectation to the order profiles any of its entries
 	// matches. Without it every profile is evaluated.
-	Profiles      []ProfileMatcher `yaml:"profiles,omitempty" json:"profiles,omitempty"`
-	ReachableFrom ExpectFrom       `yaml:"reachableFrom" json:"reachableFrom"`
+	Profiles []ProfileMatcher `yaml:"profiles,omitempty" json:"profiles,omitempty"`
+	// ReachableFrom is the reach each facility must have; nil when the file
+	// leaves it out. A pointer, so that the file's `reachableFrom: {}` or
+	// `atLeast: 0` is told apart from it being left out: a written reach is
+	// validated as written, never silently dropped beside a has.
+	ReachableFrom *ExpectFrom `yaml:"reachableFrom,omitempty" json:"reachableFrom,omitempty"`
+	// Has is what each facility's own fields must hold, by field path; see
+	// [Predicate]. It reads the snapshot's facilities and sends no request.
+	Has map[string]Predicate `yaml:"has,omitempty" json:"has,omitempty"`
 }
 
 // ExpectFor is which facilities an expectation is about.
@@ -481,6 +522,20 @@ type ExpectFrom struct {
 	// where the snapshot's costs are all in one.
 	MaxCost *float64 `yaml:"maxCost,omitempty" json:"maxCost,omitempty"`
 }
+
+// reach is the expectation's reachableFrom, the zero value when it has none.
+// Callers read it only after [ExpectFrom.given] says there is one; it spares
+// them a nil check on the fields.
+func (e Expectation) reach() ExpectFrom {
+	if e.ReachableFrom == nil {
+		return ExpectFrom{}
+	}
+	return *e.ReachableFrom
+}
+
+// given reports whether the file wrote a reachableFrom at all, whatever is in
+// it: an empty one is a mistake to report, not a reach to ignore.
+func (f *ExpectFrom) given() bool { return f != nil }
 
 // namesSet reports whether the expectation spells out any selector field, even
 // an empty one: `facilities: []` is a selector that is wrong, not a role form.
@@ -531,7 +586,7 @@ type ConnectionMatch struct {
 	To *ConnectionEnd `yaml:"to,omitempty" json:"to,omitempty"`
 	// Categories matches a connection whose context has a CATEGORY entry, not
 	// a NOT one, naming at least one of them.
-	Categories []string `yaml:"categories,omitempty" json:"categories,omitempty"`
+	Categories CategoryList `yaml:"categories,omitempty" json:"categories,omitempty"`
 }
 
 // empty reports whether the match says nothing, and so would accept every
@@ -731,6 +786,9 @@ func withinOneTypo(a, b string) bool {
 
 // Problem is one thing wrong with a config file.
 type Problem struct {
+	// File is the base file the problem is in, when the config extends one, and
+	// empty for a problem in the config file itself.
+	File    string `json:"file,omitempty"`
 	Line    int    `json:"line,omitempty"`
 	Path    string `json:"path,omitempty"`
 	Message string `json:"message"`
@@ -738,7 +796,12 @@ type Problem struct {
 
 func (p Problem) String() string {
 	var b strings.Builder
-	if p.Line > 0 {
+	switch {
+	case p.File != "" && p.Line > 0:
+		fmt.Fprintf(&b, "line %d of %s: ", p.Line, p.File)
+	case p.File != "":
+		fmt.Fprintf(&b, "in %s: ", p.File)
+	case p.Line > 0:
 		fmt.Fprintf(&b, "line %d: ", p.Line)
 	}
 	if p.Path != "" {
@@ -777,30 +840,36 @@ func (e *ConfigError) Hint() string {
 type LoadedFile struct {
 	File
 	Path string
+	// Base is the file Path extends, as a path fft can open, or "" when it
+	// extends none. The File is then the two merged.
+	Base string
 	root *yaml.Node
+	// baseNodes are the nodes of the merged tree that came from Base, which is
+	// how a problem found after the merge names the file it is in.
+	baseNodes map[*yaml.Node]bool
 }
 
-// ReadConfig reads and checks a config file. A missing file is fs.ErrNotExist,
-// so a caller can tell "there is no config" from "the config is wrong".
+// ReadConfig reads and checks a config file, and the base it extends if it
+// extends one. A missing file is fs.ErrNotExist, so a caller can tell "there is
+// no config" from "the config is wrong".
 func ReadConfig(path string) (*LoadedFile, error) {
-	f, err := os.Open(path)
+	data, err := readLimited(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-
-	data, err := io.ReadAll(io.LimitReader(f, maxConfig+1))
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return nil, &ConfigError{Path: path, Problems: yamlProblems(err)}
 	}
-	if len(data) > maxConfig {
-		return nil, &ConfigError{Path: path, Problems: []Problem{{Message: "the file is larger than 4 MiB"}}}
+	if k, v := topKey(&root, keyExtends); k != nil {
+		return parseExtending(data, path, &root, k, v)
 	}
 	return ParseConfig(data, path)
 }
 
 // ParseConfig decodes a config file strictly and checks what it says. path
-// names it in errors.
+// names it in errors. It reads one file: a file that extends another is read
+// with [ReadConfig], which can open the base.
 func ParseConfig(data []byte, path string) (*LoadedFile, error) {
 	lf := &LoadedFile{Path: path}
 
@@ -809,6 +878,22 @@ func ParseConfig(data []byte, path string) (*LoadedFile, error) {
 		return nil, &ConfigError{Path: path, Problems: yamlProblems(err)}
 	}
 	lf.root = &root
+	// The decoder would call these unknown fields; say what they need instead.
+	var layered []Problem
+	if k, _ := topKey(&root, keyExtends); k != nil {
+		layered = append(layered, Problem{Line: k.Line, Path: keyExtends,
+			Message: "a file that extends another is read from disk, where its base can be found"})
+	}
+	for _, key := range []string{keyExpectAppend, keySuppressAppend} {
+		if k, _ := topKey(&root, key); k != nil {
+			layered = append(layered, Problem{Line: k.Line, Path: key,
+				Message: fmt.Sprintf("adds to a base's %s, and this file extends none: write %s", appendTo[key], appendTo[key])})
+		}
+	}
+	if layered != nil {
+		sortProblems(layered)
+		return nil, &ConfigError{Path: path, Problems: layered}
+	}
 
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	// A field this fft does not know is a file written for another version, or a
@@ -869,7 +954,7 @@ func (lf *LoadedFile) roleSelectors() []struct {
 // gives the same report: two runs can be diffed.
 func sortProblems(ps []Problem) {
 	slices.SortStableFunc(ps, func(a, b Problem) int {
-		return cmp.Or(a.Line-b.Line, strings.Compare(a.Path, b.Path))
+		return cmp.Or(strings.Compare(a.File, b.File), a.Line-b.Line, strings.Compare(a.Path, b.Path))
 	})
 }
 
@@ -1000,13 +1085,26 @@ func (lf *LoadedFile) Validate() []Problem {
 				bad(path+".for.where."+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
 			}
 		}
-		out = append(out, lf.validReachableFrom(path+".reachableFrom", e.ReachableFrom)...)
-		validateBounds(e.ReachableFrom, path+".reachableFrom", bad)
-		if d := e.ReachableFrom.MaxTransitDays; d != nil && *d < 0 {
-			bad(path+".reachableFrom.maxTransitDays", "must not be negative")
+		switch {
+		case e.ReachableFrom.given():
+			rf := *e.ReachableFrom
+			out = append(out, lf.validReachableFrom(path+".reachableFrom", rf)...)
+			validateBounds(rf, path+".reachableFrom", bad)
+			if d := rf.MaxTransitDays; d != nil && *d < 0 {
+				bad(path+".reachableFrom.maxTransitDays", "must not be negative")
+			}
+			if c := rf.MaxCost; c != nil && *c < 0 {
+				bad(path+".reachableFrom.maxCost", "must not be negative")
+			}
+		case e.Has == nil:
+			bad(path, "say what the facilities must meet: reachableFrom, has, or both")
+		case len(e.Profiles) > 0:
+			// A facility's fields are the same for every order, so there is no
+			// profile to scope a has to.
+			bad(path+".profiles", "scopes reach to order profiles: add reachableFrom, or leave profiles out")
 		}
-		if c := e.ReachableFrom.MaxCost; c != nil && *c < 0 {
-			bad(path+".reachableFrom.maxCost", "must not be negative")
+		if e.Has != nil {
+			lf.validateHas(path+".has", e.Has, bad)
 		}
 		lf.validateMatchers(path, e.Profiles, bad)
 	}
@@ -1030,8 +1128,7 @@ func (lf *LoadedFile) Validate() []Problem {
 			bad(path+".until", "give the date it stops applying, as YYYY-MM-DD")
 		}
 	}
-	sortProblems(out)
-	return out
+	return lf.locate(out)
 }
 
 // validReachableFrom checks that an expectation names its sources one way: a
@@ -1141,7 +1238,7 @@ func closedSinceProblem(key string) string {
 // that a where suppression can resolve the subject and match it. The others
 // are about a reference, a strategy, a script or a profile, which no facility
 // field describes.
-var facilitySubjectRules = []string{RuleNoSource, RulePeerCoverage, RuleExpect, RuleOfflineRef, RuleDuplicateEdge}
+var facilitySubjectRules = []string{RuleNoSource, RulePeerCoverage, RuleFacilityUngrouped, RuleExpect, RuleOfflineRef, RuleDuplicateEdge}
 
 // validateSuppressionSubject checks that a suppression names its subject one
 // way, and that a where or a connection can ever match what its rule reports.
@@ -1202,8 +1299,8 @@ func (lf *LoadedFile) validateConnectionMatch(s Suppression, path string, bad fu
 		bad(path+".categories", "is empty: list a category id, or leave categories out")
 	}
 	for i, c := range m.Categories {
-		if strings.TrimSpace(c) == "" {
-			bad(fmt.Sprintf("%s.categories[%d]", path, i), "is empty: name a category id")
+		if msg := categoryProblem(c); msg != "" {
+			bad(fmt.Sprintf("%s.categories[%d]", path, i), "%s", msg)
 		}
 	}
 }
@@ -1226,7 +1323,7 @@ func (lf *LoadedFile) Expired(now time.Time) []Problem {
 				Message: fmt.Sprintf("expired on %s: renew it with a reason that still holds, or remove it", s.Until.Format(time.DateOnly))})
 		}
 	}
-	return out
+	return lf.locate(out)
 }
 
 // Unmatched is every selector, pinned facility and suppression that names
@@ -1260,10 +1357,14 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 		if n.Select(&Selector{Where: e.For.Where}).Empty() {
 			miss(fmt.Sprintf("expect[%d].for.where", i), "selects no facility in the snapshot")
 		}
+		lf.unmatchedHas(n, i, e, miss)
 		// Entries are ORed, so one dead entry leaves the expectation running for the
 		// others: "never runs" is true only when every entry is dead.
 		var dead []int
 		for j, m := range e.Profiles {
+			if slices.ContainsFunc(m.Categories, isTenantCategory) {
+				continue // unresolved: ResolveCategories has said why
+			}
 			if !slices.ContainsFunc(profiles, func(pc ProfileCount) bool { return m.Matches(pc.Profile) }) {
 				dead = append(dead, j)
 			}
@@ -1317,8 +1418,7 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 			miss(fmt.Sprintf("suppress[%d].facility", i), "%s is neither a facility nor a reference in the snapshot", s.Facility)
 		}
 	}
-	sortProblems(out)
-	return out
+	return lf.locate(out)
 }
 
 // unmatchedCategories is every declared category id that no connection's
@@ -1333,6 +1433,9 @@ func (lf *LoadedFile) unmatchedCategories(n *Network) []Problem {
 	var out []Problem
 	for i, d := range p.Declared {
 		for j, c := range d.Categories {
+			if _, unresolved := tenantCategory(c); unresolved {
+				continue // ResolveCategories has said why
+			}
 			if named == nil {
 				named = n.categoryNames()
 			}
@@ -1355,7 +1458,7 @@ func (lf *LoadedFile) unmatchedSources(n *Network) []Problem {
 		out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf(format, args...)})
 	}
 	for i, e := range lf.Expect {
-		sel := e.ReachableFrom.selector()
+		sel := e.reach().selector()
 		if sel == nil {
 			continue
 		}
@@ -1403,6 +1506,9 @@ func (lf *LoadedFile) unmatchedConnection(n *Network, path string, m *Connection
 	}
 	var named map[string]bool
 	for j, c := range m.Categories {
+		if _, unresolved := tenantCategory(c); unresolved {
+			continue // ResolveCategories has said why
+		}
 		if named == nil {
 			named = n.limitingCategories()
 		}
@@ -1495,8 +1601,8 @@ func (lf *LoadedFile) validateDeclared(path string, d DeclaredProfile, bad func(
 		bad(path+".categories", "is empty: list the category ids the order's items are in, or leave categories out")
 	}
 	for i, c := range d.Categories {
-		if strings.TrimSpace(c) == "" {
-			bad(fmt.Sprintf("%s.categories[%d]", path, i), "is empty: name a category id")
+		if msg := categoryProblem(c); msg != "" {
+			bad(fmt.Sprintf("%s.categories[%d]", path, i), "%s", msg)
 		}
 	}
 	if r := d.Recipient; r != nil {
@@ -1526,18 +1632,28 @@ func validField(key string) bool {
 // line finds the line a dotted path (roles.hub.facilities[2]) is written on,
 // or 0 when the file does not spell it out.
 func (lf *LoadedFile) line(path string) int {
+	if n := lf.node(path); n != nil {
+		return n.Line
+	}
+	return 0
+}
+
+// node is the node a dotted path is written at: the key of a mapping entry,
+// an item of a list, or the nearest of them the file spells out. It is nil
+// for a file with no tree.
+func (lf *LoadedFile) node(path string) *yaml.Node {
 	if lf.root == nil || len(lf.root.Content) == 0 {
-		return 0
+		return nil
 	}
 	node := lf.root.Content[0]
-	last := node.Line
+	last := node
 	for _, part := range splitPath(path) {
 		switch {
 		case node.Kind == yaml.MappingNode && part.key != "":
 			var next *yaml.Node
 			for i := 0; i+1 < len(node.Content); i += 2 {
 				if node.Content[i].Value == part.key {
-					last, next = node.Content[i].Line, node.Content[i+1]
+					last, next = node.Content[i], node.Content[i+1]
 					break
 				}
 			}
@@ -1547,12 +1663,26 @@ func (lf *LoadedFile) line(path string) int {
 			node = next
 		case node.Kind == yaml.SequenceNode && part.index >= 0 && part.index < len(node.Content):
 			node = node.Content[part.index]
-			last = node.Line
+			last = node
 		default:
 			return last
 		}
 	}
 	return last
+}
+
+// locate names the base file in each problem whose path is written there, and
+// sorts the problems, so that a base's come together after the file's own.
+func (lf *LoadedFile) locate(ps []Problem) []Problem {
+	if lf.Base != "" {
+		for i := range ps {
+			if ps[i].File == "" && ps[i].Path != "" && lf.baseNodes[lf.node(ps[i].Path)] {
+				ps[i].File = lf.Base
+			}
+		}
+	}
+	sortProblems(ps)
+	return ps
 }
 
 type pathPart struct {
@@ -1562,12 +1692,18 @@ type pathPart struct {
 
 // splitPath splits roles.hub.facilities[2] into its keys and indices. A where
 // key is itself dotted (address.country), so everything after "where." is one
-// key.
+// key, and so is a has key (customAttributes.suppliers[].id), whose [] must not
+// read as an index. "has." names a field only directly under an expectation, so
+// a role called has still splits as usual.
 func splitPath(path string) []pathPart {
 	var out []pathPart
 	for path != "" {
 		if rest, ok := strings.CutPrefix(path, "where."); ok {
 			out = append(out, pathPart{key: "where", index: -1}, pathPart{key: rest, index: -1})
+			return out
+		}
+		if rest, ok := strings.CutPrefix(path, "has."); ok && len(out) > 0 && out[len(out)-1].index >= 0 {
+			out = append(out, pathPart{key: "has", index: -1}, pathPart{key: rest, index: -1})
 			return out
 		}
 		seg, rest, _ := strings.Cut(path, ".")
@@ -1719,7 +1855,7 @@ func (n *Network) anyFacilityHas(key string) bool {
 // matches reports whether the facility at i has every field where names.
 func (n *Network) matches(i int, where map[string]string) bool {
 	for key, want := range where {
-		if n.field(i, key) != want {
+		if !n.fieldVal(i, key).is(want) {
 			if key == "group" && n.groups[want].Has(i) {
 				continue
 			}
@@ -1730,27 +1866,28 @@ func (n *Network) matches(i int, where map[string]string) bool {
 }
 
 // field is a facility's value for a config field name.
-func (n *Network) field(i int, key string) string {
+func (n *Network) field(i int, key string) string { return n.fieldVal(i, key).text }
+
+// fieldVal is field with the type the document held it as, so where and has
+// compare a number by value, and a string as the text it is.
+func (n *Network) fieldVal(i int, key string) fieldVal {
 	f := n.Facility(i)
 	switch key {
 	case "address.country":
-		return f.Country
+		return fieldVal{text: f.Country}
 	case "address.postalCode":
-		return f.PostalCode
+		return fieldVal{text: f.PostalCode}
 	}
 	if attr, ok := strings.CutPrefix(key, "customAttributes."); ok && len(f.CustomAttributes) > 0 {
-		var attrs map[string]any
-		if json.Unmarshal(f.CustomAttributes, &attrs) == nil {
-			if v, ok := attrs[attr]; ok && v != nil {
-				if s, ok := v.(string); ok {
-					return s
+		if root, ok := decodeAttrs(f.CustomAttributes); ok {
+			if attrs, ok := root.(map[string]any); ok {
+				if v, ok := attrs[attr]; ok && v != nil {
+					return attrValue(v)
 				}
-				b, _ := json.Marshal(v)
-				return string(b)
 			}
 		}
 	}
-	return ""
+	return fieldVal{}
 }
 
 // IsNotExist reports whether err is a config file that is not there.

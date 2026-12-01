@@ -21,6 +21,8 @@ reads the whole network once into a local snapshot, and works on that:
   fft network snapshot      read every facility and connection into a local file
   fft network check         find the routing gaps in it, offline (exit 11 if any)
   fft network reach         which connections lead to one facility, and why not
+  fft network coverage      how many stores each source reaches, per group and order profile
+  fft network diff          compare two snapshots: two tenants, or one over time
   fft network report        draw the coverage as a page you open in a browser
   fft network infer         write a starter fft-network.yaml from what check infers
   fft network config        validate that file, or print its JSON Schema
@@ -43,6 +45,8 @@ func newNetworkCmd(deps *Deps) *cobra.Command {
 		newNetworkSnapshotCmd(deps),
 		newNetworkCheckCmd(deps),
 		newNetworkReachCmd(deps),
+		newNetworkCoverageCmd(deps),
+		newNetworkDiffCmd(deps),
 		newNetworkReportCmd(deps),
 		newNetworkInferCmd(deps),
 		newNetworkConfigCmd(deps),
@@ -74,4 +78,14 @@ func defaultSnapshotPath(deps *Deps, src network.Source) (string, error) {
 	}
 	sum := sha256.Sum256([]byte(src.Project + "\x00" + src.BaseURL))
 	return xdg.Cache().LookupPath(deps.env(), "network/"+slug+"-"+hex.EncodeToString(sum[:4])+".snapshot.json.gz")
+}
+
+// describeScope says on stderr that a snapshot left some facilities' connections
+// unread, once, for every command that reads one: what is not in it must not
+// read as "nothing there". A complete snapshot says nothing.
+func describeScope(deps *Deps, s *network.Snapshot) {
+	if unread := s.Unread(); unread != "" {
+		deps.Printer.Warnf("The snapshot has --scope %s and holds no connections of %s, "+
+			"so a route from one of them is not in it.", s.ScopeName(), unread)
+	}
 }

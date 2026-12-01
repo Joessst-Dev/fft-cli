@@ -20,6 +20,11 @@ var pairFlagsKept = map[string]string{
 	// An order's tags (`fft network reach --tag orderType=express`): routing
 	// attributes the tenant defines, never a credential or a person.
 	"tag": "order tag values are routing attributes, not secrets",
+	// `fft network coverage`: the sources and stores it counts (--from address.country=DE),
+	// and the order tags it narrows to (--profiles orderType=restock).
+	"from":     "facility selectors: facility ids and facility fields, not secrets",
+	"for":      "facility selectors: facility ids and facility fields, not secrets",
+	"profiles": "order tag values are routing attributes, not secrets",
 }
 
 // pairUsage finds a flag whose usage shows a name=value pair: "as name=value",

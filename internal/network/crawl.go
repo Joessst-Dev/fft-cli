@@ -22,8 +22,8 @@ import (
 
 // CrawlOperations are the operationIds a crawl sends, and the only ones. A spec
 // holds every one of them to the read-only classification: `fft network
-// snapshot` is a single command that sends eight kinds of request, and the
-// read-only gate, which reads one annotation per command, cannot see seven of
+// snapshot` is a single command that sends nine kinds of request, and the
+// read-only gate, which reads one annotation per command, cannot see eight of
 // them.
 var CrawlOperations = []string{
 	"searchFacility",
@@ -32,6 +32,7 @@ var CrawlOperations = []string{
 	"getTags",
 	"getRoutingStrategies",
 	"getRoutingStrategyNodeConfigCategories",
+	"getCategories",
 	"getRoutingDecisionLogs",
 	"getOrder",
 }
@@ -68,6 +69,9 @@ type CrawlOptions struct {
 	// Out is where the snapshot goes; the journal is Out + [JournalSuffix].
 	Out    string
 	Resume bool
+	// Scope is whose connections to read, as [ParseScope] returns it: empty
+	// reads everyone's.
+	Scope string
 
 	Concurrency int
 	// DecisionLogs is how many recent routing decision logs to read: one page,
@@ -151,9 +155,12 @@ type crawler struct {
 	j    *journal
 	done map[string]bool
 
-	mu       sync.Mutex // guards b, j, done and progress output
-	pauses   atomic.Int64
-	walked   int
+	mu     sync.Mutex // guards b, j, done and progress output
+	pauses atomic.Int64
+	walked int
+	// inScope is how many facilities' connections the crawl reads, which is what
+	// "stopped after n of them" counts.
+	inScope  int
 	lastNote time.Time
 }
 
@@ -169,7 +176,7 @@ func Crawl(ctx context.Context, c *client.Client, o CrawlOptions) (*Snapshot, er
 		// somebody forgot.
 		fmt.Fprintf(o.Progress, "starting over: the journal of an earlier crawl is discarded (--resume would continue it)\n")
 	}
-	j, done, err := openJournal(o.Out+JournalSuffix, o.Source, b, o.Resume)
+	j, done, err := openJournal(o.Out+JournalSuffix, journalHeader{Source: o.Source, Scope: o.Scope}, b, o.Resume)
 	if err != nil {
 		return nil, err
 	}
@@ -193,6 +200,7 @@ func Crawl(ctx context.Context, c *client.Client, o CrawlOptions) (*Snapshot, er
 	s.SchemaVersion = SchemaVersion
 	s.FFTVersion = o.FFTVersion
 	s.Source = o.Source
+	s.Scope = o.Scope
 	s.Facilities = facilities
 
 	steps := []struct {
@@ -203,6 +211,7 @@ func Crawl(ctx context.Context, c *client.Client, o CrawlOptions) (*Snapshot, er
 		{"tags", cr.tags},
 		{"routing strategies", cr.strategies},
 		{"routing node config categories", cr.categories},
+		{"item categories", cr.itemCategories},
 	}
 	if o.DecisionLogs > 0 {
 		steps = append(steps, struct {
@@ -213,7 +222,7 @@ func Crawl(ctx context.Context, c *client.Client, o CrawlOptions) (*Snapshot, er
 	for _, step := range steps {
 		cr.notef("reading the %s", step.what)
 		if err := step.run(ctx, s); err != nil {
-			return nil, cr.stopped(len(facilities), err)
+			return nil, cr.stopped(cr.inScope, err)
 		}
 	}
 
@@ -342,17 +351,28 @@ func (cr *crawler) facilities(ctx context.Context) ([]Facility, error) {
 	return out, nil
 }
 
-// connections walks every facility's connections — offline ones too, because a
-// connection that names an offline facility is one of the things a check looks
-// for — skipping those the journal already holds.
+// connections walks the connections of every facility in scope — offline ones
+// too, because a connection that names an offline facility is one of the things
+// a check looks for — skipping those the journal already holds.
 func (cr *crawler) connections(ctx context.Context, facilities []Facility) error {
 	var todo []string
+	outside := 0
 	for _, f := range facilities {
-		if !cr.done[f.ID] {
+		switch {
+		case !connectionsRead(cr.o.Scope, f):
+			outside++
+		case !cr.done[f.ID]:
 			todo = append(todo, f.ID)
 		}
 	}
-	cr.notef("reading the connections of %d facilities (%d at a time)", len(todo), cr.o.Concurrency)
+	cr.inScope = len(facilities) - outside
+	if outside > 0 {
+		cr.notef("reading the connections of %d facilities (%d at a time); "+
+			"--scope %s leaves out the connections of %d others",
+			len(todo), cr.o.Concurrency, cr.o.Scope, outside)
+	} else {
+		cr.notef("reading the connections of %d facilities (%d at a time)", len(todo), cr.o.Concurrency)
+	}
 
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(cr.o.Concurrency)
@@ -382,7 +402,7 @@ func (cr *crawler) connections(ctx context.Context, facilities []Facility) error
 	if err := g.Wait(); err != nil {
 		// The group's context is cancelled by the first failure, so the other
 		// walks report "context canceled" — the cause is the one Wait returns.
-		return cr.stopped(len(facilities), err)
+		return cr.stopped(cr.inScope, err)
 	}
 	return nil
 }
@@ -462,6 +482,33 @@ func (cr *crawler) categories(ctx context.Context, s *Snapshot) error {
 	}
 	s.CategoriesRead = true
 	return decodeAll(raws, &s.Categories, "routing node config category")
+}
+
+// itemCategories reads the categories an item can be in, which resolve the
+// tenantCategoryId a config names one by. A user who may not read them still
+// gets a snapshot: only a config that names a category that way needs them, and
+// it says so when it is checked against this snapshot. Only the tenant's own
+// 403 is taken that way; a proxy's refusal says nothing about the permission.
+func (cr *crawler) itemCategories(ctx context.Context, s *Snapshot) error {
+	op := client.RawListOp(cr.c, "list the item categories", "",
+		client.RawRequest{Method: http.MethodGet, Path: "/api/categories"})
+	var raws []json.RawMessage
+	err := cr.patient(ctx, "item categories", func() error {
+		var err error
+		raws, err = drain(client.ListAll(ctx, cr.c, op, client.PageSize, client.MaxItems(maxEntities)))
+		return err
+	})
+	var apiErr *client.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden && !apiErr.Intermediary() {
+		cr.notef("item categories: %v; the snapshot has none, so a config that names a category by "+
+			"tenantCategoryId cannot be checked against it (reading them needs CATEGORY_READ)", err)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	s.ItemCategoriesRead = true
+	return decodeAll(raws, &s.ItemCategories, "item category")
 }
 
 // decisionLogs reads one page of the most recent decision logs and, with

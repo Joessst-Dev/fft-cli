@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +36,19 @@ type fakeTenant struct {
 	fail func(r *http.Request) (int, bool)
 	// failBody is the body a failure carries; empty means a generic refusal.
 	failBody string
+	// extra are facilities, with their connections, a spec adds to the network.
+	extra            []any
+	extraConnections map[string][]any
+}
+
+// withSupplier adds an online supplier with one connection to the network.
+func (t *fakeTenant) withSupplier() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.extra = append(t.extra, rawFacility(supID, "SUP-01", network.TypeSupplier, network.StatusOnline))
+	t.extraConnections = map[string][]any{
+		supID: {rawConnection("c9", supID, map[string]any{"type": network.TypeManaged, "facilityRef": ber1ID})},
+	}
 }
 
 func (t *fakeTenant) requests() []string {
@@ -116,6 +131,9 @@ func newFakeTenant() *fakeTenant {
 		t.mu.Lock()
 		t.sent = append(t.sent, r.Method+" "+r.URL.Path)
 		fail, failBody := t.fail, t.failBody
+		facilities := append(append([]any{}, facilities...), t.extra...)
+		connections := maps.Clone(connections)
+		maps.Copy(connections, t.extraConnections)
 		t.mu.Unlock()
 
 		if fail != nil {
@@ -153,6 +171,14 @@ func newFakeTenant() *fakeTenant {
 			answer(map[string]any{"tags": []any{map[string]any{"id": "orderType", "allowedValues": []any{"bulky", "express"}}}, "total": 1})
 		case r.Method == http.MethodGet && path == "/api/routing/strategies":
 			answer(map[string]any{"routingStrategies": []any{map[string]any{"id": "s1", "inUse": true, "rootNode": map[string]any{}}}, "total": 1})
+		case r.Method == http.MethodGet && path == "/api/categories":
+			// A bare array, no envelope: the endpoint answers that way.
+			cats := []any{map[string]any{"id": "0190d6e8-7f1a-4c55-9a2b-3c4d5e6f7a81", "tenantCategoryId": "books-general",
+				"nameLocalized": map[string]any{"de_DE": "Bücher"}, "version": 1}}
+			if r.URL.Query().Get("startAfterId") != "" {
+				cats = []any{}
+			}
+			answer(cats)
 		case r.Method == http.MethodGet && path == "/api/routing/nodeconfigcategories":
 			answer(map[string]any{"routingStrategyNodeConfigCategories": []any{map[string]any{"id": "cat-1"}}, "total": 1})
 		case r.Method == http.MethodGet && path == "/api/routing/decisionlogs":
@@ -244,6 +270,9 @@ var _ = Describe("crawling a network", func() {
 		Expect(loaded.Strategies).To(HaveLen(1))
 		Expect(loaded.CategoriesRead).To(BeTrue())
 		Expect(loaded.Categories).To(Equal([]network.Category{{ID: "cat-1"}}))
+		Expect(loaded.ItemCategoriesRead).To(BeTrue())
+		Expect(loaded.ItemCategories).To(Equal([]network.ItemCategory{
+			{ID: "0190d6e8-7f1a-4c55-9a2b-3c4d5e6f7a81", TenantID: "books-general"}}))
 		Expect(loaded.DecisionLogs).To(HaveLen(4))
 		Expect(loaded.DecisionLogs[0].OrderRef).To(Equal("o1"))
 		Expect(loaded.DecisionLogs[0].Connections).To(Equal([]string{"c1", "c3"}))
@@ -500,6 +529,34 @@ var _ = Describe("crawling a network", func() {
 		})
 	})
 
+	When("the user may not read the item categories", func() {
+		BeforeEach(func() {
+			tenant.fail = func(r *http.Request) (int, bool) {
+				return http.StatusForbidden, r.URL.Path == "/api/categories"
+			}
+		})
+
+		It("still writes the snapshot, says it has no categories, and why", func() {
+			var progress strings.Builder
+
+			s, err := crawl(func(o *network.CrawlOptions) { o.Progress = &progress })
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(s.ItemCategoriesRead).To(BeFalse())
+			Expect(s.ItemCategories).To(BeEmpty())
+			Expect(s.Edges).To(HaveLen(3))
+			Expect(progress.String()).To(ContainSubstring("CATEGORY_READ"))
+		})
+
+		It("fails as before when a proxy, not the tenant, refuses", func() {
+			tenant.failBody = "<html>forbidden</html>"
+
+			_, err := crawl()
+
+			Expect(exitcode.FromError(err)).To(Equal(exitcode.Forbidden))
+		})
+	})
+
 	When("the session is refused", func() {
 		It("stops at once with the auth exit code, without pausing", func() {
 			tenant.fail = func(r *http.Request) (int, bool) {
@@ -606,6 +663,48 @@ var _ = Describe("crawling a network", func() {
 			_, err := crawl(func(o *network.CrawlOptions) { o.Resume = true })
 
 			Expect(err).To(MatchError(ContainSubstring(`written for project "spec"`)))
+		})
+
+		It("refuses a journal written with another scope, before sending anything", func() {
+			interrupted()
+			before := len(tenant.requests())
+
+			_, err := crawl(func(o *network.CrawlOptions) {
+				o.Resume = true
+				o.Scope = network.ScopeManaged
+			})
+
+			Expect(err).To(MatchError(ContainSubstring("--scope all, not --scope managed")))
+			Expect(tenant.requests()[before:]).To(BeEmpty())
+		})
+	})
+
+	When("the scope is managed", func() {
+		BeforeEach(func() { tenant.withSupplier() })
+
+		It("reads the supplier as a facility and never walks its connections", func() {
+			s, err := crawl(func(o *network.CrawlOptions) { o.Scope = network.ScopeManaged })
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tenant.connectionsOf(supID)).To(BeZero())
+			Expect(tenant.connectionsOf(hubID)).To(Equal(1))
+			Expect(s.Facilities).To(ContainElement(HaveField("ID", supID)))
+			Expect(s.Edges).NotTo(ContainElement(HaveField("Source", supID)))
+
+			loaded, err := network.Load(out)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(loaded.Scope).To(Equal(network.ScopeManaged))
+			Expect(loaded.ConnectionsRead(loaded.Facilities[slices.IndexFunc(loaded.Facilities,
+				func(f network.Facility) bool { return f.ID == supID })])).To(BeFalse())
+		})
+
+		It("walks the supplier's connections too without a scope", func() {
+			s, err := crawl()
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tenant.connectionsOf(supID)).To(Equal(1))
+			Expect(s.Scope).To(BeEmpty())
+			Expect(s.Edges).To(ContainElement(HaveField("Source", supID)))
 		})
 	})
 })

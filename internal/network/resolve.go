@@ -19,6 +19,8 @@ type Network struct {
 	byType map[string]Bitset
 	groups map[string]Bitset
 	online Bitset
+	// unread is the facilities whose connections the snapshot's scope left out.
+	unread Bitset
 
 	facilitySets map[int]Bitset
 	groupSets    map[int]Bitset
@@ -55,6 +57,12 @@ func New(s *Snapshot) *Network {
 			n.byType[f.Type] = set
 		}
 		set.Set(i)
+	}
+	n.unread = n.empty()
+	for i, f := range s.Facilities {
+		if !s.ConnectionsRead(f) {
+			n.unread.Set(i)
+		}
 	}
 	for _, g := range s.Groups {
 		set := n.empty()
