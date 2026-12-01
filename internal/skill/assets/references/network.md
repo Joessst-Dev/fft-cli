@@ -82,7 +82,7 @@ next}`, plus `state` on a rule that tells its cases apart (`offline-ref`, with
 | `no-source` | a store no online source reaches, for some order profile; the most severe |
 | `peer-coverage` | a store no hub (or supplier) reaches, though one reaches at least 90% of its peers |
 | `facility-ungrouped` | a store in no facility group, though at least 90% of its peers are in one; connections that target a group never reach it. A country where no store is in a group gives no finding |
-| `expect` | a declared expectation a facility does not meet: too few sources reach it (`atLeast`), or too many (`atMost`) (needs a config) |
+| `expect` | a declared expectation a facility does not meet: too few sources reach it (`atLeast`), or too many (`atMost`), or a facility field fails its `has` (needs a config) |
 | `dangling-ref` | a target, exclusion or `context` value naming a facility, group or tag value that does not exist |
 | `offline-ref` | an offline facility that connections still lead to, once per facility; with `offline.closedSince` set, its `state` tells `closed` from `temporary` |
 | `duplicate-edge` | connections of one source that are the same connection |
@@ -483,8 +483,10 @@ suppress:
   `facilities` list, is a problem `config validate` reports.
 - Run **`config validate`** before you propose any change to the file. It lists every
   problem with its line: unknown fields, values out of range, expectation names that clash,
-  expired suppressions, an expectation naming a role nobody defined, and, with a snapshot,
-  names, and roles, that match nothing in the network.
+  expired suppressions, an expectation naming a role nobody defined, an expectation's `has`
+  with an unknown predicate or field path or with none or several predicates on a field,
+  and, with a snapshot, names, and roles, that match nothing in the network, and a `has`
+  field no facility carries.
   Exit 3 means the file has problems.
 - `config schema` prints the JSON Schema, for an editor or before you write YAML.
 - `config show` prints the config a run uses, merged with its base; read it, not the two
@@ -551,6 +553,54 @@ expect:
 - **Limit: a conditional connection is not counted.** One that depends on an item's
   category or the recipient applies to some orders and not others, so it counts toward
   neither bound. An exclusion that is broken only for such a connection is not reported.
+
+### Facility data: `has`
+
+Many reach gaps start as a data gap: a field on a facility that the network's owner turns into
+connection context (a `FACILITY` whitelist built from each store's list of suppliers) lacks an
+entry, and the connection leaves the store out. `check` reports the missing reach eventually;
+`has` reports the missing entry directly, from the facilities already in the snapshot:
+
+```yaml
+expect:
+  - name: crossdock-supplier-listed
+    for: {role: store, where: {address.country: DE, customAttributes.crossdockEnabled: true}}
+    has:
+      customAttributes.suppliers[].tenantFacilityId: {contains: XD-01}
+```
+
+- A `has` key is a field path: `address.country`, `address.postalCode` or
+  `customAttributes.<key>`. Unlike `where`, a `customAttributes` path **goes into nested
+  objects** with dots, and a `[]` after a key **takes each element of a list**
+  (`customAttributes.suppliers[].tenantFacilityId`). Indices such as `[0]` and `group` are
+  refused. In flow style (`has: {...}`) quote a key that holds `[]`.
+- Each field names **one predicate**, read over the values the path yields:
+  - `equals: v`: the field has a value and every value is `v`.
+  - `contains: v`: some value is `v`. On a field that is not a list this is plain equality,
+    never a substring match.
+  - `in: [a, b]`: the field has a value and every value is listed.
+  - `exists: true` / `notExists: true`: the field has a value, or has none. There is no
+    `exists: false`; write `notExists: true`.
+
+  A field that is missing, `null` or an empty string has no value, so does a list that is empty
+  or a `[]` over something that is not a list. Numbers and booleans compare as `where` compares
+  them (`equals: 5`, `contains: true`). Two conditions on one field are two expectations.
+- The facilities are the `for` set: the role's online members, narrowed by `for.where`. No
+  request is sent.
+- **One `expect` finding per failing facility**, whatever the number of fields that fail: its
+  `detail` names each field and its value, and `evidence.has` lists `field`, `predicate`, `want`
+  and `value` (capped) for each, so a script can read the actual value. Its `next` points at
+  `fft facility get <facility>`.
+- **`has` and `reachableFrom` can be used alone or together.** Together the facility must meet
+  both and each part reports its own finding; a part the check cannot judge (a `maxCost` with
+  no costs in the snapshot) is skipped and named, and `has` still runs. A `has` finding is told
+  from a reach finding by `evidence.has` (a reach one has `have` and `want`).
+  An expectation with neither is a problem `config validate` reports. `profiles` needs
+  `reachableFrom`: a facility's fields are the same for every order.
+- A `suppress` entry by the expectation's name and `facility` (or `where`) accepts the `has`
+  finding of that facility and its reach finding alike.
+- With a snapshot, `config validate` names a `has` field that no facility carries: a typo, or a
+  field since renamed. Every facility then fails it (`notExists` always holds).
 
 ## In CI
 
