@@ -317,7 +317,7 @@ var _ = Describe("suppressing by selector", func() {
 		})
 
 		It("accepts a selector on each rule about a facility", func() {
-			for _, rule := range []string{"no-source", "peer-coverage", "expect", "offline-ref", "duplicate-edge"} {
+			for _, rule := range []string{"no-source", "peer-coverage", "facility-ungrouped", "expect", "offline-ref", "duplicate-edge"} {
 				_, err := parse("version: 1\nsuppress:\n  - {rule: " + rule +
 					", where: {address.country: DE}, reason: r, until: 2027-01-01}\n")
 				Expect(err).NotTo(HaveOccurred(), rule)
