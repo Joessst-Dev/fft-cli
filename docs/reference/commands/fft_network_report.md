@@ -34,9 +34,10 @@ the stores the cells list, up to --max-facilities; --facility adds others.
   fft network report --facility BER-01 --out gaps.html
   fft network report -o json | jq '.coverage[] | select(.kind == "hub")'
 
-Every number is the check's own, from the same snapshot and fft-network.yaml;
-the page only draws them. It is one file with nothing to fetch: it needs no
-server, works offline, and its Content-Security-Policy forbids it any request.
+Every number is the check's own, from the same snapshot and config file; the
+page only draws them, and names the config file (and any base it extends) it
+was drawn with. It is one file with nothing to fetch: it needs no server, works
+offline, and its Content-Security-Policy forbids it any request.
 
 The report holds the tenant's network, as the snapshot does. It is written
 next to the snapshot, in the cache directory, readable by its owner only; keep
