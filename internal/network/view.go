@@ -171,6 +171,11 @@ type CoverageMatrix struct {
 	Sources     []string `json:"sources,omitempty"`
 	SourceCount int      `json:"sourceCount,omitempty"`
 	Cells       [][]Cell `json:"cells"`
+	// Folds groups the kinds of order whose columns are the same in every peer
+	// group, as indices into [View.Profiles]: ascending within a fold, and the
+	// folds in order of their first. The page draws a fold as one column, as
+	// 'fft network coverage' prints such rows as one line.
+	Folds [][]int `json:"folds,omitempty"`
 }
 
 // Cell is one peer group and one kind of order.
@@ -341,6 +346,12 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		v.Coverage = append(v.Coverage, m)
 	}
 
+	// reached[k][p] is what kind k reaches for profile p, kept to fold the
+	// columns by the stores they miss, not by the names a cell can hold.
+	reached := make([][]Bitset, len(kinds))
+	for ki := range reached {
+		reached[ki] = make([]Bitset, len(r.Profiles))
+	}
 	groups := n.coverGroups(r.Roles)
 	for pi, pc := range r.Profiles {
 		pr := n.reachFor(groups, pc.Profile)
@@ -350,6 +361,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 			if k != KindAny {
 				reach, conditional = pr.reach[k], pr.conditionalBy[k]
 			}
+			reached[ki][pi] = reach
 			for gi, pg := range r.Peers {
 				c := &v.Coverage[ki].Cells[gi][pi]
 				missing := pg.members.Clone()
@@ -373,6 +385,11 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		}
 	}
 
+	stores := n.peerStores(r.Peers)
+	for ki := range kinds {
+		v.Coverage[ki].Folds = foldByReach(reached[ki], stores)
+	}
+
 	n.sourceMatrices(&v, cfg, r)
 
 	n.explain(&v, r, opts)
@@ -386,6 +403,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		vf.Rules = append(vf.Rules, f.Rule)
 		v.Facilities[f.Subject] = vf
 	}
+	foldColumns(&v)
 	return v
 }
 

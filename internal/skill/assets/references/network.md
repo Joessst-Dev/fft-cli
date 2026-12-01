@@ -324,7 +324,9 @@ fft network report -o json
 directory, mode 0600): what the check assumed, and a heatmap with one row per peer group,
 one column per kind of order, each cell the share of the group's stores a hub, a supplier
 or any source reaches. A gap a whole country shares, which `peer-coverage` does not report
-because it is no outlier, is a dark row there.
+because it is no outlier, is a dark row there. Kinds of order whose cells are the same in
+every group share one column, labelled as `coverage` labels a folded line ("every
+profile"); the page's "Show every profile" unfolds them.
 
 The heatmap's source can also be one hub on its own (when there are several), a custom role,
 or a set of sources an expectation's `reachableFrom` names by facilities, type or where:
@@ -353,6 +355,8 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
   bare `label` is not a valid `--from`. Only the kinds' matrices carry `kind`, so
   `select(.kind == "hub")` still finds the one for all hubs. The others name at most 20
   missing stores per cell and leave `flagged` and `conditional` at 0.
+  Each matrix's `folds` groups the profile indices whose columns are the same in every
+  group (the same stores missed, not just the same 200 names): the page's folded columns.
   `sourcesOmitted` and `sourcesUnread` list the sources with no matrix, each with its
   `label`, `group` and `from`.
   `neighbourhoods[label]`, whose `sets[profiles[k]]` are

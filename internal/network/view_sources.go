@@ -118,6 +118,7 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report) {
 		}
 	})
 
+	stores := n.peerStores(r.Peers)
 	for s, src := range sources {
 		m := CoverageMatrix{Source: src.key, Label: src.label, Group: src.group, From: src.from, Cells: make([][]Cell, len(r.Peers))}
 		if src.named {
@@ -148,6 +149,7 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report) {
 				}
 			}
 		}
+		m.Folds = foldByReach(reached[s], stores)
 		v.Coverage = append(v.Coverage, m)
 	}
 }
