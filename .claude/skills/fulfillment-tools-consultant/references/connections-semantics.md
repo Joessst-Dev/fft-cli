@@ -68,6 +68,7 @@ option names its edge in `facilityConnectionRef`), and from controlled `sourcing
 | A tag the order lacks **fails** a positive entry, exactly like a wrong value | simulation (pre-production, a tag the strategy never references) |
 | `TAG_REFERENCE` values are the tag's `allowedValues`, compared with the order's `tags[].value` | every referenced value is an `allowedValue`; the form (e.g. prefixed with the tag id) is a tenant convention, not a rule |
 | `CATEGORY` is the item's category (listing side, not on the order line) | docs example (dangerous goods) |
+| `CATEGORY` values are item category **platform ids** (`Category.id` from `GET /api/categories`), not `tenantCategoryId`s, and not the routing **node config** categories (`/api/routing/nodeconfigcategories`, a different entity) | pre-production, read-only (2026-12): every `CATEGORY` value on every online managed facility's connections is an `/api/categories` id; none is a `tenantCategoryId` |
 | `TARGET_POSTALCODE` / `TARGET_COUNTRY` refer to the final recipient's address | docs |
 | A connection without `context` applies to every request | docs |
 
@@ -78,5 +79,9 @@ option names its edge in `facilityConnectionRef`), and from controlled `sourcing
   `ConnectionRefusedAnalysis` (`containsInvalidContexts`, `containsInvalidTargets`) — is in the
   schemas but **no path exposes it yet**. Re-grep after each spec sync: once exposed, it is the
   authoritative check for the rules above.
+- A category's platform id differs per tenant while its `tenantCategoryId` (pattern
+  `^[A-Za-z0-9_-]+$`, unique per tenant in practice) does not. That is why `fft-network.yaml`
+  can name a category as `tenant:<tenantCategoryId>`, resolved against the snapshot's
+  `itemCategories` (#390). `GET /api/categories` needs `CATEGORY_READ`.
 - Strategy-side semantics (trees, inheritance, decision logs) are in
   [routing-strategy-semantics.md](routing-strategy-semantics.md).
