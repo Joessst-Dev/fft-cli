@@ -26,14 +26,6 @@ reaches it, and reach that depends on an item's category or the recipient's
 address does not count. The page carries at most 50 of them, and says which
 sources it leaves out.
 
-The heatmap's source can also be each hub on its own, each custom role, and
-each set of sources an expectation's reachableFrom names: "some hub" hides a
-store HUB-02 misses while HUB-01 reaches it. These count what 'fft network
-coverage --from &lt;source>' counts: a store counts as reached when some member
-reaches it, and reach that depends on an item's category or the recipient's
-address does not count. The page carries at most 50 of them, and says which
-sources it leaves out.
-
 Choose a store to see its neighbourhood: every connection that could lead to
 it, as 'fft network reach' lists them, drawn in bundles of the same kind of
 source, result and reason. Where one context entry shuts out two thousand

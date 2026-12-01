@@ -2,6 +2,7 @@ package network
 
 import (
 	"cmp"
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -25,7 +26,9 @@ const MaxMissedNames = 3
 // suppliers, any source, a big role) has its sources bundled by what their
 // connections do for the facility instead, in Bundled.
 type MissedBy struct {
-	// Sources are the matrix's sources but the facility, sorted.
+	// Sources are the matrix's sources but the facility, sorted. Non-nil (and
+	// so on the wire, as [] when empty) says the matrix is named source by
+	// source; see MarshalJSON.
 	Sources []string `json:"sources,omitempty"`
 	// Itself says the facility is one of the matrix's sources, and so not
 	// reached by it: a facility is never its own source.
@@ -33,6 +36,22 @@ type MissedBy struct {
 	// Bundled[set] are the lines for the bundles Sets[set], null for a set no
 	// kind of order the facility is missed for has.
 	Bundled []*MissedLines `json:"bundled,omitempty"`
+}
+
+// MarshalJSON keeps an empty, non-nil Sources on the wire. omitempty would drop
+// it, and a matrix whose only member is the facility (an expectation naming just
+// that store) would then read as one Go left unexplained, when "itself" is its
+// whole explanation.
+func (m MissedBy) MarshalJSON() ([]byte, error) {
+	type plain MissedBy
+	out := struct {
+		plain
+		Sources *[]string `json:"sources,omitempty"`
+	}{plain: plain(m)}
+	if m.Sources != nil {
+		out.Sources = &m.Sources
+	}
+	return json.Marshal(out)
 }
 
 // MissedLines is a large matrix's sources, bundled by what their connections

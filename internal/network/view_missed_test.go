@@ -1,6 +1,7 @@
 package network_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 
@@ -164,6 +165,27 @@ var _ = Describe("why a view's cells miss a store", func() {
 		nb := network.New(&w.s).View(cfg, network.ViewOptions{}).Neighbourhoods["BER-11"]
 
 		Expect(nb.Missed["expect:berlin-pair"]).To(Equal(network.MissedBy{Sources: []string{"HUB-01"}, Itself: true}))
+	})
+
+	It("keeps an itself-only matrix named on the wire, so the page words it", func() {
+		w := unreached()
+		cfg := network.DefaultConfig()
+		stores := network.ExpectFor{Role: string(network.KindStore)}
+		cfg.Expect = []network.Expectation{{Name: "just-ber-11", For: stores,
+			ReachableFrom: &network.ExpectFrom{Facilities: []string{"BER-11"}, AtLeast: 1}}}
+		nb := network.New(&w.s).View(cfg, network.ViewOptions{}).Neighbourhoods["BER-11"]
+
+		by := nb.Missed["expect:just-ber-11"]
+		Expect(by.Itself).To(BeTrue())
+		// The struct already looks right; omitempty on the wire is what dropped it,
+		// and report.js reads the wire.
+		raw, err := json.Marshal(by)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(raw)).To(MatchJSON(`{"sources":[],"itself":true}`))
+
+		bundled, err := json.Marshal(network.MissedBy{Bundled: []*network.MissedLines{nil}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(bundled)).To(MatchJSON(`{"bundled":[null]}`))
 	})
 
 	It("keeps a source's reasons once, however many matrices name it", func() {

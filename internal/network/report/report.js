@@ -398,9 +398,10 @@
     };
     var out = [];
     if (by.itself) out.push({ parts: [el("code", { text: label }), ": the store itself, which is never its own source"] });
-    if (by.sources) {
-      for (var i = 0; i < by.sources.length; i++) {
-        var s = by.sources[i];
+    if (by.sources || by.itself) {
+      var named = by.sources || [];
+      for (var i = 0; i < named.length; i++) {
+        var s = named[i];
         var ks = n.bySource && hasOwn.call(n.bySource, s) ? n.bySource[s][set] : null;
         if (!ks) return null;
         out.push({ parts: [el("code", { text: s }), ": " + why(ks)] });
