@@ -314,9 +314,43 @@ expect:
 		v := network.New(&w.s).View(cfg, network.ViewOptions{})
 		e := expectationNamed(v, "ghost")
 
-		Expect(e.Fails).To(Equal(1))
+		// The finding names the expectation, not a store: it is the reason, and
+		// no store of the network is "ghost".
+		Expect(e.Skipped).To(ContainSubstring(`the role "ghost" is neither a built-in role nor defined under roles`))
+		Expect(e.Fails).To(BeZero())
+		Expect(e.Stores).To(BeEmpty())
 		Expect(e.Holds).To(BeZero())
 		Expect(e.Targets).To(Equal(21))
+	})
+
+	It("judges no store when the role an expectation is about is undefined", func() {
+		w := europe()
+		cfg := network.DefaultConfig()
+		cfg.Expect = []network.Expectation{{Name: "ghost-for", For: network.ExpectFor{Role: "ghost"},
+			ReachableFrom: &network.ExpectFrom{Role: "hub", AtLeast: 1}}}
+		v := network.New(&w.s).View(cfg, network.ViewOptions{})
+		e := expectationNamed(v, "ghost-for")
+
+		Expect(e.Skipped).To(ContainSubstring(`the role "ghost" is neither a built-in role nor defined under roles`))
+		Expect(e.Targets).To(BeZero())
+		Expect(e.Fails).To(BeZero())
+		Expect(e.Holds).To(BeZero())
+		Expect(e.Stores).To(BeEmpty())
+	})
+
+	It("counts only the stores that fail a has when the role its reach names is undefined", func() {
+		w := europe()
+		cfg := network.DefaultConfig()
+		cfg.Expect = []network.Expectation{{Name: "ghost-and-has", For: network.ExpectFor{Role: "store"},
+			Has:           map[string]network.Predicate{"address.country": {In: []string{"XX"}}},
+			ReachableFrom: &network.ExpectFrom{Role: "ghost", AtLeast: 1}}}
+		v := network.New(&w.s).View(cfg, network.ViewOptions{})
+		e := expectationNamed(v, "ghost-and-has")
+
+		Expect(e.Skipped).NotTo(BeEmpty())
+		Expect(e.Fails).To(Equal(e.Targets), "every store fails the has, and the expectation is no store")
+		Expect(e.Stores).NotTo(ContainElement(HaveField("Store", "ghost-and-has")))
+		Expect(e.Holds).To(BeZero())
 	})
 
 	It("links an expectation to the matrix of the sources it names, where the view draws one", func() {

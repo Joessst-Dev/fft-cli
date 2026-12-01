@@ -109,14 +109,27 @@ func (n *Network) viewExpectations(v *View, cfg Config, r Report) {
 		}
 		return st
 	}
+	// own is why the check judged none of an expectation's stores, from the
+	// finding about the expectation itself (a role nobody defined), which names
+	// no store and so is no row of Stores and no count of Fails.
+	own := map[string]string{}
 	for i, f := range r.Findings {
 		if name, ok := expectationOf(f); ok {
+			if aboutExpectation(f) {
+				own[name] = strings.TrimPrefix(f.Detail, name+": ")
+				continue
+			}
 			st := store(name, f.Subject)
 			st.Findings = append(st.Findings, i)
 		}
 	}
 	for k, f := range r.Suppressed {
 		if name, ok := expectationOf(f); ok {
+			if aboutExpectation(f) {
+				// Accepted or not, the stores were still not judged.
+				own[name] = strings.TrimPrefix(f.Detail, name+": ")
+				continue
+			}
 			st := store(name, f.Subject)
 			st.Suppressed = append(st.Suppressed, ViewSuppressedFinding{Detail: f.Detail, Profiles: f.Profiles, By: r.SuppressedBy[k]})
 		}
@@ -144,6 +157,9 @@ func (n *Network) viewExpectations(v *View, cfg Config, r Report) {
 			// finding: that is not every store holding it.
 			ve.Skipped = expectationsNoProfile
 		}
+		if reason, ok := own[exp.Name]; ok && ve.Skipped == "" {
+			ve.Skipped = reason
+		}
 
 		var failing, suppressedOnly []ViewExpectStore
 		if s := byExp[exp.Name]; s != nil {
@@ -168,10 +184,7 @@ func (n *Network) viewExpectations(v *View, cfg Config, r Report) {
 		if ok {
 			ve.Targets = targets.Count()
 		}
-		// A finding about the expectation itself, not a store (a role nobody
-		// defined), means the check judged none of its stores.
-		judged := ok && ve.Skipped == "" && !slices.ContainsFunc(all, func(st ViewExpectStore) bool { return st.Store == exp.Name })
-		if judged {
+		if ok && ve.Skipped == "" {
 			targets.Each(func(i int) {
 				if s := byExp[exp.Name]; s == nil || s.byKey[n.Facility(i).Label()] == nil {
 					ve.Holds++
@@ -190,6 +203,15 @@ func expectationOf(f Finding) (string, bool) {
 	}
 	name, ok := f.Evidence["expectation"].(string)
 	return name, ok
+}
+
+// aboutExpectation reports whether f is a finding about the expectation rather
+// than about a store: undefinedRole's, whose subject is the expectation's name.
+// It is told apart by its evidence, for a store may be labelled like the
+// expectation; the findings about a store carry counts or fields, never a role.
+func aboutExpectation(f Finding) bool {
+	_, ok := f.Evidence["role"]
+	return ok
 }
 
 // expectationSources maps each expectation to the matrix of its sources that
