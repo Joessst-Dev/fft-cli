@@ -16,21 +16,46 @@ supplier, or any source) reaches. A gap most of a country shares, which no
 outlier rule reports, is the dark row. Choose a cell to list the stores it
 misses. A kind of order is named as fft-network.yaml writes it: its name, or
 its tags and its categories by tenant:&lt;tenantCategoryId> with their names, when
-the snapshot has them.
+the snapshot has them. Under "Findings by rule" each rule opens into its
+findings, every one 'fft network check' reports, with the facility's name, the
+evidence and the next step, a filter by rule and a search over ids and names.
+
+The heatmap's source can also be each hub on its own, each custom role, and
+each set of sources an expectation's reachableFrom names: "some hub" hides a
+store HUB-02 misses while HUB-01 reaches it. These count what 'fft network
+coverage --from &lt;source>' counts: a store counts as reached when some member
+reaches it, and reach that depends on an item's category or the recipient's
+address does not count. The page carries at most 50 of them, and says which
+sources it leaves out.
 
 Choose a store to see its neighbourhood: every connection that could lead to
 it, as 'fft network reach' lists them, drawn in bundles of the same kind of
 source, result and reason. Where one context entry shuts out two thousand
-connections, that is one line. It explains every facility a finding names and
-the stores the cells list, up to --max-facilities; --facility adds others.
+connections, that is one line. It explains the facilities --facility and
+--explain ask for first, then every facility a finding names, then the stores
+the cells list, up to --max-facilities, and the page says how many it explains
+for each reason. Type an id it does not explain and it says so, with the
+'fft network reach' line that explains it.
+
+--explain takes a selector as 'fft network coverage --from' does: role:&lt;name>,
+or type:&lt;TYPE>, &lt;field>=&lt;value> and facility ids, comma-separated, which all
+must match; repeat it for any of them. Each explained facility adds a few
+kilobytes to the page, and stderr says how large it is.
+
+With a config file, it lists each suppression in force: the rule, what it
+matches, its reason, its until date and how many findings it suppressed, which
+add up to the header's count. One whose date is within 30 days of the day the
+page is opened is marked; expired ones, which suppress nothing, are listed apart.
 
   fft network report
   fft network report --facility BER-01 --out gaps.html
+  fft network report --explain role:hub --explain type:SUPPLIER
   fft network report -o json | jq '.coverage[] | select(.kind == "hub")'
 
-Every number is the check's own, from the same snapshot and fft-network.yaml;
-the page only draws them. It is one file with nothing to fetch: it needs no
-server, works offline, and its Content-Security-Policy forbids it any request.
+Every number is the check's own, from the same snapshot and config file; the
+page only draws them, and names the config file (and any base it extends) it
+was drawn with. It is one file with nothing to fetch: it needs no server, works
+offline, and its Content-Security-Policy forbids it any request.
 
 The report holds the tenant's network, as the snapshot does. It is written
 next to the snapshot, in the cache directory, readable by its owner only; keep
@@ -49,6 +74,7 @@ fft network report [flags]
 
 ```
       --config string          The config file to follow, when it exists (default "fft-network.yaml")
+      --explain stringArray    Explain the connections of every facility this selector picks too: role:<name>, or type:<TYPE>, <field>=<value> and facility ids, comma-separated, which all must match (repeat for any of them)
       --facility stringArray   Explain this facility's connections too, by tenant id or platform id (repeatable)
       --max-facilities int     Explain at most this many facilities' connections (default 500)
       --out string             Write the page here instead of next to the snapshot; '-' prints it on stdout

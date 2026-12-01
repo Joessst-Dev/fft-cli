@@ -171,32 +171,37 @@ func newNetworkCoverageCmd(deps *Deps) *cobra.Command {
 // excludes them, which MeasureCoverage refuses with the same words as for a query
 // built any other way.
 func parseEnd(values []string) (network.ConnectionEnd, error) {
+	return parseEndFlag("--from", values)
+}
+
+// parseEndFlag is [parseEnd] for a flag of another name, which its errors say.
+func parseEndFlag(flag string, values []string) (network.ConnectionEnd, error) {
 	var end network.ConnectionEnd
 	for _, v := range values {
 		v = strings.TrimSpace(v)
 		switch role, isRole := strings.CutPrefix(v, "role:"); {
 		case v == "":
-			return end, exitcode.UsageError{Err: fmt.Errorf("--from: an item is empty")}
+			return end, exitcode.UsageError{Err: fmt.Errorf("%s: an item is empty", flag)}
 		case isRole:
 			if role == "" || end.Role != "" {
-				return end, exitcode.UsageError{Err: fmt.Errorf("--from %q: name exactly one role, as role:hub", v)}
+				return end, exitcode.UsageError{Err: fmt.Errorf("%s %q: name exactly one role, as role:hub", flag, v)}
 			}
 			end.Role = role
 		case strings.HasPrefix(v, "type:"):
 			if end.Type != "" {
-				return end, exitcode.UsageError{Err: fmt.Errorf("--from %q: a second type", v)}
+				return end, exitcode.UsageError{Err: fmt.Errorf("%s %q: a second type", flag, v)}
 			}
 			end.Type = strings.ToUpper(strings.TrimPrefix(v, "type:"))
 		case strings.Contains(v, "="):
 			field, value, _ := strings.Cut(v, "=")
 			if field == "" || value == "" {
-				return end, exitcode.UsageError{Err: fmt.Errorf("--from %q: want <field>=<value>, such as address.country=DE", v)}
+				return end, exitcode.UsageError{Err: fmt.Errorf("%s %q: want <field>=<value>, such as address.country=DE", flag, v)}
 			}
 			if end.Where == nil {
 				end.Where = map[string]string{}
 			}
 			if prev, ok := end.Where[field]; ok && prev != value {
-				return end, exitcode.UsageError{Err: fmt.Errorf("--from: %s is both %s and %s, which no facility is", field, prev, value)}
+				return end, exitcode.UsageError{Err: fmt.Errorf("%s: %s is both %s and %s, which no facility is", flag, field, prev, value)}
 			}
 			end.Where[field] = value
 		default:
@@ -287,23 +292,12 @@ func describeCoverage(deps *Deps, n *network.Network, cfg network.Config, q netw
 	describeCustomRoles(deps, t.Roles)
 
 	all := n.InferProfiles(cfg)
-	orders := 0
-	for _, p := range all {
-		orders += p.Orders
-	}
 	picked := ""
 	if len(t.Profiles) != len(all) {
 		picked = fmt.Sprintf(" (%d of them match --profiles)", len(t.Profiles))
 	}
-	switch {
-	case len(cfg.Declared) > 0:
-		note("Order profiles: %d, as the config declares them%s.", len(all), picked)
-	case orders > 0:
-		note("Order profiles: %d, from %d routed orders%s.", len(all), orders, picked)
-	default:
-		note("Order profiles: %d, one per tag value a connection asks for (the snapshot has no routed orders)%s.",
-			len(all), picked)
-	}
+	source, orders := network.ProfileOriginOf(cfg, all)
+	note("Order profiles: %d, %s%s.", len(all), source.Describe(orders), picked)
 
 	if d := q.MaxTransitDays; d != nil {
 		note("Counting connections with a transit time of at most %g days; one without a transit time does not count.", *d)
