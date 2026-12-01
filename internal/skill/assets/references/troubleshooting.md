@@ -8,7 +8,7 @@ and the wording is not.
 | 0 | it worked | — |
 | 1 | unclassified failure | read stderr; it says what broke |
 | 2 | bad flags or arguments | **your** mistake, not the API's. Re-read `--help`. Do not retry |
-| 3 | no active project, or the config is unusable | `fft project list`. Ask the user; do not invent a project |
+| 3 | no active project, or the config is unusable | `fft project list`. Ask the user; do not invent a project. For `fft network check --baseline`, the file cannot be matched: run `fft network check -o json > check.json` again with this fft |
 | 4 | authentication failed | the credentials are wrong or expired. Tell the user. Do not re-prompt for a password |
 | 5 | authenticated, but not permitted | usually the user's role lacks the permission: `fft api describe <op>` names it, `fft auth whoami` says what they have. **Unless** the message starts `a proxy or gateway between fft and the tenant refused the request` — then the tenant never saw it, and the fix is the proxy (`HTTPS_PROXY`/`NO_PROXY`), not the account |
 | 6 | not found | the id does not exist. Check it before assuming the endpoint is wrong |
@@ -16,7 +16,7 @@ and the wording is not.
 | 8 | partial bulk write | some items landed. Read the per-item results; re-send only the `FAILED` ones, never the `UNKNOWN` ones |
 | 9 | upstream unreachable or erroring | a 5xx, a transport failure (connection refused or reset, DNS, TLS, a proxy that is down and refuses the `CONNECT` with a 5xx) or a timeout (`--timeout`). fft retried it **only if it was safe to repeat** — see below. Back off, and tell the user |
 | 10 | read-only: fft refused a write | **nothing was sent.** Not an auth problem, and not routable around. Ask the user |
-| 11 | a check ran and found problems | `fft network check` worked, and its answer is the findings on stdout. Read them (`-o json` for the rule ids); fixing the network is its owner's decision, so report them rather than change connections |
+| 11 | a check ran and found problems | `fft network check` worked, and its answer is the findings on stdout. Read them (`-o json` for the rule ids); fixing the network is its owner's decision, so report them rather than change connections. With `--baseline`, only the *new* findings, unless `--fail-on any` |
 | 130 | interrupted | — |
 
 ## Exit 9 on a create: it may have landed anyway

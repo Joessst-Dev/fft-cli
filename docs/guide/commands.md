@@ -166,6 +166,7 @@ fft network snapshot --resume
 fft network snapshot --scope managed
 fft network check
 fft network check --rule peer-coverage -o json
+fft network check --baseline check.json
 fft network reach --to BER-01 --tag orderType=express
 fft network coverage --from role:hub --by address.country
 fft network diff --base prod.snapshot.json.gz --other test.snapshot.json.gz

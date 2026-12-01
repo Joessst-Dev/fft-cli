@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -529,6 +530,213 @@ var _ = Describe("fft network check", func() {
 		c.run("network", "check", "--snapshot", path)
 
 		Expect(api.recorded()).To(BeEmpty())
+	})
+
+	Describe("--baseline", func() {
+		// without is the gappy snapshot minus one connection.
+		without := func(edgeID string) *network.Snapshot {
+			s := gappySnapshot()
+			s.Edges = slices.DeleteFunc(s.Edges, func(e network.Edge) bool { return e.ID == edgeID })
+			return s
+		}
+
+		// keep runs the check on s, as CI would, and keeps its -o json for the next
+		// run. It starts the next run on a fresh harness, so what a spec reads
+		// afterwards is that run's output alone.
+		keep := func(s *network.Snapshot, args ...string) string {
+			GinkgoHelper()
+			save(s)
+			c.run(append([]string{"network", "check", "--snapshot", path, "-o", "json"}, args...)...)
+			file := filepath.Join(GinkgoT().TempDir(), "check.json")
+			Expect(os.WriteFile(file, []byte(c.out()), 0o600)).To(Succeed())
+			c = newCLI()
+			return file
+		}
+
+		It("reports 0 new and 0 resolved and exits 0 for the same snapshot and config", func() {
+			baseline := keep(gappySnapshot())
+
+			Expect(c.run("network", "check", "--snapshot", path, "--baseline", baseline)).To(Equal(exitcode.OK))
+
+			Expect(c.out()).To(BeEmpty())
+			Expect(c.errOut()).To(ContainSubstring("0 new, 0 resolved, 2 unchanged."))
+			Expect(c.errOut()).To(ContainSubstring("No changes since the baseline."))
+		})
+
+		It("lists exactly the new findings, and exits 11, when a connection that closed a gap is removed", func() {
+			baseline := keep(gappySnapshot())
+			save(without("s1"))
+
+			Expect(c.run("network", "check", "--snapshot", path, "--baseline", baseline)).To(Equal(exitcode.ProblemsFound))
+
+			lines := strings.Split(strings.TrimSpace(c.out()), "\n")
+			Expect(strings.Fields(lines[0])).To(Equal([]string{"BASELINE", "RULE", "SUBJECT", "PROFILES", "DETAIL"}))
+			Expect(lines).To(HaveLen(2), "the two findings the baseline held are not repeated")
+			Expect(lines[1]).To(MatchRegexp(`^new\s+no-source\s+BER-11\s+\(no tags\)\s+no online source reaches it`))
+			Expect(c.errOut()).To(ContainSubstring("1 new, 0 resolved, 2 unchanged."))
+			Expect(c.errOut()).To(ContainSubstring("Error: the check found 1 new problem"))
+		})
+
+		It("lists a finding that disappeared as resolved, and exits 0", func() {
+			baseline := keep(gappySnapshot())
+			save(without("o1"))
+
+			Expect(c.run("network", "check", "--snapshot", path, "--baseline", baseline)).To(Equal(exitcode.OK))
+
+			lines := strings.Split(strings.TrimSpace(c.out()), "\n")
+			Expect(lines).To(HaveLen(2))
+			Expect(lines[1]).To(MatchRegexp(`^resolved\s+offline-ref\s+OLD-01\s+-\s+it is offline`))
+			Expect(c.errOut()).To(ContainSubstring("0 new, 1 resolved, 1 unchanged."))
+		})
+
+		It("marks each finding new or unchanged under -o json, and lists the resolved ones separately", func() {
+			baseline := keep(without("o1"))
+			save(gappySnapshot())
+
+			Expect(c.run("network", "check", "--snapshot", path, "--baseline", baseline, "-o", "json")).
+				To(Equal(exitcode.ProblemsFound))
+
+			var doc struct {
+				Format   int `json:"baselineFormat"`
+				Findings []struct {
+					Rule, Subject, Baseline string
+					Evidence                map[string]any
+				}
+				Resolved []map[string]any
+				Counts   map[string]int
+			}
+			Expect(json.Unmarshal([]byte(c.out()), &doc)).To(Succeed())
+			Expect(doc.Format).To(Equal(network.BaselineFormat))
+			Expect(doc.Counts).To(Equal(map[string]int{"new": 1, "unchanged": 1, "resolved": 0}))
+			Expect(doc.Resolved).To(BeEmpty())
+			Expect(doc.Findings).To(HaveLen(2))
+			Expect(doc.Findings[0].Rule).To(Equal("peer-coverage"))
+			Expect(doc.Findings[0].Baseline).To(Equal("unchanged"))
+			Expect(doc.Findings[0].Evidence).NotTo(BeEmpty(), "the finding is the check's own, with its evidence")
+			Expect(doc.Findings[1].Rule).To(Equal("offline-ref"))
+			Expect(doc.Findings[1].Baseline).To(Equal("new"))
+			// An empty list is [], never null, so jq '.resolved | length' works.
+			Expect(c.out()).To(ContainSubstring(`"resolved": []`))
+		})
+
+		It("prints the resolved findings as the baseline had them under -o json", func() {
+			baseline := keep(gappySnapshot())
+			save(without("o1"))
+
+			Expect(c.run("network", "check", "--snapshot", path, "--baseline", baseline, "-o", "json")).To(Equal(exitcode.OK))
+
+			var doc struct{ Resolved []map[string]any }
+			Expect(json.Unmarshal([]byte(c.out()), &doc)).To(Succeed())
+			Expect(doc.Resolved).To(HaveLen(1))
+			Expect(doc.Resolved[0]).To(HaveKeyWithValue("rule", "offline-ref"))
+			Expect(doc.Resolved[0]).To(HaveKeyWithValue("subject", "OLD-01"))
+		})
+
+		It("prints the comparison as YAML with the same fields", func() {
+			baseline := keep(gappySnapshot())
+
+			Expect(c.run("network", "check", "--snapshot", path, "--baseline", baseline, "-o", "yaml")).To(Equal(exitcode.OK))
+
+			Expect(c.out()).To(ContainSubstring("baselineFormat: 1"))
+			Expect(c.out()).To(ContainSubstring("baseline: unchanged"))
+			Expect(c.out()).To(MatchRegexp(`(?m)^  - rule: peer-coverage$`), "the finding's fields sit beside baseline, not under a key of their own")
+		})
+
+		It("lists the unchanged findings too with --baseline-show unchanged", func() {
+			baseline := keep(gappySnapshot())
+
+			Expect(c.run("network", "check", "--snapshot", path, "--baseline", baseline,
+				"--baseline-show", "unchanged")).To(Equal(exitcode.OK))
+
+			lines := strings.Split(strings.TrimSpace(c.out()), "\n")
+			Expect(lines).To(HaveLen(3))
+			Expect(lines[1]).To(MatchRegexp(`^unchanged\s+peer-coverage\s+BER-11`))
+			Expect(lines[2]).To(MatchRegexp(`^unchanged\s+offline-ref\s+OLD-01`))
+		})
+
+		It("exits 11 for unchanged findings with --fail-on any", func() {
+			baseline := keep(gappySnapshot())
+
+			Expect(c.run("network", "check", "--snapshot", path, "--baseline", baseline,
+				"--fail-on", "any")).To(Equal(exitcode.ProblemsFound))
+
+			Expect(c.out()).To(BeEmpty(), "nothing changed, so nothing is listed; the exit code is today's")
+			Expect(c.errOut()).To(ContainSubstring("Error: the check found 2 problems"))
+		})
+
+		It("takes its own -o json comparison as the next baseline", func() {
+			first := keep(gappySnapshot())
+			save(without("s1"))
+			Expect(c.run("network", "check", "--snapshot", path, "--baseline", first, "-o", "json")).
+				To(Equal(exitcode.ProblemsFound))
+			second := filepath.Join(GinkgoT().TempDir(), "comparison.json")
+			Expect(os.WriteFile(second, []byte(c.out()), 0o600)).To(Succeed())
+			c = newCLI()
+
+			Expect(c.run("network", "check", "--snapshot", path, "--baseline", second)).To(Equal(exitcode.OK))
+
+			Expect(c.errOut()).To(ContainSubstring("0 new, 0 resolved, 3 unchanged."))
+		})
+
+		DescribeTable("refuses what is not a choice, with exit 2 and before reading anything",
+			func(args ...string) {
+				save(gappySnapshot())
+
+				Expect(c.run(append([]string{"network", "check", "--snapshot", path}, args...)...)).To(Equal(exitcode.Usage))
+
+				Expect(c.out()).To(BeEmpty())
+			},
+			Entry("--fail-on without --baseline", "--fail-on", "any"),
+			Entry("--baseline-show without --baseline", "--baseline-show", "unchanged"),
+			Entry("a --fail-on that is neither new nor any", "--baseline", "x.json", "--fail-on", "all"),
+			Entry("a --baseline-show that is not unchanged", "--baseline", "x.json", "--baseline-show", "resolved"),
+		)
+
+		It("exits 3 for a baseline it cannot match, saying to run the check again", func() {
+			save(gappySnapshot())
+			bad := tempFile(`[{"rule":"from-the-future","subject":"BER-01"}]`)
+
+			Expect(c.run("network", "check", "--snapshot", path, "--baseline", bad)).To(Equal(exitcode.Config))
+
+			Expect(c.out()).To(BeEmpty())
+			Expect(c.errOut()).To(ContainSubstring("from-the-future"))
+			Expect(c.errOut()).To(ContainSubstring("fft network check -o json"))
+		})
+
+		It("exits 3 for a baseline that is not there", func() {
+			save(gappySnapshot())
+
+			Expect(c.run("network", "check", "--snapshot", path, "--baseline",
+				filepath.Join(GinkgoT().TempDir(), "none.json"))).To(Equal(exitcode.Config))
+		})
+
+		It("does not call findings of rules left out with --rule resolved", func() {
+			baseline := keep(gappySnapshot())
+
+			Expect(c.run("network", "check", "--snapshot", path, "--baseline", baseline,
+				"--rule", "offline-ref")).To(Equal(exitcode.OK))
+
+			Expect(c.out()).To(BeEmpty(), "peer-coverage did not run: its finding is not fixed")
+			Expect(c.errOut()).To(ContainSubstring("0 new, 0 resolved, 1 unchanged."))
+			Expect(c.errOut()).To(ContainSubstring("Not compared: 1 finding of the baseline whose rule did not run in full."))
+		})
+
+		It("sends no request", func() {
+			baseline := keep(gappySnapshot())
+			api := c.fakeTenant(networkTenant)
+
+			c.run("network", "check", "--snapshot", path, "--baseline", baseline)
+
+			Expect(api.recorded()).To(BeEmpty())
+		})
+
+		It("leaves plain -o json a bare array of findings", func() {
+			save(gappySnapshot())
+
+			c.run("network", "check", "--snapshot", path, "-o", "json")
+
+			Expect(strings.TrimSpace(c.out())).To(HavePrefix("["))
+		})
 	})
 })
 

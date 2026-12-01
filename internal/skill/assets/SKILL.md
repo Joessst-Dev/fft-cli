@@ -173,7 +173,8 @@ days, `fft network coverage` measures it without writing an `expect` entry per n
 When the question is what differs between test and production, or what changed since last
 week, `fft network diff` compares two snapshots by tenant ids and exits 0 whatever it finds.
 When the user wants to see the coverage rather than read findings, `fft network report`
-writes a page they open in a browser. Exit 11 from `check` means it found problems. Report them; **fixing one is a change to
+writes a page they open in a browser. A network with known gaps is checked against an earlier
+run with `fft network check --baseline check.json`, which reports only what is new or resolved. Exit 11 from `check` means it found problems. Report them; **fixing one is a change to
 where real orders go, and that is the network owner's decision.** Read
 [network](references/network.md) before you go further.
 

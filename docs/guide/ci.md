@@ -102,6 +102,11 @@ follows the team's decisions instead of its own guesses:
 - **Keep the snapshot out of the job's artifacts and caches.** It is the tenant's whole
   network. The same goes for `fft network report`'s page, which draws it: open the report
   on your own machine, from your own snapshot.
+- **Fail on what is new, not on what is known.** Keep the last accepted run
+  (`fft network check -o json > check.json`) and pass `--baseline check.json`: exit 11 then
+  means a finding the baseline does not hold, and the ones that are fixed are listed as
+  resolved. `--fail-on any` brings back exit 11 for every finding. The baseline names your
+  facilities, so keep it out of public artifacts, like the snapshot.
 - Any exit code other than 0 and 11 is the job failing, not the network: 3 for an unusable
   config, 4 for credentials, 9 for an API that did not answer.
 - **One base, a file per tenant.** A test and a production tenant can share one
