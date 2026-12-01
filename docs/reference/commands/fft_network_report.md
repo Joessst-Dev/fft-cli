@@ -14,7 +14,9 @@ kinds of order) and a coverage heatmap: one row per peer group of stores, one
 column per kind of order, each cell the share of the group's stores a hub (or a
 supplier, or any source) reaches. A gap most of a country shares, which no
 outlier rule reports, is the dark row. Choose a cell to list the stores it
-misses.
+misses. A kind of order is named as fft-network.yaml writes it: its name, or
+its tags and its categories by tenant:&lt;tenantCategoryId> with their names, when
+the snapshot has them.
 
 Choose a store to see its neighbourhood: every connection that could lead to
 it, as 'fft network reach' lists them, drawn in bundles of the same kind of
