@@ -163,9 +163,12 @@ supply?", "why does nothing reach BER-01?"), take a snapshot and check it offlin
 fft network snapshot
 fft network check -o json
 fft network reach --to BER-01
+fft network coverage --from role:hub
 fft network report
 ```
 
+When the question is how many stores a hub reaches, per country and kind of order, within how many
+days, `fft network coverage` measures it without writing an `expect` entry per number.
 When the user wants to see the coverage rather than read findings, `fft network report`
 writes a page they open in a browser. A network with known gaps is checked against an earlier
 run with `fft network check --baseline check.json`, which reports only what is new or resolved. Exit 11 from `check` means it found problems. Report them; **fixing one is a change to

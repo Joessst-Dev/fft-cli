@@ -163,6 +163,7 @@ fft network check
 fft network check --rule peer-coverage -o json
 fft network check --baseline check.json
 fft network reach --to BER-01 --tag orderType=express
+fft network coverage --from role:hub --by address.country
 fft network report
 fft network infer
 fft network config validate
@@ -180,6 +181,10 @@ fft network status
 - **`check` sends no request.** Exit 11 means it ran and found problems, not that it
   failed. Read what it assumed on stderr, then `-o json` for each finding's evidence and
   next step.
+- **`coverage` measures what an `expect` entry would see**: stores reached over stores in the
+  group, the transit range, and with `--missing` the stores not reached, per source, group and
+  order profile. It equals the matching `reachableFrom`, except that a source in the group it is
+  counted against is left out of that group's size. It sends no request and exits 0.
 - **`config show` prints the config a run uses**: the file merged with the base it
   `extends`, and with `--resolved` its tenant category references resolved against the
   snapshot. Read it before you reason about what a check does.
