@@ -30,6 +30,11 @@ source, result and reason. Where one context entry shuts out two thousand
 connections, that is one line. It explains every facility a finding names and
 the stores the cells list, up to --max-facilities; --facility adds others.
 
+With a config file, it lists each suppression in force: the rule, what it
+matches, its reason, its until date and how many findings it suppressed, which
+add up to the header's count. One whose date is within 30 days of the day the
+page is opened is marked; expired ones, which suppress nothing, are listed apart.
+
   fft network report
   fft network report --facility BER-01 --out gaps.html
   fft network report -o json | jq '.coverage[] | select(.kind == "hub")'

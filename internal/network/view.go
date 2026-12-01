@@ -53,6 +53,12 @@ type View struct {
 	// suppression accepted, shown so that a report cannot hide them either.
 	Findings   map[string]int `json:"findings"`
 	Suppressed int            `json:"suppressed"`
+	// Suppressions are the config's suppressions in force, in the file's order,
+	// each with how many of the Suppressed findings it accepted; the counts add
+	// up to Suppressed. ExpiredSuppressions are the ones whose until has passed,
+	// which suppress nothing and are listed so they are renewed or removed.
+	Suppressions        []ViewSuppression `json:"suppressions,omitempty"`
+	ExpiredSuppressions []ViewSuppression `json:"expiredSuppressions,omitempty"`
 	// Skipped are the rules the check could not run on this snapshot, or ran on
 	// part of it only, whose zero in Findings is not "found nothing".
 	Skipped []Skipped `json:"skipped,omitempty"`
@@ -237,6 +243,11 @@ type ViewOptions struct {
 	// MaxFacilities caps the neighbourhoods; zero or less is
 	// DefaultMaxFacilities.
 	MaxFacilities int
+	// ExpiredSuppressions are the config's suppressions whose date has passed
+	// (see [LoadedFile.ExpiredSuppressions]). The config a view is drawn from
+	// has already dropped them, and whether a date has passed is the caller's
+	// clock, which the view does not read.
+	ExpiredSuppressions []Suppression
 	// ConfigFile and ConfigBase name the config file the Config came from and
 	// the base it extends, as the page shows them. A Config knows no path, and
 	// the page is a file people share, so the caller picks names that carry no
@@ -401,6 +412,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	n.sourceMatrices(&v, cfg, r)
 
 	n.explain(&v, r, opts)
+	v.Suppressions, v.ExpiredSuppressions = viewSuppressions(cfg.Suppress, r.SuppressedBy, opts.ExpiredSuppressions)
 
 	// The findings come sorted by rule, so each facility's rules do too.
 	for _, f := range r.Findings {
@@ -508,4 +520,105 @@ func (n *Network) explain(v *View, r Report, opts ViewOptions) {
 			}
 		}
 	}
+}
+
+// ViewSuppression is one suppression from the config, as the report lists it.
+type ViewSuppression struct {
+	// Rule is the rule id or the expectation's name.
+	Rule string `json:"rule"`
+	// Matches is what it accepts, in words: the facility, the where selector or
+	// the connections it names.
+	Matches string `json:"matches"`
+	Reason  string `json:"reason"`
+	// Until is its last day, YYYY-MM-DD. The view carries the date and not
+	// "ends soon": that depends on the day the page is read, and the view holds
+	// no clock.
+	Until string `json:"until,omitempty"`
+	// Count is how many findings it suppressed in this snapshot, each counted
+	// for the first suppression that accepts it. An expired one has none.
+	Count int `json:"count"`
+}
+
+// viewSuppressions lists the suppressions in force with the number of findings
+// each accepted (by[k] is the one that took the k-th suppressed finding), and
+// the expired ones apart.
+func viewSuppressions(inForce []Suppression, by []int, expired []Suppression) (live, gone []ViewSuppression) {
+	if len(inForce) > 0 {
+		live = make([]ViewSuppression, len(inForce))
+		for i, s := range inForce {
+			live[i] = viewSuppression(s)
+		}
+		for _, i := range by {
+			live[i].Count++
+		}
+	}
+	for _, s := range expired {
+		gone = append(gone, viewSuppression(s))
+	}
+	return live, gone
+}
+
+func viewSuppression(s Suppression) ViewSuppression {
+	v := ViewSuppression{Rule: s.Rule, Matches: s.matches(), Reason: s.Reason}
+	if !s.Until.IsZero() {
+		v.Until = s.Until.Format(time.DateOnly)
+	}
+	return v
+}
+
+// matches is what the suppression accepts, in words, from its own fields:
+// "facility BER-01", "where address.country=DE", "connections from role
+// supplier to facilities XD-01".
+func (s Suppression) matches() string {
+	switch {
+	case s.Connection != nil:
+		return s.Connection.String()
+	case len(s.Where) > 0:
+		return "where " + whereString(s.Where)
+	default:
+		return "facility " + s.Facility
+	}
+}
+
+// String spells the match in words, for a person reading a report.
+func (m ConnectionMatch) String() string {
+	parts := []string{"connections"}
+	if m.From != nil {
+		parts = append(parts, "from "+m.From.String())
+	}
+	if m.To != nil {
+		parts = append(parts, "to "+m.To.String())
+	}
+	if m.Categories != nil {
+		parts = append(parts, "in categories "+strings.Join(m.Categories, ", "))
+	}
+	return strings.Join(parts, " ")
+}
+
+// String spells the end in words: its role, or its selector's fields.
+func (e ConnectionEnd) String() string {
+	if !e.namesSet() {
+		return "role " + e.Role
+	}
+	var parts []string
+	if e.Type != "" {
+		parts = append(parts, "type "+e.Type)
+	}
+	if e.Facilities != nil {
+		parts = append(parts, "facilities "+strings.Join(e.Facilities, ", "))
+	}
+	if len(e.Where) > 0 {
+		parts = append(parts, "where "+whereString(e.Where))
+	}
+	return strings.Join(parts, " ")
+}
+
+// whereString is a where selector as key=value pairs, sorted by key so the
+// same config gives the same words.
+func whereString(where map[string]string) string {
+	pairs := make([]string, 0, len(where))
+	for _, k := range sortedStrings(where) {
+		pairs = append(pairs, k+"="+where[k])
+	}
+	return strings.Join(pairs, ", ")
 }

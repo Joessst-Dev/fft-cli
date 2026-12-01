@@ -42,6 +42,11 @@ source, result and reason. Where one context entry shuts out two thousand
 connections, that is one line. It explains every facility a finding names and
 the stores the cells list, up to --max-facilities; --facility adds others.
 
+With a config file, it lists each suppression in force: the rule, what it
+matches, its reason, its until date and how many findings it suppressed, which
+add up to the header's count. One whose date is within 30 days of the day the
+page is opened is marked; expired ones, which suppress nothing, are listed apart.
+
   fft network report
   fft network report --facility BER-01 --out gaps.html
   fft network report -o json | jq '.coverage[] | select(.kind == "hub")'
@@ -95,18 +100,20 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 			n := network.New(s)
 
 			cfg := network.DefaultConfig()
+			opts := network.ViewOptions{FFTVersion: buildinfo.Version, MaxFacilities: maxFacilities}
 			lf, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"), n)
 			if err != nil {
 				return err
 			}
 			if lf != nil {
-				cfg = lf.Settings(time.Now())
-			}
-
-			opts := network.ViewOptions{FFTVersion: buildinfo.Version, MaxFacilities: maxFacilities}
-			if lf != nil {
+				// One clock for both halves, so a suppression is in force or
+				// expired, never both or neither.
+				now := time.Now()
+				cfg = lf.Settings(now)
+				opts.ExpiredSuppressions = lf.ExpiredSuppressions(now)
 				opts.ConfigFile, opts.ConfigBase = reportConfigNames(lf)
 			}
+
 			for _, ref := range facilities {
 				i, ok := n.Locate(ref)
 				if !ok {

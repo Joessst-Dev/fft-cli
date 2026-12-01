@@ -553,3 +553,99 @@ var _ = Describe("a rendered report", func() {
 		Expect(v.Facilities["BER-11"].Name).To(Equal(hostile))
 	})
 })
+
+var _ = Describe("a view's suppressions", func() {
+	// europe's bulky orders leave every store with one hub at most, and its
+	// standard ones leave BER-11 with one: an expectation of two hubs fails for
+	// all 21 stores. The suppressions below take those findings in file order.
+	const config = `version: 1
+expect:
+  - name: two-hubs
+    for: {role: store}
+    reachableFrom: {role: hub, atLeast: 2}
+suppress:
+  - {rule: two-hubs, where: {address.country: AT}, reason: Vienna opens its second hub in spring, until: 2027-03-31}
+  - {rule: two-hubs, facility: VIE-01, reason: flagship store, until: 2027-01-15}
+  - {rule: two-hubs, facility: BER-11, reason: second hub at go-live, until: 2026-12-10}
+  - {rule: dangling-ref, facility: BER-05, reason: an old reference, until: 2027-01-15}
+  - {rule: two-hubs, facility: BER-02, reason: was being moved, until: 2026-11-01}
+`
+	draw := func() (network.View, network.Report) {
+		GinkgoHelper()
+		lf, err := parse(config)
+		Expect(err).NotTo(HaveOccurred())
+		w := europe()
+		cfg := lf.Settings(today)
+		v := network.New(&w.s).View(cfg, network.ViewOptions{ExpiredSuppressions: lf.ExpiredSuppressions(today)})
+		return v, network.New(&w.s).Check(cfg)
+	}
+
+	It("lists each suppression in force with what it matches, its reason, its last day and its findings", func() {
+		v, _ := draw()
+
+		Expect(v.Suppressions).To(Equal([]network.ViewSuppression{
+			{Rule: "two-hubs", Matches: "where address.country=AT", Reason: "Vienna opens its second hub in spring", Until: "2027-03-31", Count: 10},
+			{Rule: "two-hubs", Matches: "facility VIE-01", Reason: "flagship store", Until: "2027-01-15", Count: 0},
+			{Rule: "two-hubs", Matches: "facility BER-11", Reason: "second hub at go-live", Until: "2026-12-10", Count: 1},
+			{Rule: "dangling-ref", Matches: "facility BER-05", Reason: "an old reference", Until: "2027-01-15", Count: 0},
+		}))
+	})
+
+	It("counts each finding for the first suppression that accepts it, so the counts add up to the suppressed", func() {
+		v, r := draw()
+
+		total := 0
+		for _, s := range v.Suppressions {
+			total += s.Count
+		}
+		Expect(total).To(Equal(v.Suppressed))
+		Expect(v.Suppressed).To(Equal(len(r.Suppressed)))
+		Expect(v.Suppressions[1].Count).To(BeZero(), "VIE-01's finding went to the where suppression above it")
+	})
+
+	It("lists the expired ones apart, suppressing nothing", func() {
+		v, _ := draw()
+
+		Expect(v.ExpiredSuppressions).To(Equal([]network.ViewSuppression{
+			{Rule: "two-hubs", Matches: "facility BER-02", Reason: "was being moved", Until: "2026-11-01"},
+		}))
+	})
+
+	It("carries the last day, not whether it is near: the view holds no clock", func() {
+		v, _ := draw()
+
+		b, err := json.Marshal(v.Suppressions[2])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(b)).To(MatchJSON(`{"rule": "two-hubs", "matches": "facility BER-11",
+			"reason": "second hub at go-live", "until": "2026-12-10", "count": 1}`))
+	})
+
+	It("spells a connection suppression from its own fields", func() {
+		lf, err := parse(`version: 1
+suppress:
+  - rule: connection-no-cutoff
+    connection:
+      from: {role: supplier}
+      to: {type: MANAGED_FACILITY, facilities: [XD-01, XD-02], where: {customAttributes.kind: crossdock}}
+      categories: [bulky]
+    reason: every leg into a crossdock is free
+    until: 2027-01-15
+`)
+		Expect(err).NotTo(HaveOccurred())
+		v := network.New(&europe().s).View(lf.Settings(today), network.ViewOptions{})
+
+		Expect(v.Suppressions).To(HaveLen(1))
+		Expect(v.Suppressions[0].Matches).To(Equal("connections from role supplier to type MANAGED_FACILITY " +
+			"facilities XD-01, XD-02 where customAttributes.kind=crossdock in categories bulky"))
+	})
+
+	It("leaves both lists out of the JSON when the config has no suppressions", func() {
+		b, err := json.Marshal(europe().view())
+		Expect(err).NotTo(HaveOccurred())
+		var top map[string]json.RawMessage
+		Expect(json.Unmarshal(b, &top)).To(Succeed())
+
+		Expect(top).NotTo(HaveKey("suppressions"))
+		Expect(top).NotTo(HaveKey("expiredSuppressions"))
+	})
+})

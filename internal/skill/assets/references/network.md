@@ -338,6 +338,10 @@ facilities share one heatmap. An expectation that names a role is that role's he
 The page carries at most 50 of these; it and stderr name the sources it leaves out, and the
 sources the snapshot's scope did not read.
 
+With a config file, a Suppressed section lists each suppression in force with what it
+matches, its reason, its `until` date and how many findings it suppressed, marks one whose
+date is within 30 days of the day the page is opened, and lists expired ones apart.
+
 Choosing a store opens its neighbourhood: what `reach` lists, counted into bundles of one
 kind of source, result and reason, and drawn as lines into the store. It explains every
 facility a finding names and the stores the cells list, up to `--max-facilities` (500);
@@ -363,6 +367,10 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
   `decided` says what the page drew with: `configFile` as `--config` gave it (an absolute
   path by its file name only), `configBase` as its `extends:` wrote it, and how many
   `expectations` and `suppressions` in force, the counts `check` prints on stderr.
+  `suppressions[]` are the config's suppressions in force, in file order, each with
+  `rule`, `matches`, `reason`, `until` and `count`, the findings it suppressed (each
+  finding counts for the first one that accepts it, so the counts add up to
+  `suppressed`); `expiredSuppressions[]` are those whose `until` has passed.
   Give the user the page's path to open.
 - It sends no request and exits 0 whatever it shows; `check` is the gate.
 - The page is the tenant's network, like the snapshot: never put it in a repository or

@@ -88,7 +88,7 @@
       tile(view.counts.hubs, "hubs"),
       tile(view.counts.stores, "stores"),
       tile(view.counts.suppliers, "suppliers"),
-      tile(totalFindings(), "findings", view.suppressed ? num(view.suppressed) + " suppressed" : null)
+      findingsTile()
     ])
   ]));
 
@@ -97,6 +97,31 @@
       el("div", { class: "value", text: num(value) }),
       el("div", { class: "label", text: label + (extra ? " · " + extra : "") })
     ]);
+  }
+  // findingsTile's "M suppressed" leads to the Suppressed card, which says by
+  // what. It scrolls rather than set the hash: the hash is the neighbourhood's.
+  function findingsTile() {
+    var t = tile(totalFindings(), "findings");
+    if (!view.suppressed) return t;
+    var label = t.lastChild;
+    label.appendChild(document.createTextNode(" · "));
+    if (!hasSuppressions()) {
+      label.appendChild(document.createTextNode(num(view.suppressed) + " suppressed"));
+      return t;
+    }
+    var a = el("a", { href: "#suppressed", text: num(view.suppressed) + " suppressed" });
+    a.addEventListener("click", function (e) {
+      var card = document.getElementById("suppressed");
+      if (!card) return;
+      e.preventDefault();
+      if (card.scrollIntoView) card.scrollIntoView({ block: "start" });
+      card.focus({ preventScroll: true });
+    });
+    label.appendChild(a);
+    return t;
+  }
+  function hasSuppressions() {
+    return !!((view.suppressions && view.suppressions.length) || (view.expiredSuppressions && view.expiredSuppressions.length));
   }
   function totalFindings() {
     return Object.keys(view.findings).reduce(function (s, k) { return s + view.findings[k]; }, 0);
@@ -166,6 +191,69 @@
       el("p", { class: "note", text: "'fft network check' lists each one with its evidence and next step." })
     ]));
   }
+
+  // --- Suppressions -----------------------------------------------------------
+
+  if (hasSuppressions()) app.appendChild(suppressedCard());
+
+  function suppressedCard() {
+    var live = view.suppressions || [], expired = view.expiredSuppressions || [];
+    var card = el("section", { class: "card", id: "suppressed", tabindex: "-1" }, [el("h2", { text: "Suppressed" })]);
+    if (live.length) {
+      card.appendChild(el("p", { class: "note", text: plural(view.suppressed, "finding") + " suppressed by " +
+        plural(live.length, "suppression") + " in force. A finding counts for the first suppression in the file " +
+        "that accepts it. “Ends in” is counted from the day this page is opened." }));
+      card.appendChild(suppressionTable(live, true));
+    } else {
+      card.appendChild(el("p", { class: "note", text: "No suppression is in force." }));
+    }
+    if (expired.length) {
+      card.appendChild(el("details", null, [
+        el("summary", { text: plural(expired.length, "expired suppression") + ": they suppress nothing; renew or remove them" }),
+        suppressionTable(expired, false)
+      ]));
+    }
+    return card;
+  }
+
+  function suppressionTable(list, inForce) {
+    var heads = inForce ? ["Rule", "Matches", "Reason", "Until", "Findings"] : ["Rule", "Matches", "Reason", "Until"];
+    var body = el("tbody");
+    list.forEach(function (s) {
+      var ends = inForce ? endsLabel(daysLeft(s.until)) : null;
+      // One child per cell, as the phone layout's grid wants.
+      var until = el("span", null, [el("span", { class: "date", text: s.until || "–" }),
+        ends ? el("span", { class: "ends", text: ends }) : null]);
+      var cells = [
+        el("td", { class: "id" }, [el("code", { text: s.rule })]),
+        el("td", { class: "wrap matches", text: s.matches }),
+        el("td", { class: "wrap", text: s.reason }),
+        el("td", { class: "until" }, [until])
+      ];
+      if (inForce) cells.push(el("td", { class: "num", text: num(s.count) }));
+      body.appendChild(labelled(heads, cells));
+    });
+    return listTable(heads, body);
+  }
+
+  // daysLeft is how many days from the day the page is opened to a
+  // suppression's last day, on the reader's calendar: the view holds no clock,
+  // so "ends soon" is the reader's today, not the day the report was drawn.
+  function daysLeft(until) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(until || "");
+    if (!m) return null;
+    var now = new Date();
+    var today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - today) / 86400000);
+  }
+  function endsLabel(days) {
+    if (days === null || days > 30) return null;
+    if (days < 0) return "ended since this report was drawn";
+    if (days === 0) return "ends today";
+    if (days === 1) return "ends tomorrow";
+    return "ends in " + days + " days";
+  }
+  function plural(n, noun) { return num(n) + " " + noun + (n === 1 ? "" : "s"); }
 
   // --- Coverage heatmap -------------------------------------------------------
 

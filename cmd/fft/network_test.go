@@ -1313,6 +1313,26 @@ expect:
 			network.MaxSourceMatrices)))
 	})
 
+	It("lists the suppressions in force with their counts under -o json, and the expired ones apart", func() {
+		config := filepath.Join(dir, "fft-network.yaml")
+		Expect(os.WriteFile(config, []byte("version: 1\nsuppress:\n"+
+			"  - {rule: peer-coverage, facility: BER-11, reason: new store, until: 2099-03-01}\n"+
+			"  - {rule: offline-ref, facility: OLD-01, reason: reopened, until: 2020-03-01}\n"), 0o600)).To(Succeed())
+
+		Expect(c.run("network", "report", "--snapshot", path, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
+
+		var v network.View
+		Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+		Expect(v.Suppressed).To(Equal(1))
+		Expect(v.Suppressions).To(Equal([]network.ViewSuppression{
+			{Rule: "peer-coverage", Matches: "facility BER-11", Reason: "new store", Until: "2099-03-01", Count: 1},
+		}))
+		Expect(v.ExpiredSuppressions).To(Equal([]network.ViewSuppression{
+			{Rule: "offline-ref", Matches: "facility OLD-01", Reason: "reopened", Until: "2020-03-01"},
+		}))
+		Expect(v.Findings).To(HaveKeyWithValue("offline-ref", 1), "an expired suppression suppresses nothing")
+	})
+
 	It("says on stderr how many facilities --max-facilities left out", func() {
 		Expect(c.run("network", "report", "--snapshot", path, "--max-facilities", "1")).To(Equal(exitcode.OK))
 
