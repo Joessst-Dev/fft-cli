@@ -206,8 +206,7 @@ func (lf *LoadedFile) ResolveCategories(n *Network) []Problem {
 	if len(out) == 0 && resolved {
 		out = lf.Validate()
 	}
-	sortProblems(out)
-	return out
+	return lf.locate(out)
 }
 
 // UsesTenantCategories reports whether the file names any category by its
