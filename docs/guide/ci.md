@@ -104,6 +104,12 @@ follows the team's decisions instead of its own guesses:
   on your own machine, from your own snapshot.
 - Any exit code other than 0 and 11 is the job failing, not the network: 3 for an unusable
   config, 4 for credentials, 9 for an API that did not answer.
+- **One base, a file per tenant.** A test and a production tenant can share one
+  `fft-network.base.yaml`. Each job names its own file, which writes `extends:
+  fft-network.base.yaml` and only what differs, such as the pinned hubs, and names
+  categories by `tenantCategoryId` (`tenant:books-general`) so the same file resolves on
+  both. `fft network config show --config fft-network.prod.yaml --resolved` prints what that
+  job checks with.
 
 The workflow and every rule are in [Routing gaps](./network.md).
 

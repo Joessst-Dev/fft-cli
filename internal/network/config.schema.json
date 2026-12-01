@@ -5,8 +5,28 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["version"],
+  "dependentRequired": {"expectAppend": ["extends"], "suppressAppend": ["extends"]},
+  "allOf": [
+    {"not": {"required": ["expect", "expectAppend"]}},
+    {"not": {"required": ["suppress", "suppressAppend"]}}
+  ],
   "properties": {
     "version": {"const": 1, "description": "The format version."},
+    "extends": {
+      "description": "A base file this one extends, relative to this file, so that tenants share one config and each file holds only what differs. Every key this file does not write is the base's; where both write a mapping (roles, peers, profiles, offline), each key this file writes under it replaces the base's value for that key; a list or scalar this file writes replaces the base's. One level deep: the base cannot extend another file. The base is a relative path that leads, symlinks followed, to a regular .yaml or .yml file. 'fft network config show' prints the two merged.",
+      "type": "string",
+      "pattern": "\\.ya?ml$"
+    },
+    "expectAppend": {
+      "description": "With extends: expectations added to the base's expect, instead of replacing it as expect does.",
+      "type": "array",
+      "items": {"$ref": "#/properties/expect/items"}
+    },
+    "suppressAppend": {
+      "description": "With extends: suppressions added to the base's suppress, instead of replacing it as suppress does.",
+      "type": "array",
+      "items": {"$ref": "#/properties/suppress/items"}
+    },
     "rules": {
       "description": "Run only these rules. Omit to run all of them.",
       "type": "array",
