@@ -318,6 +318,38 @@ var _ = Describe("Diff", func() {
 				OnlyBase: []string{"tenant:" + dangerousGoods}, OnlyOther: []string{"tenant:other-goods"}}}))
 		})
 
+		Context("when a snapshot has no item categories", func() {
+			// Mapping one side's CATEGORY values to tenant ids while the other stays on
+			// platform ids reported every such connection as changed, without a word.
+			It("compares CATEGORY values by platform id on both sides, and warns", func() {
+				w := newWorld().hub("HUB-01").stores("BER", "DE", 2).
+					edge("cat", "HUB-01", network.Target{Type: network.TypeManaged}, in(network.ContextCategory, id("cat-1"))).
+					withItemCategories(id("cat-1"), dangerousGoods)
+				base := &w.s
+				// The same tenant, an older snapshot taken before categories were read.
+				raw, err := json.Marshal(base)
+				Expect(err).NotTo(HaveOccurred())
+				older := &network.Snapshot{}
+				Expect(json.Unmarshal(raw, older)).To(Succeed())
+				older.ItemCategories = nil
+				older.ItemCategoriesRead = false
+
+				d := diffOf(base, older)
+
+				Expect(d.Connections).To(BeEmpty())
+				Expect(d.Warnings).To(ConsistOf(ContainSubstring("the other snapshot has no item categories")))
+			})
+
+			It("stays quiet when no connection uses a CATEGORY value", func() {
+				w := germany()
+				other := otherTenant(w)
+				other.ItemCategories = nil
+				other.ItemCategoriesRead = false
+
+				Expect(diffOf(&w.s, other).Warnings).To(BeEmpty())
+			})
+		})
+
 		It("compares excluded facilities by tenant id", func() {
 			w := newWorld().hub("HUB-01").stores("BER", "DE", 3).
 				edge("all", "HUB-01", except(network.TypeManaged, "BER-03"))

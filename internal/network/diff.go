@@ -188,6 +188,7 @@ func Diff(base, other *Network, baseCfg, otherCfg Config, opts DiffOptions) (Com
 	}
 	out.Warnings = append(out.Warnings, d.base.duplicates...)
 	out.Warnings = append(out.Warnings, d.other.duplicates...)
+	out.Warnings = append(out.Warnings, d.alignCategories()...)
 
 	out.Facilities = d.facilities(fields)
 	out.Connections, out.Skipped = d.connections()
@@ -295,6 +296,46 @@ func mapOr(m map[string]string, key string) string {
 }
 
 type differ struct{ base, other *diffSide }
+
+// alignCategories keeps both sides in one id space for CATEGORY values. A side
+// whose item categories were not read cannot map a platform id to its tenant
+// id, so mapping only the other side would report every CATEGORY connection as
+// changed, even for one tenant compared with itself. When either side cannot
+// map, neither does: both compare by platform id, which is right across time
+// on one tenant and meaningless across two. It returns a warning when a CATEGORY
+// value is actually compared.
+func (d *differ) alignCategories() []string {
+	if d.base.n.snap.ItemCategoriesRead && d.other.n.snap.ItemCategoriesRead {
+		return nil
+	}
+	d.base.categories = map[string]string{}
+	d.other.categories = map[string]string{}
+
+	if !d.base.usesCategory() && !d.other.usesCategory() {
+		return nil
+	}
+	var names []string
+	for _, s := range []*diffSide{d.base, d.other} {
+		if !s.n.snap.ItemCategoriesRead {
+			names = append(names, s.name)
+		}
+	}
+	return []string{fmt.Sprintf(
+		"the %s snapshot has no item categories, so CATEGORY values are compared by platform id and differ between two tenants; take a new snapshot (needs CATEGORY_READ)",
+		strings.Join(names, " and "))}
+}
+
+// usesCategory reports whether any connection of the side carries a CATEGORY entry.
+func (s *diffSide) usesCategory() bool {
+	for _, e := range s.n.snap.Edges {
+		for _, c := range e.Context {
+			if c.Type == ContextCategory {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func (d *differ) facilities(fields []string) []FacilityDiff {
 	out := []FacilityDiff{}
