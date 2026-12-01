@@ -23,13 +23,15 @@ On a network with known gaps, keep one run and report only what changed since:
 
 The rules:
 
-  no-source       a store no online source reaches, for some kind of order
-  peer-coverage   a store no hub (or supplier) reaches, although one reaches at
-                  least 90% of the stores in its country (groups of 10 or more)
-  dangling-ref    a target, exclusion or context value that names a facility,
-                  group or tag value the network does not have
-  offline-ref     an offline facility that connections still lead to
-  duplicate-edge  connections of one source that are the same connection
+  no-source           a store no online source reaches, for some kind of order
+  peer-coverage       a store no hub (or supplier) reaches, although one reaches at
+                      least 90% of the stores in its country (groups of 10 or more)
+  facility-ungrouped  a store in no facility group, although at least 90% of the
+                      stores in its country are in one (groups of 10 or more)
+  dangling-ref        a target, exclusion or context value that names a facility,
+                      group or tag value the network does not have
+  offline-ref         an offline facility that connections still lead to
+  duplicate-edge      connections of one source that are the same connection
 
 With fft-network.yaml, also:
 
@@ -95,7 +97,7 @@ fft network check [flags]
       --baseline-show string   With --baseline, also list the findings that did not change: unchanged
       --config string          The config file; when it is the default and does not exist, the check infers everything (default "fft-network.yaml")
       --fail-on string         With --baseline, exit 11 for: new (a new finding) or any (any finding) (default "new")
-      --rule stringArray       Run only this rule (repeatable): no-source, peer-coverage, expect, dangling-ref, offline-ref, duplicate-edge, strategy-in-use, strategy-category, strategy-inactive, strategy-expired, strategy-fallback, strategy-no-rating, toolkit-hardcoded-id, connection-never-delivers, connection-no-cutoff, connection-cost-outlier, config-drift
+      --rule stringArray       Run only this rule (repeatable): no-source, peer-coverage, facility-ungrouped, expect, dangling-ref, offline-ref, duplicate-edge, strategy-in-use, strategy-category, strategy-inactive, strategy-expired, strategy-fallback, strategy-no-rating, toolkit-hardcoded-id, connection-never-delivers, connection-no-cutoff, connection-cost-outlier, config-drift
       --snapshot string        Read this snapshot instead of the project's file in the cache directory
 ```
 

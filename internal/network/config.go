@@ -1202,7 +1202,7 @@ func closedSinceProblem(key string) string {
 // that a where suppression can resolve the subject and match it. The others
 // are about a reference, a strategy, a script or a profile, which no facility
 // field describes.
-var facilitySubjectRules = []string{RuleNoSource, RulePeerCoverage, RuleExpect, RuleOfflineRef, RuleDuplicateEdge}
+var facilitySubjectRules = []string{RuleNoSource, RulePeerCoverage, RuleFacilityUngrouped, RuleExpect, RuleOfflineRef, RuleDuplicateEdge}
 
 // validateSuppressionSubject checks that a suppression names its subject one
 // way, and that a where or a connection can ever match what its rule reports.

@@ -81,6 +81,7 @@ next}`, plus `state` on a rule that tells its cases apart (`offline-ref`, with
 | --- | --- |
 | `no-source` | a store no online source reaches, for some order profile; the most severe |
 | `peer-coverage` | a store no hub (or supplier) reaches, though one reaches at least 90% of its peers |
+| `facility-ungrouped` | a store in no facility group, though at least 90% of its peers are in one; connections that target a group never reach it. A country where no store is in a group gives no finding |
 | `expect` | a declared expectation a facility does not meet: too few sources reach it (`atLeast`), or too many (`atMost`) (needs a config) |
 | `dangling-ref` | a target, exclusion or `context` value naming a facility, group or tag value that does not exist |
 | `offline-ref` | an offline facility that connections still lead to, once per facility; with `offline.closedSince` set, its `state` tells `closed` from `temporary` |
@@ -136,7 +137,7 @@ A snapshot taken with `--scope managed` holds no connections of suppliers. `chec
 - **Checked in part** (stderr: `Checked <rules> only on the connections the snapshot holds: <reason>.`):
   `dangling-ref`, `offline-ref`, `duplicate-edge` and `connection-never-delivers`. What
   they find is real. What a supplier's connection would have shown, they never saw.
-- **Run in full:** `peer-coverage` for hubs, expectations sourced from hubs or other
+- **Run in full:** `peer-coverage` for hubs, `facility-ungrouped`, expectations sourced from hubs or other
   managed facilities, the `strategy-*` rules and `toolkit-hardcoded-id`.
 - **The report** draws no supplier and no any-source column. `reach` warns that a
   supplier's route is not in the snapshot.
@@ -532,7 +533,7 @@ suppress:
 - **A suppression names its subject one way: `facility`, `where` or `connection`.** `where`
   takes the fields a selector does (`address.country`, `address.postalCode`, `group`,
   `customAttributes.<key>`) and silences that rule's findings for every facility that
-  matches. It only suits rules about a facility: `no-source`, `peer-coverage`, `expect`
+  matches. It only suits rules about a facility: `no-source`, `peer-coverage`, `facility-ungrouped`, `expect`
   (and an expectation's name), `offline-ref` and `duplicate-edge`. `config validate`
   refuses it on `dangling-ref`, `config-drift` and the `strategy-*`, `toolkit-*` and
   `connection-*` rules.

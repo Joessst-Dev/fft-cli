@@ -48,8 +48,10 @@ const (
 var baselineKeys = map[string][]string{
 	RuleNoSource:     nil,
 	RulePeerCoverage: nil,
-	RuleExpect:       {"expectation"},
-	RuleConfigDrift:  nil,
+	// One finding per facility.
+	RuleFacilityUngrouped: nil,
+	RuleExpect:            {"expectation"},
+	RuleConfigDrift:       nil,
 
 	RuleDanglingRef: nil,
 	RuleOfflineRef:  nil,

@@ -31,6 +31,8 @@ var ruleScope = map[string]scopeEffect{
 	RuleNoSource:     scopeNeedsAll,
 	RulePeerCoverage: scopeNeedsAll,
 	RuleExpect:       scopeNeedsAll,
+	// Group membership and the roles, which every scope reads.
+	RuleFacilityUngrouped: scopeUnaffected,
 	// Hub drift reads the connections of the online managed facilities it
 	// ranks, which every scope reads; a pinned hub that is not one is skipped.
 	RuleConfigDrift: scopeNeedsAll,

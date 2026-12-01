@@ -30,13 +30,15 @@ On a network with known gaps, keep one run and report only what changed since:
 
 The rules:
 
-  no-source       a store no online source reaches, for some kind of order
-  peer-coverage   a store no hub (or supplier) reaches, although one reaches at
-                  least 90% of the stores in its country (groups of 10 or more)
-  dangling-ref    a target, exclusion or context value that names a facility,
-                  group or tag value the network does not have
-  offline-ref     an offline facility that connections still lead to
-  duplicate-edge  connections of one source that are the same connection
+  no-source           a store no online source reaches, for some kind of order
+  peer-coverage       a store no hub (or supplier) reaches, although one reaches at
+                      least 90% of the stores in its country (groups of 10 or more)
+  facility-ungrouped  a store in no facility group, although at least 90% of the
+                      stores in its country are in one (groups of 10 or more)
+  dangling-ref        a target, exclusion or context value that names a facility,
+                      group or tag value the network does not have
+  offline-ref         an offline facility that connections still lead to
+  duplicate-edge      connections of one source that are the same connection
 
 With fft-network.yaml, also:
 

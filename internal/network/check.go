@@ -26,7 +26,7 @@ const (
 
 // RuleIDs are the rules a check runs, in the order it reports them.
 func RuleIDs() []string {
-	return []string{RuleNoSource, RulePeerCoverage, RuleExpect, RuleDanglingRef, RuleOfflineRef,
+	return []string{RuleNoSource, RulePeerCoverage, RuleFacilityUngrouped, RuleExpect, RuleDanglingRef, RuleOfflineRef,
 		RuleDuplicateEdge, RuleStrategyInUse, RuleStrategyCategory, RuleStrategyInactive, RuleStrategyExpired,
 		RuleStrategyFallback, RuleStrategyNoRating, RuleToolkitHardcodeID,
 		RuleConnectionNeverDelivers, RuleConnectionNoCutoff, RuleConnectionCostOutlier, RuleConfigDrift}
@@ -127,6 +127,9 @@ func (n *Network) Check(cfg Config) Report {
 		if run(RulePeerCoverage) {
 			r.Findings = append(r.Findings, peer...)
 		}
+	}
+	if run(RuleFacilityUngrouped) {
+		r.Findings = append(r.Findings, n.ungrouped(cfg, r)...)
 	}
 	if run(RuleDanglingRef) {
 		r.Findings = append(r.Findings, n.danglingRefs()...)
