@@ -55,3 +55,7 @@ Connection-side semantics (`context`, wildcard targets) are in
   on every search path, curated, generated and `fft api`, and in an `--all` walk (#345).
 - `GET /api/categories` caps `size` at 100. fft's generated list commands now enforce the spec's
   `size` bounds and offer `--all` (#330).
+  A tenant can hold over ten thousand item categories, which is past the generated list's
+  default `--max-items` of 10000: `fft category get-categories --all` then stops with a warning,
+  so raise `--max-items`. The snapshot crawl is not affected: its cap is far higher, and a page of
+  100 costs one request.
