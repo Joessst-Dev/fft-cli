@@ -99,6 +99,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 }
 .segmented button:last-child { border-right: 0; }
 .segmented button[aria-pressed="true"] { background: var(--accent); color: #ffffff; }
+/* A list of sources beside the kinds: it reads as chosen when its source is. */
+.picker { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.picker.active select { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 
 .scroll { overflow: auto; max-height: 70vh; }
 table.heat { border-collapse: separate; border-spacing: 2px; font-variant-numeric: tabular-nums; }
@@ -193,6 +196,19 @@ button.copy:hover { border-color: var(--text-secondary); }
 .nb-graph .bundle:hover .link { opacity: 1; stroke-width: 6; }
 .nb-graph .target { fill: var(--text-primary); }
 table.list td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.list td.wrap { overflow-wrap: anywhere; }
+/* anywhere lets a column shrink to a letter; a selector keeps a readable width. */
+table.list td.matches { min-width: 12em; }
+/* A date breaks at its hyphens otherwise, and a marker in the middle. */
+table.list td.until .date, .ends { white-space: nowrap; }
+/* A suppression whose last day is near: its findings come back all at once. */
+.ends {
+  display: inline-block; margin-left: 6px; padding: 0 4px; border-radius: 3px;
+  background: var(--warning); color: var(--warning-ink); font-size: 11px; font-weight: 600;
+}
+#suppressed:focus { outline: none; }
+#suppressed details { margin-top: 12px; }
+#suppressed summary { cursor: pointer; color: var(--text-secondary); }
 a { color: var(--accent); }
 
 /* Phones and narrow windows: tighter margins, one column of facts, and the
@@ -212,6 +228,9 @@ a { color: var(--accent); }
   .legend .swatch { width: 22px; }
   .controls { gap: 8px; }
   .controls input, .controls select { flex: 1 1 100%; min-width: 0; }
+  .controls .picker { flex: 1 1 100%; min-width: 0; }
+  .controls .picker span { flex: 0 0 7.5em; }
+  .controls .picker select { flex: 1 1 auto; width: 0; }
 
   table.list thead { display: none; }
   table.list, table.list tbody, table.list tr, table.list td { display: block; }
@@ -219,4 +238,26 @@ a { color: var(--accent); }
   table.list td { display: grid; grid-template-columns: 7.5em 1fr; gap: 8px; border: 0; padding: 2px 0; }
   table.list td::before { content: attr(data-label); color: var(--text-secondary); }
   table.list td.num { text-align: left; }
+}
+
+/* Findings by rule: one disclosure per rule, its findings listed inside. */
+details.rule-findings { border-top: 1px solid var(--grid); padding: 6px 0; }
+details.rule-findings summary { cursor: pointer; padding: 2px 0; }
+details.rule-findings summary .count { display: inline-block; min-width: 3em; text-align: right; margin-right: 8px;
+  font-variant-numeric: tabular-nums; font-weight: 600; }
+details.rule-findings summary .note { margin-left: 8px; }
+.finding-list { margin: 8px 0 4px; }
+.finding-list .next { display: block; color: var(--text-secondary); margin: 4px 0; }
+.finding-list td.detail .next { font-size: 13px; }
+.finding-list td.evidence .ev { display: block; }
+.finding-list td.evidence .k { color: var(--text-secondary); }
+.finding-list td { vertical-align: top; overflow-wrap: break-word; }
+.finding-list td.id { white-space: normal; }
+.finding-list td.id code { white-space: nowrap; }
+button.show-all {
+  font: inherit; font-size: 13px; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--axis); border-radius: 4px; padding: 2px 10px; cursor: pointer;
+}
+@media (max-width: 640px) {
+  .finding-list td.id code { white-space: normal; }
 }

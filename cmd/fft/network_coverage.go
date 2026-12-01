@@ -292,23 +292,12 @@ func describeCoverage(deps *Deps, n *network.Network, cfg network.Config, q netw
 	describeCustomRoles(deps, t.Roles)
 
 	all := n.InferProfiles(cfg)
-	orders := 0
-	for _, p := range all {
-		orders += p.Orders
-	}
 	picked := ""
 	if len(t.Profiles) != len(all) {
 		picked = fmt.Sprintf(" (%d of them match --profiles)", len(t.Profiles))
 	}
-	switch {
-	case len(cfg.Declared) > 0:
-		note("Order profiles: %d, as the config declares them%s.", len(all), picked)
-	case orders > 0:
-		note("Order profiles: %d, from %d routed orders%s.", len(all), orders, picked)
-	default:
-		note("Order profiles: %d, one per tag value a connection asks for (the snapshot has no routed orders)%s.",
-			len(all), picked)
-	}
+	source, orders := network.ProfileOriginOf(cfg, all)
+	note("Order profiles: %d, %s%s.", len(all), source.Describe(orders), picked)
 
 	if d := q.MaxTransitDays; d != nil {
 		note("Counting connections with a transit time of at most %g days; one without a transit time does not count.", *d)
