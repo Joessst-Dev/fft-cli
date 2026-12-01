@@ -51,10 +51,10 @@ func (vc viewCategories) written(p Profile) (string, []ViewCategory) {
 		}
 		refs[i], spelled[i] = c, c.Ref
 	}
-	// A copy: String reads only the fields set here, and p is the check's.
-	q := p
-	q.Categories = spelled
-	return q.String(), refs
+	// Categories is replaced, never written in place: its backing array is the
+	// check's, while p itself is this call's own copy.
+	p.Categories = spelled
+	return p.String(), refs
 }
 
 // categoryName picks one name from a category's localized names. The page is
