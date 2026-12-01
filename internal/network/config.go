@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -375,6 +374,39 @@ func (d DeclaredProfile) MarshalJSON() ([]byte, error) {
 		Categories []string           `json:"categories,omitempty"`
 		Recipient  *Recipient         `json:"recipient,omitempty"`
 	}{d.Name, tags, d.Categories, d.Recipient})
+}
+
+// MarshalYAML writes the form the profile was declared in, as MarshalJSON does.
+func (d DeclaredProfile) MarshalYAML() (any, error) {
+	if !d.structured() {
+		return d.Tags, nil
+	}
+	var tags *map[string]string
+	if len(d.Tags) > 0 || (d.Categories == nil && d.Recipient == nil) {
+		t := d.Tags
+		if t == nil {
+			t = map[string]string{}
+		}
+		tags = &t
+	}
+	return struct {
+		Name       *string            `yaml:"name,omitempty"`
+		Tags       *map[string]string `yaml:"tags,omitempty"`
+		Categories []string           `yaml:"categories,omitempty"`
+		Recipient  *Recipient         `yaml:"recipient,omitempty"`
+	}{d.Name, tags, d.Categories, d.Recipient}, nil
+}
+
+// WriteYAML writes the file as YAML, in the order the format documents its
+// keys. It is what `fft network config show` prints: the effective file, which
+// reads back as the same config. Comments are not part of it.
+func (f File) WriteYAML(w io.Writer) error {
+	enc := yaml.NewEncoder(w)
+	enc.SetIndent(2)
+	if err := enc.Encode(f); err != nil {
+		return fmt.Errorf("render YAML: %w", err)
+	}
+	return enc.Close()
 }
 
 // UnmarshalJSON reads either form, by the same shape rule as the YAML.
@@ -754,6 +786,9 @@ func withinOneTypo(a, b string) bool {
 
 // Problem is one thing wrong with a config file.
 type Problem struct {
+	// File is the base file the problem is in, when the config extends one, and
+	// empty for a problem in the config file itself.
+	File    string `json:"file,omitempty"`
 	Line    int    `json:"line,omitempty"`
 	Path    string `json:"path,omitempty"`
 	Message string `json:"message"`
@@ -761,7 +796,12 @@ type Problem struct {
 
 func (p Problem) String() string {
 	var b strings.Builder
-	if p.Line > 0 {
+	switch {
+	case p.File != "" && p.Line > 0:
+		fmt.Fprintf(&b, "line %d of %s: ", p.Line, p.File)
+	case p.File != "":
+		fmt.Fprintf(&b, "in %s: ", p.File)
+	case p.Line > 0:
 		fmt.Fprintf(&b, "line %d: ", p.Line)
 	}
 	if p.Path != "" {
@@ -800,30 +840,36 @@ func (e *ConfigError) Hint() string {
 type LoadedFile struct {
 	File
 	Path string
+	// Base is the file Path extends, as a path fft can open, or "" when it
+	// extends none. The File is then the two merged.
+	Base string
 	root *yaml.Node
+	// baseNodes are the nodes of the merged tree that came from Base, which is
+	// how a problem found after the merge names the file it is in.
+	baseNodes map[*yaml.Node]bool
 }
 
-// ReadConfig reads and checks a config file. A missing file is fs.ErrNotExist,
-// so a caller can tell "there is no config" from "the config is wrong".
+// ReadConfig reads and checks a config file, and the base it extends if it
+// extends one. A missing file is fs.ErrNotExist, so a caller can tell "there is
+// no config" from "the config is wrong".
 func ReadConfig(path string) (*LoadedFile, error) {
-	f, err := os.Open(path)
+	data, err := readLimited(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-
-	data, err := io.ReadAll(io.LimitReader(f, maxConfig+1))
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return nil, &ConfigError{Path: path, Problems: yamlProblems(err)}
 	}
-	if len(data) > maxConfig {
-		return nil, &ConfigError{Path: path, Problems: []Problem{{Message: "the file is larger than 4 MiB"}}}
+	if k, v := topKey(&root, keyExtends); k != nil {
+		return parseExtending(data, path, &root, k, v)
 	}
 	return ParseConfig(data, path)
 }
 
 // ParseConfig decodes a config file strictly and checks what it says. path
-// names it in errors.
+// names it in errors. It reads one file: a file that extends another is read
+// with [ReadConfig], which can open the base.
 func ParseConfig(data []byte, path string) (*LoadedFile, error) {
 	lf := &LoadedFile{Path: path}
 
@@ -832,6 +878,22 @@ func ParseConfig(data []byte, path string) (*LoadedFile, error) {
 		return nil, &ConfigError{Path: path, Problems: yamlProblems(err)}
 	}
 	lf.root = &root
+	// The decoder would call these unknown fields; say what they need instead.
+	var layered []Problem
+	if k, _ := topKey(&root, keyExtends); k != nil {
+		layered = append(layered, Problem{Line: k.Line, Path: keyExtends,
+			Message: "a file that extends another is read from disk, where its base can be found"})
+	}
+	for _, key := range []string{keyExpectAppend, keySuppressAppend} {
+		if k, _ := topKey(&root, key); k != nil {
+			layered = append(layered, Problem{Line: k.Line, Path: key,
+				Message: fmt.Sprintf("adds to a base's %s, and this file extends none: write %s", appendTo[key], appendTo[key])})
+		}
+	}
+	if layered != nil {
+		sortProblems(layered)
+		return nil, &ConfigError{Path: path, Problems: layered}
+	}
 
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	// A field this fft does not know is a file written for another version, or a
@@ -892,7 +954,7 @@ func (lf *LoadedFile) roleSelectors() []struct {
 // gives the same report: two runs can be diffed.
 func sortProblems(ps []Problem) {
 	slices.SortStableFunc(ps, func(a, b Problem) int {
-		return cmp.Or(a.Line-b.Line, strings.Compare(a.Path, b.Path))
+		return cmp.Or(strings.Compare(a.File, b.File), a.Line-b.Line, strings.Compare(a.Path, b.Path))
 	})
 }
 
@@ -1066,8 +1128,7 @@ func (lf *LoadedFile) Validate() []Problem {
 			bad(path+".until", "give the date it stops applying, as YYYY-MM-DD")
 		}
 	}
-	sortProblems(out)
-	return out
+	return lf.locate(out)
 }
 
 // validReachableFrom checks that an expectation names its sources one way: a
@@ -1262,7 +1323,7 @@ func (lf *LoadedFile) Expired(now time.Time) []Problem {
 				Message: fmt.Sprintf("expired on %s: renew it with a reason that still holds, or remove it", s.Until.Format(time.DateOnly))})
 		}
 	}
-	return out
+	return lf.locate(out)
 }
 
 // Unmatched is every selector, pinned facility and suppression that names
@@ -1357,8 +1418,7 @@ func (lf *LoadedFile) Unmatched(n *Network) []Problem {
 			miss(fmt.Sprintf("suppress[%d].facility", i), "%s is neither a facility nor a reference in the snapshot", s.Facility)
 		}
 	}
-	sortProblems(out)
-	return out
+	return lf.locate(out)
 }
 
 // unmatchedCategories is every declared category id that no connection's
@@ -1572,18 +1632,28 @@ func validField(key string) bool {
 // line finds the line a dotted path (roles.hub.facilities[2]) is written on,
 // or 0 when the file does not spell it out.
 func (lf *LoadedFile) line(path string) int {
+	if n := lf.node(path); n != nil {
+		return n.Line
+	}
+	return 0
+}
+
+// node is the node a dotted path is written at: the key of a mapping entry,
+// an item of a list, or the nearest of them the file spells out. It is nil
+// for a file with no tree.
+func (lf *LoadedFile) node(path string) *yaml.Node {
 	if lf.root == nil || len(lf.root.Content) == 0 {
-		return 0
+		return nil
 	}
 	node := lf.root.Content[0]
-	last := node.Line
+	last := node
 	for _, part := range splitPath(path) {
 		switch {
 		case node.Kind == yaml.MappingNode && part.key != "":
 			var next *yaml.Node
 			for i := 0; i+1 < len(node.Content); i += 2 {
 				if node.Content[i].Value == part.key {
-					last, next = node.Content[i].Line, node.Content[i+1]
+					last, next = node.Content[i], node.Content[i+1]
 					break
 				}
 			}
@@ -1593,12 +1663,26 @@ func (lf *LoadedFile) line(path string) int {
 			node = next
 		case node.Kind == yaml.SequenceNode && part.index >= 0 && part.index < len(node.Content):
 			node = node.Content[part.index]
-			last = node.Line
+			last = node
 		default:
 			return last
 		}
 	}
 	return last
+}
+
+// locate names the base file in each problem whose path is written there, and
+// sorts the problems, so that a base's come together after the file's own.
+func (lf *LoadedFile) locate(ps []Problem) []Problem {
+	if lf.Base != "" {
+		for i := range ps {
+			if ps[i].File == "" && ps[i].Path != "" && lf.baseNodes[lf.node(ps[i].Path)] {
+				ps[i].File = lf.Base
+			}
+		}
+	}
+	sortProblems(ps)
+	return ps
 }
 
 type pathPart struct {
