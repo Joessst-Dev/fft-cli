@@ -19,11 +19,20 @@ misses.
 Choose a store to see its neighbourhood: every connection that could lead to
 it, as 'fft network reach' lists them, drawn in bundles of the same kind of
 source, result and reason. Where one context entry shuts out two thousand
-connections, that is one line. It explains every facility a finding names and
-the stores the cells list, up to --max-facilities; --facility adds others.
+connections, that is one line. It explains the facilities --facility and
+--explain ask for first, then every facility a finding names, then the stores
+the cells list, up to --max-facilities, and the page says how many it explains
+for each reason. Type an id it does not explain and it says so, with the
+'fft network reach' line that explains it.
+
+--explain takes a selector as 'fft network coverage --from' does: role:&lt;name>,
+or type:&lt;TYPE>, &lt;field>=&lt;value> and facility ids, comma-separated, which all
+must match; repeat it for any of them. Each explained facility adds a few
+kilobytes to the page, and stderr says how large it is.
 
   fft network report
   fft network report --facility BER-01 --out gaps.html
+  fft network report --explain role:hub --explain type:SUPPLIER
   fft network report -o json | jq '.coverage[] | select(.kind == "hub")'
 
 Every number is the check's own, from the same snapshot and fft-network.yaml;
@@ -47,6 +56,7 @@ fft network report [flags]
 
 ```
       --config string          The config file to follow, when it exists (default "fft-network.yaml")
+      --explain stringArray    Explain the connections of every facility this selector picks too: role:<name>, or type:<TYPE>, <field>=<value> and facility ids, comma-separated, which all must match (repeat for any of them)
       --facility stringArray   Explain this facility's connections too, by tenant id or platform id (repeatable)
       --max-facilities int     Explain at most this many facilities' connections (default 500)
       --out string             Write the page here instead of next to the snapshot; '-' prints it on stdout
