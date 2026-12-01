@@ -94,6 +94,11 @@ type Report struct {
 	// Suppressed are the findings a suppression in force accepted. They are
 	// counted on stderr, so a suppression can never hide that it is hiding.
 	Suppressed []Finding
+	// SuppressedBy is, for each of Suppressed, the index in the config's
+	// Suppress of the suppression that accepted it. Where two suppressions
+	// match one finding the first in the file takes it, so each finding is
+	// counted once and the counts per suppression add up to len(Suppressed).
+	SuppressedBy []int
 	// Skipped are the rules, and the expectations, the check could not run, or
 	// ran on part of the network only, because the snapshot predates what they
 	// read or its scope left it out. They are named on stderr: a rule that did not
@@ -164,8 +169,9 @@ func (n *Network) Check(cfg Config) Report {
 	conns := n.connectionMatchers(cfg, r)
 	kept := r.Findings[:0]
 	for _, f := range r.Findings {
-		if n.suppressed(cfg, conns, f) {
+		if by, ok := n.suppressedBy(cfg, conns, f); ok {
 			r.Suppressed = append(r.Suppressed, f)
+			r.SuppressedBy = append(r.SuppressedBy, by)
 		} else {
 			kept = append(kept, f)
 		}
@@ -730,12 +736,17 @@ func sortedStrings[V any](m map[string]V) []string {
 	return keys
 }
 
-// suppressed reports whether a suppression in force accepts f: same rule (or
-// expectation name), and the same subject, for a where suppression a subject
-// that is a facility the selector picks, or for a connection suppression a
-// finding about a connection it describes. conns holds the connection
-// matchers, by the index of their suppression.
-func (n *Network) suppressed(cfg Config, conns map[int]connectionMatcher, f Finding) bool {
+// suppressedBy is the index in cfg.Suppress of the first suppression in force
+// that accepts f, and whether one does: same rule (or expectation name), and the
+// same subject, for a where suppression a subject that is a facility the
+// selector picks, or for a connection suppression a finding about a connection
+// it describes. conns holds the connection matchers, by the index of their
+// suppression.
+//
+// The first match, not every match: a finding is attributed to one
+// suppression, so a report's per-suppression counts sum to the findings
+// suppressed, and a suppression a broader one above it shadows shows zero.
+func (n *Network) suppressedBy(cfg Config, conns map[int]connectionMatcher, f Finding) (int, bool) {
 	for i, s := range cfg.Suppress {
 		rule := s.Rule == f.Rule || (f.Rule == RuleExpect && f.Evidence["expectation"] == s.Rule)
 		if !rule {
@@ -743,24 +754,24 @@ func (n *Network) suppressed(cfg Config, conns map[int]connectionMatcher, f Find
 		}
 		if s.Connection != nil {
 			if f.edge != nil && conns[i].matches(n, f.edge) {
-				return true
+				return i, true
 			}
 			continue
 		}
 		if len(s.Where) > 0 {
-			if i, ok := n.lookupAny(f.Subject); ok && n.matches(i, s.Where) {
-				return true
+			if fi, ok := n.lookupAny(f.Subject); ok && n.matches(fi, s.Where) {
+				return i, true
 			}
 			continue
 		}
 		if s.Facility == f.Subject {
-			return true
+			return i, true
 		}
-		if i, ok := n.lookupAny(s.Facility); ok && n.Facility(i).Label() == f.Subject {
-			return true
+		if fi, ok := n.lookupAny(s.Facility); ok && n.Facility(fi).Label() == f.Subject {
+			return i, true
 		}
 	}
-	return false
+	return -1, false
 }
 
 // roleSet is the facilities a check decided play role, and whether role is one
