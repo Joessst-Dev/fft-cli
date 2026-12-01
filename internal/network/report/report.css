@@ -83,6 +83,21 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .tile .value { font-size: 22px; font-weight: 600; }
 .tile .label { color: var(--text-secondary); font-size: 12px; }
 
+/* A scoped snapshot's report is incomplete, and says so above everything it
+   draws: the warning hue on the edge, the page's own ink for the words. */
+.scope-banner {
+  background: var(--surface-1);
+  border: 1px solid var(--ring);
+  border-left: 6px solid var(--warning);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-top: 12px;
+}
+.scope-banner.scope-whole { border-left-color: var(--axis); }
+.scope-banner p { margin: 0; }
+.scope-banner p + ul, .scope-banner ul + p { margin-top: 6px; }
+.scope-banner ul { margin: 6px 0 0; padding-left: 20px; }
+
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
 .facts dt { color: var(--text-secondary); }
 .facts dd { margin: 0; }

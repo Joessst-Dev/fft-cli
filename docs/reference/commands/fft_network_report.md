@@ -14,7 +14,10 @@ kinds of order) and a coverage heatmap: one row per peer group of stores, one
 column per kind of order, each cell the share of the group's stores a hub (or a
 supplier, or any source) reaches. A gap most of a country shares, which no
 outlier rule reports, is the dark row. Choose a cell to list the stores it
-misses.
+misses. Its header says when the snapshot was taken, in UTC and how long ago
+(worked out when the page is opened, so the file itself holds no clock time),
+its --scope, and which fft took it and which drew the page; a snapshot of
+--scope managed is marked incomplete there, with what the scope left out.
 
 Choose a store to see its neighbourhood: every connection that could lead to
 it, as 'fft network reach' lists them, drawn in bundles of the same kind of

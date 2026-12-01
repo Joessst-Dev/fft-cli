@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -450,5 +451,70 @@ var _ = Describe("a rendered report", func() {
 		var v network.View
 		Expect(json.Unmarshal([]byte(viewData.FindStringSubmatch(page)[1]), &v)).To(Succeed())
 		Expect(v.Facilities["BER-11"].Name).To(Equal(hostile))
+	})
+})
+
+var _ = Describe("a view's header", func() {
+	It("carries the time the snapshot was taken and the fft that took it, beside the fft drawing it", func() {
+		w := europe()
+		w.s.CreatedAt = time.Date(2026, 1, 15, 8, 14, 0, 0, time.UTC)
+		w.s.FFTVersion = "0.15.0"
+
+		v := w.view()
+
+		Expect(v.SnapshotAt).To(Equal(w.s.CreatedAt))
+		Expect(v.SnapshotFFTVersion).To(Equal("0.15.0"))
+		Expect(v.FFTVersion).To(Equal("1.2.3"))
+	})
+
+	When("the snapshot read every facility's connections", func() {
+		It("says nothing is left out", func() {
+			v := europe().view()
+
+			Expect(v.Scope).To(BeEmpty())
+			Expect(v.Unread).To(BeEmpty())
+			Expect(v.LeftOut).To(BeEmpty())
+		})
+	})
+
+	When("the snapshot has --scope managed", func() {
+		It("names whose connections it did not read, and the coverage columns that leaves out", func() {
+			w := europe()
+			w.s.Scope = network.ScopeManaged
+
+			v := w.view()
+
+			Expect(v.Scope).To(Equal(network.ScopeManaged))
+			Expect(v.Unread).To(Equal("1 supplier"))
+			Expect(v.LeftOut).To(Equal([]network.Kind{network.KindSupplier, network.KindAny}))
+			// What is left out and what is drawn are one list, split.
+			for _, m := range v.Coverage {
+				Expect(v.LeftOut).NotTo(ContainElement(m.Kind))
+			}
+		})
+
+		It("leaves out no column a network without suppliers never had", func() {
+			w := newWorld().hub("HUB-01").stores("BER", "DE", 3).
+				edge("h1", "HUB-01", network.Target{Type: network.TypeManaged})
+			w.s.Scope = network.ScopeManaged
+
+			v := w.view()
+
+			Expect(v.Unread).To(BeEmpty())
+			Expect(v.LeftOut).To(BeEmpty())
+			Expect(v.Coverage).NotTo(BeEmpty())
+		})
+	})
+
+	It("holds no wall-clock time: the page works out the snapshot's age when it is opened", func() {
+		w := europe()
+		w.s.CreatedAt = time.Date(2026, 1, 15, 8, 14, 0, 0, time.UTC)
+		raw, err := json.Marshal(w.view())
+		Expect(err).NotTo(HaveOccurred())
+
+		// Any time in the view but the snapshot's own would make two reports of
+		// one snapshot differ, and a diff of them noise.
+		stamps := regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[^"]*`).FindAllString(string(raw), -1)
+		Expect(stamps).To(ConsistOf("2026-01-15T08:14:00Z"))
 	})
 })
