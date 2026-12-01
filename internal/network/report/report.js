@@ -59,6 +59,9 @@
   // identity, the string findings and suppressions use.
   function profileLabel(p) { return p.alias || p.name; }
   var kindNames = { hub: "Hubs", supplier: "Suppliers", any: "Any source" };
+  // kindColumn names a coverage column inside running text, where the button
+  // labels in kindNames (capitalised) would read as stray proper nouns.
+  var kindColumn = { hub: "hub", supplier: "supplier", any: "any-source" };
   var kindNoun = { hub: "a hub", supplier: "a supplier", any: "some source" };
 
   // --- Header -----------------------------------------------------------------
@@ -128,13 +131,13 @@
     var gaps = el("ul");
     function gap(section, text) { gaps.appendChild(el("li", null, [el("strong", { text: section + ": " }), text])); }
     if (view.leftOut && view.leftOut.length) {
-      gap("Coverage", "no " + view.leftOut.map(function (k) { return kindNames[k] || k; }).join(" or ") +
+      gap("Coverage", "no " + view.leftOut.map(function (k) { return kindColumn[k] || k; }).join(" or ") +
         " column, since some of those sources' connections are unread");
     }
     if (view.skipped && view.skipped.length) {
       gap("Findings", "the rules under 'Not fully checked' were skipped or ran on part of the network");
     }
-    gap("Neighbourhoods", "connections from the " + view.unread + " are missing from each facility's");
+    gap("Neighbourhoods", "each facility's neighbourhood leaves out the connections of " + view.unread);
     return el("div", { class: "scope-banner", role: "note" }, [
       el("p", null, [el("strong", { text: "Incomplete: scoped snapshot (" + flag + ")." }),
         " The crawl did not read the connections of " + view.unread + ", so this report leaves out:"]),

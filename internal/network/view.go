@@ -365,7 +365,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 }
 
 // leftOut is the coverage columns the network has sources for that are not
-// among drawn: the ones a scope left without every source's connections. A
+// in drawn: the ones a scope left without every source's connections. A
 // network with no supplier never had a supplier column, and loses nothing.
 func leftOut(r Report, drawn []Kind) []Kind {
 	var out []Kind
