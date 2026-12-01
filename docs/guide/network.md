@@ -182,6 +182,51 @@ The `context` rules `reach` applies are the router's:
 - `NOT` means none of its values may match;
 - a tag the order lacks fails a positive entry and passes a `NOT`.
 
+## Measuring coverage
+
+```sh
+fft network coverage --from HUB-01,HUB-02,XD-01
+fft network coverage --from role:hub --by address.country
+fft network coverage --from HUB-01 --for role:store --profiles orderType=restock
+fft network coverage --from role:hub --max-transit-days 2 --missing -o json
+```
+
+`coverage` is the numbers behind an `expect` entry, one row per source, group of stores
+and order profile, without writing an expectation per row. Reach for it before writing or
+loosening an `expect`, and to answer "how many of Germany's stores does HUB-01 reach, for
+which orders, within how many days?".
+
+- **`--from`** names the sources as `reachableFrom` does: `role:<name>`, or `type:<TYPE>`,
+  `<field>=<value>` and facility ids, which all must match. A role and a selector exclude
+  each other. **`--for`** is the stores counted (default `role:store`), **`--by`** the field
+  they are grouped by (the config's `peers.by`, else `address.country`).
+- **`--profiles`** takes `id=value[,id=value]` (every tag must match), repeated for "any of
+  these". Without it every profile `check` uses is shown, declared or from the decision logs.
+- **`REACHED`** is `118/120`: stores reached, over the stores in the group. **`TRANSIT`**
+  is the smallest and largest `maxTransitDays` at which the source still reaches a reached
+  store (`1-2d`, or `1d`). A store reached only through connections that declare no transit
+  time is `untimed`: `maxTransitDays` would not count it, so `--max-transit-days` leaves
+  it out. `--missing` names the stores not reached.
+- Profiles with identical numbers are **folded** into one table line ("every profile");
+  `-o json` is one record per source, group and profile, unfolded.
+- It sends no request, and exits 0 whatever the numbers: it measures, `check` judges. A
+  source whose connections the snapshot's scope did not read, or that is offline, has no
+  rows, and stderr says so.
+
+**A row is an expectation's answer.** `HUB-01`, group `DE`, profile `orderType=restock`,
+within 2 days is the expectation
+
+```yaml
+for: {role: store, where: {address.country: DE}}
+profiles: [{orderType: restock}]
+reachableFrom: {facilities: [HUB-01], atLeast: 1, maxTransitDays: 2}
+```
+
+with `size - reached` findings, and the missing stores as their subjects. Two differences
+to know: a source is never counted among its own group (it is left out of `size`, where
+the expectation would report it as unreached); and the `(none)` group, the stores with no
+value for the field, cannot be written as a `where`.
+
 ## Seeing it
 
 ```sh
