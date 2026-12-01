@@ -122,6 +122,58 @@ var _ = Describe("a heatmap cell's flag", func() {
 		Expect(matrixOf(v, network.KindHub).Cells[0][0].Flagged).To(BeZero(), "the hubs reach every store")
 	})
 
+	It("counts each expectation's stores in the one matrix their offline sets share", func() {
+		// Both sets are all-offline, so both have the empty set key and merge
+		// into one matrix, "expect:dc-off-fr"; the second is matched by alias only.
+		w := newWorld().hub("HUB-01").
+			facility("DC-OFF-1", network.TypeSupplier, "OFFLINE", "DE").
+			facility("DC-OFF-2", network.TypeSupplier, "OFFLINE", "DE").
+			stores("PAR", "FR", 12).stores("BER", "DE", 8).
+			edge("h1", "HUB-01", network.Target{Type: network.TypeManaged})
+		cfg := network.DefaultConfig()
+		cfg.Expect = []network.Expectation{
+			{Name: "dc-off-fr",
+				For:           network.ExpectFor{Role: string(network.KindStore), Where: map[string]string{"address.country": "FR"}},
+				ReachableFrom: &network.ExpectFrom{Facilities: []string{"DC-OFF-1"}, AtLeast: 1}},
+			{Name: "dc-off-de",
+				For:           network.ExpectFor{Role: string(network.KindStore), Where: map[string]string{"address.country": "DE"}},
+				ReachableFrom: &network.ExpectFrom{Facilities: []string{"DC-OFF-2"}, AtLeast: 1}},
+		}
+		v := network.New(&w.s).View(cfg, network.ViewOptions{})
+
+		m := sourceMatrix(v, "expect:dc-off-fr")
+		Expect(m.Label).To(Equal("dc-off-fr, dc-off-de"))
+		counts := map[string]int{}
+		for gi, pg := range v.Peers {
+			counts[pg.Key] = m.Cells[gi][0].Flagged
+		}
+		Expect(counts).To(Equal(map[string]int{"FR": 12, "DE": 8}),
+			"the second expectation's stores are flagged in the shared matrix too")
+	})
+
+	It("counts the stores an all-offline custom role cannot reach in that role's matrix", func() {
+		w := newWorld().hub("HUB-01").hub("HUB-02").stores("PAR", "FR", 12).
+			facility("WEB-OFF", network.TypeManaged, "OFFLINE", "DE").attrs("WEB-OFF", `{"kind":"online"}`).
+			edge("h1", "HUB-01", network.Target{Type: network.TypeManaged}).
+			edge("h2", "HUB-02", network.Target{Type: network.TypeManaged})
+		lf, err := parse(`version: 1
+roles:
+  webshop: {type: MANAGED_FACILITY, where: {customAttributes.kind: online}}
+expect:
+  - name: webshop-reaches
+    for: {role: store}
+    reachableFrom: {role: webshop, atLeast: 1}
+`)
+		Expect(err).NotTo(HaveOccurred())
+		v := network.New(&w.s).View(lf.Settings(today), network.ViewOptions{})
+
+		cell := sourceMatrix(v, "role:webshop").Cells[0][0]
+		Expect(cell.Have).To(BeZero())
+		Expect(cell.Flagged).To(Equal(12))
+		Expect(cell.FlaggedBy).To(Equal(map[string]int{network.RuleExpect: 12}))
+		Expect(matrixOf(v, network.KindHub).Cells[0][0].Flagged).To(BeZero(), "the hubs reach every store")
+	})
+
 	It("counts a store no source reaches in every matrix that misses it", func() {
 		w := newWorld().hub("HUB-01").hub("HUB-02").stores("PAR", "FR", 12).
 			edge("h1", "HUB-01", except(network.TypeManaged, "PAR-12")).
