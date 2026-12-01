@@ -203,7 +203,7 @@ func describeDiffSide(deps *Deps, side, path string, s *network.Snapshot) {
 
 // describeDiff says on stderr how much differs, and what was left out of the
 // comparison.
-func describeDiff(deps *Deps, d network.Comparison) {
+func describeDiff(deps *Deps, d network.SnapshotDiff) {
 	deps.Printer.Notef("Facilities: %d differ. Connections: %s differ. Reach: %s differ.",
 		len(d.Facilities), countOf(len(d.Connections), "source"), countOf(len(d.Reach), "row"))
 
@@ -226,7 +226,7 @@ func describeDiff(deps *Deps, d network.Comparison) {
 
 // diffTable is one table for the three sections, whose first column says which
 // a row belongs to.
-func diffTable(d network.Comparison) output.Rows {
+func diffTable(d network.SnapshotDiff) output.Rows {
 	table := output.Rows{Headers: []string{"SECTION", "SUBJECT", "FIELD", "BASE", "OTHER"}}
 	add := func(section, subject, field, base, other string) {
 		table.Rows = append(table.Rows, []string{section, subject, field, base, other})

@@ -25,12 +25,12 @@ func otherTenant(w *world) *network.Snapshot {
 // bid is a platform id on the other tenant.
 func bid(label string) string { return "b-" + label }
 
-func diffOf(base, other *network.Snapshot, opts ...network.DiffOptions) network.Comparison {
+func diffOf(base, other *network.Snapshot, opts ...network.DiffOptions) network.SnapshotDiff {
 	GinkgoHelper()
 	return diffWith(base, other, network.DefaultConfig(), network.DefaultConfig(), opts...)
 }
 
-func diffWith(base, other *network.Snapshot, bc, oc network.Config, opts ...network.DiffOptions) network.Comparison {
+func diffWith(base, other *network.Snapshot, bc, oc network.Config, opts ...network.DiffOptions) network.SnapshotDiff {
 	GinkgoHelper()
 	var o network.DiffOptions
 	if len(opts) > 0 {

@@ -180,7 +180,7 @@ var _ = Describe("fft network diff", func() {
 
 		Expect(diff("--from", "HUB-02", "-o", "json")).To(Equal(exitcode.OK))
 
-		var d network.Comparison
+		var d network.SnapshotDiff
 		Expect(json.Unmarshal([]byte(c.out()), &d)).To(Succeed())
 		Expect(d.Reach).To(HaveLen(4), "two groups, and the two declared kinds of order, not the inferred ones")
 		Expect(d.Reach[0].Profile).To(Equal("restock"))

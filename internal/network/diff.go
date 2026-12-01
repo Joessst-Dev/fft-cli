@@ -38,10 +38,10 @@ type DiffOptions struct {
 	From ConnectionEnd
 }
 
-// Comparison is what differs between two networks, matched by tenant ids: the
+// SnapshotDiff is what differs between two networks, matched by tenant ids: the
 // platform ids of a test tenant and a production tenant have nothing in
 // common, and the tenant's own ids are what its people call things.
-type Comparison struct {
+type SnapshotDiff struct {
 	Base        DiffSide       `json:"base"`
 	Other       DiffSide       `json:"other"`
 	Facilities  []FacilityDiff `json:"facilities"`
@@ -72,7 +72,7 @@ type DiffSide struct {
 }
 
 // Empty reports whether the two networks do not differ in anything compared.
-func (d Comparison) Empty() bool {
+func (d SnapshotDiff) Empty() bool {
 	return len(d.Facilities) == 0 && len(d.Connections) == 0 && len(d.Reach) == 0
 }
 
@@ -172,19 +172,19 @@ type ReachDiff struct {
 // when its tenant group id is, a category when its tenantCategoryId is. A
 // facility with no tenant id is matched by its platform id, which is how one
 // tenant's snapshots, taken at different times, still line up.
-func Diff(base, other *Network, baseCfg, otherCfg Config, opts DiffOptions) (Comparison, error) {
+func Diff(base, other *Network, baseCfg, otherCfg Config, opts DiffOptions) (SnapshotDiff, error) {
 	fields := opts.Fields
 	if fields == nil {
 		fields = DefaultDiffFields
 	}
 	for _, f := range fields {
 		if !ValidDiffField(f) {
-			return Comparison{}, badQuery("--fields %q: want status, type, name, address.country, address.postalCode or customAttributes.<key>", f)
+			return SnapshotDiff{}, badQuery("--fields %q: want status, type, name, address.country, address.postalCode or customAttributes.<key>", f)
 		}
 	}
 
 	d := &differ{base: newDiffSide("base", base), other: newDiffSide("other", other)}
-	out := Comparison{
+	out := SnapshotDiff{
 		Base:        diffSideOf(base.snap),
 		Other:       diffSideOf(other.snap),
 		Facilities:  []FacilityDiff{},
@@ -202,11 +202,11 @@ func Diff(base, other *Network, baseCfg, otherCfg Config, opts DiffOptions) (Com
 
 	baseCfg, otherCfg, profiles, err := alignProfiles(base, other, baseCfg, otherCfg, baseCategories)
 	if err != nil {
-		return Comparison{}, err
+		return SnapshotDiff{}, err
 	}
 	reach, skipped, err := d.reach(baseCfg, otherCfg, profiles, opts.From)
 	if err != nil {
-		return Comparison{}, err
+		return SnapshotDiff{}, err
 	}
 	out.Reach = reach.rows
 	out.ReachOnlyBase, out.ReachOnlyOther = reach.onlyBase, reach.onlyOther
