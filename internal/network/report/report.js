@@ -58,8 +58,22 @@
   // gives a declared profile, or else its tags. p.name stays the profile's
   // identity, the string findings and suppressions use.
   function profileLabel(p) { return p.alias || p.name; }
-  var kindNames = { hub: "Hubs", supplier: "Suppliers", any: "Any source" };
   var kindNoun = { hub: "a hub", supplier: "a supplier", any: "some source" };
+  // sourceWords is how a sentence names a matrix's source: as reaching a store,
+  // and as missing one. A kind's matrix and a set's count "some member reaches".
+  function sourceWords(m) {
+    switch (m.group) {
+      case "hubs": return { reaches: m.label + " reaches", misses: m.label + " does not reach" };
+      case "roles": return { reaches: "some member of the role " + m.label + " reaches",
+        misses: "no member of the role " + m.label + " reaches" };
+      case "expectations": return { reaches: "some source of " + m.label + " reaches",
+        misses: "no source of " + m.label + " reaches" };
+    }
+    return { reaches: kindNoun[m.kind] + " reaches", misses: "no " + (m.kind === "any" ? "source" : m.kind) + " reaches" };
+  }
+  // The blocks of the source picker after the kinds, in the order Go put the
+  // matrices in.
+  var sourceGroups = [["hubs", "Each hub"], ["roles", "Roles"], ["expectations", "Expectations"]];
 
   // --- Header -----------------------------------------------------------------
 
@@ -74,7 +88,7 @@
       tile(view.counts.hubs, "hubs"),
       tile(view.counts.stores, "stores"),
       tile(view.counts.suppliers, "suppliers"),
-      tile(totalFindings(), "findings", view.suppressed ? num(view.suppressed) + " suppressed" : null)
+      findingsTile()
     ])
   ]));
 
@@ -84,10 +98,43 @@
       el("div", { class: "label", text: label + (extra ? " · " + extra : "") })
     ]);
   }
+  // findingsTile's "M suppressed" leads to the Suppressed card, which says by
+  // what. It scrolls rather than set the hash: the hash is the neighbourhood's.
+  function findingsTile() {
+    var t = tile(totalFindings(), "findings");
+    if (!view.suppressed) return t;
+    var label = t.lastChild;
+    label.appendChild(document.createTextNode(" · "));
+    if (!hasSuppressions()) {
+      label.appendChild(document.createTextNode(num(view.suppressed) + " suppressed"));
+      return t;
+    }
+    var a = el("a", { href: "#suppressed", text: num(view.suppressed) + " suppressed" });
+    a.addEventListener("click", function (e) {
+      var card = document.getElementById("suppressed");
+      if (!card) return;
+      e.preventDefault();
+      if (card.scrollIntoView) card.scrollIntoView({ block: "start" });
+      card.focus({ preventScroll: true });
+    });
+    label.appendChild(a);
+    return t;
+  }
+  function hasSuppressions() {
+    return !!((view.suppressions && view.suppressions.length) || (view.expiredSuppressions && view.expiredSuppressions.length));
+  }
   function totalFindings() {
     return Object.keys(view.findings).reduce(function (s, k) { return s + view.findings[k]; }, 0);
   }
 
+  // configFact names the config file the check followed, and its base, as fft
+  // was given them: one config per tenant, so a report says which it used.
+  function configFact(d) {
+    if (!d.fromFile) return "none; everything was inferred";
+    var s = (d.configFile || "a config file") + (d.configBase ? ", extending " + d.configBase : "");
+    return s + "; " + num(d.expectations) + (d.expectations === 1 ? " expectation, " : " expectations, ") +
+      num(d.suppressions) + (d.suppressions === 1 ? " suppression" : " suppressions") + " in force";
+  }
   var decided = el("section", { class: "card" }, [el("h2", { text: "What the check assumed" })]);
   var facts = el("dl", { class: "facts" });
   function fact(term, value) { facts.appendChild(el("dt", { text: term })); facts.appendChild(el("dd", null, [value])); }
@@ -105,10 +152,16 @@
     fact("", details);
   }
   fact("Peer groups", "stores grouped by " + view.decided.peerBy + ": " + view.peers.length + " groups");
-  fact("Order profiles", view.profiles.length + " kinds of order" +
-    (view.profiles.some(function (p) { return p.orders > 0; }) ? ", taken from routed orders" :
-      ", one per tag value a connection asks for (the snapshot has no routed orders)"));
-  fact("Config file", view.decided.fromFile ? "fft-network.yaml decided part of this" : "none; everything was inferred");
+  // Worded as fft network check words it on stderr, from the source Go decided:
+  // declared profiles carry no orders, which is not a snapshot without any.
+  var profilesFrom = {
+    declared: "as the config declares them",
+    orders: "from " + num(view.decided.routedOrders || 0) + " routed orders",
+    connections: "one per tag value a connection asks for (the snapshot has no routed orders)"
+  };
+  fact("Order profiles", view.profiles.length + " kinds of order, " +
+    (profilesFrom[view.decided.profilesFrom] || profilesFrom.connections));
+  fact("Config file", configFact(view.decided));
   if (view.scope) {
     fact("Snapshot scope", "--scope " + view.scope + ": the crawl read every facility, but only some facilities' " +
       "connections, so the rules and columns that need the others are left out (see below)");
@@ -325,6 +378,69 @@
     return card;
   }
 
+  // --- Suppressions -----------------------------------------------------------
+
+  if (hasSuppressions()) app.appendChild(suppressedCard());
+
+  function suppressedCard() {
+    var live = view.suppressions || [], expired = view.expiredSuppressions || [];
+    var card = el("section", { class: "card", id: "suppressed", tabindex: "-1" }, [el("h2", { text: "Suppressed" })]);
+    if (live.length) {
+      card.appendChild(el("p", { class: "note", text: plural(view.suppressed, "finding") + " suppressed by " +
+        plural(live.length, "suppression") + " in force. A finding counts for the first suppression in the file " +
+        "that accepts it. “Ends in” is counted from the day this page is opened." }));
+      card.appendChild(suppressionTable(live, true));
+    } else {
+      card.appendChild(el("p", { class: "note", text: "No suppression is in force." }));
+    }
+    if (expired.length) {
+      card.appendChild(el("details", null, [
+        el("summary", { text: plural(expired.length, "expired suppression") + ": they suppress nothing; renew or remove them" }),
+        suppressionTable(expired, false)
+      ]));
+    }
+    return card;
+  }
+
+  function suppressionTable(list, inForce) {
+    var heads = inForce ? ["Rule", "Matches", "Reason", "Until", "Findings"] : ["Rule", "Matches", "Reason", "Until"];
+    var body = el("tbody");
+    list.forEach(function (s) {
+      var ends = inForce ? endsLabel(daysLeft(s.until)) : null;
+      // One child per cell, as the phone layout's grid wants.
+      var until = el("span", null, [el("span", { class: "date", text: s.until || "–" }),
+        ends ? el("span", { class: "ends", text: ends }) : null]);
+      var cells = [
+        el("td", { class: "id" }, [el("code", { text: s.rule })]),
+        el("td", { class: "wrap matches", text: s.matches }),
+        el("td", { class: "wrap", text: s.reason }),
+        el("td", { class: "until" }, [until])
+      ];
+      if (inForce) cells.push(el("td", { class: "num", text: num(s.count) }));
+      body.appendChild(labelled(heads, cells));
+    });
+    return listTable(heads, body);
+  }
+
+  // daysLeft is how many days from the day the page is opened to a
+  // suppression's last day, on the reader's calendar: the view holds no clock,
+  // so "ends soon" is the reader's today, not the day the report was drawn.
+  function daysLeft(until) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(until || "");
+    if (!m) return null;
+    var now = new Date();
+    var today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - today) / 86400000);
+  }
+  function endsLabel(days) {
+    if (days === null || days > 30) return null;
+    if (days < 0) return "ended since this report was drawn";
+    if (days === 0) return "ends today";
+    if (days === 1) return "ends tomorrow";
+    return "ends in " + days + " days";
+  }
+  function plural(n, noun) { return num(n) + " " + noun + (n === 1 ? "" : "s"); }
+
   // --- Coverage heatmap -------------------------------------------------------
 
   if (!view.peers.length || !view.profiles.length) {
@@ -338,7 +454,9 @@
     return;
   }
 
-  var state = { kind: view.coverage[0].kind, cell: null };
+  // state is everything the reader chose on the heatmap: the source its
+  // matrix is of, by CoverageMatrix.source, and the cell.
+  var state = { source: view.coverage[0].source, cell: null };
   var heat = el("section", { class: "card" });
   app.appendChild(heat);
   var detail = el("section", { class: "card", id: "detail" });
@@ -347,25 +465,85 @@
   app.appendChild(nb);
 
   function matrix() {
-    for (var i = 0; i < view.coverage.length; i++) if (view.coverage[i].kind === state.kind) return view.coverage[i];
+    for (var i = 0; i < view.coverage.length; i++) if (view.coverage[i].source === state.source) return view.coverage[i];
     return view.coverage[0];
+  }
+  function chooseSource(source) { state.source = source; state.cell = null; drawHeat(); drawDetail(); }
+
+  // sourcePicker is the kinds as a segmented control, then a list for each
+  // other block of sources: there may be dozens of hubs.
+  function sourcePicker(m) {
+    var seg = el("div", { class: "segmented", role: "group", "aria-label": "Kind of source" });
+    var controls = el("div", { class: "controls" }, [seg]);
+    view.coverage.forEach(function (c) {
+      if (c.group !== "kinds") return;
+      var b = el("button", { type: "button", "aria-pressed": String(c.source === m.source), text: c.label });
+      b.addEventListener("click", function () { chooseSource(c.source); });
+      seg.appendChild(b);
+    });
+    sourceGroups.forEach(function (g) {
+      var members = view.coverage.filter(function (c) { return c.group === g[0]; });
+      if (!members.length) return;
+      var select = el("select", { "aria-label": g[1] }, [el("option", { value: "", text: "—" })]);
+      members.forEach(function (c) {
+        var o = el("option", { value: c.source, text: c.label });
+        if (c.source === m.source) o.selected = true;
+        select.appendChild(o);
+      });
+      select.addEventListener("change", function () {
+        chooseSource(select.value || view.coverage[0].source);
+      });
+      controls.appendChild(el("label", { class: "picker" + (m.group === g[0] ? " active" : "") },
+        [el("span", { text: g[1] }), select]));
+    });
+    return controls;
+  }
+
+  // fromName names a left-out source by its --from argument where it has one: a
+  // role's label is a bare name that 'coverage --from' reads as a facility id,
+  // and answers with an empty table, not an error.
+  function fromName(s, flag) {
+    if (s.from) return (flag ? "--from " : "") + s.from;
+    return s.label + (flag ? " (" + (s.group === "expectations" ? "the sources its reachableFrom names" :
+      "no --from spelling: name its facilities") + ")" : "");
+  }
+  // leftOut says which sources have no matrix, so one missing from the picker
+  // is never taken for one the page forgot.
+  function leftOut() {
+    var parts = [];
+    if (view.sourcesOmitted && view.sourcesOmitted.length) {
+      parts.push(num(view.sourcesOmitted.length) + " more sources are left out, to keep the page small. " +
+        "'fft network coverage --from <source>' measures any of them: " +
+        view.sourcesOmitted.map(function (s) { return fromName(s, true); }).join("; ") + ".");
+    }
+    if (view.sourcesUnread && view.sourcesUnread.length) {
+      parts.push("No view of " + view.sourcesUnread.map(function (s) { return fromName(s, false); }).join("; ") +
+        ": the snapshot's scope did not read their connections.");
+    }
+    return parts.length ? el("p", { class: "note", text: parts.join(" ") }) : null;
   }
 
   function drawHeat() {
     heat.textContent = "";
     var m = matrix();
     heat.appendChild(el("h2", { text: "Coverage by " + view.decided.peerBy + " and kind of order" }));
-    heat.appendChild(el("p", { class: "note", text: "Each cell: the share of the group's stores " + kindNoun[m.kind] +
-      " reaches, whatever the order's items and recipient. The darker the cell, the more stores it misses. " +
-      "A flag counts the missing stores the check reported." }));
-
-    var seg = el("div", { class: "segmented", role: "group", "aria-label": "Kind of source" });
-    view.coverage.forEach(function (c) {
-      var b = el("button", { type: "button", "aria-pressed": String(c.kind === m.kind), text: kindNames[c.kind] || c.kind });
-      b.addEventListener("click", function () { state.kind = c.kind; state.cell = null; drawHeat(); drawDetail(); });
-      seg.appendChild(b);
-    });
-    heat.appendChild(el("div", { class: "controls" }, [seg]));
+    var words = sourceWords(m);
+    var note = "Each cell: the share of the group's stores " + words.reaches +
+      ", whatever the order's items and recipient. The darker the cell, the more stores it misses. ";
+    if (m.group === "kinds") {
+      note += "A flag counts the missing stores the check reported.";
+    } else {
+      note += "Counted as 'fft network coverage --from' counts them";
+      if (m.sources) {
+        note += ", over " + m.sources.join(", ") +
+          (m.sourceCount > m.sources.length ? " and " + num(m.sourceCount - m.sources.length) + " more" : "");
+      }
+      note += ".";
+    }
+    heat.appendChild(el("p", { class: "note", text: note }));
+    heat.appendChild(sourcePicker(m));
+    var omitted = leftOut();
+    if (omitted) heat.appendChild(omitted);
 
     var thead = el("tr", null, [el("th", { scope: "col", text: view.decided.peerBy })]);
     view.profiles.forEach(function (p) {
@@ -381,7 +559,7 @@
         var c = m.cells[gi][pi];
         var missing = peer.size - c.have;
         var selected = state.cell && state.cell[0] === gi && state.cell[1] === pi;
-        var label = peer.key + ", " + profileLabel(p) + ": " + kindNoun[m.kind] + " reaches " + num(c.have) + " of " +
+        var label = peer.key + ", " + profileLabel(p) + ": " + words.reaches + " " + num(c.have) + " of " +
           num(peer.size) + " stores" + (missing ? "; " + num(missing) + " missing" : "") +
           (c.conditional ? ", " + num(c.conditional) + " of them only for some items or recipients" : "") +
           (c.flagged ? "; " + num(c.flagged) + " reported by the check" : "");
@@ -398,17 +576,19 @@
       tbody.appendChild(row);
     });
     heat.appendChild(el("div", { class: "scroll" }, [el("table", { class: "heat" }, [el("thead", null, [thead]), tbody])]));
-    heat.appendChild(legend());
+    heat.appendChild(legend(m.group === "kinds"));
   }
 
-  function legend() {
+  // legend explains the flag only where the check's findings flag cells: on the
+  // kinds' matrices.
+  function legend(flags) {
     var steps = [["", "none"], ["g1", "≤5%"], ["g2", "≤10%"], ["g3", "≤25%"], ["g4", "≤50%"], ["g5", "≤75%"], ["g6", "more"]];
     var ramp = el("span", { class: "ramp" });
     steps.forEach(function (s) {
       ramp.appendChild(el("span", { class: "step" }, [el("span", { class: "swatch " + s[0] }), el("span", { text: s[1] })]));
     });
     var l = el("div", { class: "legend" }, [el("span", { text: "Stores missed:" }), ramp]);
-    l.appendChild(el("span", { class: "gap" }, [el("span", { class: "flag", text: "⚑ n" }), " reported by the check"]));
+    if (flags) l.appendChild(el("span", { class: "gap" }, [el("span", { class: "flag", text: "⚑ n" }), " reported by the check"]));
     return l;
   }
 
@@ -425,8 +605,8 @@
     detail.appendChild(el("h2", { text: peer.key + " · " + profileLabel(profile) }));
     if (profile.alias) detail.appendChild(el("p", { class: "note" }, [el("code", { text: profile.name })]));
     detail.appendChild(el("p", { class: "note", text: missing ?
-      num(missing) + " of " + num(peer.size) + " stores no " + (m.kind === "any" ? "source" : m.kind) +
-        " reaches for this kind of order" + (c.conditional ? "; " + num(c.conditional) +
+      num(missing) + " of " + num(peer.size) + " stores " + sourceWords(m).misses +
+        " for this kind of order" + (c.conditional ? "; " + num(c.conditional) +
         " of them are reached only for some items or recipients" : "") + "." :
       "Every store in the group is reached." }));
     if (!missing) return;
@@ -446,7 +626,11 @@
     });
     detail.appendChild(listTable(heads, rows));
     if (c.more) {
-      detail.appendChild(el("p", { class: "note", text: "… and " + num(c.more) + " more. 'fft network check -o json' lists them all." }));
+      detail.appendChild(el("p", { class: "note", text: "… and " + num(c.more) + " more. " + (m.group === "kinds" ?
+        "'fft network check -o json' lists them all." : m.from ?
+        "'fft network coverage --from " + m.from + " --missing' lists them all." :
+        "'fft network coverage --from <source> --missing' lists them all, naming the sources " +
+        "(" + (m.sources || []).join(", ") + (m.sourceCount > (m.sources || []).length ? ", …" : "") + ") as its facilities.") }));
     }
   }
 
