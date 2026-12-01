@@ -75918,8 +75918,6 @@ components:
       description: ProductInformation
     ProductRelation:
       properties:
-        titleLocalized:
-          $ref: '#/components/schemas/LocaleString'
         created:
           description: Creation date of this product relation
           format: date-time
@@ -75935,12 +75933,6 @@ components:
           description: Unique identifier of this product relation
           example: 0190d6e8-8c3a-7f1b-9d2e-4a6b8c0d1e2f
           type: string
-        imageUrl:
-          description: >-
-            A web link to a picture of this product relation. Ensure that no
-            authentication is needed to fetch the image.
-          example: https://example.com/resource
-          type: string
         lastModified:
           description: Last modification date of this product relation
           format: date-time
@@ -75948,11 +75940,6 @@ components:
         tenantArticleId:
           description: Tenant article ID of the article this product relation belongs to
           example: MY_ARTICLE_ID
-          type: string
-        title:
-          description: >-
-            The title of the product relation. Derived from titleLocalized
-            (tenant default locale, otherwise the first available locale)
           type: string
         type:
           description: >-
@@ -75980,8 +75967,6 @@ components:
         - lastModified
         - tenantArticleId
         - type
-        - title
-        - titleLocalized
         - variants
       title: ProductRelation
       type: object
@@ -76036,8 +76021,6 @@ components:
       description: ProductRelationContextForCreation
     ProductRelationForCreation:
       properties:
-        titleLocalized:
-          $ref: '#/components/schemas/LocaleString'
         customAttributes:
           description: >-
             Attributes that can be added to this entity. These attributes
@@ -76045,12 +76028,6 @@ components:
             attach custom data from your systems to fulfillmenttools entities.
           nullable: true
           type: object
-        imageUrl:
-          description: >-
-            A web link to a picture of this product relation. Ensure that no
-            authentication is needed to fetch the image.
-          example: https://example.com/resource
-          type: string
         tenantArticleId:
           description: Tenant article ID of the article this product relation belongs to
           example: MY_ARTICLE_ID
@@ -76074,7 +76051,6 @@ components:
           minItems: 1
           type: array
       required:
-        - titleLocalized
         - variants
         - tenantArticleId
         - type
@@ -76083,8 +76059,6 @@ components:
       description: ProductRelationForCreation
     ProductRelationForUpdate:
       properties:
-        titleLocalized:
-          $ref: '#/components/schemas/LocaleString'
         customAttributes:
           description: >-
             Attributes that can be added to this entity. These attributes
@@ -76092,12 +76066,6 @@ components:
             attach custom data from your systems to fulfillmenttools entities.
           nullable: true
           type: object
-        imageUrl:
-          description: >-
-            A web link to a picture of this product relation. Ensure that no
-            authentication is needed to fetch the image.
-          example: https://example.com/resource
-          type: string
         variants:
           description: >-
             Variants of the product relation. If several variants match the
@@ -76113,7 +76081,6 @@ components:
           example: 1
           type: integer
       required:
-        - titleLocalized
         - variants
         - version
       title: ProductRelationForUpdate
