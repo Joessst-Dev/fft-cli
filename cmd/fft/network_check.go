@@ -321,19 +321,8 @@ func describeCheck(deps *Deps, path string, n *network.Network, cfg network.Conf
 	}
 	note("Peer groups, %s: %s (fewer than %d stores: not compared).", by, strings.Join(groups, ", "), cfg.PeerMinSize)
 
-	orders := 0
-	for _, p := range r.Profiles {
-		orders += p.Orders
-	}
-	switch {
-	case len(cfg.Declared) > 0:
-		note("Order profiles: %d, as the config declares them.", len(r.Profiles))
-	case orders > 0:
-		note("Order profiles: %d, from %d routed orders.", len(r.Profiles), orders)
-	default:
-		note("Order profiles: %d, one per tag value a connection asks for (the snapshot has no routed orders).",
-			len(r.Profiles))
-	}
+	source, orders := network.ProfileOriginOf(cfg, r.Profiles)
+	note("Order profiles: %d, %s.", len(r.Profiles), source.Describe(orders))
 
 	labels := newProfileLabels(r.Profiles)
 	for _, c := range r.Coverage {

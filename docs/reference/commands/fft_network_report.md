@@ -26,6 +26,14 @@ reaches it, and reach that depends on an item's category or the recipient's
 address does not count. The page carries at most 50 of them, and says which
 sources it leaves out.
 
+The heatmap's source can also be each hub on its own, each custom role, and
+each set of sources an expectation's reachableFrom names: "some hub" hides a
+store HUB-02 misses while HUB-01 reaches it. These count what 'fft network
+coverage --from &lt;source>' counts: a store counts as reached when some member
+reaches it, and reach that depends on an item's category or the recipient's
+address does not count. The page carries at most 50 of them, and says which
+sources it leaves out.
+
 Choose a store to see its neighbourhood: every connection that could lead to
 it, as 'fft network reach' lists them, drawn in bundles of the same kind of
 source, result and reason. Where one context entry shuts out two thousand
@@ -36,9 +44,10 @@ the stores the cells list, up to --max-facilities; --facility adds others.
   fft network report --facility BER-01 --out gaps.html
   fft network report -o json | jq '.coverage[] | select(.kind == "hub")'
 
-Every number is the check's own, from the same snapshot and fft-network.yaml;
-the page only draws them. It is one file with nothing to fetch: it needs no
-server, works offline, and its Content-Security-Policy forbids it any request.
+Every number is the check's own, from the same snapshot and config file; the
+page only draws them, and names the config file (and any base it extends) it
+was drawn with. It is one file with nothing to fetch: it needs no server, works
+offline, and its Content-Security-Policy forbids it any request.
 
 The report holds the tenant's network, as the snapshot does. It is written
 next to the snapshot, in the cache directory, readable by its owner only; keep

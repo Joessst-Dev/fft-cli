@@ -38,6 +38,14 @@ reaches it, and reach that depends on an item's category or the recipient's
 address does not count. The page carries at most 50 of them, and says which
 sources it leaves out.
 
+The heatmap's source can also be each hub on its own, each custom role, and
+each set of sources an expectation's reachableFrom names: "some hub" hides a
+store HUB-02 misses while HUB-01 reaches it. These count what 'fft network
+coverage --from <source>' counts: a store counts as reached when some member
+reaches it, and reach that depends on an item's category or the recipient's
+address does not count. The page carries at most 50 of them, and says which
+sources it leaves out.
+
 Choose a store to see its neighbourhood: every connection that could lead to
 it, as 'fft network reach' lists them, drawn in bundles of the same kind of
 source, result and reason. Where one context entry shuts out two thousand
@@ -48,9 +56,10 @@ the stores the cells list, up to --max-facilities; --facility adds others.
   fft network report --facility BER-01 --out gaps.html
   fft network report -o json | jq '.coverage[] | select(.kind == "hub")'
 
-Every number is the check's own, from the same snapshot and fft-network.yaml;
-the page only draws them. It is one file with nothing to fetch: it needs no
-server, works offline, and its Content-Security-Policy forbids it any request.
+Every number is the check's own, from the same snapshot and config file; the
+page only draws them, and names the config file (and any base it extends) it
+was drawn with. It is one file with nothing to fetch: it needs no server, works
+offline, and its Content-Security-Policy forbids it any request.
 
 The report holds the tenant's network, as the snapshot does. It is written
 next to the snapshot, in the cache directory, readable by its owner only; keep
@@ -105,6 +114,9 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 			}
 
 			opts := network.ViewOptions{FFTVersion: buildinfo.Version, MaxFacilities: maxFacilities}
+			if lf != nil {
+				opts.ConfigFile, opts.ConfigBase = reportConfigNames(lf)
+			}
 			for _, ref := range facilities {
 				i, ok := n.Locate(ref)
 				if !ok {
@@ -174,6 +186,28 @@ func reportPathFor(path string) string {
 		}
 	}
 	return path + ".report.html"
+}
+
+// reportConfigNames is how the page names the config file and the base it
+// extends: the file as --config gave it, the base as its extends: wrote it.
+// The page is a file people pass around, so neither is made absolute, which
+// would carry the user's home directory along; an absolute --config is named
+// by its file name for the same reason.
+func reportConfigNames(lf *network.LoadedFile) (file, base string) {
+	file = lf.Path
+	if filepath.IsAbs(file) {
+		file = filepath.Base(file)
+	}
+	if lf.Base == "" {
+		return file, ""
+	}
+	// Base is the config's directory joined with what extends: says, so this
+	// takes the join back off.
+	rel, err := filepath.Rel(filepath.Dir(lf.Path), lf.Base)
+	if err != nil {
+		return file, filepath.Base(lf.Base)
+	}
+	return file, filepath.ToSlash(rel)
 }
 
 // enclosingRepo is the root of the git working tree path would be written

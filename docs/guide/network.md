@@ -374,6 +374,12 @@ keeps only the `reach` command.
   reasons: indexes into `sets[set]`, empty when none of its connections could lead to the
   store. A larger matrix has `bundled[set].lines` instead, each with up to 3 `sources`, a
   `count` and the same `bundles` indexes; `more` counts the sources past the fifth line.
+  `decided.profilesFrom` says where the kinds of order came from
+  (`declared`, `orders` with `decided.routedOrders`, or `connections`), as `check`'s
+  `Order profiles:` line on stderr does.
+  `decided` says what the page drew with: `configFile` as `--config` gave it (an absolute
+  path by its file name only), `configBase` as its `extends:` wrote it, and how many
+  `expectations` and `suppressions` in force, the counts `check` prints on stderr.
   Give the user the page's path to open.
 - It sends no request and exits 0 whatever it shows; `check` is the gate.
 - The page is the tenant's network, like the snapshot: never put it in a repository or
