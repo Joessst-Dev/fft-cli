@@ -201,6 +201,22 @@ var _ = Describe("fft network coverage", func() {
 		Expect(c.errOut()).To(ContainSubstring("Targets: role outlet, 2 in 1 group by address.country: AT 2."))
 	})
 
+	It("reads the roles and declared profiles of a base the config extends", func() {
+		writeConfig(filepath.Join(dir, "base.yaml"), coverageConfigFile)
+		writeConfig(config, "version: 1\nextends: base.yaml\n")
+
+		Expect(coverage("--from", "role:hub", "--profiles", "orderType=express")).To(Equal(exitcode.OK))
+
+		Expect(table()).To(Equal([]string{
+			"SOURCE GROUP PROFILE REACHED TRANSIT",
+			"HUB-01 DE express 2/3 1-2d",
+			"HUB-01 AT express 1/2 1 untimed",
+			"HUB-02 DE express 3/3 4d",
+			"HUB-02 AT express 2/2 4d",
+		}))
+		Expect(c.errOut()).To(ContainSubstring("Order profiles: 2, as the config declares them (1 of them match --profiles)."))
+	})
+
 	It("works without a config, naming the profiles the snapshot has", func() {
 		Expect(c.run("network", "coverage", "--snapshot", snapshot, "--from", "HUB-02", "--config", filepath.Join(dir, "none.yaml"))).
 			To(Equal(exitcode.Config), "a --config that is named must exist")

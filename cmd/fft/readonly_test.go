@@ -45,6 +45,7 @@ var commandsWithoutOperation = map[string]string{
 	"fft network report":          "draws a local snapshot into a local HTML file; no network",
 	"fft network config schema":   "prints the config file's JSON Schema; no network",
 	"fft network config validate": "checks a local config file against a local snapshot; no network",
+	"fft network config show":     "prints a local config file, merged with its base; no network",
 	"fft network status":          "reports which local network files exist; no network",
 
 	// The one command that reaches the tenant and cannot be annotated: its operation

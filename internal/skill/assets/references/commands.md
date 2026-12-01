@@ -166,6 +166,7 @@ fft network coverage --from role:hub --by address.country
 fft network report
 fft network infer
 fft network config validate
+fft network config show --resolved
 fft network status
 ```
 
@@ -183,6 +184,9 @@ fft network status
   group, the transit range, and with `--missing` the stores not reached, per source, group and
   order profile. It equals the matching `reachableFrom`, except that a source in the group it is
   counted against is left out of that group's size. It sends no request and exits 0.
+- **`config show` prints the config a run uses**: the file merged with the base it
+  `extends`, and with `--resolved` its tenant category references resolved against the
+  snapshot. Read it before you reason about what a check does.
 - **`report` draws the coverage as an HTML page** for a person to open; `-o json` is the
   same data for you. Like the snapshot, it stays on the user's machine.
 - **Report findings; do not fix them, and never add a `suppress` entry to go green.**

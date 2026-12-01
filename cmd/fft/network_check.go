@@ -178,7 +178,11 @@ func loadNetworkConfig(path string, named bool, n *network.Network) (*network.Lo
 // what in it has stopped doing anything.
 func describeConfig(deps *Deps, lf *network.LoadedFile, n *network.Network) {
 	inForce := len(lf.Settings(time.Now()).Suppress)
-	deps.Printer.Notef("Config %s: %s, %s in force.", lf.Path,
+	name := lf.Path
+	if lf.Base != "" {
+		name += " (extends " + lf.Base + ")"
+	}
+	deps.Printer.Notef("Config %s: %s, %s in force.", name,
 		countOf(len(lf.Expect), "expectation"), countOf(inForce, "suppression"))
 	for _, p := range lf.Expired(time.Now()) {
 		deps.Printer.Warnf("%s: %s", lf.Path, p)
