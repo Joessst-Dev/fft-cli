@@ -193,12 +193,14 @@ func Diff(base, other *Network, baseCfg, otherCfg Config, opts DiffOptions) (Com
 	}
 	out.Warnings = append(out.Warnings, d.base.duplicates...)
 	out.Warnings = append(out.Warnings, d.other.duplicates...)
-	out.Warnings = append(out.Warnings, d.categoryWarnings()...)
+	// alignCategories may replace the maps; a profile's label wants the real ones.
+	baseCategories := d.base.categories
+	out.Warnings = append(out.Warnings, d.alignCategories()...)
 
 	out.Facilities = d.facilities(fields)
 	out.Connections, out.Skipped = d.connections()
 
-	baseCfg, otherCfg, profiles, err := alignProfiles(base, other, baseCfg, otherCfg, d.base.categories)
+	baseCfg, otherCfg, profiles, err := alignProfiles(base, other, baseCfg, otherCfg, baseCategories)
 	if err != nil {
 		return Comparison{}, err
 	}
@@ -227,10 +229,6 @@ type diffSide struct {
 	duplicates []string
 	groups     map[string]string
 	categories map[string]string
-	// mapCategories is whether CATEGORY values are compared by tenantCategoryId.
-	// Both sides must be able to, or one side's values would be tenant ids and the
-	// other's platform ids, and every CATEGORY connection would look changed.
-	mapCategories bool
 }
 
 func newDiffSide(name string, n *Network) *diffSide {
@@ -259,42 +257,7 @@ func newDiffSide(name string, n *Network) *diffSide {
 			}
 		}
 	}
-	s.mapCategories = n.snap.ItemCategoriesRead
 	return s
-}
-
-// categoryWarnings says so when the sides cannot both name a category by its
-// tenantCategoryId, which leaves CATEGORY values compared by platform id on both:
-// right for one tenant over time, a false difference between two tenants.
-func (d *differ) categoryWarnings() []string {
-	if d.base.mapCategories && d.other.mapCategories {
-		return nil
-	}
-	d.base.mapCategories, d.other.mapCategories = false, false
-	if !d.base.usesCategories() && !d.other.usesCategories() {
-		return nil
-	}
-	var without []string
-	for _, s := range []*diffSide{d.base, d.other} {
-		if !s.n.snap.ItemCategoriesRead {
-			without = append(without, s.name)
-		}
-	}
-	return []string{fmt.Sprintf(
-		"the %s snapshot has no item categories, so CATEGORY values are compared by platform id and differ between two tenants; take a new snapshot (needs CATEGORY_READ) to compare them by tenantCategoryId",
-		strings.Join(without, " and "))}
-}
-
-// usesCategories is whether any connection of the snapshot has a CATEGORY entry.
-func (s *diffSide) usesCategories() bool {
-	for k := range s.n.snap.Edges {
-		for _, c := range s.n.snap.Edges[k].Context {
-			if c.Type == ContextCategory {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // labels are the facilities' labels, sorted.
@@ -328,9 +291,6 @@ func (s *diffSide) portable(entryType, value string) string {
 	case ContextFacilityGroup:
 		return mapOr(s.groups, value)
 	case ContextCategory:
-		if !s.mapCategories {
-			return value
-		}
 		return mapOr(s.categories, value)
 	}
 	return value
@@ -355,6 +315,46 @@ func mapOr(m map[string]string, key string) string {
 }
 
 type differ struct{ base, other *diffSide }
+
+// alignCategories keeps both sides in one id space for CATEGORY values. A side
+// whose item categories were not read cannot map a platform id to its tenant
+// id, so mapping only the other side would report every CATEGORY connection as
+// changed, even for one tenant compared with itself. When either side cannot
+// map, neither does: both compare by platform id, which is right across time
+// on one tenant and meaningless across two. It returns a warning when a CATEGORY
+// value is actually compared.
+func (d *differ) alignCategories() []string {
+	if d.base.n.snap.ItemCategoriesRead && d.other.n.snap.ItemCategoriesRead {
+		return nil
+	}
+	d.base.categories = map[string]string{}
+	d.other.categories = map[string]string{}
+
+	if !d.base.usesCategory() && !d.other.usesCategory() {
+		return nil
+	}
+	var names []string
+	for _, s := range []*diffSide{d.base, d.other} {
+		if !s.n.snap.ItemCategoriesRead {
+			names = append(names, s.name)
+		}
+	}
+	return []string{fmt.Sprintf(
+		"the %s snapshot has no item categories, so CATEGORY values are compared by platform id and differ between two tenants; take a new snapshot (needs CATEGORY_READ)",
+		strings.Join(names, " and "))}
+}
+
+// usesCategory reports whether any connection of the side carries a CATEGORY entry.
+func (s *diffSide) usesCategory() bool {
+	for _, e := range s.n.snap.Edges {
+		for _, c := range e.Context {
+			if c.Type == ContextCategory {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func (d *differ) facilities(fields []string) []FacilityDiff {
 	out := []FacilityDiff{}
