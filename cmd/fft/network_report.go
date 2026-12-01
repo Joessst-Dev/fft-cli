@@ -44,6 +44,14 @@ source, result and reason. Where one context entry shuts out two thousand
 connections, that is one line. It explains every facility a finding names and
 the stores the cells list, up to --max-facilities; --facility adds others.
 
+With a config file, an Expectations section lists every expectation in force,
+the base file's included: the stores it is about, what it requires, the kinds of
+order its profiles: covers, and how many stores hold and fail it, counted from
+the expect findings 'fft network check' reports. Failing expectations come
+first, the ones that hold are folded away. Its details list each failing store
+with the finding's reason, a suppressed one marked as such with the
+suppression's reason. One the check could not judge is marked not checked.
+
 With a config file, it lists each suppression in force: the rule, what it
 matches, its reason, its until date and how many findings it suppressed, which
 add up to the header's count. One whose date is within 30 days of the day the

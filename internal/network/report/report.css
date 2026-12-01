@@ -252,3 +252,23 @@ button.show-all {
 @media (max-width: 640px) {
   .finding-list td.id code { white-space: normal; }
 }
+
+/* Expectations: one row each, its failing stores in a row under it. */
+#expectations .line { display: block; }
+#expectations .skipped { width: fit-content; color: var(--warning-ink); background: var(--warning); padding: 0 4px; border-radius: 3px; }
+#expectations td.num .note { white-space: nowrap; }
+#expectations td code { white-space: nowrap; }
+#expectations td.for { overflow-wrap: break-word; min-width: 9em; }
+#expectations td { vertical-align: top; }
+#expectations tr.expect-stores > td { padding: 4px 0 12px 16px; }
+#expectations details.held { margin-top: 12px; }
+#expectations details.held summary { cursor: pointer; color: var(--text-secondary); }
+#expectations .tag {
+  display: inline-block; padding: 0 4px; border-radius: 3px; font-size: 11px; font-weight: 600;
+  background: var(--surface-1); border: 1px solid var(--axis);
+}
+@media (max-width: 640px) {
+  #expectations tr.expect-stores > td { display: block; padding: 4px 0 8px 8px; }
+  #expectations tr.expect-stores > td::before { content: none; }
+}
+#expectations tr[hidden] { display: none; }
