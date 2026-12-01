@@ -1171,6 +1171,79 @@ var _ = Describe("fft network report", func() {
 		Expect(v.Neighbourhoods).To(HaveKey("BER-03"))
 	})
 
+	It("carries a matrix per hub, per role and per expectation's sources under -o json, the kinds' still marked by kind", func() {
+		// A second hub, which reaches every store: "some hub" then misses none,
+		// and only HUB-01's own matrix shows BER-11.
+		s := gappySnapshot()
+		s.Facilities = append(s.Facilities, network.Facility{ID: "id-HUB-02", TenantFacilityID: "HUB-02",
+			Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE"})
+		s.Edges = append(s.Edges, network.Edge{ID: "h2", Source: "id-HUB-02", Target: network.Target{Type: network.TypeManaged}})
+		Expect(network.Save(path, s)).To(Succeed())
+		config := filepath.Join(dir, network.DefaultConfigFile)
+		Expect(os.WriteFile(config, []byte(`version: 1
+roles:
+  xd: {facilities: [SUP-01]}
+expect:
+  - name: hub-01-lane
+    for: {role: store}
+    reachableFrom: {facilities: [HUB-01], atLeast: 1}
+`), 0o600)).To(Succeed())
+
+		Expect(c.run("network", "report", "--snapshot", path, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
+
+		var v network.View
+		Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+		sources := map[string]network.CoverageMatrix{}
+		kinds := []network.Kind{}
+		for _, m := range v.Coverage {
+			sources[m.Source] = m
+			if m.Kind != "" {
+				kinds = append(kinds, m.Kind)
+			}
+		}
+		Expect(kinds).To(Equal([]network.Kind{network.KindHub, network.KindSupplier, network.KindAny}))
+		Expect(sources).To(HaveKey("hub:HUB-01"))
+		Expect(sources).To(HaveKey("hub:HUB-02"))
+		Expect(sources).To(HaveKey("role:xd"))
+		Expect(sources).To(HaveKey("expect:hub-01-lane"))
+		Expect(sources["kind:hub"].Cells[0][0].Have).To(Equal(11))
+		Expect(sources["hub:HUB-01"].Cells[0][0].Missing).To(Equal([]string{"BER-11"}))
+		Expect(sources["expect:hub-01-lane"].Group).To(Equal(network.SourceGroupExpectations))
+		Expect(sources["expect:hub-01-lane"].Cells).To(Equal(sources["hub:HUB-01"].Cells))
+		// jq '.coverage[] | select(.kind == "hub")' still finds one matrix: the
+		// others carry no kind at all.
+		var raw struct {
+			Coverage []map[string]any `json:"coverage"`
+		}
+		Expect(json.Unmarshal([]byte(c.out()), &raw)).To(Succeed())
+		hubs := 0
+		for _, m := range raw.Coverage {
+			if m["kind"] == "hub" {
+				hubs++
+			}
+			if m["group"] != network.SourceGroupKinds {
+				Expect(m).NotTo(HaveKey("kind"))
+			}
+		}
+		Expect(hubs).To(Equal(1))
+	})
+
+	It("says on stderr which sources the heatmap has no matrix of, when there are too many to carry", func() {
+		s := gappySnapshot()
+		for i := 1; i <= network.MaxSourceMatrices+1; i++ {
+			hub := fmt.Sprintf("HUB-X%02d", i)
+			s.Facilities = append(s.Facilities, network.Facility{ID: "id-" + hub, TenantFacilityID: hub,
+				Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE"})
+			s.Edges = append(s.Edges, network.Edge{ID: "x" + hub, Source: "id-" + hub, Target: network.Target{Type: network.TypeManaged}})
+		}
+		Expect(network.Save(path, s)).To(Succeed())
+
+		Expect(c.run("network", "report", "--snapshot", path)).To(Equal(exitcode.OK))
+
+		Expect(c.errOut()).To(ContainSubstring(fmt.Sprintf(
+			"The heatmap shows %d sources on their own; 2 more are left out (HUB-X50, HUB-X51)", network.MaxSourceMatrices)))
+	})
+
 	It("says on stderr how many facilities --max-facilities left out", func() {
 		Expect(c.run("network", "report", "--snapshot", path, "--max-facilities", "1")).To(Equal(exitcode.OK))
 

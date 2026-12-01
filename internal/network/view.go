@@ -39,8 +39,16 @@ type View struct {
 	// check uses: largest group first, most common kind of order first.
 	Peers    []ViewPeer    `json:"peers"`
 	Profiles []ViewProfile `json:"profiles"`
-	// Coverage is one matrix per kind of source, hubs first.
+	// Coverage is one matrix per kind of source, hubs first, then one per
+	// source a reader may want on its own: each hub, each custom role, each set
+	// of sources an expectation's reachableFrom names (see [CoverageMatrix.Group]).
 	Coverage []CoverageMatrix `json:"coverage"`
+	// SourcesOmitted are the labels of the per-source matrices MaxSourceMatrices
+	// left out, and SourcesUnread those the snapshot's scope did: a matrix of a
+	// source whose connections were not read would show stores it does reach as
+	// missed.
+	SourcesOmitted []string `json:"sourcesOmitted,omitempty"`
+	SourcesUnread  []string `json:"sourcesUnread,omitempty"`
 
 	// Findings counts the check's findings by rule; Suppressed is how many a
 	// suppression accepted, shown so that a report cannot hide them either.
@@ -136,24 +144,39 @@ type ViewProfile struct {
 // reaches, for each kind of order. Cells is indexed [peer][profile], in the
 // order of [View.Peers] and [View.Profiles].
 type CoverageMatrix struct {
-	Kind  Kind     `json:"kind"`
-	Cells [][]Cell `json:"cells"`
+	// Kind is set on the matrices of a kind of source (group "kinds") only, so
+	// that select(.kind == "hub") still finds the one matrix of every hub.
+	Kind Kind `json:"kind,omitempty"`
+	// Source identifies the matrix among the view's: kind:hub, hub:HUB-01,
+	// role:<name> or expect:<name>. Label is what the page calls it, and Group
+	// the block of the source picker it is in: kinds, hubs, roles, expectations.
+	Source string `json:"source"`
+	Label  string `json:"label"`
+	Group  string `json:"group"`
+	// Sources names the facilities a role or an expectation's set holds, up to
+	// MaxBundleSources; SourceCount counts them all.
+	Sources     []string `json:"sources,omitempty"`
+	SourceCount int      `json:"sourceCount,omitempty"`
+	Cells       [][]Cell `json:"cells"`
 }
 
 // Cell is one peer group and one kind of order.
 type Cell struct {
 	// Have is how many of the group's stores a source reaches whatever the
 	// order's items and recipient; Conditional how many more one reaches only
-	// for some.
+	// for some. A per-source matrix leaves Conditional zero: it counts what
+	// 'fft network coverage --from' counts, which leaves such reach out.
 	Have        int `json:"have"`
 	Conditional int `json:"conditional,omitempty"`
-	// Missing names the stores Have leaves out, up to MaxMissing; More counts
-	// the rest.
+	// Missing names the stores Have leaves out, up to MaxMissing (a per-source
+	// matrix: MaxSourceMissing, sorted); More counts the rest.
 	Missing []string `json:"missing,omitempty"`
 	More    int      `json:"more,omitempty"`
 	// Flagged is how many of the missing stores the check reported for this
 	// kind of source and order. A cell can miss stores no finding names: a gap
 	// most of a group shares is no outlier, and the matrix is what shows it.
+	// A per-source matrix leaves it zero: which findings flag a store for one
+	// hub, role or set is not decided here yet.
 	Flagged int `json:"flagged,omitempty"`
 }
 
@@ -297,7 +320,8 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		kinds = append(kinds, KindAny)
 	}
 	for _, k := range kinds {
-		m := CoverageMatrix{Kind: k, Cells: make([][]Cell, len(r.Peers))}
+		m := CoverageMatrix{Kind: k, Source: "kind:" + string(k), Label: kindLabels[k], Group: SourceGroupKinds,
+			Cells: make([][]Cell, len(r.Peers))}
 		for i := range m.Cells {
 			m.Cells[i] = make([]Cell, len(r.Profiles))
 		}
@@ -335,6 +359,8 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 			}
 		}
 	}
+
+	n.sourceMatrices(&v, cfg, r)
 
 	n.explain(&v, r, opts)
 

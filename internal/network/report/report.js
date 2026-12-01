@@ -58,8 +58,22 @@
   // gives a declared profile, or else its tags. p.name stays the profile's
   // identity, the string findings and suppressions use.
   function profileLabel(p) { return p.alias || p.name; }
-  var kindNames = { hub: "Hubs", supplier: "Suppliers", any: "Any source" };
   var kindNoun = { hub: "a hub", supplier: "a supplier", any: "some source" };
+  // sourceWords is how a sentence names a matrix's source: as reaching a store,
+  // and as missing one. A kind's matrix and a set's count "some member reaches".
+  function sourceWords(m) {
+    switch (m.group) {
+      case "hubs": return { reaches: m.label + " reaches", misses: m.label + " does not reach" };
+      case "roles": return { reaches: "some member of the role " + m.label + " reaches",
+        misses: "no member of the role " + m.label + " reaches" };
+      case "expectations": return { reaches: "some source of " + m.label + " reaches",
+        misses: "no source of " + m.label + " reaches" };
+    }
+    return { reaches: kindNoun[m.kind] + " reaches", misses: "no " + (m.kind === "any" ? "source" : m.kind) + " reaches" };
+  }
+  // The blocks of the source picker after the kinds, in the order Go put the
+  // matrices in.
+  var sourceGroups = [["hubs", "Each hub"], ["roles", "Roles"], ["expectations", "Expectations"]];
 
   // --- Header -----------------------------------------------------------------
 
@@ -152,7 +166,9 @@
     return;
   }
 
-  var state = { kind: view.coverage[0].kind, cell: null };
+  // state is everything the reader chose on the heatmap: the source its
+  // matrix is of, by CoverageMatrix.source, and the cell.
+  var state = { source: view.coverage[0].source, cell: null };
   var heat = el("section", { class: "card" });
   app.appendChild(heat);
   var detail = el("section", { class: "card", id: "detail" });
@@ -161,25 +177,75 @@
   app.appendChild(nb);
 
   function matrix() {
-    for (var i = 0; i < view.coverage.length; i++) if (view.coverage[i].kind === state.kind) return view.coverage[i];
+    for (var i = 0; i < view.coverage.length; i++) if (view.coverage[i].source === state.source) return view.coverage[i];
     return view.coverage[0];
+  }
+  function chooseSource(source) { state.source = source; state.cell = null; drawHeat(); drawDetail(); }
+
+  // sourcePicker is the kinds as a segmented control, then a list for each
+  // other block of sources: there may be dozens of hubs.
+  function sourcePicker(m) {
+    var seg = el("div", { class: "segmented", role: "group", "aria-label": "Kind of source" });
+    var controls = el("div", { class: "controls" }, [seg]);
+    view.coverage.forEach(function (c) {
+      if (c.group !== "kinds") return;
+      var b = el("button", { type: "button", "aria-pressed": String(c.source === m.source), text: c.label });
+      b.addEventListener("click", function () { chooseSource(c.source); });
+      seg.appendChild(b);
+    });
+    sourceGroups.forEach(function (g) {
+      var members = view.coverage.filter(function (c) { return c.group === g[0]; });
+      if (!members.length) return;
+      var select = el("select", { "aria-label": g[1] }, [el("option", { value: "", text: "—" })]);
+      members.forEach(function (c) {
+        var o = el("option", { value: c.source, text: c.label });
+        if (c.source === m.source) o.selected = true;
+        select.appendChild(o);
+      });
+      select.addEventListener("change", function () {
+        chooseSource(select.value || view.coverage[0].source);
+      });
+      controls.appendChild(el("label", { class: "picker" + (m.group === g[0] ? " active" : "") },
+        [el("span", { text: g[1] }), select]));
+    });
+    return controls;
+  }
+
+  // leftOut says which sources have no matrix, so one missing from the picker
+  // is never taken for one the page forgot.
+  function leftOut() {
+    var parts = [];
+    if (view.sourcesOmitted && view.sourcesOmitted.length) {
+      parts.push(num(view.sourcesOmitted.length) + " more sources are left out, to keep the page small: " +
+        view.sourcesOmitted.join(", ") + ". 'fft network coverage --from <source>' measures any of them.");
+    }
+    if (view.sourcesUnread && view.sourcesUnread.length) {
+      parts.push("No view of " + view.sourcesUnread.join(", ") + ": the snapshot's scope did not read their connections.");
+    }
+    return parts.length ? el("p", { class: "note", text: parts.join(" ") }) : null;
   }
 
   function drawHeat() {
     heat.textContent = "";
     var m = matrix();
     heat.appendChild(el("h2", { text: "Coverage by " + view.decided.peerBy + " and kind of order" }));
-    heat.appendChild(el("p", { class: "note", text: "Each cell: the share of the group's stores " + kindNoun[m.kind] +
-      " reaches, whatever the order's items and recipient. The darker the cell, the more stores it misses. " +
-      "A flag counts the missing stores the check reported." }));
-
-    var seg = el("div", { class: "segmented", role: "group", "aria-label": "Kind of source" });
-    view.coverage.forEach(function (c) {
-      var b = el("button", { type: "button", "aria-pressed": String(c.kind === m.kind), text: kindNames[c.kind] || c.kind });
-      b.addEventListener("click", function () { state.kind = c.kind; state.cell = null; drawHeat(); drawDetail(); });
-      seg.appendChild(b);
-    });
-    heat.appendChild(el("div", { class: "controls" }, [seg]));
+    var words = sourceWords(m);
+    var note = "Each cell: the share of the group's stores " + words.reaches +
+      ", whatever the order's items and recipient. The darker the cell, the more stores it misses. ";
+    if (m.group === "kinds") {
+      note += "A flag counts the missing stores the check reported.";
+    } else {
+      note += "Counted as 'fft network coverage --from' counts them";
+      if (m.sources) {
+        note += ", over " + m.sources.join(", ") +
+          (m.sourceCount > m.sources.length ? " and " + num(m.sourceCount - m.sources.length) + " more" : "");
+      }
+      note += ".";
+    }
+    heat.appendChild(el("p", { class: "note", text: note }));
+    heat.appendChild(sourcePicker(m));
+    var omitted = leftOut();
+    if (omitted) heat.appendChild(omitted);
 
     var thead = el("tr", null, [el("th", { scope: "col", text: view.decided.peerBy })]);
     view.profiles.forEach(function (p) {
@@ -195,7 +261,7 @@
         var c = m.cells[gi][pi];
         var missing = peer.size - c.have;
         var selected = state.cell && state.cell[0] === gi && state.cell[1] === pi;
-        var label = peer.key + ", " + profileLabel(p) + ": " + kindNoun[m.kind] + " reaches " + num(c.have) + " of " +
+        var label = peer.key + ", " + profileLabel(p) + ": " + words.reaches + " " + num(c.have) + " of " +
           num(peer.size) + " stores" + (missing ? "; " + num(missing) + " missing" : "") +
           (c.conditional ? ", " + num(c.conditional) + " of them only for some items or recipients" : "") +
           (c.flagged ? "; " + num(c.flagged) + " reported by the check" : "");
@@ -212,17 +278,19 @@
       tbody.appendChild(row);
     });
     heat.appendChild(el("div", { class: "scroll" }, [el("table", { class: "heat" }, [el("thead", null, [thead]), tbody])]));
-    heat.appendChild(legend());
+    heat.appendChild(legend(m.group === "kinds"));
   }
 
-  function legend() {
+  // legend explains the flag only where the check's findings flag cells: on the
+  // kinds' matrices.
+  function legend(flags) {
     var steps = [["", "none"], ["g1", "≤5%"], ["g2", "≤10%"], ["g3", "≤25%"], ["g4", "≤50%"], ["g5", "≤75%"], ["g6", "more"]];
     var ramp = el("span", { class: "ramp" });
     steps.forEach(function (s) {
       ramp.appendChild(el("span", { class: "step" }, [el("span", { class: "swatch " + s[0] }), el("span", { text: s[1] })]));
     });
     var l = el("div", { class: "legend" }, [el("span", { text: "Stores missed:" }), ramp]);
-    l.appendChild(el("span", { class: "gap" }, [el("span", { class: "flag", text: "⚑ n" }), " reported by the check"]));
+    if (flags) l.appendChild(el("span", { class: "gap" }, [el("span", { class: "flag", text: "⚑ n" }), " reported by the check"]));
     return l;
   }
 
@@ -239,8 +307,8 @@
     detail.appendChild(el("h2", { text: peer.key + " · " + profileLabel(profile) }));
     if (profile.alias) detail.appendChild(el("p", { class: "note" }, [el("code", { text: profile.name })]));
     detail.appendChild(el("p", { class: "note", text: missing ?
-      num(missing) + " of " + num(peer.size) + " stores no " + (m.kind === "any" ? "source" : m.kind) +
-        " reaches for this kind of order" + (c.conditional ? "; " + num(c.conditional) +
+      num(missing) + " of " + num(peer.size) + " stores " + sourceWords(m).misses +
+        " for this kind of order" + (c.conditional ? "; " + num(c.conditional) +
         " of them are reached only for some items or recipients" : "") + "." :
       "Every store in the group is reached." }));
     if (!missing) return;
@@ -260,7 +328,8 @@
     });
     detail.appendChild(listTable(heads, rows));
     if (c.more) {
-      detail.appendChild(el("p", { class: "note", text: "… and " + num(c.more) + " more. 'fft network check -o json' lists them all." }));
+      detail.appendChild(el("p", { class: "note", text: "… and " + num(c.more) + " more. " + (m.group === "kinds" ?
+        "'fft network check -o json' lists them all." : "'fft network coverage --from <source> --missing' lists them all.") }));
     }
   }
 

@@ -85,7 +85,7 @@ var _ = Describe("a network's view", func() {
 	It("has a column for any source at all, which the supplier fills here", func() {
 		v := europe().view()
 
-		Expect(v.Coverage).To(HaveLen(3))
+		Expect(v.Coverage).To(HaveLen(5), "the kinds', then one per hub")
 		Expect(v.Coverage[2].Kind).To(Equal(network.KindAny))
 		Expect(v.Coverage[2].Cells[0][1]).To(Equal(network.Cell{Have: 11}))
 	})
@@ -199,7 +199,9 @@ var _ = Describe("a view's neighbourhoods", func() {
 	It("explains the facilities the findings name and the stores the cells list", func() {
 		v := europe().view()
 
-		Expect(v.Neighbourhoods).To(HaveLen(1))
+		// BER-11 for its finding, and every store HUB-01 alone misses for a bulky
+		// order, which its own matrix lists.
+		Expect(v.Neighbourhoods).To(HaveLen(21))
 		Expect(v.Neighbourhoods).To(HaveKey("BER-11"))
 		Expect(v.Omitted).To(BeZero())
 	})
@@ -351,7 +353,7 @@ var _ = Describe("a view's neighbourhoods", func() {
 
 		Expect(v.Neighbourhoods).To(HaveLen(1))
 		Expect(v.Neighbourhoods).To(HaveKey("VIE-01"))
-		Expect(v.Omitted).To(Equal(1))
+		Expect(v.Omitted).To(Equal(20), "BER-11 for its finding, and the other stores HUB-01's own matrix lists")
 		Expect(v.Facilities).To(HaveKey("VIE-01"))
 	})
 

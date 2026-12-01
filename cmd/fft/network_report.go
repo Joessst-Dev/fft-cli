@@ -28,6 +28,14 @@ supplier, or any source) reaches. A gap most of a country shares, which no
 outlier rule reports, is the dark row. Choose a cell to list the stores it
 misses.
 
+The heatmap's source can also be each hub on its own, each custom role, and
+each set of sources an expectation's reachableFrom names: "some hub" hides a
+store HUB-02 misses while HUB-01 reaches it. These count what 'fft network
+coverage --from <source>' counts: a store counts as reached when some member
+reaches it, and reach that depends on an item's category or the recipient's
+address does not count. The page carries at most 50 of them, and says which
+sources it leaves out.
+
 Choose a store to see its neighbourhood: every connection that could lead to
 it, as 'fft network reach' lists them, drawn in bundles of the same kind of
 source, result and reason. Where one context entry shuts out two thousand
@@ -202,5 +210,28 @@ func describeReport(deps *Deps, v network.View) {
 		deps.Printer.Notef("It explains the connections of %d facilities; %d more are left out "+
 			"(--max-facilities), and fft network reach --to <facility> explains any of them.",
 			len(v.Neighbourhoods), v.Omitted)
+	}
+	describeSourcesLeftOut(deps, v)
+}
+
+// maxSourcesNamed is how many left-out heatmap sources stderr names; the page
+// names them all.
+const maxSourcesNamed = 10
+
+// describeSourcesLeftOut names the heatmap sources the page has no matrix for,
+// so a source missing from its picker is never taken for one it forgot.
+func describeSourcesLeftOut(deps *Deps, v network.View) {
+	if len(v.SourcesOmitted) > 0 {
+		names := v.SourcesOmitted
+		if len(names) > maxSourcesNamed {
+			names = append(names[:maxSourcesNamed:maxSourcesNamed], "…")
+		}
+		deps.Printer.Notef("The heatmap shows %d sources on their own; %d more are left out (%s), and "+
+			"fft network coverage --from <source> measures any of them.",
+			network.MaxSourceMatrices, len(v.SourcesOmitted), strings.Join(names, ", "))
+	}
+	if len(v.SourcesUnread) > 0 {
+		deps.Printer.Notef("The heatmap has no view of %s: the snapshot's scope did not read their connections.",
+			strings.Join(v.SourcesUnread, ", "))
 	}
 }
