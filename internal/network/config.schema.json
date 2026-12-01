@@ -56,7 +56,7 @@
           ]
         },
         "minSize": {"type": "integer", "minimum": 1, "description": "Smaller groups are not compared."},
-        "share": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "How many of a group must have a kind of source before one without it is reported."}
+        "share": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "How many of a group must have a kind of source, or be in a facility group, before one without it is reported."}
       }
     },
     "profiles": {
@@ -152,7 +152,7 @@
         "properties": {
           "rule": {"type": "string", "minLength": 1, "description": "A rule id, or the name of an expectation."},
           "facility": {"type": "string", "minLength": 1, "description": "The finding's subject: a facility's tenant id, the reference a dangling-ref finding names, or, for config-drift, an order profile such as orderType=express."},
-          "where": {"$ref": "#/$defs/where", "minProperties": 1, "description": "Instead of facility: accept the findings of every facility whose fields match, all of them. Only for rules about a facility: no-source, peer-coverage, expect (and an expectation's name), offline-ref, duplicate-edge."},
+          "where": {"$ref": "#/$defs/where", "minProperties": 1, "description": "Instead of facility: accept the findings of every facility whose fields match, all of them. Only for rules about a facility: no-source, peer-coverage, facility-ungrouped, expect (and an expectation's name), offline-ref, duplicate-edge."},
           "connection": {
             "description": "Instead of facility: accept the findings of the connections this describes. Only for connection-never-delivers, connection-no-cutoff and connection-cost-outlier, whose subject is the source. Every key given must hold.",
             "type": "object",
@@ -184,7 +184,7 @@
         }
       ]
     },
-    "rule": {"enum": ["no-source", "peer-coverage", "expect", "dangling-ref", "offline-ref", "duplicate-edge", "strategy-in-use", "strategy-category", "strategy-inactive", "strategy-expired", "strategy-fallback", "strategy-no-rating", "toolkit-hardcoded-id", "connection-never-delivers", "connection-no-cutoff", "connection-cost-outlier", "config-drift"]},
+    "rule": {"enum": ["no-source", "peer-coverage", "facility-ungrouped", "expect", "dangling-ref", "offline-ref", "duplicate-edge", "strategy-in-use", "strategy-category", "strategy-inactive", "strategy-expired", "strategy-fallback", "strategy-no-rating", "toolkit-hardcoded-id", "connection-never-delivers", "connection-no-cutoff", "connection-cost-outlier", "config-drift"]},
     "role": {
       "description": "hub, store, supplier, or a role defined under roles.",
       "type": "string",
