@@ -43,6 +43,9 @@ type viewSource struct {
 	// named says the matrix lists its members: a role or a set, where a hub is
 	// its own label.
 	named bool
+	// expects names the expectations whose reachableFrom is this set, which
+	// share its matrix.
+	expects []string
 }
 
 // sourceMatrices adds a matrix per hub, per custom role and per set of sources
@@ -193,11 +196,12 @@ func (n *Network) viewSources(cfg Config, roles Roles) []viewSource {
 		key := setKey(set)
 		if k, ok := bySet[key]; ok {
 			out[k].label += ", " + exp.Name
+			out[k].expects = append(out[k].expects, exp.Name)
 			continue
 		}
 		bySet[key] = len(out)
 		out = append(out, viewSource{key: "expect:" + exp.Name, label: exp.Name, group: SourceGroupExpectations,
-			from: fromArg(selectorItems(rf.end())...), members: set, named: true})
+			from: fromArg(selectorItems(rf.end())...), members: set, named: true, expects: []string{exp.Name}})
 	}
 	return out
 }
