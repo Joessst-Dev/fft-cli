@@ -412,11 +412,12 @@
         rulesCell, el("td", null, [command(f, profile)])]));
     });
     detail.appendChild(listTable(heads, rows));
-    // The folded kinds of order miss the same stores, so one of them asks
-    // 'fft network reach' for all.
+    // The folded kinds of order miss the same stores, but 'reach' answers per
+    // profile (a connection can be excluded for another reason), so the command
+    // is built from the first profile's flags and the note says so.
     if (fold.length > 1) {
       detail.appendChild(el("p", { class: "note", text: "Each command asks for " + profileLabel(profile) +
-        "; it stands for all " + num(fold.length) + " kinds of order of this column, which reach the same stores." }));
+        "; the other " + num(fold.length - 1) + " kinds of order of this column miss the same stores, but a connection may be excluded from them for another reason: run 'reach' with their flags to see it." }));
     }
     if (c.more) {
       detail.appendChild(el("p", { class: "note", text: "… and " + num(c.more) + " more. " + (m.group === "kinds" ?
