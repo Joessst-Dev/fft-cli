@@ -263,6 +263,20 @@ var _ = Describe("fft network diff", func() {
 		Expect(c.errOut()).To(ContainSubstring("Skipped connections: the other snapshot has --scope managed"))
 	})
 
+	// The group is the difference here, not the hub: HUB-01 is measured on both
+	// sides, and the note must not say it is measured on one.
+	It("does not say a hub is measured on one side only when just a group of stores is missing", func() {
+		baseSnap.Facilities = append(baseSnap.Facilities,
+			network.Facility{ID: "id-PAR-01", TenantFacilityID: "PAR-01", Type: network.TypeManaged,
+				Status: network.StatusOnline, Country: "FR"})
+		otherSnap = otherTenant(gappySnapshot())
+
+		Expect(diff()).To(Equal(exitcode.OK))
+
+		Expect(c.out()).To(ContainSubstring("PAR-01"))
+		Expect(c.errOut()).NotTo(ContainSubstring("measured in the"))
+	})
+
 	It("exits 2 without --base", func() {
 		Expect(c.run("network", "diff", "--other", other)).To(Equal(exitcode.Usage))
 	})

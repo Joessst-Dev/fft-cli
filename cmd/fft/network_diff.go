@@ -207,25 +207,15 @@ func describeDiff(deps *Deps, d network.Comparison) {
 	deps.Printer.Notef("Facilities: %d differ. Connections: %s differ. Reach: %s differ.",
 		len(d.Facilities), countOf(len(d.Connections), "source"), countOf(len(d.Reach), "row"))
 
-	// A source that has reach rows on one side only is a facility or a hub that
-	// the other side does not have, or does not have as one.
-	var onlyBase, onlyOther []string
-	for _, r := range d.Reach {
-		switch r.Change {
-		case network.DiffOnlyBase:
-			onlyBase = append(onlyBase, r.Source)
-		case network.DiffOnlyOther:
-			onlyOther = append(onlyOther, r.Source)
-		}
-	}
+	// Per source, not per row: a group only one side has stores in makes a row
+	// one-sided for a hub both sides measure.
 	for _, s := range []struct {
 		side  string
 		names []string
-	}{{"base", onlyBase}, {"other", onlyOther}} {
-		names := slices.Compact(s.names)
-		if len(names) > 0 {
+	}{{"base", d.ReachOnlyBase}, {"other", d.ReachOnlyOther}} {
+		if len(s.names) > 0 {
 			deps.Printer.Notef("Reach is measured in the %s snapshot only for %s: %s.", s.side,
-				countOf(len(names), "source"), labelList(names, 10))
+				countOf(len(s.names), "source"), labelList(s.names, 10))
 		}
 	}
 	for _, w := range d.Warnings {

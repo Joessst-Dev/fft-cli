@@ -51,6 +51,11 @@ type Comparison struct {
 	// gives them. It is how many a row can be folded over, not part of the
 	// document.
 	Profiles []string `json:"-"`
+	// ReachOnlyBase and ReachOnlyOther are the sources measured on one side only:
+	// they have no reach row at all on the other. A source that differs in one
+	// group, or in a group the other side has no stores in, is not one of them.
+	ReachOnlyBase  []string `json:"-"`
+	ReachOnlyOther []string `json:"-"`
 	// Skipped is what was not compared, and why. Like a check's, it is for stderr.
 	Skipped []Skipped `json:"-"`
 	// Warnings are what made the comparison less certain than it looks, such as
@@ -188,11 +193,12 @@ func Diff(base, other *Network, baseCfg, otherCfg Config, opts DiffOptions) (Com
 	}
 	out.Warnings = append(out.Warnings, d.base.duplicates...)
 	out.Warnings = append(out.Warnings, d.other.duplicates...)
+	out.Warnings = append(out.Warnings, d.categoryWarnings()...)
 
 	out.Facilities = d.facilities(fields)
 	out.Connections, out.Skipped = d.connections()
 
-	baseCfg, otherCfg, profiles, err := alignProfiles(base, other, baseCfg, otherCfg)
+	baseCfg, otherCfg, profiles, err := alignProfiles(base, other, baseCfg, otherCfg, d.base.categories)
 	if err != nil {
 		return Comparison{}, err
 	}
@@ -200,7 +206,8 @@ func Diff(base, other *Network, baseCfg, otherCfg Config, opts DiffOptions) (Com
 	if err != nil {
 		return Comparison{}, err
 	}
-	out.Reach = reach
+	out.Reach = reach.rows
+	out.ReachOnlyBase, out.ReachOnlyOther = reach.onlyBase, reach.onlyOther
 	out.Profiles = profiles
 	out.Skipped = append(out.Skipped, skipped...)
 	return out, nil
@@ -220,6 +227,10 @@ type diffSide struct {
 	duplicates []string
 	groups     map[string]string
 	categories map[string]string
+	// mapCategories is whether CATEGORY values are compared by tenantCategoryId.
+	// Both sides must be able to, or one side's values would be tenant ids and the
+	// other's platform ids, and every CATEGORY connection would look changed.
+	mapCategories bool
 }
 
 func newDiffSide(name string, n *Network) *diffSide {
@@ -248,7 +259,42 @@ func newDiffSide(name string, n *Network) *diffSide {
 			}
 		}
 	}
+	s.mapCategories = n.snap.ItemCategoriesRead
 	return s
+}
+
+// categoryWarnings says so when the sides cannot both name a category by its
+// tenantCategoryId, which leaves CATEGORY values compared by platform id on both:
+// right for one tenant over time, a false difference between two tenants.
+func (d *differ) categoryWarnings() []string {
+	if d.base.mapCategories && d.other.mapCategories {
+		return nil
+	}
+	d.base.mapCategories, d.other.mapCategories = false, false
+	if !d.base.usesCategories() && !d.other.usesCategories() {
+		return nil
+	}
+	var without []string
+	for _, s := range []*diffSide{d.base, d.other} {
+		if !s.n.snap.ItemCategoriesRead {
+			without = append(without, s.name)
+		}
+	}
+	return []string{fmt.Sprintf(
+		"the %s snapshot has no item categories, so CATEGORY values are compared by platform id and differ between two tenants; take a new snapshot (needs CATEGORY_READ) to compare them by tenantCategoryId",
+		strings.Join(without, " and "))}
+}
+
+// usesCategories is whether any connection of the snapshot has a CATEGORY entry.
+func (s *diffSide) usesCategories() bool {
+	for k := range s.n.snap.Edges {
+		for _, c := range s.n.snap.Edges[k].Context {
+			if c.Type == ContextCategory {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // labels are the facilities' labels, sorted.
@@ -282,9 +328,23 @@ func (s *diffSide) portable(entryType, value string) string {
 	case ContextFacilityGroup:
 		return mapOr(s.groups, value)
 	case ContextCategory:
+		if !s.mapCategories {
+			return value
+		}
 		return mapOr(s.categories, value)
 	}
 	return value
+}
+
+func portableList(m map[string]string, values []string) []string {
+	if len(values) == 0 {
+		return values
+	}
+	out := make([]string, len(values))
+	for i, v := range values {
+		out[i] = mapOr(m, v)
+	}
+	return out
 }
 
 func mapOr(m map[string]string, key string) string {
@@ -631,7 +691,7 @@ func differences(a, b ConnectionSide) ([]string, []SetDiff) {
 // its connections ask for and the orders it routed, and two tenants would
 // compare a test network's kinds of order with production's. So both measure the
 // union, as tag-only profiles, which mean the same on either tenant.
-func alignProfiles(base, other *Network, bc, oc Config) (Config, Config, []string, error) {
+func alignProfiles(base, other *Network, bc, oc Config, categories map[string]string) (Config, Config, []string, error) {
 	if len(bc.Declared) > 0 || len(oc.Declared) > 0 {
 		if len(bc.Declared) != len(oc.Declared) {
 			return bc, oc, nil, badQuery("the two configs declare %d and %d order profiles; they must be the same file",
@@ -639,6 +699,9 @@ func alignProfiles(base, other *Network, bc, oc Config) (Config, Config, []strin
 		}
 		labels := make([]string, len(bc.Declared))
 		for i, p := range bc.Declared {
+			// The config's categories were resolved to the base snapshot's platform ids,
+			// which name nothing on the other tenant.
+			p.Categories = portableList(categories, p.Categories)
 			labels[i] = cmp.Or(p.Alias, p.String())
 		}
 		return bc, oc, labels, nil
@@ -719,7 +782,14 @@ func (m measured) reached(r *CoverageRow) []string {
 	return out
 }
 
-func (d *differ) reach(bc, oc Config, profiles []string, from ConnectionEnd) ([]ReachDiff, []Skipped, error) {
+// reachResult is the reach section: the rows that differ, and the sources only
+// one side measured.
+type reachResult struct {
+	rows                []ReachDiff
+	onlyBase, onlyOther []string
+}
+
+func (d *differ) reach(bc, oc Config, profiles []string, from ConnectionEnd) (reachResult, []Skipped, error) {
 	if from.Role == "" && !from.namesSet() {
 		from.Role = string(KindHub)
 	}
@@ -734,7 +804,7 @@ func (d *differ) reach(bc, oc Config, profiles []string, from ConnectionEnd) ([]
 	}{{d.base, bc}, {d.other, oc}} {
 		set, _, err := s.side.n.coverageSources(from, s.side.n.InferRoles(s.cfg))
 		if err != nil {
-			return nil, nil, err
+			return reachResult{}, nil, err
 		}
 		set.Each(func(i int) { labels[s.side.n.Facility(i).Label()] = true })
 	}
@@ -773,11 +843,11 @@ func (d *differ) reach(bc, oc Config, profiles []string, from ConnectionEnd) ([]
 	}
 	bm, err := d.measure(d.base, bc, by, present(d.base))
 	if err != nil {
-		return nil, nil, err
+		return reachResult{}, nil, err
 	}
 	om, err := d.measure(d.other, oc, by, present(d.other))
 	if err != nil {
-		return nil, nil, err
+		return reachResult{}, nil, err
 	}
 
 	groups := map[string]bool{}
@@ -786,6 +856,26 @@ func (d *differ) reach(bc, oc Config, profiles []string, from ConnectionEnd) ([]
 			groups[g] = true
 		}
 	}
+	// A source is measured on one side only when it has no row at all on the other;
+	// a group one side has no stores in leaves the source measured on both.
+	has := func(m measured) map[string]bool {
+		out := map[string]bool{}
+		for k := range m.rows {
+			out[k.source] = true
+		}
+		return out
+	}
+	bHas, oHas := has(bm), has(om)
+	res := reachResult{}
+	for _, src := range sources {
+		switch {
+		case bHas[src] && !oHas[src]:
+			res.onlyBase = append(res.onlyBase, src)
+		case oHas[src] && !bHas[src]:
+			res.onlyOther = append(res.onlyOther, src)
+		}
+	}
+
 	out := []ReachDiff{}
 	for _, src := range sources {
 		for _, g := range slices.Sorted(mapKeys(groups)) {
@@ -831,7 +921,8 @@ func (d *differ) reach(bc, oc Config, profiles []string, from ConnectionEnd) ([]
 			}
 		}
 	}
-	return out, skipped, nil
+	res.rows = out
+	return res, skipped, nil
 }
 
 func sameReach(a, b *CoverageRow) bool {

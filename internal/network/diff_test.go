@@ -2,6 +2,7 @@ package network_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -318,6 +319,47 @@ var _ = Describe("Diff", func() {
 				OnlyBase: []string{"tenant:" + dangerousGoods}, OnlyOther: []string{"tenant:other-goods"}}}))
 		})
 
+		When("one side has no item categories", func() {
+			var base *world
+
+			BeforeEach(func() {
+				base = newWorld().hub("HUB-01").stores("BER", "DE", 2).
+					edge("cat", "HUB-01", network.Target{Type: network.TypeManaged}, in(network.ContextCategory, id("cat-1"))).
+					withItemCategories(id("cat-1"), dangerousGoods)
+			})
+
+			// A snapshot taken without CATEGORY_READ left its values as platform ids while
+			// the other side's became tenant: ids, so the same tenant looked changed.
+			It("does not report a CATEGORY connection of one tenant, over time, as changed", func() {
+				earlier := otherTenantKeepingIDs(base)
+				earlier.ItemCategories, earlier.ItemCategoriesRead = nil, false
+
+				d := diffOf(earlier, &base.s)
+
+				Expect(d.Connections).To(BeEmpty())
+				Expect(d.Warnings).To(ConsistOf(And(ContainSubstring("base snapshot has no item categories"),
+					ContainSubstring("CATEGORY"))))
+			})
+
+			It("warns, naming both sides, when neither read them", func() {
+				a, b := otherTenantKeepingIDs(base), otherTenantKeepingIDs(base)
+				a.ItemCategories, a.ItemCategoriesRead = nil, false
+				b.ItemCategories, b.ItemCategoriesRead = nil, false
+
+				d := diffOf(a, b)
+
+				Expect(d.Warnings).To(ConsistOf(ContainSubstring("base and other snapshot has no item categories")))
+			})
+
+			It("says nothing when no connection names a category", func() {
+				w := newWorld().hub("HUB-01").stores("BER", "DE", 2).
+					edge("all", "HUB-01", network.Target{Type: network.TypeManaged})
+				w.s.ItemCategoriesRead = false
+
+				Expect(diffOf(&w.s, otherTenant(w)).Warnings).To(BeEmpty())
+			})
+		})
+
 		It("compares excluded facilities by tenant id", func() {
 			w := newWorld().hub("HUB-01").stores("BER", "DE", 3).
 				edge("all", "HUB-01", except(network.TypeManaged, "BER-03"))
@@ -523,6 +565,23 @@ var _ = Describe("Diff", func() {
 				Expect(t.Rows).To(ConsistOf(HaveField("Reached", 5)), "the spec would pass for nothing if the profile reached no store")
 			})
 
+			It("labels an unnamed profile by its tenant: category, not a platform id", func() {
+				base := newWorld().hub("HUB-01").stores("BER", "DE", 5).
+					edge("hazmat", "HUB-01", network.Target{Type: network.TypeManaged}, in(network.ContextCategory, "HAZMAT-BASE")).
+					withItemCategories("HAZMAT-BASE", dangerousGoods)
+				other := otherTenant(base)
+				edgeNamed(other, "hazmat").Context[0].Values = valueSet(other, "HAZMAT-OTHER")
+				other.ItemCategories = []network.ItemCategory{{ID: "HAZMAT-OTHER", TenantID: dangerousGoods}}
+				edgeNamed(other, "hazmat").Target.ExcludedFacilities = []string{bid("BER-01")}
+				text := declaredFile("{categories: [tenant:" + dangerousGoods + "]}")
+
+				d := diffWith(&base.s, other, declared(base, text), declared(&world{s: *other}, text))
+
+				Expect(d.Reach).NotTo(BeEmpty())
+				Expect(d.Reach[0].Profile).To(ContainSubstring("tenant:" + dangerousGoods))
+				Expect(d.Reach[0].Profile).NotTo(ContainSubstring("HAZMAT-BASE"))
+			})
+
 			It("refuses configs that declare a different number of profiles", func() {
 				w := germany()
 				one := network.DefaultConfig()
@@ -536,6 +595,33 @@ var _ = Describe("Diff", func() {
 	})
 })
 
+var _ = Describe("Diff reach sources measured on one side only", func() {
+	It("does not count a hub as one-sided when only a group of stores differs", func() {
+		base := newWorld().hub("HUB-01").stores("BER", "DE", 11).stores("PAR", "FR", 3).
+			edge("h1", "HUB-01", network.Target{Type: network.TypeManaged})
+		other := otherTenant(base)
+		other.Facilities = other.Facilities[:12] // the FR stores are not on the other tenant
+
+		d := diffOf(&base.s, other)
+
+		Expect(d.Reach).To(ConsistOf(HaveField("Change", network.DiffOnlyBase)))
+		Expect(d.ReachOnlyBase).To(BeEmpty(), "HUB-01 is measured on both sides")
+		Expect(d.ReachOnlyOther).To(BeEmpty())
+	})
+
+	It("names a hub whose facility the other side does not have", func() {
+		base := germany()
+		other := otherTenant(base)
+		other.Facilities = slices.DeleteFunc(other.Facilities, func(f network.Facility) bool { return f.Label() == "HUB-01" })
+		other.Edges = slicesDeleteSource(other.Edges, bid("HUB-01"))
+
+		d := diffOf(&base.s, other)
+
+		Expect(d.ReachOnlyBase).To(Equal([]string{"HUB-01"}))
+		Expect(d.ReachOnlyOther).To(BeEmpty())
+	})
+})
+
 // slicesDeleteSource drops the connections of one source, as a crawl that did
 // not read it would have.
 func slicesDeleteSource(edges []network.Edge, source string) []network.Edge {
@@ -545,5 +631,16 @@ func slicesDeleteSource(edges []network.Edge, source string) []network.Edge {
 			out = append(out, e)
 		}
 	}
+	return out
+}
+
+// otherTenantKeepingIDs is a copy of the snapshot with every platform id intact:
+// the same tenant, as a later or earlier snapshot of it.
+func otherTenantKeepingIDs(w *world) *network.Snapshot {
+	GinkgoHelper()
+	raw, err := json.Marshal(&w.s)
+	Expect(err).NotTo(HaveOccurred())
+	out := &network.Snapshot{}
+	Expect(json.Unmarshal(raw, out)).To(Succeed())
 	return out
 }
