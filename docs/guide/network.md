@@ -346,7 +346,13 @@ sources the snapshot's scope did not read.
 Choosing a store opens its neighbourhood: what `reach` lists, counted into bundles of one
 kind of source, result and reason, and drawn as lines into the store. It explains every
 facility a finding names and the stores the cells list, up to `--max-facilities` (500);
-`--facility BER-01` adds one.
+`--facility BER-01` adds one. For each store a cell lists, the cell's detail says why the
+heatmap's sources miss it: a line per source (`HUB-01: no connection could lead here`,
+`HUB-02: excluded: FACILITY NOT lists it`), the same reasons `reach --to` gives for that
+store and kind of order. A source set of more than 20 (the suppliers, any source, a large
+role) is bundled instead, by what the sources' connections do (`4,210 suppliers: no
+connection could lead here`), the five largest bundles. A store `--max-facilities` left out
+keeps only the `reach` command.
 
 - **You read `-o json`**, the data the page draws: `coverage[].cells[peer][profile]` with
   `have`, `missing` (at most 200 labels, `more` counts the rest) and `flagged`, the missing
@@ -362,7 +368,12 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
   `label`, `group` and `from`.
   `neighbourhoods[label]`, whose `sets[profiles[k]]` are
   the bundles for `profiles[k]`, each with `kind`, `result`, `reason`, `count` and up to
-  20 `sources`.
+  20 `sources`. Its `missed[source]`, for each matrix whose cells list the store, says
+  why that matrix's sources miss it. A matrix of up to 20 sources lists them in `sources`
+  (`itself` when the store is one of them), and `bySource[label][set]` holds each one's
+  reasons: indexes into `sets[set]`, empty when none of its connections could lead to the
+  store. A larger matrix has `bundled[set].lines` instead, each with up to 3 `sources`, a
+  `count` and the same `bundles` indexes; `more` counts the sources past the fifth line.
   Give the user the page's path to open.
 - It sends no request and exits 0 whatever it shows; `check` is the gate.
 - The page is the tenant's network, like the snapshot: never put it in a repository or

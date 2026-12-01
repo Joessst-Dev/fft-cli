@@ -163,6 +163,11 @@ table.list td.result, table.list td.id { white-space: nowrap; }
 /* A shell line: words stay whole when it wraps, and a button copies it. */
 .command { display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 code.cmd span { white-space: nowrap; }
+/* Why a cell's store is not reached: a line per source, the command behind it. */
+.why-lines { margin: 0; padding-left: 1.1em; }
+.why-lines li + li { margin-top: 2px; }
+.why details { margin-top: 4px; }
+.why summary { color: var(--text-secondary); font-size: 13px; cursor: pointer; min-height: 24px; }
 button.copy {
   font: inherit; font-size: 12px; color: var(--text-primary); background: var(--surface-1);
   border: 1px solid var(--axis); border-radius: 4px; padding: 0 8px; cursor: pointer;

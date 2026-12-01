@@ -14,7 +14,9 @@ kinds of order) and a coverage heatmap: one row per peer group of stores, one
 column per kind of order, each cell the share of the group's stores a hub (or a
 supplier, or any source) reaches. A gap most of a country shares, which no
 outlier rule reports, is the dark row. Choose a cell to list the stores it
-misses.
+misses, each with why: a line per source of the heatmap, the reasons 'fft
+network reach --to' gives ("HUB-02: excluded: FACILITY NOT lists it"), or for a
+large set of sources, the sources bundled by what their connections do.
 
 The heatmap's source can also be each hub on its own, each custom role, and
 each set of sources an expectation's reachableFrom names: "some hub" hides a

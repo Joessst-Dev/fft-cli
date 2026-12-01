@@ -334,7 +334,7 @@
       (f.rules || []).forEach(function (r) { rules.appendChild(el("code", { text: r })); rules.appendChild(document.createTextNode(" ")); });
       var rulesCell = el("td", { class: "rules-cell" }, [rules]);
       rows.appendChild(labelled(heads, [el("td", { class: "id" }, [facilityLink(label, state.cell[1])]), el("td", { text: f.name || "" }),
-        rulesCell, el("td", null, [command(f, profile)])]));
+        rulesCell, whyCell(label, f, profile, m, state.cell[1])]));
     });
     detail.appendChild(listTable(heads, rows));
     if (c.more) {
@@ -344,6 +344,68 @@
         "'fft network coverage --from <source> --missing' lists them all, naming the sources " +
         "(" + (m.sources || []).join(", ") + (m.sourceCount > (m.sources || []).length ? ", …" : "") + ") as its facilities.") }));
     }
+  }
+
+  // whyCell says why the matrix's sources miss a store: a line per source, or
+  // on a large matrix per bundle of sources. Go sorted the sources into the
+  // bundles 'fft network reach --to' lists for them; this only words the lines.
+  // The command stays behind them, for each connection with its id.
+  function whyCell(label, f, profile, m, pi) {
+    var box = el("div", { class: "why" });
+    var n = neighbourhoodOf(label);
+    var by = n && n.missed && hasOwn.call(n.missed, m.source) ? n.missed[m.source] : null;
+    var set = n ? n.profiles[pi] : -1;
+    var lines = by ? missedLines(label, by, n, set, m) : null;
+    if (!lines) {
+      box.appendChild(el("p", { class: "note", text: n ? "Run this to see why:" :
+        "Not explained on this page: --max-facilities left it out of the " + num(neighbourhoods.length) +
+        " facilities it explains. Run this to see why:" }));
+      box.appendChild(command(f, profile));
+      return el("td", null, [box]);
+    }
+    var list = el("ul", { class: "why-lines" });
+    lines.forEach(function (l) { list.appendChild(el("li", l.note ? { class: "note" } : null, l.parts)); });
+    box.appendChild(list);
+    box.appendChild(el("details", null, [el("summary", { text: "Each connection, with its id" }), command(f, profile)]));
+    return el("td", null, [box]);
+  }
+  var missedNoun = { hub: ["hub", "hubs"], supplier: ["supplier", "suppliers"] };
+  var missedResult = { applies: "applies", conditional: "only for some items or recipients", excluded: "excluded" };
+  // missedLines words a MissedBy for one set of bundles, or is null when Go
+  // left that set unexplained.
+  function missedLines(label, by, n, set, m) {
+    var bundles = n.sets[set] || [];
+    var why = function (ks) {
+      if (!ks.length) return "no connection could lead here: none names it, and none is a wildcard of its type";
+      return ks.map(function (k) {
+        var b = bundles[k];
+        return resultIcon[b.result] + " " + missedResult[b.result] + ": " + b.reason;
+      }).join("; ");
+    };
+    var out = [];
+    if (by.itself) out.push({ parts: [el("code", { text: label }), ": the store itself, which is never its own source"] });
+    if (by.sources) {
+      for (var i = 0; i < by.sources.length; i++) {
+        var s = by.sources[i];
+        var ks = n.bySource && hasOwn.call(n.bySource, s) ? n.bySource[s][set] : null;
+        if (!ks) return null;
+        out.push({ parts: [el("code", { text: s }), ": " + why(ks)] });
+      }
+      return out;
+    }
+    var b = by.bundled && by.bundled[set];
+    if (!b) return null;
+    var noun = missedNoun[m.kind] || ["source", "sources"];
+    b.lines.forEach(function (l) {
+      var who = l.count === 1 ? el("code", { text: l.sources[0] }) :
+        el("span", { text: num(l.count) + " " + noun[1] + " (" + l.sources.join(", ") +
+          (l.count > l.sources.length ? ", …" : "") + ")" });
+      out.push({ parts: [who, ": " + why(l.bundles)] });
+    });
+    if (b.more) {
+      out.push({ note: true, parts: ["… and " + num(b.more) + " more " + noun[b.more === 1 ? 0 : 1] + " for other reasons."] });
+    }
+    return out;
   }
 
   // listTable and labelled build a table whose cells carry their column's name,
@@ -421,6 +483,7 @@
   function explained(label) {
     return label != null && hasOwn.call(view.neighbourhoods || {}, label);
   }
+  function neighbourhoodOf(label) { return explained(label) ? view.neighbourhoods[label] : null; }
   function hashFor(label, profile) {
     return "#facility=" + encodeURIComponent(label) + "&profile=" + profile;
   }
@@ -473,7 +536,7 @@
     }
 
     var f = view.facilities[at.label] || {};
-    var n = view.neighbourhoods[at.label];
+    var n = neighbourhoodOf(at.label);
     var profile = view.profiles[at.profile];
     var bundles = n.sets[n.profiles[at.profile]] || [];
     var count = { applies: 0, conditional: 0, excluded: 0 };

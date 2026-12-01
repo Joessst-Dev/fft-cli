@@ -59,7 +59,9 @@ type viewSource struct {
 // recipient's address does not count (Conditional stays zero), and a source is
 // not its own source, so a store in the set is reached only if another member
 // reaches it, as the expectation would report it.
-func (n *Network) sourceMatrices(v *View, cfg Config, r Report) {
+//
+// It returns the members of each matrix it adds, by CoverageMatrix.Source.
+func (n *Network) sourceMatrices(v *View, cfg Config, r Report) map[string]Bitset {
 	all := n.viewSources(cfg, r.Roles)
 
 	// A source whose connections the crawl did not read would show "reaches
@@ -88,7 +90,7 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report) {
 	}
 	sources = slices.DeleteFunc(sources, func(s viewSource) bool { return !kept[s.key] })
 	if len(sources) == 0 {
-		return
+		return nil
 	}
 
 	union := n.empty()
@@ -150,6 +152,11 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report) {
 		}
 		v.Coverage = append(v.Coverage, m)
 	}
+	members := make(map[string]Bitset, len(sources))
+	for _, src := range sources {
+		members[src.key] = src.members
+	}
+	return members
 }
 
 // viewSources are the per-source matrices a view could carry, in the order the

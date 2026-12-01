@@ -226,6 +226,13 @@ func BundleReason(why string) string { return entryPosition.ReplaceAllString(why
 // the work is classes, not connections: a report explains hundreds of
 // facilities for several kinds of order.
 func (n *Network) bundlesTo(classes []*edgeClass, i int, p Profile) []Bundle {
+	bundles, _ := n.bundleSources(classes, i, p)
+	return bundles
+}
+
+// bundleSources is bundlesTo, with each bundle's sources in full: sources[k]
+// is every source of bundles[k], which Bundle.Sources names only the first of.
+func (n *Network) bundleSources(classes []*edgeClass, i int, p Profile) (bundles []Bundle, sources []Bitset) {
 	f := n.Facility(i)
 	type key struct {
 		kind           Kind
@@ -297,7 +304,8 @@ func (n *Network) bundlesTo(classes []*edgeClass, i int, p Profile) []Bundle {
 			cmp.Compare(kinds[a.bundle.Kind], kinds[b.bundle.Kind]),
 			cmp.Compare(b.bundle.Count, a.bundle.Count), strings.Compare(a.bundle.Reason, b.bundle.Reason))
 	})
-	bundles := make([]Bundle, len(out))
+	bundles = make([]Bundle, len(out))
+	sources = make([]Bitset, len(out))
 	for k, a := range out {
 		// The facility sources none of its own connections into itself.
 		if a.sources.Has(i) {
@@ -313,6 +321,7 @@ func (n *Network) bundlesTo(classes []*edgeClass, i int, p Profile) []Bundle {
 		})
 		slices.Sort(b.Sources)
 		bundles[k] = b
+		sources[k] = a.sources
 	}
-	return bundles
+	return bundles, sources
 }
