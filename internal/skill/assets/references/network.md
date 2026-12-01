@@ -336,6 +336,9 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
   stores the check reported; and `neighbourhoods[label]`, whose `sets[profiles[k]]` are
   the bundles for `profiles[k]`, each with `kind`, `result`, `reason`, `count` and up to
   20 `sources`.
+  `decided` says what the page drew with: `configFile` as `--config` gave it (an absolute
+  path by its file name only), `configBase` as its `extends:` wrote it, and how many
+  `expectations` and `suppressions` in force, the counts `check` prints on stderr.
   Give the user the page's path to open.
 - It sends no request and exits 0 whatever it shows; `check` is the gate.
 - The page is the tenant's network, like the snapshot: never put it in a repository or
