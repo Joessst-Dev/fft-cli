@@ -331,6 +331,18 @@ one column per kind of order, each cell the share of the group's stores a hub, a
 or any source reaches. A gap a whole country shares, which `peer-coverage` does not report
 because it is no outlier, is a dark row there.
 
+The heatmap's source can also be one hub on its own (when there are several), a custom role,
+or a set of sources an expectation's `reachableFrom` names by facilities, type or where:
+"some hub" hides a store HUB-02 misses as long as HUB-01 reaches it, and HUB-02's own
+heatmap shows it. These count what `fft network coverage --from <source>` counts. A store
+counts as reached when some member of the role or set reaches it, and reach that depends
+on an item's category or the recipient's address does not count. A store that is itself
+in the set counts as missed unless another member reaches it. The expectation's
+`maxTransitDays` and `maxCost` are not applied, and expectations that name the same
+facilities share one heatmap. An expectation that names a role is that role's heatmap.
+The page carries at most 50 of these; it and stderr name the sources it leaves out, and the
+sources the snapshot's scope did not read.
+
 With a config file, a Suppressed section lists each suppression in force with what it
 matches, its reason, its `until` date and how many findings it suppressed, marks one whose
 date is within 30 days of the day the page is opened, and lists expired ones apart.
@@ -342,11 +354,27 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
 
 - **You read `-o json`**, the data the page draws: `coverage[].cells[peer][profile]` with
   `have`, `missing` (at most 200 labels, `more` counts the rest) and `flagged`, the missing
-  stores the check reported; and `neighbourhoods[label]`, whose `sets[profiles[k]]` are
+  stores the check reported. Each matrix has a `source` (`kind:hub`, `hub:HUB-02`,
+  `role:<name>`, `expect:<name>`), a `label` and a `group` (`kinds`, `hubs`, `roles`,
+  `expectations`). The others also carry `from`, the argument that makes
+  `fft network coverage --from` count the same matrix (`HUB-02`, `role:xd`,
+  `type:SUPPLIER`); it is absent when the sources have no portable spelling, and a role's
+  bare `label` is not a valid `--from`. Only the kinds' matrices carry `kind`, so
+  `select(.kind == "hub")` still finds the one for all hubs. The others name at most 20
+  missing stores per cell and leave `flagged` and `conditional` at 0.
+  `sourcesOmitted` and `sourcesUnread` list the sources with no matrix, each with its
+  `label`, `group` and `from`.
+  `neighbourhoods[label]`, whose `sets[profiles[k]]` are
   the bundles for `profiles[k]`, each with `kind`, `result`, `reason`, `count` and up to
-  20 `sources`. `suppressions[]` are the config's suppressions in force, in file order,
-  each with `rule`, `matches`, `reason`, `until` and `count`, the findings it suppressed
-  (each finding counts for the first one that accepts it, so the counts add up to
+  20 `sources`. `decided.profilesFrom` says where the kinds of order came from
+  (`declared`, `orders` with `decided.routedOrders`, or `connections`), as `check`'s
+  `Order profiles:` line on stderr does.
+  `decided` says what the page drew with: `configFile` as `--config` gave it (an absolute
+  path by its file name only), `configBase` as its `extends:` wrote it, and how many
+  `expectations` and `suppressions` in force, the counts `check` prints on stderr.
+  `suppressions[]` are the config's suppressions in force, in file order, each with
+  `rule`, `matches`, `reason`, `until` and `count`, the findings it suppressed (each
+  finding counts for the first one that accepts it, so the counts add up to
   `suppressed`); `expiredSuppressions[]` are those whose `until` has passed.
   Give the user the page's path to open.
 - It sends no request and exits 0 whatever it shows; `check` is the gate.

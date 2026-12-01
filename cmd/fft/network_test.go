@@ -1171,6 +1171,148 @@ var _ = Describe("fft network report", func() {
 		Expect(v.Neighbourhoods).To(HaveKey("BER-03"))
 	})
 
+	It("carries a matrix per hub, per role and per expectation's sources under -o json, the kinds' still marked by kind", func() {
+		// A second hub, which reaches every store: "some hub" then misses none,
+		// and only HUB-01's own matrix shows BER-11.
+		s := gappySnapshot()
+		s.Facilities = append(s.Facilities, network.Facility{ID: "id-HUB-02", TenantFacilityID: "HUB-02",
+			Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE"})
+		s.Edges = append(s.Edges, network.Edge{ID: "h2", Source: "id-HUB-02", Target: network.Target{Type: network.TypeManaged}})
+		Expect(network.Save(path, s)).To(Succeed())
+		config := filepath.Join(dir, network.DefaultConfigFile)
+		Expect(os.WriteFile(config, []byte(`version: 1
+roles:
+  xd: {facilities: [SUP-01]}
+expect:
+  - name: hub-01-lane
+    for: {role: store}
+    reachableFrom: {facilities: [HUB-01], atLeast: 1}
+`), 0o600)).To(Succeed())
+
+		Expect(c.run("network", "report", "--snapshot", path, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
+
+		var v network.View
+		Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+		sources := map[string]network.CoverageMatrix{}
+		kinds := []network.Kind{}
+		for _, m := range v.Coverage {
+			sources[m.Source] = m
+			if m.Kind != "" {
+				kinds = append(kinds, m.Kind)
+			}
+		}
+		Expect(kinds).To(Equal([]network.Kind{network.KindHub, network.KindSupplier, network.KindAny}))
+		Expect(sources).To(HaveKey("hub:HUB-01"))
+		Expect(sources).To(HaveKey("hub:HUB-02"))
+		Expect(sources).To(HaveKey("role:xd"))
+		Expect(sources).To(HaveKey("expect:hub-01-lane"))
+		Expect(sources["kind:hub"].Cells[0][0].Have).To(Equal(11))
+		Expect(sources["hub:HUB-01"].Cells[0][0].Missing).To(Equal([]string{"BER-11"}))
+		Expect(sources["expect:hub-01-lane"].Group).To(Equal(network.SourceGroupExpectations))
+		Expect(sources["expect:hub-01-lane"].Cells).To(Equal(sources["hub:HUB-01"].Cells))
+		// jq '.coverage[] | select(.kind == "hub")' still finds one matrix: the
+		// others carry no kind at all.
+		var raw struct {
+			Coverage []map[string]any `json:"coverage"`
+		}
+		Expect(json.Unmarshal([]byte(c.out()), &raw)).To(Succeed())
+		hubs := 0
+		for _, m := range raw.Coverage {
+			if m["kind"] == "hub" {
+				hubs++
+			}
+			if m["group"] != network.SourceGroupKinds {
+				Expect(m).NotTo(HaveKey("kind"))
+			}
+		}
+		Expect(hubs).To(Equal(1))
+	})
+
+	// A hint that names a source must name it in the form 'coverage --from'
+	// reads: the label of a role is a bare name that --from takes for a facility
+	// id, and answers with an empty table and exit 0, not an error.
+	It("gives each per-source matrix the --from argument that measures it, and it counts the same", func() {
+		s := gappySnapshot()
+		s.Facilities = append(s.Facilities, network.Facility{ID: "id-HUB-02", TenantFacilityID: "HUB-02",
+			Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE"})
+		s.Edges = append(s.Edges, network.Edge{ID: "h2", Source: "id-HUB-02",
+			Target: network.Target{Type: network.TypeManaged, ExcludedFacilities: []string{"id-BER-10", "id-BER-11"}}})
+		Expect(network.Save(path, s)).To(Succeed())
+		config := filepath.Join(dir, network.DefaultConfigFile)
+		Expect(os.WriteFile(config, []byte(`version: 1
+roles:
+  xd: {facilities: [SUP-01]}
+expect:
+  - name: hub-02-lane
+    for: {role: store}
+    reachableFrom: {facilities: [HUB-02], atLeast: 1}
+  - name: any-supplier
+    for: {role: store}
+    reachableFrom: {type: SUPPLIER, atLeast: 1}
+`), 0o600)).To(Succeed())
+		Expect(c.run("network", "report", "--snapshot", path, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
+		var v network.View
+		Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+
+		from := map[string]string{}
+		for _, m := range v.Coverage {
+			from[m.Source] = m.From
+		}
+		Expect(from).To(Equal(map[string]string{
+			"kind:hub": "", "kind:supplier": "", "kind:any": "",
+			"hub:HUB-01": "HUB-01", "hub:HUB-02": "HUB-02", "role:xd": "role:xd",
+			"expect:hub-02-lane": "HUB-02", "expect:any-supplier": "type:SUPPLIER",
+		}))
+
+		// Each source here has one member, so a coverage row is the matrix's cell.
+		for _, m := range v.Coverage {
+			if m.From == "" {
+				continue
+			}
+			c.stderr.Reset()
+			c.stdout.Reset()
+			Expect(c.run("network", "coverage", "--snapshot", path, "--config", config, "--from", m.From, "-o", "json")).
+				To(Equal(exitcode.OK), m.Source)
+			var rows []network.CoverageRow
+			Expect(json.Unmarshal([]byte(c.out()), &rows)).To(Succeed(), m.Source)
+			Expect(rows).NotTo(BeEmpty(), m.Source)
+			for _, row := range rows {
+				pi, gi := -1, -1
+				for k, p := range v.Profiles {
+					if p.Name == row.Profile {
+						pi = k
+					}
+				}
+				for k, p := range v.Peers {
+					if p.Key == row.Group {
+						gi = k
+					}
+				}
+				Expect(pi).To(BeNumerically(">=", 0), m.Source)
+				Expect(gi).To(BeNumerically(">=", 0), m.Source)
+				Expect(m.Cells[gi][pi].Have).To(Equal(row.Reached), m.Source+" / "+row.Group+" / "+row.Profile)
+			}
+		}
+	})
+
+	It("says on stderr which sources the heatmap has no matrix of, when there are too many to carry", func() {
+		s := gappySnapshot()
+		for i := 1; i <= network.MaxSourceMatrices+1; i++ {
+			hub := fmt.Sprintf("HUB-X%02d", i)
+			s.Facilities = append(s.Facilities, network.Facility{ID: "id-" + hub, TenantFacilityID: hub,
+				Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE"})
+			s.Edges = append(s.Edges, network.Edge{ID: "x" + hub, Source: "id-" + hub, Target: network.Target{Type: network.TypeManaged}})
+		}
+		Expect(network.Save(path, s)).To(Succeed())
+
+		Expect(c.run("network", "report", "--snapshot", path)).To(Equal(exitcode.OK))
+
+		Expect(c.errOut()).To(ContainSubstring(fmt.Sprintf(
+			"The heatmap shows %d sources on their own; 2 more are left out, and "+
+				"fft network coverage --from <source> measures any of them: --from HUB-X50; --from HUB-X51.",
+			network.MaxSourceMatrices)))
+	})
+
 	It("lists the suppressions in force with their counts under -o json, and the expired ones apart", func() {
 		config := filepath.Join(dir, "fft-network.yaml")
 		Expect(os.WriteFile(config, []byte("version: 1\nsuppress:\n"+
@@ -1213,5 +1355,93 @@ var _ = Describe("fft network report", func() {
 		c.run("network", "report", "--snapshot", path)
 
 		Expect(api.recorded()).To(BeEmpty())
+	})
+
+	// The page's "Config file" line once read fft-network.yaml whatever --config
+	// named, and never the base; with one config per tenant, a report did not
+	// say which it was drawn with. These read the JSON by its names, which are
+	// the interface jq scripts use.
+	Describe("the config file it names", func() {
+		write := func(name, text string) {
+			GinkgoHelper()
+			file := filepath.Join(dir, name)
+			Expect(os.MkdirAll(filepath.Dir(file), 0o700)).To(Succeed())
+			Expect(os.WriteFile(file, []byte(text), 0o600)).To(Succeed())
+		}
+		decided := func(args ...string) map[string]any {
+			GinkgoHelper()
+			Expect(c.run(append([]string{"network", "report", "--snapshot", path, "-o", "json"}, args...)...)).
+				To(Equal(exitcode.OK))
+			var v struct{ Decided map[string]any }
+			Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+			return v.Decided
+		}
+
+		BeforeEach(func() {
+			// --config is relative to where fft runs, as a user types it.
+			GinkgoT().Chdir(dir)
+		})
+
+		It("is the file --config named, not the default", func() {
+			write("other.yaml", "version: 1\n")
+
+			d := decided("--config", "other.yaml")
+
+			Expect(d).To(HaveKeyWithValue("fromFile", true))
+			Expect(d).To(HaveKeyWithValue("configFile", "other.yaml"))
+			Expect(d).NotTo(HaveKey("configBase"))
+		})
+
+		It("is the default file when --config is not given and it exists", func() {
+			write(network.DefaultConfigFile, "version: 1\n")
+
+			Expect(decided()).To(HaveKeyWithValue("configFile", network.DefaultConfigFile))
+		})
+
+		It("names the base the config extends, as its extends: wrote it", func() {
+			write("base.yaml", "version: 1\n")
+			write(filepath.Join("tenants", "test.yaml"), "version: 1\nextends: ../base.yaml\n")
+
+			d := decided("--config", filepath.Join("tenants", "test.yaml"))
+
+			Expect(d).To(HaveKeyWithValue("configFile", filepath.Join("tenants", "test.yaml")))
+			Expect(d).To(HaveKeyWithValue("configBase", "../base.yaml"))
+		})
+
+		It("names an absolute --config by its file name, so a shared page carries no home directory", func() {
+			write("base.yaml", "version: 1\n")
+			write("other.yaml", "version: 1\nextends: base.yaml\n")
+
+			d := decided("--config", filepath.Join(dir, "other.yaml"))
+
+			Expect(d).To(HaveKeyWithValue("configFile", "other.yaml"))
+			Expect(d).To(HaveKeyWithValue("configBase", "base.yaml"))
+			Expect(c.out()).NotTo(ContainSubstring(dir))
+		})
+
+		It("names none without a config file, and says nothing came from one", func() {
+			d := decided()
+
+			Expect(d).To(HaveKeyWithValue("fromFile", false))
+			Expect(d).NotTo(HaveKey("configFile"))
+			Expect(d).NotTo(HaveKey("configBase"))
+		})
+
+		It("counts the expectations and the suppressions in force as check does on stderr", func() {
+			write("base.yaml", "version: 1\nsuppress:\n"+
+				"  - {rule: offline-ref, facility: OLD-01, reason: reopens in spring, until: 2099-03-01}\n"+
+				"  - {rule: peer-coverage, facility: BER-11, reason: expired, until: 2020-03-01}\n")
+			write("other.yaml", "version: 1\nextends: base.yaml\nexpect:\n"+
+				"  - name: both\n    for: {role: store}\n    reachableFrom: {facilities: [HUB-01, SUP-01], atLeast: 2}\n")
+
+			c.run("network", "check", "--snapshot", path, "--config", "other.yaml")
+			Expect(c.errOut()).To(ContainSubstring("1 expectation, 1 suppression in force."))
+			c = newCLI()
+
+			d := decided("--config", "other.yaml")
+
+			Expect(d).To(HaveKeyWithValue("expectations", BeNumerically("==", 1)))
+			Expect(d).To(HaveKeyWithValue("suppressions", BeNumerically("==", 1)))
+		})
 	})
 })

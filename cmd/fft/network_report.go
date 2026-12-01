@@ -28,6 +28,14 @@ supplier, or any source) reaches. A gap most of a country shares, which no
 outlier rule reports, is the dark row. Choose a cell to list the stores it
 misses.
 
+The heatmap's source can also be each hub on its own, each custom role, and
+each set of sources an expectation's reachableFrom names: "some hub" hides a
+store HUB-02 misses while HUB-01 reaches it. These count what 'fft network
+coverage --from <source>' counts: a store counts as reached when some member
+reaches it, and reach that depends on an item's category or the recipient's
+address does not count. The page carries at most 50 of them, and says which
+sources it leaves out.
+
 Choose a store to see its neighbourhood: every connection that could lead to
 it, as 'fft network reach' lists them, drawn in bundles of the same kind of
 source, result and reason. Where one context entry shuts out two thousand
@@ -43,9 +51,10 @@ page is opened is marked; expired ones, which suppress nothing, are listed apart
   fft network report --facility BER-01 --out gaps.html
   fft network report -o json | jq '.coverage[] | select(.kind == "hub")'
 
-Every number is the check's own, from the same snapshot and fft-network.yaml;
-the page only draws them. It is one file with nothing to fetch: it needs no
-server, works offline, and its Content-Security-Policy forbids it any request.
+Every number is the check's own, from the same snapshot and config file; the
+page only draws them, and names the config file (and any base it extends) it
+was drawn with. It is one file with nothing to fetch: it needs no server, works
+offline, and its Content-Security-Policy forbids it any request.
 
 The report holds the tenant's network, as the snapshot does. It is written
 next to the snapshot, in the cache directory, readable by its owner only; keep
@@ -102,6 +111,7 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 				now := time.Now()
 				cfg = lf.Settings(now)
 				opts.ExpiredSuppressions = lf.ExpiredSuppressions(now)
+				opts.ConfigFile, opts.ConfigBase = reportConfigNames(lf)
 			}
 
 			for _, ref := range facilities {
@@ -175,6 +185,28 @@ func reportPathFor(path string) string {
 	return path + ".report.html"
 }
 
+// reportConfigNames is how the page names the config file and the base it
+// extends: the file as --config gave it, the base as its extends: wrote it.
+// The page is a file people pass around, so neither is made absolute, which
+// would carry the user's home directory along; an absolute --config is named
+// by its file name for the same reason.
+func reportConfigNames(lf *network.LoadedFile) (file, base string) {
+	file = lf.Path
+	if filepath.IsAbs(file) {
+		file = filepath.Base(file)
+	}
+	if lf.Base == "" {
+		return file, ""
+	}
+	// Base is the config's directory joined with what extends: says, so this
+	// takes the join back off.
+	rel, err := filepath.Rel(filepath.Dir(lf.Path), lf.Base)
+	if err != nil {
+		return file, filepath.Base(lf.Base)
+	}
+	return file, filepath.ToSlash(rel)
+}
+
 // enclosingRepo is the root of the git working tree path would be written
 // into, or "" when there is none. A report is the tenant's whole network, and
 // a file in a working tree is one 'git add .' away from a public repository.
@@ -212,4 +244,51 @@ func describeReport(deps *Deps, v network.View) {
 			"(--max-facilities), and fft network reach --to <facility> explains any of them.",
 			len(v.Neighbourhoods), v.Omitted)
 	}
+	describeSourcesLeftOut(deps, v)
+}
+
+// maxSourcesNamed is how many left-out heatmap sources stderr names; the page
+// names them all.
+const maxSourcesNamed = 10
+
+// describeSourcesLeftOut names the heatmap sources the page has no matrix for,
+// so a source missing from its picker is never taken for one it forgot.
+//
+// A source is named by the --from argument that measures it, not by its label: a
+// role's label is a bare name that --from reads as a facility id, and
+// 'coverage --from xd' answers an empty table with exit 0 instead of an error.
+func describeSourcesLeftOut(deps *Deps, v network.View) {
+	if len(v.SourcesOmitted) > 0 {
+		names := leftOutNames(v.SourcesOmitted, true)
+		if len(names) > maxSourcesNamed {
+			names = append(names[:maxSourcesNamed:maxSourcesNamed], "…")
+		}
+		deps.Printer.Notef("The heatmap shows %d sources on their own; %d more are left out, and "+
+			"fft network coverage --from <source> measures any of them: %s.",
+			network.MaxSourceMatrices, len(v.SourcesOmitted), strings.Join(names, "; "))
+	}
+	if len(v.SourcesUnread) > 0 {
+		deps.Printer.Notef("The heatmap has no view of %s: the snapshot's scope did not read their connections.",
+			strings.Join(leftOutNames(v.SourcesUnread, false), "; "))
+	}
+}
+
+// leftOutNames is each source as its --from argument (with the flag, when
+// asked), or, where it has no portable spelling, as its label and what to name
+// by hand.
+func leftOutNames(sources []network.LeftOutSource, flag bool) []string {
+	out := make([]string, len(sources))
+	for i, s := range sources {
+		switch {
+		case s.From != "" && flag:
+			out[i] = "--from " + s.From
+		case s.From != "":
+			out[i] = s.From
+		case s.Group == network.SourceGroupExpectations:
+			out[i] = s.Label + " (the sources its reachableFrom names)"
+		default:
+			out[i] = s.Label + " (no --from spelling: name its facilities)"
+		}
+	}
+	return out
 }

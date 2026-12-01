@@ -99,6 +99,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 }
 .segmented button:last-child { border-right: 0; }
 .segmented button[aria-pressed="true"] { background: var(--accent); color: #ffffff; }
+/* A list of sources beside the kinds: it reads as chosen when its source is. */
+.picker { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.picker.active select { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 
 .scroll { overflow: auto; max-height: 70vh; }
 table.heat { border-collapse: separate; border-spacing: 2px; font-variant-numeric: tabular-nums; }
@@ -216,6 +219,9 @@ a { color: var(--accent); }
   .legend .swatch { width: 22px; }
   .controls { gap: 8px; }
   .controls input, .controls select { flex: 1 1 100%; min-width: 0; }
+  .controls .picker { flex: 1 1 100%; min-width: 0; }
+  .controls .picker span { flex: 0 0 7.5em; }
+  .controls .picker select { flex: 1 1 auto; width: 0; }
 
   table.list thead { display: none; }
   table.list, table.list tbody, table.list tr, table.list td { display: block; }

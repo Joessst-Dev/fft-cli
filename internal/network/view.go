@@ -39,8 +39,15 @@ type View struct {
 	// check uses: largest group first, most common kind of order first.
 	Peers    []ViewPeer    `json:"peers"`
 	Profiles []ViewProfile `json:"profiles"`
-	// Coverage is one matrix per kind of source, hubs first.
+	// Coverage is one matrix per kind of source, hubs first, then one per
+	// source a reader may want on its own: each hub, each custom role, each set
+	// of sources an expectation's reachableFrom names (see [CoverageMatrix.Group]).
 	Coverage []CoverageMatrix `json:"coverage"`
+	// SourcesOmitted are the per-source matrices MaxSourceMatrices left out, and
+	// SourcesUnread those the snapshot's scope did: a matrix of a source whose
+	// connections were not read would show stores it does reach as missed.
+	SourcesOmitted []LeftOutSource `json:"sourcesOmitted,omitempty"`
+	SourcesUnread  []LeftOutSource `json:"sourcesUnread,omitempty"`
 
 	// Findings counts the check's findings by rule; Suppressed is how many a
 	// suppression accepted, shown so that a report cannot hide them either.
@@ -107,6 +114,21 @@ type ViewDecided struct {
 	// FromFile says a config file decided some of it, rather than inference
 	// alone.
 	FromFile bool `json:"fromFile"`
+	// ProfilesFrom is where the kinds of order came from, and RoutedOrders how
+	// many routed orders they were read from: the page cannot tell declared
+	// profiles, which carry no orders, from a snapshot without any.
+	ProfilesFrom ProfileOrigin `json:"profilesFrom"`
+	RoutedOrders int           `json:"routedOrders,omitempty"`
+	// ConfigFile names that file, and ConfigBase the base it extends, as
+	// ViewOptions gave them: a report is drawn per tenant, and has to say which
+	// file it was drawn with. Both are empty without one.
+	ConfigFile string `json:"configFile,omitempty"`
+	ConfigBase string `json:"configBase,omitempty"`
+	// Expectations and Suppressions are how many of each the check ran with,
+	// the suppressions only those still in force, as 'fft network check'
+	// counts them on stderr.
+	Expectations int `json:"expectations"`
+	Suppressions int `json:"suppressions"`
 }
 
 // ViewPeer is one row of the coverage matrix: a peer group of stores.
@@ -138,28 +160,57 @@ type ViewProfile struct {
 	Unportable bool   `json:"unportable,omitempty"`
 }
 
+// LeftOutSource names a source the view has no matrix for. From is the
+// 'fft network coverage --from' argument that measures it, as on
+// [CoverageMatrix.From].
+type LeftOutSource struct {
+	Label string `json:"label"`
+	Group string `json:"group"`
+	From  string `json:"from,omitempty"`
+}
+
 // CoverageMatrix is how many of each peer group's stores one kind of source
 // reaches, for each kind of order. Cells is indexed [peer][profile], in the
 // order of [View.Peers] and [View.Profiles].
 type CoverageMatrix struct {
-	Kind  Kind     `json:"kind"`
-	Cells [][]Cell `json:"cells"`
+	// Kind is set on the matrices of a kind of source (group "kinds") only, so
+	// that select(.kind == "hub") still finds the one matrix of every hub.
+	Kind Kind `json:"kind,omitempty"`
+	// Source identifies the matrix among the view's: kind:hub, hub:HUB-01,
+	// role:<name> or expect:<name>. Label is what the page calls it, and Group
+	// the block of the source picker it is in: kinds, hubs, roles, expectations.
+	Source string `json:"source"`
+	Label  string `json:"label"`
+	Group  string `json:"group"`
+	// From is the argument that makes 'fft network coverage --from' count this
+	// matrix, shell-quoted: Source and Label are not it (a role's label is a bare
+	// name that --from reads as a facility id). Empty on the kinds' matrices,
+	// which have no such argument, and where no portable spelling exists.
+	From string `json:"from,omitempty"`
+	// Sources names the facilities a role or an expectation's set holds, up to
+	// MaxBundleSources; SourceCount counts them all.
+	Sources     []string `json:"sources,omitempty"`
+	SourceCount int      `json:"sourceCount,omitempty"`
+	Cells       [][]Cell `json:"cells"`
 }
 
 // Cell is one peer group and one kind of order.
 type Cell struct {
 	// Have is how many of the group's stores a source reaches whatever the
 	// order's items and recipient; Conditional how many more one reaches only
-	// for some.
+	// for some. A per-source matrix leaves Conditional zero: it counts what
+	// 'fft network coverage --from' counts, which leaves such reach out.
 	Have        int `json:"have"`
 	Conditional int `json:"conditional,omitempty"`
-	// Missing names the stores Have leaves out, up to MaxMissing; More counts
-	// the rest.
+	// Missing names the stores Have leaves out, up to MaxMissing (a per-source
+	// matrix: MaxSourceMissing, sorted); More counts the rest.
 	Missing []string `json:"missing,omitempty"`
 	More    int      `json:"more,omitempty"`
 	// Flagged is how many of the missing stores the check reported for this
 	// kind of source and order. A cell can miss stores no finding names: a gap
 	// most of a group shares is no outlier, and the matrix is what shows it.
+	// A per-source matrix leaves it zero: which findings flag a store for one
+	// hub, role or set is not decided here yet.
 	Flagged int `json:"flagged,omitempty"`
 }
 
@@ -197,6 +248,11 @@ type ViewOptions struct {
 	// has already dropped them, and whether a date has passed is the caller's
 	// clock, which the view does not read.
 	ExpiredSuppressions []Suppression
+	// ConfigFile and ConfigBase name the config file the Config came from and
+	// the base it extends, as the page shows them. A Config knows no path, and
+	// the page is a file people share, so the caller picks names that carry no
+	// more of the user's disk than they wrote.
+	ConfigFile, ConfigBase string
 }
 
 // View runs the check and works out everything a report draws.
@@ -232,6 +288,10 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		Facilities:     map[string]ViewFacility{},
 		Neighbourhoods: map[string]Neighbourhood{},
 	}
+	if cfg.FromFile {
+		v.Decided.ConfigFile, v.Decided.ConfigBase = opts.ConfigFile, opts.ConfigBase
+	}
+	v.Decided.Expectations, v.Decided.Suppressions = len(cfg.Expect), len(cfg.Suppress)
 	for i := range s.Facilities {
 		if s.Facilities[i].Online() {
 			v.Counts.Online++
@@ -256,6 +316,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	for i, pg := range r.Peers {
 		v.Peers[i] = ViewPeer{Key: pg.Key, Size: pg.Size}
 	}
+	v.Decided.ProfilesFrom, v.Decided.RoutedOrders = ProfileOriginOf(cfg, r.Profiles)
 	for i, pc := range r.Profiles {
 		tags := pc.Profile.Tags
 		if tags == nil {
@@ -308,7 +369,8 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		kinds = append(kinds, KindAny)
 	}
 	for _, k := range kinds {
-		m := CoverageMatrix{Kind: k, Cells: make([][]Cell, len(r.Peers))}
+		m := CoverageMatrix{Kind: k, Source: "kind:" + string(k), Label: kindLabels[k], Group: SourceGroupKinds,
+			Cells: make([][]Cell, len(r.Peers))}
 		for i := range m.Cells {
 			m.Cells[i] = make([]Cell, len(r.Profiles))
 		}
@@ -346,6 +408,8 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 			}
 		}
 	}
+
+	n.sourceMatrices(&v, cfg, r)
 
 	n.explain(&v, r, opts)
 	v.Suppressions, v.ExpiredSuppressions = viewSuppressions(cfg.Suppress, r.SuppressedBy, opts.ExpiredSuppressions)
