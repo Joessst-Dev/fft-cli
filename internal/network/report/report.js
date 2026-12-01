@@ -177,8 +177,13 @@
       ", one per tag value a connection asks for (the snapshot has no routed orders)"));
   fact("Config file", view.decided.fromFile ? "fft-network.yaml decided part of this" : "none; everything was inferred");
   if (view.scope) {
-    fact("Snapshot scope", "--scope " + view.scope + ": the crawl read every facility, but only some facilities' " +
-      "connections, so the rules and columns that need the others are left out (the banner above lists them)");
+    // Branches on view.unread exactly as scopeBanner does: a scope that still
+    // read every facility's connections left nothing out, and saying otherwise
+    // here would contradict the banner above.
+    fact("Snapshot scope", "--scope " + view.scope + (view.unread
+      ? ": the crawl read every facility, but not the connections of " + view.unread +
+        ", so the rules and columns that need them are left out (the banner above lists them)"
+      : ", but every facility's connections were read, so nothing is left out"));
   }
   decided.appendChild(facts);
   app.appendChild(decided);
