@@ -18,7 +18,7 @@
 # Test and coverage output
 *.out
 *.test
-coverage.*
+/coverage.*
 
 # Local environment
 .env
