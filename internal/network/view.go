@@ -108,6 +108,21 @@ type ViewDecided struct {
 	// FromFile says a config file decided some of it, rather than inference
 	// alone.
 	FromFile bool `json:"fromFile"`
+	// ProfilesFrom is where the kinds of order came from, and RoutedOrders how
+	// many routed orders they were read from: the page cannot tell declared
+	// profiles, which carry no orders, from a snapshot without any.
+	ProfilesFrom ProfileOrigin `json:"profilesFrom"`
+	RoutedOrders int           `json:"routedOrders,omitempty"`
+	// ConfigFile names that file, and ConfigBase the base it extends, as
+	// ViewOptions gave them: a report is drawn per tenant, and has to say which
+	// file it was drawn with. Both are empty without one.
+	ConfigFile string `json:"configFile,omitempty"`
+	ConfigBase string `json:"configBase,omitempty"`
+	// Expectations and Suppressions are how many of each the check ran with,
+	// the suppressions only those still in force, as 'fft network check'
+	// counts them on stderr.
+	Expectations int `json:"expectations"`
+	Suppressions int `json:"suppressions"`
 }
 
 // ViewPeer is one row of the coverage matrix: a peer group of stores.
@@ -226,6 +241,11 @@ type ViewOptions struct {
 	// MaxFacilities caps the neighbourhoods; zero or less is
 	// DefaultMaxFacilities.
 	MaxFacilities int
+	// ConfigFile and ConfigBase name the config file the Config came from and
+	// the base it extends, as the page shows them. A Config knows no path, and
+	// the page is a file people share, so the caller picks names that carry no
+	// more of the user's disk than they wrote.
+	ConfigFile, ConfigBase string
 }
 
 // View runs the check and works out everything a report draws.
@@ -261,6 +281,10 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		Facilities:     map[string]ViewFacility{},
 		Neighbourhoods: map[string]Neighbourhood{},
 	}
+	if cfg.FromFile {
+		v.Decided.ConfigFile, v.Decided.ConfigBase = opts.ConfigFile, opts.ConfigBase
+	}
+	v.Decided.Expectations, v.Decided.Suppressions = len(cfg.Expect), len(cfg.Suppress)
 	for i := range s.Facilities {
 		if s.Facilities[i].Online() {
 			v.Counts.Online++
@@ -285,6 +309,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	for i, pg := range r.Peers {
 		v.Peers[i] = ViewPeer{Key: pg.Key, Size: pg.Size}
 	}
+	v.Decided.ProfilesFrom, v.Decided.RoutedOrders = ProfileOriginOf(cfg, r.Profiles)
 	for i, pc := range r.Profiles {
 		tags := pc.Profile.Tags
 		if tags == nil {

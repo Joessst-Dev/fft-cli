@@ -109,6 +109,14 @@
     return Object.keys(view.findings).reduce(function (s, k) { return s + view.findings[k]; }, 0);
   }
 
+  // configFact names the config file the check followed, and its base, as fft
+  // was given them: one config per tenant, so a report says which it used.
+  function configFact(d) {
+    if (!d.fromFile) return "none; everything was inferred";
+    var s = (d.configFile || "a config file") + (d.configBase ? ", extending " + d.configBase : "");
+    return s + "; " + num(d.expectations) + (d.expectations === 1 ? " expectation, " : " expectations, ") +
+      num(d.suppressions) + (d.suppressions === 1 ? " suppression" : " suppressions") + " in force";
+  }
   var decided = el("section", { class: "card" }, [el("h2", { text: "What the check assumed" })]);
   var facts = el("dl", { class: "facts" });
   function fact(term, value) { facts.appendChild(el("dt", { text: term })); facts.appendChild(el("dd", null, [value])); }
@@ -126,10 +134,16 @@
     fact("", details);
   }
   fact("Peer groups", "stores grouped by " + view.decided.peerBy + ": " + view.peers.length + " groups");
-  fact("Order profiles", view.profiles.length + " kinds of order" +
-    (view.profiles.some(function (p) { return p.orders > 0; }) ? ", taken from routed orders" :
-      ", one per tag value a connection asks for (the snapshot has no routed orders)"));
-  fact("Config file", view.decided.fromFile ? "fft-network.yaml decided part of this" : "none; everything was inferred");
+  // Worded as fft network check words it on stderr, from the source Go decided:
+  // declared profiles carry no orders, which is not a snapshot without any.
+  var profilesFrom = {
+    declared: "as the config declares them",
+    orders: "from " + num(view.decided.routedOrders || 0) + " routed orders",
+    connections: "one per tag value a connection asks for (the snapshot has no routed orders)"
+  };
+  fact("Order profiles", view.profiles.length + " kinds of order, " +
+    (profilesFrom[view.decided.profilesFrom] || profilesFrom.connections));
+  fact("Config file", configFact(view.decided));
   if (view.scope) {
     fact("Snapshot scope", "--scope " + view.scope + ": the crawl read every facility, but only some facilities' " +
       "connections, so the rules and columns that need the others are left out (see below)");
