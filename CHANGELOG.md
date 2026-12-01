@@ -1,5 +1,58 @@
 # fft
 
+## 0.15.0
+
+### Minor Changes
+
+- 2ead6d2: `fft network infer` and `fft network check` no longer take a fallback catch-all for a hub. A facility can reach as many facilities as a hub does, yet reach all of them through one connection. If that connection's transit time is more than twice the median of the hubs that reach through several connections (a second connection that adds no facility to its reach does not count), the facility is now set aside, and the hubs are chosen again without it. Before, such a facility was ranked as a hub, and on networks with several fallbacks most of the hubs `infer` proposed were not hubs.
+  
+  - `infer` lists the facilities it set aside under `roles.hub.notHubs`, each below a comment that gives the reason, such as `# one connection to group North, 9-12 days, over 2× the hubs' median of 2 days`. Delete an entry that is a hub after all, and pin it.
+  - `check` adds a `Set aside as hubs:` line on stderr after the `Hubs:` line, with how many it set aside and the first three by name and reason; `infer` writes them all.
+  - `config-drift` no longer reports a set-aside facility as a hub that `roles.hub` does not pin. If you pin one, it reports it with the reason.
+  
+  Hubs you pin in `roles.hub.facilities` are still hubs. A connection without a transit time is never judged slow. Networks whose transit times are unknown, or where every hub has only one connection, get the same hubs as before.
+- af59c7b: `fft-network.yaml` can name a category by its `tenantCategoryId`, so one config works on every tenant: `categories: [tenant:books-general]`, or `categories: [{tenantCategoryId: books-general}]`. This works wherever a category is written: declared profiles, an expectation's `profiles`, and a suppression's `connection`.
+  
+  - `fft network check`, `reach` and `report` resolve each reference against the snapshot, and exit 3 when one matches no category, more than one, or the snapshot has no categories. Findings and suppressions are the same as with the platform id written out.
+  - `fft network config validate` resolves them against a snapshot and lists each one that does not resolve, with its line.
+  - `fft network snapshot` now also reads the item categories (`GET /api/categories`). A user without `CATEGORY_READ` still gets a snapshot, without them, and stderr says so. Take a new snapshot to use category references.
+- f9efa70: `fft network check --baseline check.json` reports only what changed since an earlier check. Keep a run with `fft network check -o json > check.json`, and a later check lists the findings that are new and the ones that were resolved; the unchanged are counted on stderr, and `--baseline-show unchanged` lists them too.
+  
+  A finding is matched by its rule, its subject and its order profile (plus the connection, expectation or strategy node where a rule has several for one subject), not by its position or text, so a gap whose detail or counts changed is still the same gap. A routing strategy is matched by its ids, so renaming it or one of its nodes is not news, and a group of duplicate connections is matched by each connection id, so deleting one copy of three leaves the gap unchanged. A finding that now holds for one more order profile counts as new.
+  
+  The exit code is 11 only when there is a new finding, and 0 when everything is unchanged or resolved; `--fail-on any` keeps today's exit 11 for any finding. With `-o json` the output is one document: every current finding marked `"baseline": "new"` or `"unchanged"`, the `resolved` findings listed apart, and the counts. That document can be the next run's baseline. Without `--baseline`, `-o json` is still the plain array of findings.
+  
+  A finding is never called resolved when its rule did not run in full (left out with `--rule`, skipped on an old snapshot, run on a `--scope managed` snapshot, or a routing strategy whose tree could not be read), or when the config now suppresses it; stderr counts those. A baseline that cannot be matched reliably (not a check's output, written by a newer fft, naming a rule this fft does not know, or lacking the evidence to match a finding) is refused with exit 3 and a hint to run the check again.
+- a08fcd1: `fft-network.yaml` can extend a shared base, so tenants share their profiles and expectations and each file holds only what differs: `extends: fft-network.base.yaml`, relative to the file.
+  
+  - A key the file does not write is the base's. Where both write a mapping (`roles`, `peers`, `profiles`, `offline`), each key the file writes under it replaces the base's value for that key (`roles.hub` replaces the base's hub and keeps its store). A list or scalar replaces the base's, and `null` removes it.
+  - `expectAppend` and `suppressAppend` add to the base's `expect` and `suppress` instead of replacing them.
+  - `extends` is one level deep, and the base is a relative path that leads to a regular `.yaml` or `.yml` file. A problem in the base is reported with the base's file and line, and `fft network config validate -o json` adds a `file` field for it.
+  
+  New: `fft network config show` prints the config a run uses, the file merged with its base, as YAML (`-o json` for JSON). With `--resolved`, it also resolves categories named by `tenantCategoryId` against the snapshot and prints the platform ids a check of that snapshot uses. It sends no request.
+- d755d7a: `fft network coverage` counts how many stores each source reaches, per group of stores and order profile, in one table: `fft network coverage --from role:hub --by address.country`. Each row says how many stores of the group the source reaches (`118/120`), the smallest and largest transit days among them (`1-2d`) and, with `--missing`, which stores it does not reach. Writing and reading an `expect` entry no longer takes a throwaway expectation per source, country and transit limit.
+  
+  `--from` names the sources as `reachableFrom` does (`role:hub`, `HUB-01,HUB-02`, `address.country=DE`), `--for` the stores counted, `--by` the field they are grouped by, `--profiles orderType=restock` narrows the order profiles, and `--max-transit-days` counts only connections that arrive in time. The numbers are the matching `reachableFrom` expectation's, from the same code, and work with and without an `fft-network.yaml` (declared profiles, custom roles, `peers.by`). Profiles with identical rows are folded into "every profile" in the table; `-o json` has one record per source, group and profile. It sends no request and exits 0 whatever it finds.
+- 3d0d3c3: New `fft network diff --base A --other B` compares two network snapshots — two tenants, or one tenant over time — by tenant ids: facilities on one side only or with changed fields (`--fields`), connections per source (count, transit, context; a shorter `FACILITY` list names the facilities it misses), and how many stores each hub (`--from`) reaches per peer group and order profile, with the stores that differ. `-o json` gives both sides' values. It exits 0 whatever it finds.
+- 8b9e968: `fft-network.yaml` expectations can now assert what a facility holds in its own fields with `has`, not only how it is reached. A key is a field path (`address.country`, `address.postalCode`, `customAttributes.<key>`; dots go into nested objects and `[]` takes each element of a list), and a field names one of `equals`, `contains`, `in`, `exists` or `notExists`. `has` stands alone or beside `reachableFrom`, which is no longer required, and `fft network check` reports one `expect` finding per facility that fails it, naming the field and the value it holds (`evidence.has` under `-o json`) without sending a request. `fft network config validate` refuses an unknown predicate or field path, and, given a snapshot, names a field no facility carries. The JSON Schema also accepts an unquoted number or boolean as a `where` value, as the file already did.
+- 334d677: `fft network check` has a new rule, `facility-ungrouped`: an online store in no facility group while at least `peers.share` (90%) of the stores in its country are in one. It names the groups its peers are in. It reports alongside `peer-coverage`, and can be suppressed by `facility` or `where`. A country where no store is in a group gives no finding.
+- 19a45de: `fft network snapshot --scope managed` still reads every facility, but only the managed facilities' connections. On a network where suppliers make up most of the facilities, this skips most of the crawl. Use it when the question is what the hubs and stores reach.
+  
+  A check of a scoped snapshot never reads a supplier's missing connections as a gap or as clean:
+  
+  - It skips `no-source`, supplier `peer-coverage`, and any expectation whose sources include a supplier.
+  - It runs `dangling-ref`, `offline-ref`, `duplicate-edge` and `connection-never-delivers` on the connections it read. `connection-no-cutoff` and `connection-cost-outlier` compare a connection with its peers, so they skip any source kind with a facility whose connections were not read.
+  - On stderr it names each rule it skipped (`Skipped …`) or ran in part (`Checked … only on the connections the snapshot holds`).
+  - `fft network report` leaves out the supplier and any-source coverage columns, and lists the rules it could not fully check. `fft network reach` warns that a supplier's route is not in the snapshot.
+  
+  `fft network status` now reads the snapshot's header and shows its scope (`all` or `managed`), when it was taken, and by which fft. Under `-o json` this is `snapshot.info`. It still sends no request.
+  
+  Snapshots are now format 3. This fft still reads older snapshots as complete. An older fft refuses a format-3 snapshot instead of checking a scoped one as if it were complete. A `--resume` with a different `--scope` from the interrupted crawl is refused.
+
+### Patch Changes
+
+- 24e21c4: Sync the fulfillmenttools API spec: no user-visible command changes (the update only drops unused product-relation schema fields; no operation was added, removed or altered).
+
 ## 0.14.0
 
 ### Minor Changes
