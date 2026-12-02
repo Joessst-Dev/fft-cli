@@ -4,6 +4,17 @@
 // ever reaches the page through textContent, never as markup.
 (function () {
   var view = JSON.parse(document.getElementById("view").textContent);
+  // Go stores each distinct set of bundles once, in bundleSets, and a
+  // neighbourhood names its sets by index. Put them back here, once, so that
+  // everything below reads n.sets[...] as the view's own document has it. The
+  // sets are shared between neighbourhoods; nothing below writes to one.
+  (function () {
+    var table = view.bundleSets || [];
+    Object.values(view.neighbourhoods || {}).forEach(function (n) {
+      if (Array.isArray(n.sets)) n.sets = n.sets.map(function (i) { return table[i] || []; });
+    });
+    delete view.bundleSets;
+  })();
   var app = document.getElementById("app");
 
   function el(tag, attrs, children) {

@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
+	"encoding/json"
 	"html/template"
+	"sort"
 )
 
 //go:embed report/report.html.tmpl report/report.css report/report.js
@@ -44,6 +46,67 @@ func cspHash(s string) string {
 	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 }
 
+// pageView is the View as the page carries it: the same document, except that
+// a neighbourhood's bundle sets are stored once in BundleSets, however many
+// neighbourhoods share them, and the neighbourhood names the ones it has by
+// index. The page puts them back before it draws anything, so it draws what
+// the View says; '-o json' prints the View itself and is not interned.
+//
+// Both shadowing fields sit at a shallower depth than the embedded ones they
+// replace, so encoding/json writes these and not the View's.
+type pageView struct {
+	View
+	Neighbourhoods map[string]pageNeighbourhood `json:"neighbourhoods"`
+	BundleSets     [][]Bundle                   `json:"bundleSets"`
+}
+
+// pageNeighbourhood is a Neighbourhood whose Sets[i] is BundleSets[Sets[i]].
+// A neighbourhood keeps its own order and count of sets, so the indexes in
+// Profiles, Missed and BySource, which count into them, stay as they are.
+type pageNeighbourhood struct {
+	Neighbourhood
+	Sets []int `json:"sets"`
+}
+
+// internSets is the View's neighbourhoods with each distinct []Bundle stored
+// once. Stores in the same groups are excluded or admitted by the same
+// connections for the same reasons, so on a real network three quarters of the
+// set bytes were repeats, and a page of 8 MB was a lot to mail.
+//
+// Distinct is by content, as the bundles encode, and the table is numbered by
+// walking the labels in order, so a View always gives the same page.
+func internSets(v View) (pageView, error) {
+	pv := pageView{View: v, Neighbourhoods: make(map[string]pageNeighbourhood, len(v.Neighbourhoods)), BundleSets: [][]Bundle{}}
+	labels := make([]string, 0, len(v.Neighbourhoods))
+	for l := range v.Neighbourhoods {
+		labels = append(labels, l)
+	}
+	sort.Strings(labels)
+	at := map[string]int{}
+	for _, l := range labels {
+		nb := v.Neighbourhoods[l]
+		var idx []int
+		if nb.Sets != nil {
+			idx = make([]int, len(nb.Sets))
+		}
+		for i, set := range nb.Sets {
+			key, err := json.Marshal(set)
+			if err != nil {
+				return pageView{}, err
+			}
+			k, seen := at[string(key)]
+			if !seen {
+				k = len(pv.BundleSets)
+				at[string(key)] = k
+				pv.BundleSets = append(pv.BundleSets, set)
+			}
+			idx[i] = k
+		}
+		pv.Neighbourhoods[l] = pageNeighbourhood{Neighbourhood: nb, Sets: idx}
+	}
+	return pv, nil
+}
+
 // RenderReport writes the view as one self-contained HTML page: the data, the
 // script that draws it and its styles, inline. It needs no server and makes no
 // request.
@@ -51,6 +114,10 @@ func RenderReport(v View) ([]byte, error) {
 	title := v.Project
 	if title == "" {
 		title = "snapshot"
+	}
+	page, err := internSets(v)
+	if err != nil {
+		return nil, err
 	}
 	var b bytes.Buffer
 	// The view is handed over as a value, not as encoded text: html/template
@@ -62,12 +129,12 @@ func RenderReport(v View) ([]byte, error) {
 	// exactly them by hash; no tenant text is ever part of them.
 	css := template.CSS(reportCSS) //nolint:gosec // fft's embedded stylesheet, not input
 	js := template.JS(reportJS)    //nolint:gosec // fft's embedded script, not input
-	err := reportTemplate.Execute(&b, struct {
+	err = reportTemplate.Execute(&b, struct {
 		CSP, Title string
 		CSS        template.CSS
 		JS         template.JS
-		View       View
-	}{CSP: ReportCSP(), Title: title, CSS: css, JS: js, View: v})
+		View       pageView
+	}{CSP: ReportCSP(), Title: title, CSS: css, JS: js, View: page})
 	if err != nil {
 		return nil, err
 	}
