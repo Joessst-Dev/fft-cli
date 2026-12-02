@@ -27,15 +27,17 @@ The page shows what 'fft network check' assumed (the hubs, the peer groups, the
 kinds of order) and a coverage heatmap: one row per peer group of stores, one
 column per kind of order, each cell the share of the group's stores a hub (or a
 supplier, or any source) reaches. A gap most of a country shares, which no
-outlier rule reports, is the dark row. Choose a cell to list the stores it
-misses, each with why: a line per source of the heatmap, the reasons 'fft
-network reach --to' gives ("HUB-02: excluded: FACILITY NOT lists it"), or for a
-large set of sources, the sources bundled by what their connections do. A kind
-of order is named as fft-network.yaml writes it: its name, or its tags and its
-categories by tenant:<tenantCategoryId> with their names, when the snapshot has
-them. Under "Findings by rule" each rule opens into its findings, every one
-'fft network check' reports, with the facility's name, the evidence and the
-next step, a filter by rule and a search over ids and names.
+outlier rule reports, is the dark row. A flag counts the missing stores a
+finding names about the cell's sources: no-source, peer-coverage, or an
+expectation's reachableFrom. Choose a cell to list the stores it misses, each
+with why: a line per source of the heatmap, the reasons 'fft network reach
+--to' gives ("HUB-02: excluded: FACILITY NOT lists it"), or for a large set of
+sources, the sources bundled by what their connections do. A kind of order is
+named as fft-network.yaml writes it: its name, or its tags and its categories
+by tenant:<tenantCategoryId> with their names, when the snapshot has them.
+Under "Findings by rule" each rule opens into its findings, every one 'fft
+network check' reports, with the facility's name, the evidence and the next
+step, a filter by rule and a search over ids and names.
 
 Kinds of order whose cells are the same in every peer group share one column,
 labelled as 'fft network coverage' labels a folded line ("every profile", or
@@ -58,7 +60,8 @@ maxTransitDays the config's expectations use, up to 8 (the expectations' first).
 At any transit time a cell shows its transit range ("1-2 d"); at a limit, its
 detail lists the stores reached only beyond it, each with its fastest transit,
 apart from the stores not reached at all. The check's flags stay with the
-stores not reached at all, which the check judges at any transit time.
+stores not reached at all, which the check judges at any transit time: a store
+reached only beyond the limit carries no flag.
 
 The header says when the snapshot was taken, in UTC and how long ago (worked
 out when the page is opened, so the file itself holds no clock time), its
@@ -78,6 +81,14 @@ for each reason. Type an id it does not explain and it says so, with the
 or type:<TYPE>, <field>=<value> and facility ids, comma-separated, which all
 must match; repeat it for any of them. Each explained facility adds a few
 kilobytes to the page, and stderr says how large it is.
+
+With a config file, an Expectations section lists every expectation in force,
+the base file's included: the stores it is about, what it requires, the kinds of
+order its profiles: covers, and how many stores hold and fail it, counted from
+the expect findings 'fft network check' reports. Failing expectations come
+first, the ones that hold are folded away. Its details list each failing store
+with the finding's reason, a suppressed one marked as such with the
+suppression's reason. One the check could not judge is marked not checked.
 
 With a config file, it lists each suppression in force: the rule, what it
 matches, its reason, its until date and how many findings it suppressed, which

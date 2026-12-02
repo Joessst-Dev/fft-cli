@@ -43,6 +43,8 @@ type viewSource struct {
 	// named says the matrix lists its members: a role or a set, where a hub is
 	// its own label.
 	named bool
+	// aliases are the keys of the other expectations that share this set.
+	aliases []string
 }
 
 // sourceMatrices adds a matrix per hub, per custom role and per set of sources
@@ -61,7 +63,7 @@ type viewSource struct {
 // reaches it, as the expectation would report it.
 //
 // It returns the members of each matrix it adds, by CoverageMatrix.Source.
-func (n *Network) sourceMatrices(v *View, cfg Config, r Report) map[string]Bitset {
+func (n *Network) sourceMatrices(v *View, cfg Config, r Report, flags flagIndex) map[string]Bitset {
 	all := n.viewSources(cfg, r.Roles)
 
 	// A source whose connections the crawl did not read would show "reaches
@@ -102,6 +104,7 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report) map[string]Bitse
 	stores := n.peerStores(r.Peers)
 	for s, src := range sources {
 		m := CoverageMatrix{Source: src.key, Label: src.label, Group: src.group, From: src.from, Cells: make([][]Cell, len(r.Peers))}
+		hit := flags.hits(src.members, src.key, src.aliases...)
 		if src.named {
 			m.SourceCount = src.members.Count()
 			m.Sources = make([]string, 0, min(m.SourceCount, MaxBundleSources))
@@ -111,7 +114,8 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report) map[string]Bitse
 		}
 		for gi, pg := range r.Peers {
 			m.Cells[gi] = make([]Cell, len(r.Profiles))
-			for pi := range r.Profiles {
+			for pi, pc := range r.Profiles {
+				profile := pc.Profile.String()
 				missing := pg.members.Clone()
 				missing.AndNot(reached[s][pi])
 				c := &m.Cells[gi][pi]
@@ -121,6 +125,9 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report) map[string]Bitse
 				// Sorted before the cap, so the names are the first of what
 				// 'fft network coverage --missing' lists.
 				slices.SortFunc(idx, func(a, b int) int { return strings.Compare(n.Facility(a).Label(), n.Facility(b).Label()) })
+				for _, i := range idx {
+					flags.count(c, hit, n.Facility(i).Label(), profile)
+				}
 				for k, i := range idx {
 					if k == MaxSourceMissing {
 						c.More = len(idx) - k
@@ -181,6 +188,7 @@ func (n *Network) viewSources(cfg Config, roles Roles) []viewSource {
 		key := setKey(set)
 		if k, ok := bySet[key]; ok {
 			out[k].label += ", " + exp.Name
+			out[k].aliases = append(out[k].aliases, "expect:"+exp.Name)
 			continue
 		}
 		bySet[key] = len(out)

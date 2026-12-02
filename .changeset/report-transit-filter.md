@@ -7,5 +7,6 @@
 - The limits are 1, 2, 3 and 5 days plus every `maxTransitDays` your expectations use, up to 8. A network whose connections carry no transit time gets no filter.
 - At any transit time each cell shows its transit range, as `coverage` prints it (`1–2 d`).
 - At a limit, the cell detail lists the stores reached only beyond it, slowest first with each one's fastest transit, apart from the stores not reached at all. Stores that only a connection without a transit time reaches are counted, since no limit counts them.
+- The check's flags (⚑, with their count by rule) stay with the stores not reached at all, at every limit: the check judges reach at any transit time, so a store reached only beyond the limit carries no flag.
 - Kinds of order that reach the same stores in different times no longer fold into one column, as `fft network coverage` already kept them apart. This shows in `coverage[].folds` of `-o json` too.
 - In `-o json`, the view gains `transitLimits`, `transitLimitsLeftOut` (the expectations' limits the cap of 8 left out), each matrix `within` (its counts and folds at each limit), and each cell `transit`, `untimed` and `beyond`.

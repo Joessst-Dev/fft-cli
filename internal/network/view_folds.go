@@ -1,6 +1,9 @@
 package network
 
-import "slices"
+import (
+	"maps"
+	"slices"
+)
 
 // peerStores is every store some peer group holds: the stores a matrix's cells
 // are about.
@@ -36,7 +39,7 @@ func foldByReach(reach []Bitset, stores Bitset) [][]int {
 
 // foldColumns splits every matrix's folds so that a fold holds only columns
 // whose cells agree in every peer group. foldByReach settled the missing stores;
-// what a cell shows besides them (Conditional, Flagged) may differ, and may be
+// what a cell shows besides them (Conditional, Flagged and the rules behind it) may differ, and may be
 // filled in after the reach was walked, so this runs on the finished cells.
 //
 // It is the equality 'fft network coverage' folds its rows by (sameCoverage in
@@ -69,8 +72,10 @@ func foldColumns(v *View) {
 func sameColumn(cells [][]Cell, a, b int) bool {
 	for _, row := range cells {
 		x, y := row[a], row[b]
+		// FlaggedBy too: the same count can come from different rules, and a
+		// folded column shows one cell's split for all of them.
 		if x.Have != y.Have || x.Conditional != y.Conditional || x.Flagged != y.Flagged ||
-			x.More != y.More || !slices.Equal(x.Missing, y.Missing) ||
+			!maps.Equal(x.FlaggedBy, y.FlaggedBy) || x.More != y.More || !slices.Equal(x.Missing, y.Missing) ||
 			x.Untimed != y.Untimed || (x.Transit == nil) != (y.Transit == nil) || (x.Transit != nil && *x.Transit != *y.Transit) {
 			return false
 		}

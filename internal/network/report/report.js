@@ -91,6 +91,15 @@
   // capitalised label would read as a stray proper noun.
   var kindColumn = { hub: "hub", supplier: "supplier", any: "any-source" };
   var kindNoun = { hub: "a hub", supplier: "a supplier", any: "some source" };
+  // flagNote and flagSplit say what a flag counts: the rules whose findings
+  // Go matched to the cell (see Cell.FlaggedBy), so the legend cannot read as
+  // if the check had nothing to say about a store it did report.
+  var flagNote = "a finding of the check names (no-source, peer-coverage or expect)";
+  // A rule and its count stay on one line, as units() keeps a number with its
+  // word.
+  function flagSplit(c) {
+    return Object.keys(c.flaggedBy || {}).sort().map(function (r) { return r + ":\u00a0" + num(c.flaggedBy[r]); }).join(", ");
+  }
   // sourceWords is how a sentence names a matrix's source: as reaching a store,
   // and as missing one. A kind's matrix and a set's count "some member reaches".
   function sourceWords(m) {
@@ -290,6 +299,7 @@
     app.appendChild(el("section", { class: "card" }, [el("h2", { text: "Not fully checked" }), skippedList]));
   }
 
+  if (view.expectations && view.expectations.length) app.appendChild(expectationsCard());
   if (Object.keys(view.findings).length) app.appendChild(findingsByRule());
 
   // --- Findings by rule -------------------------------------------------------
@@ -551,6 +561,166 @@
   }
   function plural(n, noun) { return units(n, noun + (n === 1 ? "" : "s")); }
 
+  // --- Expectations -----------------------------------------------------------
+
+  // expectationsCard lists every expectation in force with how many of its
+  // stores hold and fail it. fft counted both from the check's own expect
+  // findings, so they are the numbers 'fft network check' gives; the page only
+  // orders the rows, failing ones first, and draws a row's stores when it is
+  // opened.
+  function expectationsCard() {
+    var own = Object.prototype.hasOwnProperty;
+    var list = view.findingList || [];
+    // The heatmap and the neighbourhood are drawn only where there is coverage.
+    var drawsCoverage = view.peers.length > 0 && view.profiles.length > 0 && view.coverage.length > 0;
+    var profileByName = {};
+    view.profiles.forEach(function (p, k) { profileByName["=" + p.name] = k; });
+    var heads = ["Expectation", "Stores", "Holds", "Fails", "Example stores", "Details"];
+
+    var open = [], held = [];
+    view.expectations.forEach(function (e) { (e.fails || e.skipped ? open : held).push(e); });
+    var card = el("section", { class: "card", id: "expectations" }, [el("h2", { text: "Expectations" })]);
+    card.appendChild(el("p", { class: "note", text: plural(view.expectations.length, "expectation") + " in force: " +
+      units(open.filter(function (e) { return e.fails; }).length, "failing") +
+      (open.some(function (e) { return e.skipped; }) ? ", some not checked" : "") + ". " +
+      "Holds and fails count the stores each is about, as the expect findings of 'fft network check' do." }));
+    if (open.length) card.appendChild(table(open));
+    if (held.length) {
+      card.appendChild(el("details", { class: "held" }, [
+        el("summary", { text: plural(held.length, "expectation") + " " + (held.length === 1 ? "holds" : "hold") +
+          " for every store" + (held.some(function (e) { return e.suppressed; }) ? " but suppressed ones" : "") }),
+        table(held)
+      ]));
+    }
+    return card;
+
+    function table(es) {
+      var body = el("tbody");
+      es.forEach(function (e) { row(e, body); });
+      return listTable(heads, body);
+    }
+
+    function row(e, body) {
+      var about = el("span", { class: "expectation" }, [el("code", { text: e.name })]);
+      if (e.requires && e.requires.length) about.appendChild(el("span", { class: "line note", text: e.requires.join("; ") }));
+      if (e.scoped) {
+        about.appendChild(el("span", { class: "line note", text: "Kinds of order: " + (e.profiles && e.profiles.length ?
+          e.profiles.map(function (k) { return kindText(view.profiles[k]); }).join("; ") :
+          "none of this snapshot's, so it was checked for none") }));
+      }
+      if (e.skipped) about.appendChild(el("span", { class: "line skipped", text: "Not checked: " + e.skipped }));
+      if (e.source && drawsCoverage) about.appendChild(el("span", { class: "line" }, [heatmapLink(e.source)]));
+
+      var fails = el("span", null, [el("span", { text: num(e.fails) })]);
+      if (e.suppressed) fails.appendChild(el("span", { class: "line note", text: units(e.suppressed, "suppressed") }));
+      var examples = el("span");
+      (e.stores || []).filter(function (s) { return s.findings && s.findings.length; }).slice(0, 3).forEach(function (s, k) {
+        if (k) examples.appendChild(document.createTextNode(", "));
+        examples.appendChild(storeLink(s));
+      });
+
+      var stores = el("tr", { class: "expect-stores", hidden: "" });
+      var more = el("td", { class: "details" });
+      if (e.stores && e.stores.length) {
+        var toggle = el("button", { type: "button", class: "show-all", "aria-expanded": "false",
+          text: "Details", "aria-label": "Show the stores that fail " + e.name });
+        var drawn = false;
+        toggle.addEventListener("click", function () {
+          var show = stores.hidden;
+          if (show && !drawn) { drawn = true; drawStores(e, stores); }
+          stores.hidden = !show;
+          toggle.setAttribute("aria-expanded", String(show));
+          toggle.textContent = show ? "Hide" : "Details";
+        });
+        more.appendChild(toggle);
+      }
+      body.appendChild(labelled(heads, [
+        el("td", { class: "wrap" }, [about]),
+        el("td", { class: "for", text: e.for }),
+        el("td", { class: "num", text: e.skipped ? "–" : num(e.holds) }),
+        el("td", { class: "num" }, [fails]),
+        el("td", null, [examples]),
+        more
+      ]));
+      body.appendChild(stores);
+    }
+
+    // drawStores fills a row's store list: each store with the check's own
+    // detail, or, when a suppression accepted it, the suppression's reason.
+    function drawStores(e, tr) {
+      var td = el("td", { colspan: String(heads.length) });
+      var sh = ["Store", "Name", "Why", "Kinds of order"];
+      var body = el("tbody");
+      e.stores.forEach(function (s) {
+        var why = el("span");
+        var kinds = [];
+        (s.findings || []).forEach(function (i) {
+          var f = list[i];
+          if (!f) return;
+          why.appendChild(el("span", { class: "line", text: reason(e, f.detail) }));
+          kinds = kinds.concat(f.profiles || []);
+        });
+        (s.suppressed || []).forEach(function (f) {
+          var by = (view.suppressions || [])[f.by];
+          why.appendChild(el("span", { class: "line" }, [el("span", { class: "tag", text: "suppressed" }), " " + reason(e, f.detail)]));
+          if (by) why.appendChild(el("span", { class: "line note", text: "Accepted until " + (by.until || "–") + ": " + by.reason }));
+          kinds = kinds.concat(f.profiles || []);
+        });
+        var vf = own.call(view.facilities, s.store) ? view.facilities[s.store] : null;
+        body.appendChild(labelled(sh, [
+          el("td", { class: "id" }, [storeLink(s)]),
+          el("td", { text: vf && vf.name ? vf.name : "" }),
+          el("td", { class: "wrap" }, [why]),
+          el("td", { class: "wrap", text: unique(kinds).map(kindName).join("; ") })
+        ]));
+      });
+      td.appendChild(listTable(sh, body));
+      if (e.more) {
+        td.appendChild(el("p", { class: "note", text: "… and " + units(e.more, "more") + ". 'fft network check' lists them all." }));
+      }
+      tr.appendChild(td);
+    }
+
+    // reason is a finding's detail without the expectation's name it opens
+    // with, which the row already shows: "HUB-02 does not reach it".
+    function reason(e, detail) {
+      var prefix = e.name + ": ";
+      return detail.indexOf(prefix) === 0 ? detail.slice(prefix.length) : detail;
+    }
+    function unique(xs) { return xs.filter(function (x, k) { return xs.indexOf(x) === k; }); }
+    function kindName(name) {
+      var k = profileByName["=" + name];
+      return k !== undefined ? kindText(view.profiles[k]) : name;
+    }
+    // kindText is a kind of order by the name the page gives it, with the
+    // config's own spelling beside an alias, so it reads as profiles: wrote it.
+    function kindText(p) {
+      return profileLabel(p) + (p.alias && profileWritten(p) !== p.alias ? " (" + profileWritten(p) + ")" : "");
+    }
+    // storeLink is the store, linked to its connections where the page explains
+    // it, at the first kind of order it fails.
+    function storeLink(s) {
+      var code = el("code", { text: s.store });
+      if (!drawsCoverage || !own.call(view.neighbourhoods || {}, s.store)) return code;
+      var profile = 0;
+      var f = (s.findings || []).length ? list[s.findings[0]] : (s.suppressed || [])[0];
+      var first = f && f.profiles && f.profiles.length ? profileByName["=" + f.profiles[0]] : undefined;
+      if (first !== undefined) profile = first;
+      return el("a", { href: hashFor(s.store, profile), title: "Show the connections that could lead to " + s.store }, [code]);
+    }
+    // heatmapLink shows the matrix of the expectation's sources. It scrolls
+    // rather than set the hash: the hash is the neighbourhood's.
+    function heatmapLink(source) {
+      var a = el("a", { href: "#", text: "Show its sources on the heatmap" });
+      a.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        chooseSource(source);
+        if (heat.scrollIntoView) heat.scrollIntoView({ block: "start" });
+      });
+      return a;
+    }
+  }
+
   // --- Coverage heatmap -------------------------------------------------------
 
   if (!view.peers.length || !view.profiles.length) {
@@ -739,7 +909,7 @@
       parts.push("Within " + daysText(limitDays()) + ": counted as 'fft network coverage --max-transit-days " + limitArg() +
         "' counts them, through connections whose transit is at most " + daysText(limitDays()) +
         "; a connection without a transit time counts at no limit." +
-        (m.group === "kinds" ? " A flag still counts the stores not reached at all that the check reported." : ""));
+        " A flag still counts only stores not reached at all: the check judges reach at any transit time, so the stores a limit drops carry no flag.");
     }
     var out = view.transitLimitsLeftOut || [];
     if (out.length) {
@@ -757,8 +927,9 @@
     var note = "Each cell: the share of the group's stores " + words.reaches +
       ", whatever the order's items and recipient. The darker the cell, the more stores it misses. ";
     if (m.group === "kinds") {
-      note += "A flag counts the missing stores the check reported.";
+      note += "A flag counts the missing stores " + flagNote + ".";
     } else {
+      note += "A flag counts the missing stores " + flagNote + " about these sources. ";
       note += "Counted as 'fft network coverage --from' counts them";
       if (m.sources) {
         note += ", over " + m.sources.join(", ") +
@@ -812,7 +983,7 @@
           (missing ? "; " + num(missing) + " missing" : "") +
           (slow ? ", " + num(slow) + " of them reached only beyond it" : "") +
           (c.conditional ? "; " + num(c.conditional) + " reached only for some items or recipients" : "") +
-          (c.flagged ? "; " + num(c.flagged) + " reported by the check" : "") +
+          (c.flagged ? "; " + units(c.flagged, "reported by the check") + " (" + flagSplit(c) + ")" : "") +
           (!w && c.transit ? "; in " + transitText(c.transit) : "");
         var b = el("button", { type: "button", class: bucket(missing, peer.size), title: label, "aria-label": label,
           "aria-pressed": String(!!selected) }, [
@@ -828,19 +999,17 @@
       tbody.appendChild(row);
     });
     heat.appendChild(el("div", { class: "scroll" }, [el("table", { class: "heat" }, [el("thead", null, [thead]), tbody])]));
-    heat.appendChild(legend(m.group === "kinds"));
+    heat.appendChild(legend());
   }
 
-  // legend explains the flag only where the check's findings flag cells: on the
-  // kinds' matrices.
-  function legend(flags) {
+  function legend() {
     var steps = [["", "none"], ["g1", "≤5%"], ["g2", "≤10%"], ["g3", "≤25%"], ["g4", "≤50%"], ["g5", "≤75%"], ["g6", "more"]];
     var ramp = el("span", { class: "ramp" });
     steps.forEach(function (s) {
       ramp.appendChild(el("span", { class: "step" }, [el("span", { class: "swatch " + s[0] }), el("span", { text: s[1] })]));
     });
     var l = el("div", { class: "legend" }, [el("span", { text: "Stores missed:" }), ramp]);
-    if (flags) l.appendChild(el("span", { class: "gap" }, [el("span", { class: "flag", text: "⚑ n" }), " reported by the check"]));
+    l.appendChild(el("span", { class: "gap" }, [el("span", { class: "flag", text: "⚑ n" }), " missing stores " + flagNote]));
     return l;
   }
 
@@ -873,7 +1042,9 @@
     var have = w ? w.have[state.cell[0]][state.cell[1]] : c.have;
     var forWhat = fold.length > 1 ? " for any of these kinds of order" : " for this kind of order";
     var notReached = num(missing) + " of " + units(peer.size, "stores") + " " + sourceWords(m).misses + forWhat +
-      (c.conditional ? "; " + num(c.conditional) + " of them are reached only for some items or recipients" : "") + ".";
+      (c.conditional ? "; " + num(c.conditional) + " of them are reached only for some items or recipients" : "") + "." +
+      (c.flagged ? " The check reports " + units(c.flagged, "of them") + " about these sources (" + flagSplit(c) +
+      "). Findings lists every rule with a finding about the store, whatever its source." : "");
     var slow = c.have - have;
     if (!w) {
       detail.appendChild(el("p", { class: "note", text: missing ? notReached : "Every store in the group is reached." }));
