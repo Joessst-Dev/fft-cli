@@ -55,9 +55,38 @@
     return out;
   }
   // profileLabel is what the page calls a kind of order: the name the config
-  // gives a declared profile, or else its tags. p.name stays the profile's
-  // identity, the string findings and suppressions use.
-  function profileLabel(p) { return p.alias || p.name; }
+  // gives a declared profile, or else the profile as the config writes it, its
+  // categories by tenant id. p.name stays the profile's identity, the string
+  // findings and suppressions use, so it stays in the tooltip.
+  function profileLabel(p) { return p.alias || p.written || p.name; }
+  function profileWritten(p) { return p.written || p.name; }
+  // profileTitle is a column's tooltip: what the label leaves out.
+  function profileTitle(p) {
+    var lines = [];
+    if (p.alias) lines.push(profileWritten(p));
+    (p.categoryRefs || []).forEach(function (c) { if (c.name) lines.push(c.ref + ": " + c.name); });
+    if (profileLabel(p) !== p.name && profileWritten(p) !== p.name) lines.push(p.name);
+    return lines.join("\n");
+  }
+  // categoryNote names each category a profile declares the way the config
+  // does, with its name; the platform id, which the check matches on, is the
+  // tooltip of a reference that is not it.
+  function categoryNote(p) {
+    var refs = p.categoryRefs || [];
+    if (!refs.length) return null;
+    var note = el("p", { class: "note" }, [refs.length === 1 ? "Category: " : "Categories: "]);
+    refs.forEach(function (c, k) {
+      if (k) note.appendChild(document.createTextNode(", "));
+      note.appendChild(el("code", c.ref !== c.id ? { text: c.ref, title: c.id } : { text: c.ref }));
+      if (c.name) note.appendChild(document.createTextNode(" (" + c.name + ")"));
+    });
+    return note;
+  }
+  // units keeps a number with its unit: "120 stores" never breaks between them.
+  function units(n, unit) { return num(n) + "\u00a0" + unit; }
+  // kindColumn names a coverage column inside running text, where a button's
+  // capitalised label would read as a stray proper noun.
+  var kindColumn = { hub: "hub", supplier: "supplier", any: "any-source" };
   var kindNoun = { hub: "a hub", supplier: "a supplier", any: "some source" };
   // sourceWords is how a sentence names a matrix's source: as reaching a store,
   // and as missing one. A kind's matrix and a set's count "some member reaches".
@@ -77,26 +106,124 @@
 
   // --- Header -----------------------------------------------------------------
 
-  var date = view.snapshotAt ? view.snapshotAt.slice(0, 10) : "unknown";
   app.appendChild(el("header", null, [
     el("h1", { text: "Routing coverage — " + (view.project || "snapshot") }),
-    el("div", { class: "sub", text: "Snapshot taken " + date + ", drawn by fft " + (view.fftVersion || "dev") +
+    el("div", { class: "sub", text: provenance() +
       ". Every number comes from the same analysis as 'fft network check'." }),
+    scopeBanner(),
     el("div", { class: "tiles" }, [
-      tile(view.counts.facilities, "facilities", num(view.counts.online) + " online"),
+      tile(view.counts.facilities, "facilities", units(view.counts.online, "online")),
       tile(view.counts.connections, "connections"),
       tile(view.counts.hubs, "hubs"),
       tile(view.counts.stores, "stores"),
       tile(view.counts.suppliers, "suppliers"),
-      tile(totalFindings(), "findings", view.suppressed ? num(view.suppressed) + " suppressed" : null)
+      findingsTile()
     ])
   ]));
+
+  // provenance says when the snapshot was taken, by which fft, of what scope,
+  // and which fft drew it. The time is spelled in UTC with the zone named, the
+  // same for every reader whatever their locale. The age is the one thing on
+  // the page fft did not work out: the view holds no wall-clock time, so that
+  // two reports of one snapshot diff clean, and the age is measured here, when
+  // the page is opened.
+  function provenance() {
+    var at = view.snapshotAt ? new Date(view.snapshotAt) : null;
+    // A snapshot that never recorded its time carries Go's zero time.
+    var when = "at an unknown time";
+    if (at && !isNaN(at.getTime()) && at.getUTCFullYear() > 1) {
+      when = at.getUTCFullYear() + "-" + pad(at.getUTCMonth() + 1) + "-" + pad(at.getUTCDate()) + " " +
+        pad(at.getUTCHours()) + ":" + pad(at.getUTCMinutes()) + " UTC";
+      var age = ageOf(Date.now() - at.getTime());
+      if (age) when += " (" + age + ")";
+    }
+    return "Snapshot taken " + when +
+      (view.snapshotFftVersion ? " by " + nowrap("fft " + view.snapshotFftVersion) : " by an unknown fft version") +
+      ", " + nowrap("scope " + (view.scope || "all")) + " · drawn by " + nowrap("fft " + (view.fftVersion || "dev"));
+  }
+  function pad(n) { return n < 10 ? "0" + n : String(n); }
+  // nowrap keeps a phrase on one line: "fft" alone at a line's end, its version on
+  // the next, reads as two things.
+  function nowrap(s) { return s.replace(/ /g, "\u00a0"); }
+  // ageOf is how long ago, in the largest unit that keeps it a whole number
+  // worth reading; nothing for a time in the future, which a skewed clock gives.
+  function ageOf(ms) {
+    if (!(ms >= 0)) return "";
+    var min = Math.floor(ms / 60000);
+    if (min < 1) return "under a minute ago";
+    if (min < 60) return units(min, "min") + " ago";
+    var h = Math.floor(min / 60);
+    if (h < 48) return units(h, "h") + " ago";
+    return units(Math.floor(h / 24), "days") + " ago";
+  }
+
+  // scopeBanner marks a scoped snapshot where nobody can miss it: a page that
+  // looks complete and is not would be read as the network. It names what the
+  // scope left out of each section below.
+  function scopeBanner() {
+    if (!view.scope) return null;
+    var flag = nowrap("--scope " + view.scope);
+    if (!view.unread) {
+      return el("div", { class: "scope-banner scope-whole", role: "note" }, [
+        el("strong", { text: "Scoped snapshot (" + flag + ")" }),
+        el("span", { text: ", but it read every facility's connections: nothing below is left out." })]);
+    }
+    var gaps = el("ul");
+    function gap(section, text) { gaps.appendChild(el("li", null, [el("strong", { text: section + ": " }), text])); }
+    // The kinds' columns and the single sources' views the scope dropped: the
+    // heatmap's own note names the latter one by one.
+    var dropped = [];
+    if (view.leftOut && view.leftOut.length) {
+      dropped.push("no " + view.leftOut.map(function (k) { return kindColumn[k] || k; }).join(" or ") + " column");
+    }
+    if (view.sourcesUnread && view.sourcesUnread.length) {
+      dropped.push("no view of " + units(view.sourcesUnread.length,
+        view.sourcesUnread.length === 1 ? "source" : "sources") + " on its own");
+    }
+    if (dropped.length) {
+      gap("Coverage", dropped.join(", and ") + ", since some of those sources' connections are unread");
+    }
+    if (view.skipped && view.skipped.length) {
+      gap("Findings", "the rules under 'Not fully checked' were skipped or ran on part of the network");
+    }
+    gap("Neighbourhoods", "each facility's neighbourhood leaves out the connections of " + view.unread);
+    return el("div", { class: "scope-banner", role: "note" }, [
+      el("p", null, [el("strong", { text: "Incomplete: scoped snapshot (" + flag + ")." }),
+        " The crawl did not read the connections of " + view.unread + ", so this report leaves out:"]),
+      gaps,
+      el("p", { text: "A complete snapshot, '" + nowrap("fft network snapshot --scope all") + "', shows all of it." })]);
+  }
 
   function tile(value, label, extra) {
     return el("div", { class: "tile" }, [
       el("div", { class: "value", text: num(value) }),
       el("div", { class: "label", text: label + (extra ? " · " + extra : "") })
     ]);
+  }
+  // findingsTile's "M suppressed" leads to the Suppressed card, which says by
+  // what. It scrolls rather than set the hash: the hash is the neighbourhood's.
+  function findingsTile() {
+    var t = tile(totalFindings(), "findings");
+    if (!view.suppressed) return t;
+    var label = t.lastChild;
+    label.appendChild(document.createTextNode(" · "));
+    if (!hasSuppressions()) {
+      label.appendChild(document.createTextNode(units(view.suppressed, "suppressed")));
+      return t;
+    }
+    var a = el("a", { href: "#suppressed", text: units(view.suppressed, "suppressed") });
+    a.addEventListener("click", function (e) {
+      var card = document.getElementById("suppressed");
+      if (!card) return;
+      e.preventDefault();
+      if (card.scrollIntoView) card.scrollIntoView({ block: "start" });
+      card.focus({ preventScroll: true });
+    });
+    label.appendChild(a);
+    return t;
+  }
+  function hasSuppressions() {
+    return !!((view.suppressions && view.suppressions.length) || (view.expiredSuppressions && view.expiredSuppressions.length));
   }
   function totalFindings() {
     return Object.keys(view.findings).reduce(function (s, k) { return s + view.findings[k]; }, 0);
@@ -107,17 +234,17 @@
   function configFact(d) {
     if (!d.fromFile) return "none; everything was inferred";
     var s = (d.configFile || "a config file") + (d.configBase ? ", extending " + d.configBase : "");
-    return s + "; " + num(d.expectations) + (d.expectations === 1 ? " expectation, " : " expectations, ") +
-      num(d.suppressions) + (d.suppressions === 1 ? " suppression" : " suppressions") + " in force";
+    return s + "; " + units(d.expectations, d.expectations === 1 ? "expectation" : "expectations") + ", " +
+      units(d.suppressions, d.suppressions === 1 ? "suppression" : "suppressions") + " in force";
   }
   var decided = el("section", { class: "card" }, [el("h2", { text: "What the check assumed" })]);
   var facts = el("dl", { class: "facts" });
   function fact(term, value) { facts.appendChild(el("dt", { text: term })); facts.appendChild(el("dd", null, [value])); }
   if (view.decided.hubCut) {
-    fact("Hubs", view.counts.hubs + " facilities whose connections reach " + num(view.decided.hubCut) +
+    fact("Hubs", units(view.counts.hubs, "facilities") + " whose connections reach " + num(view.decided.hubCut) +
       " or more online facilities, " + view.decided.hubJump.toFixed(1) + "× the next one down");
   } else {
-    fact("Hubs", view.counts.hubs ? view.counts.hubs + " facilities, as the config file pins them" :
+    fact("Hubs", view.counts.hubs ? units(view.counts.hubs, "facilities") + ", as the config file pins them" :
       "none: no facility's connections reach far more facilities than the rest");
   }
   if (view.decided.hubs.length) {
@@ -126,7 +253,7 @@
         (view.decided.hubs.length < view.counts.hubs ? " …" : "") })]);
     fact("", details);
   }
-  fact("Peer groups", "stores grouped by " + view.decided.peerBy + ": " + view.peers.length + " groups");
+  fact("Peer groups", "stores grouped by " + view.decided.peerBy + ": " + units(view.peers.length, "groups"));
   // Worded as fft network check words it on stderr, from the source Go decided:
   // declared profiles carry no orders, which is not a snapshot without any.
   var profilesFrom = {
@@ -134,12 +261,17 @@
     orders: "from " + num(view.decided.routedOrders || 0) + " routed orders",
     connections: "one per tag value a connection asks for (the snapshot has no routed orders)"
   };
-  fact("Order profiles", view.profiles.length + " kinds of order, " +
+  fact("Order profiles", units(view.profiles.length, "kinds") + " of order, " +
     (profilesFrom[view.decided.profilesFrom] || profilesFrom.connections));
   fact("Config file", configFact(view.decided));
   if (view.scope) {
-    fact("Snapshot scope", "--scope " + view.scope + ": the crawl read every facility, but only some facilities' " +
-      "connections, so the rules and columns that need the others are left out (see below)");
+    // Branches on view.unread exactly as scopeBanner does: a scope that still
+    // read every facility's connections left nothing out, and saying otherwise
+    // here would contradict the banner above.
+    fact("Snapshot scope", "--scope " + view.scope + (view.unread
+      ? ": the crawl read every facility, but not the connections of " + view.unread +
+        ", so the rules and columns that need them are left out (the banner above lists them)"
+      : ", but every facility's connections were read, so nothing is left out"));
   }
   decided.appendChild(facts);
   app.appendChild(decided);
@@ -155,17 +287,266 @@
     app.appendChild(el("section", { class: "card" }, [el("h2", { text: "Not fully checked" }), skippedList]));
   }
 
-  var rules = Object.keys(view.findings);
-  if (rules.length) {
-    var list = el("ul", { class: "rules" });
-    rules.forEach(function (r) {
-      list.appendChild(el("li", null, [el("span", { class: "count", text: num(view.findings[r]) }), el("code", { text: r })]));
+  if (Object.keys(view.findings).length) app.appendChild(findingsByRule());
+
+  // --- Findings by rule -------------------------------------------------------
+
+  // findingsByRule lists every finding of the check under its rule, as fft
+  // worked them out: the page groups and filters them, and decides nothing. A
+  // rule's rows are built when it is opened, and a long list shows its first
+  // FINDINGS_SHOWN until asked for the rest, so a check with thousands of
+  // findings does not build thousands of rows up front.
+  function findingsByRule() {
+    var FINDINGS_SHOWN = 50;
+    var list = view.findingList || [];
+    var own = Object.prototype.hasOwnProperty;
+    var byRule = {}, order = [];
+    list.forEach(function (f, i) {
+      if (!own.call(byRule, f.rule)) { byRule[f.rule] = []; order.push(f.rule); }
+      byRule[f.rule].push(i);
     });
-    app.appendChild(el("section", { class: "card" }, [
-      el("h2", { text: "Findings by rule" }), list,
-      el("p", { class: "note", text: "'fft network check' lists each one with its evidence and next step." })
-    ]));
+    Object.keys(view.findings).forEach(function (r) {
+      if (!own.call(byRule, r)) { byRule[r] = []; order.push(r); }
+    });
+    var profileByName = {};
+    view.profiles.forEach(function (p, k) { profileByName["=" + p.name] = k; });
+    function facilityOf(label) { return own.call(view.facilities, label) ? view.facilities[label] : null; }
+
+    var card = el("section", { class: "card", id: "findings" }, [el("h2", { text: "Findings by rule" })]);
+    var filter = el("select", { "aria-label": "Rule" }, [el("option", { value: "", text: "Every rule" })]);
+    order.forEach(function (r) { filter.appendChild(el("option", { value: r, text: r + " (" + num(view.findings[r] || 0) + ")" })); });
+    var search = el("input", { type: "search", placeholder: "Facility or name", "aria-label": "Search the findings by facility or name" });
+    card.appendChild(el("div", { class: "controls" }, [filter, search]));
+    var status = el("p", { class: "note", "aria-live": "polite" });
+    card.appendChild(status);
+
+    var groups = order.map(function (r) {
+      var g = { rule: r, all: byRule[r], shown: byRule[r], showAll: false, drawn: false };
+      g.count = el("span", { class: "count", text: num(view.findings[r] || 0) });
+      g.matched = el("span", { class: "note" });
+      g.body = el("div", { class: "finding-list" });
+      g.node = el("details", { class: "rule-findings" }, [el("summary", null, [g.count, el("code", { text: r }), " ", g.matched]), g.body]);
+      g.node.addEventListener("toggle", function () { if (g.node.open && !g.drawn) drawGroup(g); });
+      card.appendChild(g.node);
+      return g;
+    });
+    card.appendChild(el("p", { class: "note", text: "Open a rule to list its findings, each with its evidence and what to look at first. " +
+      "'fft network check' reports the same ones, and is the gate." }));
+
+    function matches(i, q) {
+      if (!q) return true;
+      var f = list[i];
+      var labels = [f.subject].concat(f.facilities || []);
+      return labels.some(function (label) {
+        var vf = facilityOf(label);
+        return label.toLowerCase().indexOf(q) >= 0 || (vf && vf.name && vf.name.toLowerCase().indexOf(q) >= 0);
+      });
+    }
+    function apply() {
+      var q = search.value.trim().toLowerCase(), only = filter.value, total = 0;
+      groups.forEach(function (g) {
+        g.shown = g.all.filter(function (i) { return matches(i, q); });
+        var visible = (!only || only === g.rule) && (!q || g.shown.length > 0);
+        g.node.hidden = !visible;
+        g.matched.textContent = q ? units(g.shown.length, "matching") : "";
+        if (visible) total += g.shown.length;
+        // A filter or search names what the reader wants to see: show it open.
+        if (visible && (only || q)) g.node.open = true;
+        g.drawn = false;
+        if (g.node.open) drawGroup(g);
+      });
+      status.textContent = q || only ? units(total, total === 1 ? "finding" : "findings") + (total === 1 ? " matches." : " match.") : "";
+    }
+    filter.addEventListener("change", apply);
+    search.addEventListener("input", apply);
+
+    function drawGroup(g) {
+      g.drawn = true;
+      g.body.textContent = "";
+      var fs = g.shown.map(function (i) { return list[i]; });
+      if (!fs.length) {
+        g.body.appendChild(el("p", { class: "note", text: g.all.length ? "No finding of this rule matches." :
+          "The findings themselves are not in this report's data; 'fft network check' lists them." }));
+        return;
+      }
+      // Most rules give every finding the same next step: say it once.
+      var next = fs.every(function (f) { return f.next === fs[0].next; }) ? fs[0].next : null;
+      if (next) g.body.appendChild(el("p", { class: "next" }, [el("strong", { text: "Next: " }), next]));
+      var heads = ["Subject", "Name", "Detail"];
+      var withEvidence = fs.some(function (f) { return evidenceLines(f).length; });
+      var withProfiles = fs.some(function (f) { return f.profiles && f.profiles.length; });
+      if (withEvidence) heads.push("Evidence");
+      if (withProfiles) heads.push("Kinds of order");
+      var rows = el("tbody");
+      var shown = g.showAll ? fs : fs.slice(0, FINDINGS_SHOWN);
+      shown.forEach(function (f) {
+        var vf = facilityOf(f.subject);
+        // One child per cell, so the phone layout's two-column grid keeps the
+        // next step in the value column rather than under the label.
+        var text = el("span", null, [el("span", { text: f.detail })]);
+        if (!next && f.next) text.appendChild(el("span", { class: "next" }, [el("strong", { text: "Next: " }), f.next]));
+        var detail = el("td", { class: "detail" }, [text]);
+        var cells = [el("td", { class: "id" }, [subjectOf(f)]), el("td", { text: vf && vf.name ? vf.name : "" }), detail];
+        if (withEvidence) cells.push(el("td", { class: "evidence" }, [evidenceOf(f)]));
+        if (withProfiles) cells.push(el("td", null, [profilesOf(f)]));
+        rows.appendChild(labelled(heads, cells));
+      });
+      g.body.appendChild(listTable(heads, rows));
+      if (shown.length < fs.length) {
+        var more = el("button", { type: "button", class: "show-all", text: "Show all " + num(fs.length) });
+        more.addEventListener("click", function () { g.showAll = true; drawGroup(g); });
+        g.body.appendChild(el("p", { class: "note" }, ["Showing " + num(shown.length) + " of " + num(fs.length) + ". ", more]));
+      }
+    }
+
+    // subjectOf is the finding's subject: a facility, linked to its
+    // connections when the page explains it; a kind of order, by the name the
+    // page gives it; or the reference or id the check reported, as it is.
+    function subjectOf(f) {
+      var box = el("span", { class: "subject" });
+      var k = profileByName["=" + f.subject];
+      if (k !== undefined && !facilityOf(f.subject)) {
+        var p = view.profiles[k];
+        box.appendChild(el("span", { text: profileLabel(p) }));
+        if (p.alias) box.appendChild(el("code", { text: " " + profileWritten(p), title: p.name }));
+        return box;
+      }
+      box.appendChild(subjectLink(f.subject, firstColumn(f)));
+      var others = (f.facilities || []).filter(function (l) { return l !== f.subject; });
+      if (others.length) box.appendChild(el("span", { class: "note", text: " with " + others.join(", ") }));
+      return box;
+    }
+    function firstColumn(f) {
+      for (var j = 0; f.profiles && j < f.profiles.length; j++) {
+        var k = profileByName["=" + f.profiles[j]];
+        if (k !== undefined) return k;
+      }
+      return 0;
+    }
+    // A link only where the neighbourhood section is on the page to answer
+    // it: the page leaves it out when there is no coverage to draw.
+    function subjectLink(label, profile) {
+      var code = el("code", { text: label });
+      if (!own.call(view.neighbourhoods || {}, label) || !document.getElementById("neighbourhood")) return code;
+      return el("a", { href: hashFor(label, profile), title: "Show the connections that could lead to " + label }, [code]);
+    }
+    function profilesOf(f) {
+      var box = el("span");
+      (f.profiles || []).forEach(function (name, j) {
+        var k = profileByName["=" + name];
+        if (j) box.appendChild(document.createTextNode("; "));
+        box.appendChild(el("span", { text: k !== undefined ? profileLabel(view.profiles[k]) : name }));
+      });
+      return box;
+    }
+
+    function evidenceOf(f) {
+      var box = el("span");
+      evidenceLines(f).forEach(function (line) {
+        box.appendChild(el("span", { class: "ev" }, [el("span", { class: "k", text: line[0] + ": " }), line[1]]));
+      });
+      return box;
+    }
+    // evidenceLines picks, for the rules where some evidence is the point, that
+    // evidence first and by a readable name; any other key follows as it is.
+    var evidenceNames = {
+      "offline-ref": [["closedSince", "closed since"], ["state", "state"], ["status", "status"], ["connections", "connections"]],
+      "facility-ungrouped": [["peersInGroups", "peersInGroups"], ["peerGroup", "peer group"], ["peerShare", "grouped peers"]],
+      "config-drift": [["pinned", "pinned"], ["orders", "routed orders"], ["reach", "reaches"], ["heuristicCut", "hub cut"]]
+    };
+    function evidenceLines(f) {
+      var ev = f.evidence || {}, cut = f.cut || {}, lines = [], seen = {};
+      var add = function (key, name) {
+        seen[key] = true;
+        if (!own.call(ev, key)) return;
+        var text = evidenceText(ev[key]);
+        if (text === "") return;
+        if (own.call(cut, key)) text += " and " + units(cut[key], "more");
+        lines.push([name, text]);
+      };
+      (own.call(evidenceNames, f.rule) ? evidenceNames[f.rule] : []).forEach(function (kn) { add(kn[0], kn[1]); });
+      Object.keys(ev).forEach(function (key) { if (!seen[key]) add(key, key); });
+      return lines;
+    }
+    function evidenceText(v) {
+      if (v === null || v === undefined) return "";
+      if (Array.isArray(v)) return v.map(evidenceText).filter(function (s) { return s !== ""; }).join(", ");
+      if (typeof v === "object") {
+        return Object.keys(v).map(function (k) {
+          var inner = v[k];
+          if (typeof inner === "number") return k + " (" + num(inner) + ")";
+          return k + " " + evidenceText(inner);
+        }).join(", ");
+      }
+      if (typeof v === "number") return num(v);
+      return String(v);
+    }
+
+    return card;
   }
+
+  // --- Suppressions -----------------------------------------------------------
+
+  if (hasSuppressions()) app.appendChild(suppressedCard());
+
+  function suppressedCard() {
+    var live = view.suppressions || [], expired = view.expiredSuppressions || [];
+    var card = el("section", { class: "card", id: "suppressed", tabindex: "-1" }, [el("h2", { text: "Suppressed" })]);
+    if (live.length) {
+      card.appendChild(el("p", { class: "note", text: plural(view.suppressed, "finding") + " suppressed by " +
+        plural(live.length, "suppression") + " in force. A finding counts for the first suppression in the file " +
+        "that accepts it. “Ends in” is counted from the day this page is opened." }));
+      card.appendChild(suppressionTable(live, true));
+    } else {
+      card.appendChild(el("p", { class: "note", text: "No suppression is in force." }));
+    }
+    if (expired.length) {
+      card.appendChild(el("details", null, [
+        el("summary", { text: plural(expired.length, "expired suppression") + ": they suppress nothing; renew or remove them" }),
+        suppressionTable(expired, false)
+      ]));
+    }
+    return card;
+  }
+
+  function suppressionTable(list, inForce) {
+    var heads = inForce ? ["Rule", "Matches", "Reason", "Until", "Findings"] : ["Rule", "Matches", "Reason", "Until"];
+    var body = el("tbody");
+    list.forEach(function (s) {
+      var ends = inForce ? endsLabel(daysLeft(s.until)) : null;
+      // One child per cell, as the phone layout's grid wants.
+      var until = el("span", null, [el("span", { class: "date", text: s.until || "–" }),
+        ends ? el("span", { class: "ends", text: ends }) : null]);
+      var cells = [
+        el("td", { class: "id" }, [el("code", { text: s.rule })]),
+        el("td", { class: "wrap matches", text: s.matches }),
+        el("td", { class: "wrap", text: s.reason }),
+        el("td", { class: "until" }, [until])
+      ];
+      if (inForce) cells.push(el("td", { class: "num", text: num(s.count) }));
+      body.appendChild(labelled(heads, cells));
+    });
+    return listTable(heads, body);
+  }
+
+  // daysLeft is how many days from the day the page is opened to a
+  // suppression's last day, on the reader's calendar: the view holds no clock,
+  // so "ends soon" is the reader's today, not the day the report was drawn.
+  function daysLeft(until) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(until || "");
+    if (!m) return null;
+    var now = new Date();
+    var today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - today) / 86400000);
+  }
+  function endsLabel(days) {
+    if (days === null || days > 30) return null;
+    if (days < 0) return "ended since this report was drawn";
+    if (days === 0) return "ends today";
+    if (days === 1) return "ends tomorrow";
+    return "ends in " + units(days, "days");
+  }
+  function plural(n, noun) { return units(n, noun + (n === 1 ? "" : "s")); }
 
   // --- Coverage heatmap -------------------------------------------------------
 
@@ -241,7 +622,7 @@
   function leftOut() {
     var parts = [];
     if (view.sourcesOmitted && view.sourcesOmitted.length) {
-      parts.push(num(view.sourcesOmitted.length) + " more sources are left out, to keep the page small. " +
+      parts.push(units(view.sourcesOmitted.length, "more") + " sources are left out, to keep the page small. " +
         "'fft network coverage --from <source>' measures any of them: " +
         view.sourcesOmitted.map(function (s) { return fromName(s, true); }).join("; ") + ".");
     }
@@ -276,7 +657,7 @@
   function foldNames(fold) {
     return fold.map(function (k) {
       var p = view.profiles[k];
-      return p.alias ? p.alias + " (" + p.name + ")" : p.name;
+      return p.alias ? p.alias + " (" + profileWritten(p) + ")" : profileWritten(p);
     });
   }
   // foldToggle unfolds the columns, and folds them back; a matrix whose
@@ -302,7 +683,7 @@
       note += "Counted as 'fft network coverage --from' counts them";
       if (m.sources) {
         note += ", over " + m.sources.join(", ") +
-          (m.sourceCount > m.sources.length ? " and " + num(m.sourceCount - m.sources.length) + " more" : "");
+          (m.sourceCount > m.sources.length ? " and " + units(m.sourceCount - m.sources.length, "more") : "");
       }
       note += ".";
     }
@@ -327,7 +708,7 @@
         return;
       }
       var p = view.profiles[fold[0]];
-      thead.appendChild(el("th", p.alias ? { scope: "col", title: p.name } : { scope: "col" },
+      thead.appendChild(el("th", profileTitle(p) ? { scope: "col", title: profileTitle(p) } : { scope: "col" },
         [el("span", { class: "name" }, breakable(profileLabel(p))),
         el("span", { class: "orders", text: p.orders ? num(p.orders) + " orders" : "declared" })]));
     });
@@ -388,11 +769,13 @@
     if (fold.length > 1) {
       detail.appendChild(el("p", { class: "note", text: "The same for each of these " + num(fold.length) +
         " kinds of order: " + foldNames(fold).join("; ") + "." }));
-    } else if (profile.alias) {
-      detail.appendChild(el("p", { class: "note" }, [el("code", { text: profile.name })]));
+    } else {
+      if (profile.alias) detail.appendChild(el("p", { class: "note" }, [el("code", { text: profileWritten(profile), title: profile.name })]));
+      var categories = categoryNote(profile);
+      if (categories) detail.appendChild(categories);
     }
     detail.appendChild(el("p", { class: "note", text: missing ?
-      num(missing) + " of " + num(peer.size) + " stores " + sourceWords(m).misses +
+      num(missing) + " of " + units(peer.size, "stores") + " " + sourceWords(m).misses +
         (fold.length > 1 ? " for any of these kinds of order" : " for this kind of order") + (c.conditional ? "; " + num(c.conditional) +
         " of them are reached only for some items or recipients" : "") + "." :
       "Every store in the group is reached." }));
@@ -409,23 +792,86 @@
       (f.rules || []).forEach(function (r) { rules.appendChild(el("code", { text: r })); rules.appendChild(document.createTextNode(" ")); });
       var rulesCell = el("td", { class: "rules-cell" }, [rules]);
       rows.appendChild(labelled(heads, [el("td", { class: "id" }, [facilityLink(label, state.cell[1])]), el("td", { text: f.name || "" }),
-        rulesCell, el("td", null, [command(f, profile)])]));
+        rulesCell, whyCell(label, f, profile, m, state.cell[1])]));
     });
     detail.appendChild(listTable(heads, rows));
-    // The folded kinds of order miss the same stores, but 'reach' answers per
-    // profile (a connection can be excluded for another reason), so the command
-    // is built from the first profile's flags and the note says so.
+    // The folded kinds of order miss the same stores, but why is per profile (a
+    // connection can be excluded from each for another reason), so the reasons
+    // and commands are the first profile's and the note says so.
     if (fold.length > 1) {
-      detail.appendChild(el("p", { class: "note", text: "Each command asks for " + profileLabel(profile) +
+      detail.appendChild(el("p", { class: "note", text: "The reasons and commands are for " + profileLabel(profile) +
         "; the other " + num(fold.length - 1) + " kinds of order of this column miss the same stores, but a connection may be excluded from them for another reason: run 'reach' with their flags to see it." }));
     }
     if (c.more) {
-      detail.appendChild(el("p", { class: "note", text: "… and " + num(c.more) + " more. " + (m.group === "kinds" ?
+      detail.appendChild(el("p", { class: "note", text: "… and " + units(c.more, "more") + ". " + (m.group === "kinds" ?
         "'fft network check -o json' lists them all." : m.from ?
         "'fft network coverage --from " + m.from + " --missing' lists them all." :
         "'fft network coverage --from <source> --missing' lists them all, naming the sources " +
         "(" + (m.sources || []).join(", ") + (m.sourceCount > (m.sources || []).length ? ", …" : "") + ") as its facilities.") }));
     }
+  }
+
+  // whyCell says why the matrix's sources miss a store: a line per source, or
+  // on a large matrix per bundle of sources. Go sorted the sources into the
+  // bundles 'fft network reach --to' lists for them; this only words the lines.
+  // The command stays behind them, for each connection with its id.
+  function whyCell(label, f, profile, m, pi) {
+    var box = el("div", { class: "why" });
+    var n = neighbourhoodOf(label);
+    var by = n && n.missed && hasOwn.call(n.missed, m.source) ? n.missed[m.source] : null;
+    var set = n ? n.profiles[pi] : -1;
+    var lines = by ? missedLines(label, by, n, set, m) : null;
+    if (!lines) {
+      box.appendChild(el("p", { class: "note", text: n ? "Run this to see why:" :
+        "Not explained on this page: --max-facilities left it out of the " + num(neighbourhoods.length) +
+        " facilities it explains. Run this to see why:" }));
+      box.appendChild(command(f, profile));
+      return el("td", null, [box]);
+    }
+    var list = el("ul", { class: "why-lines" });
+    lines.forEach(function (l) { list.appendChild(el("li", l.note ? { class: "note" } : null, l.parts)); });
+    box.appendChild(list);
+    box.appendChild(el("details", null, [el("summary", { text: "Each connection, with its id" }), command(f, profile)]));
+    return el("td", null, [box]);
+  }
+  var missedNoun = { hub: ["hub", "hubs"], supplier: ["supplier", "suppliers"] };
+  var missedResult = { applies: "applies", conditional: "only for some items or recipients", excluded: "excluded" };
+  // missedLines words a MissedBy for one set of bundles, or is null when Go
+  // left that set unexplained.
+  function missedLines(label, by, n, set, m) {
+    var bundles = n.sets[set] || [];
+    var why = function (ks) {
+      if (!ks.length) return "no connection could lead here: none names it, and none is a wildcard of its type";
+      return ks.map(function (k) {
+        var b = bundles[k];
+        return resultIcon[b.result] + " " + missedResult[b.result] + ": " + b.reason;
+      }).join("; ");
+    };
+    var out = [];
+    if (by.itself) out.push({ parts: [el("code", { text: label }), ": the store itself, which is never its own source"] });
+    if (by.sources || by.itself) {
+      var named = by.sources || [];
+      for (var i = 0; i < named.length; i++) {
+        var s = named[i];
+        var ks = n.bySource && hasOwn.call(n.bySource, s) ? n.bySource[s][set] : null;
+        if (!ks) return null;
+        out.push({ parts: [el("code", { text: s }), ": " + why(ks)] });
+      }
+      return out;
+    }
+    var b = by.bundled && by.bundled[set];
+    if (!b) return null;
+    var noun = missedNoun[m.kind] || ["source", "sources"];
+    b.lines.forEach(function (l) {
+      var who = l.count === 1 ? el("code", { text: l.sources[0] }) :
+        el("span", { text: units(l.count, noun[1]) + " (" + l.sources.join(", ") +
+          (l.count > l.sources.length ? ", …" : "") + ")" });
+      out.push({ parts: [who, ": " + why(l.bundles)] });
+    });
+    if (b.more) {
+      out.push({ note: true, parts: ["… and " + units(b.more, "more " + noun[b.more === 1 ? 0 : 1]) + " for other reasons."] });
+    }
+    return out;
   }
 
   // listTable and labelled build a table whose cells carry their column's name,
@@ -444,14 +890,16 @@
   // command shows a shell line with a button that copies it. Each word is kept
   // whole when the line wraps: a break inside "--to" reads as two flags.
   function command(facility, profile) {
-    var line = reachCommandLine(facility, profile);
+    return commandBox(reachCommandLine(facility, profile), facility.unportable || profile.unportable);
+  }
+  function commandBox(line, unportable) {
     var code = el("code", { class: "cmd" });
     line.split(" ").forEach(function (word, k) {
       if (k) code.appendChild(document.createTextNode(" "));
       code.appendChild(el("span", { text: word }));
     });
     var box = el("span", { class: "command" }, [code]);
-    if (facility.unportable || profile.unportable) {
+    if (unportable) {
       box.appendChild(el("span", { class: "note", text: "cannot be copied safely" }));
       return box;
     }
@@ -479,6 +927,42 @@
     return "fft network reach --to " + facility.reachArg + profile.reachFlags;
   }
 
+  // shellQuote is internal/shellquote.Quote, rule for rule, for the one value
+  // the page has to quote itself: an id typed into the search box, which Go
+  // never saw. It returns what Go would: the spelling, and whether every shell
+  // reads it back intact. A spec in internal/network runs it against the Go
+  // function, so change the two together.
+  // BEGIN shellQuote
+  function shellQuote(s) {
+    var chars = Array.from(s);
+    // Go walks runes; a lone UTF-16 surrogate is not one, so it fails closed.
+    function unquotable(c) {
+      return "'\\\u2018\u2019\u201a\u201b".indexOf(c) >= 0 || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(c);
+    }
+    function numberLike(t) {
+      t = t.replace(/^[+-]+/, "");
+      if (t.charAt(0) === ".") t = t.slice(1);
+      return /^[0-9]/.test(t);
+    }
+    // output.SanitizeCell: what a terminal would act on goes, tab and newline
+    // fold to a space.
+    function sanitizeCell(cs) {
+      return cs.map(function (c) {
+        var r = c.codePointAt(0);
+        if (c === "\t" || c === "\n") return " ";
+        if (r < 0x20 || r === 0x7f || (r >= 0x80 && r <= 0x9f)) return "";
+        if ((r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069)) return "";
+        return c;
+      }).join("");
+    }
+    if (s === "") return { quoted: "''", portable: true };
+    var needsQuoting = !/^[A-Za-z0-9\-_.\/:+=]*$/.test(s) || (numberLike(s) && !/^(0|[1-9][0-9]*)$/.test(s));
+    if (!needsQuoting) return { quoted: s, portable: true };
+    if (chars.some(unquotable)) return { quoted: "'" + sanitizeCell(chars).split("'").join("'\\''") + "'", portable: false };
+    return { quoted: "'" + s + "'", portable: true };
+  }
+  // END shellQuote
+
   // --- Neighbourhood ----------------------------------------------------------
 
   var SVG = "http://www.w3.org/2000/svg";
@@ -503,6 +987,7 @@
   function explained(label) {
     return label != null && hasOwn.call(view.neighbourhoods || {}, label);
   }
+  function neighbourhoodOf(label) { return explained(label) ? view.neighbourhoods[label] : null; }
   function hashFor(label, profile) {
     return "#facility=" + encodeURIComponent(label) + "&profile=" + profile;
   }
@@ -516,7 +1001,7 @@
     var label = params.get("facility");
     var profile = parseInt(params.get("profile") || "0", 10);
     if (!(profile >= 0 && profile < view.profiles.length)) profile = 0;
-    return { label: explained(label) ? label : null, profile: profile };
+    return { label: explained(label) ? label : null, asked: label || null, profile: profile };
   }
 
   function drawNeighbourhood() {
@@ -530,11 +1015,14 @@
     }
 
     var search = el("input", { type: "search", list: "nb-facilities", placeholder: "Facility", "aria-label": "Facility",
-      value: at.label || "" });
+      value: at.asked || "" });
     var options = el("datalist", { id: "nb-facilities" });
     neighbourhoods.forEach(function (l) { options.appendChild(el("option", { value: l })); });
+    // Any id goes into the hash, explained or not: one the page does not
+    // explain gets a message saying so, from a link as from the box.
     search.addEventListener("change", function () {
-      if (explained(search.value)) location.hash = hashFor(search.value, at.profile);
+      var label = explained(search.value) ? search.value : search.value.trim();
+      location.hash = label ? hashFor(label, at.profile) : "";
     });
     var select = el("select", { "aria-label": "Kind of order" });
     view.profiles.forEach(function (p, k) {
@@ -543,19 +1031,20 @@
       select.appendChild(o);
     });
     select.addEventListener("change", function () {
-      if (at.label) location.hash = hashFor(at.label, select.value);
+      if (at.asked) location.hash = hashFor(at.asked, select.value);
       else at.profile = parseInt(select.value, 10);
     });
     nb.appendChild(el("div", { class: "controls" }, [search, options, select]));
-    var omitted = view.omitted ? " " + num(view.omitted) + " more were left out; 'fft network reach' explains them." : "";
+    var omitted = view.omitted ? " " + units(view.omitted, "more") + " were left out; 'fft network reach' explains them." : "";
     if (!at.label) {
-      nb.appendChild(el("p", { class: "note", text: "Choose a facility: " + num(neighbourhoods.length) +
-        " are explained here, every one a finding names and the stores the coverage cells list." + omitted }));
+      if (at.asked) nb.appendChild(unlisted(at.asked, view.profiles[at.profile]));
+      nb.appendChild(el("p", { class: "note" }, ["Choose a facility: " + num(neighbourhoods.length) +
+        " are explained here"].concat(explainedBy(), ["." + omitted])));
       return;
     }
 
     var f = view.facilities[at.label] || {};
-    var n = view.neighbourhoods[at.label];
+    var n = neighbourhoodOf(at.label);
     var profile = view.profiles[at.profile];
     var bundles = n.sets[n.profiles[at.profile]] || [];
     var count = { applies: 0, conditional: 0, excluded: 0 };
@@ -563,8 +1052,11 @@
 
     nb.appendChild(el("p", null, [el("strong", { text: at.label }), (f.name ? " — " + f.name : "") + ", " +
       [n.role || "no source role", f.status ? f.status.toLowerCase() : "", f.country || ""].filter(Boolean).join(", ") +
-      ". Connections for " + (profile.alias ? profile.alias + " (" + profile.name + ")" : "an order with " + profile.name) + ": " + num(count.applies) + " apply, " +
-      num(count.conditional) + " apply only for some items or recipients, " + num(count.excluded) + " excluded."]));
+      ". Connections for " + (profile.alias ? profile.alias + " (" + profileWritten(profile) + ")" : "an order with " + profileWritten(profile)) + ": " +
+      units(count.applies, "apply") + ", " + units(count.conditional, "apply") + " only for some items or recipients, " +
+      units(count.excluded, "excluded") + "."]));
+    var categories = categoryNote(profile);
+    if (categories) nb.appendChild(categories);
     if (f.rules && f.rules.length) {
       var r = el("p", { class: "note" }, ["Findings: "]);
       f.rules.forEach(function (rule) { r.appendChild(el("code", { text: rule })); r.appendChild(document.createTextNode(" ")); });
@@ -580,6 +1072,46 @@
     drawGraph();
     nb.appendChild(bundleTable(bundles));
     nb.appendChild(el("p", { class: "note" }, ["Each connection, with its id: ", command(f, profile)]));
+  }
+
+  // explainedBy says why the page explains the facilities it does, as counts:
+  // what the search box can find. It is a list of nodes for a note to hold.
+  function explainedBy() {
+    var e = view.explained;
+    if (!e) return [];
+    var parts = [];
+    if (e.asked) parts.push([units(e.asked, "asked") + " for with ", flag("--facility"), " or ", flag("--explain")]);
+    if (e.findings) parts.push([num(e.findings) + (e.findings === 1 ? " that a finding names" : " that findings name")]);
+    if (e.cells) parts.push([num(e.cells) + (e.cells === 1 ? " store a coverage cell lists" : " stores the coverage cells list")]);
+    var out = [];
+    parts.forEach(function (p, k) {
+      out.push(k === 0 ? ": " : k === parts.length - 1 ? " and " : ", ");
+      out.push.apply(out, p);
+    });
+    return out;
+  }
+  // flag is a flag's name in prose, kept whole: a break after "--" reads as two.
+  function flag(name) { return el("span", { class: "nowrap", text: name }); }
+
+  // unlisted is the answer to an id the page does not explain: that it does
+  // not, why, and the two lines that would. The id is the reader's own text,
+  // quoted here as Go quotes tenant text, since a user pastes these lines.
+  function unlisted(label, profile) {
+    var q = shellQuote(label);
+    // Own property only: 'constructor' is no facility.
+    var known = hasOwn.call(view.facilities, label);
+    return el("div", { class: "unlisted", role: "status" }, [
+      el("p", null, [el("strong", { text: label }), known ?
+        " is a facility of this snapshot, but this report does not explain its connections: it explains only " :
+        " is not in this report: it explains only ",
+        "the facilities asked for with ", flag("--facility"), " or ", flag("--explain"),
+        ", the ones a finding names and the stores the coverage cells list",
+        view.omitted ? ", up to " : null, view.omitted ? flag("--max-facilities") : null, "."]),
+      el("p", null, ["This explains it, for " + (profile.alias || "an order with " + profileWritten(profile)) + ":"]),
+      commandBox(reachCommandLine({ reachArg: q.quoted }, profile), !q.portable || !!profile.unportable),
+      el("p", null, ["Or draw the report again with it:"]),
+      commandBox("fft network report --facility " + q.quoted, !q.portable)
+    ]);
   }
 
   function bundleText(b) {
@@ -670,14 +1202,14 @@
     var body = el("tbody");
     bundles.forEach(function (b) {
       var transit = b.transit ? b.transit.minTransitDays + "–" + b.transit.maxTransitDays + " d" : "–";
-      var more = b.sourceCount > b.sources.length ? " and " + num(b.sourceCount - b.sources.length) + " more" : "";
+      var more = b.sourceCount > b.sources.length ? " and " + units(b.sourceCount - b.sources.length, "more") : "";
       body.appendChild(labelled(heads, [
         el("td", { class: "result", text: resultIcon[b.result] + " " + b.result }),
         el("td", { text: b.kind }),
         el("td", { class: "num", text: num(b.count) }),
         el("td", { text: b.reason }),
         el("td", { text: b.sources.join(", ") + more }),
-        el("td", { text: transit })
+        el("td", { class: "nowrap", text: transit })
       ]));
     });
     return listTable(heads, body);
@@ -685,11 +1217,11 @@
 
   window.addEventListener("hashchange", function () {
     drawNeighbourhood();
-    if (parseHash().label && nb.scrollIntoView) nb.scrollIntoView({ block: "start" });
+    if (parseHash().asked && nb.scrollIntoView) nb.scrollIntoView({ block: "start" });
   });
 
   drawHeat();
   drawDetail();
   drawNeighbourhood();
-  if (parseHash().label && nb.scrollIntoView) nb.scrollIntoView({ block: "start" });
+  if (parseHash().asked && nb.scrollIntoView) nb.scrollIntoView({ block: "start" });
 })();

@@ -151,8 +151,11 @@ A snapshot taken with `--scope managed` holds no connections of suppliers. `chec
   they find is real. What a supplier's connection would have shown, they never saw.
 - **Run in full:** `peer-coverage` for hubs, `facility-ungrouped`, expectations sourced from hubs or other
   managed facilities, the `strategy-*` rules and `toolkit-hardcoded-id`.
-- **The report** draws no supplier and no any-source column. `reach` warns that a
-  supplier's route is not in the snapshot.
+- **The report** draws no supplier and no any-source column, and no single-source view of a
+  source whose connections were not read, and says so in a banner at the top of the page,
+  with what else the scope left out; `-o json` carries it as `unread` ("2 suppliers"),
+  `leftOut` (the kinds' columns not drawn) and `sourcesUnread`. `reach` warns that a supplier's
+  route is not in the snapshot.
 - **Which scope?** `fft network status` and `check`'s stderr say which scope a snapshot has.
   `-o json` stays the findings array.
 
@@ -331,7 +334,10 @@ one column per kind of order, each cell the share of the group's stores a hub, a
 or any source reaches. A gap a whole country shares, which `peer-coverage` does not report
 because it is no outlier, is a dark row there. Kinds of order whose cells are the same in
 every group share one column, labelled as `coverage` labels a folded line ("every
-profile"); the page's "Show every profile" unfolds them.
+profile"); the page's "Show every profile" unfolds them. Under "Findings by rule" each rule opens
+into its findings, every one `check` reports for the same snapshot and config: the subject
+with the facility's name, the detail, the evidence and the `next` step, with a rule filter
+and a search over ids and names.
 
 The heatmap's source can also be one hub on its own (when there are several), a custom role,
 or a set of sources an expectation's `reachableFrom` names by facilities, type or where:
@@ -345,11 +351,37 @@ facilities share one heatmap. An expectation that names a role is that role's he
 The page carries at most 50 of these; it and stderr name the sources it leaves out, and the
 sources the snapshot's scope did not read.
 
-Choosing a store opens its neighbourhood: what `reach` lists, counted into bundles of one
-kind of source, result and reason, and drawn as lines into the store. It explains every
-facility a finding names and the stores the cells list, up to `--max-facilities` (500);
-`--facility BER-01` adds one.
+With a config file, a Suppressed section lists each suppression in force with what it
+matches, its reason, its `until` date and how many findings it suppressed, marks one whose
+date is within 30 days of the day the page is opened, and lists expired ones apart.
 
+Choosing a store opens its neighbourhood: what `reach` lists, counted into bundles of one
+kind of source, result and reason, and drawn as lines into the store. It explains the
+facilities asked for first, then every facility a finding names, then the stores the cells
+list, up to `--max-facilities` (500), and the page says how many it explains for each
+reason. `--facility BER-01` adds one; `--explain` adds every facility a selector picks, in
+the grammar of `coverage --from` (comma-separated items all match; repeat for any of them):
+
+```sh
+fft network report --explain role:hub --explain type:SUPPLIER
+fft network report --explain type:MANAGED_FACILITY,address.country=AT
+```
+
+Each explained facility makes the page larger; stderr says how many it explains by reason,
+and the page's size. An id typed into the page that it does not explain gets a message with
+the `fft network reach --to` line that does, and the `--facility` line that adds it.
+
+For each store a cell lists, the cell's detail says why the heatmap's sources miss it: a
+line per source (`HUB-01: no connection could lead here`, `HUB-02: excluded: FACILITY NOT
+lists it`), the same reasons `reach --to` gives for that store and kind of order. A source
+set of more than 20 (the suppliers, any source, a large role) is bundled instead, by what
+the sources' connections do (`4,210 suppliers: no connection could lead here`), the five
+largest bundles. A store `--max-facilities` left out keeps only the `reach` command.
+
+- **Its header** says when the snapshot was taken (in UTC, with its age when the page is
+  opened), its scope, the fft that took it and the fft that drew the page. Under `-o json`
+  these are `snapshotAt`, `scope` (absent for `all`), `snapshotFftVersion` and
+  `fftVersion`; the JSON holds no other time, so two reports of one snapshot diff clean.
 - **You read `-o json`**, the data the page draws: `coverage[].cells[peer][profile]` with
   `have`, `missing` (at most 200 labels, `more` counts the rest) and `flagged`, the missing
   stores the check reported. Each matrix has a `source` (`kind:hub`, `hub:HUB-02`,
@@ -366,12 +398,27 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
   `label`, `group` and `from`.
   `neighbourhoods[label]`, whose `sets[profiles[k]]` are
   the bundles for `profiles[k]`, each with `kind`, `result`, `reason`, `count` and up to
-  20 `sources`. `decided.profilesFrom` says where the kinds of order came from
+  20 `sources`. Its `missed[source]`, for each matrix whose cells list the store, says
+  why that matrix's sources miss it. A matrix of up to 20 sources lists them in `sources`
+  (`itself` when the store is one of them), and `bySource[label][set]` holds each one's
+  reasons: indexes into `sets[set]`, empty when none of its connections could lead to the
+  store. A larger matrix has `bundled[set].lines` instead, each with up to 3 `sources`, a
+  `count` and the same `bundles` indexes; `more` counts the sources past the fifth line.
+  `explained` counts the neighbourhoods as `asked`, `findings` and `cells`,
+  and `omitted` the ones the cap left out.
+  `decided.profilesFrom` says where the kinds of order came from
   (`declared`, `orders` with `decided.routedOrders`, or `connections`), as `check`'s
   `Order profiles:` line on stderr does.
   `decided` says what the page drew with: `configFile` as `--config` gave it (an absolute
   path by its file name only), `configBase` as its `extends:` wrote it, and how many
   `expectations` and `suppressions` in force, the counts `check` prints on stderr.
+  `suppressions[]` are the config's suppressions in force, in file order, each with
+  `rule`, `matches`, `reason`, `until` and `count`, the findings it suppressed (each
+  finding counts for the first one that accepts it, so the counts add up to
+  `suppressed`); `expiredSuppressions[]` are those whose `until` has passed.
+  `findingList` is every finding of the check once, in its order, with the fields
+  `check -o json` prints (an evidence list the check keeps whole is cut to 10, and
+  `cut[key]` counts the rest).
   Give the user the page's path to open.
 - It sends no request and exits 0 whatever it shows; `check` is the gate.
 - The page is the tenant's network, like the snapshot: never put it in a repository or
@@ -481,6 +528,11 @@ categories: [{ tenantCategoryId: books-general }]
   without `CATEGORY_READ`): a profile with an unresolved category would match nothing.
 - The resolved platform id is what the profile string carries, so findings and
   suppressions are the same as with the id written out; `name` still labels the profile.
+- The report shows a category as the config writes it, `tenant:books-general`, with its
+  name when the snapshot has one, whichever form the file used; `-o json` carries it per
+  profile as `written` (the profile string so spelled) and `categoryRefs` (`id`, `ref`,
+  `name`). `name` stays the identity. The `reach` line it offers keeps the platform id,
+  since `reach --category` takes the id and resolves no `tenant:` reference.
 - `config validate` resolves them when it has a snapshot and lists each one that does not
   resolve with its line; without a snapshot it checks only their spelling, and says so.
 

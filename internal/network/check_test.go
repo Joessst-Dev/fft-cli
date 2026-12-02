@@ -701,3 +701,33 @@ var _ = Describe("reaching one facility", func() {
 		}
 	})
 })
+
+var _ = Describe("attributing a suppressed finding", func() {
+	// germany leaves BER-11 with one hub, so an expectation of two fails for it
+	// alone. Both suppressions below accept that finding.
+	const twoHubs = "version: 1\nexpect:\n" +
+		"  - name: two-hubs\n    for: {role: store}\n    reachableFrom: {role: hub, atLeast: 2}\n"
+
+	checkWith := func(suppress string) network.Report {
+		GinkgoHelper()
+		lf, err := parse(twoHubs + "suppress:\n" + suppress)
+		Expect(err).NotTo(HaveOccurred())
+		return network.New(&germany().s).Check(lf.Settings(today))
+	}
+
+	It("names the first suppression in the file that accepts it", func() {
+		r := checkWith("  - {rule: dangling-ref, facility: BER-11, reason: unrelated, until: 2027-01-15}\n" +
+			"  - {rule: two-hubs, where: {address.country: DE}, reason: one hub for now, until: 2027-01-15}\n" +
+			"  - {rule: two-hubs, facility: BER-11, reason: second hub at go-live, until: 2027-01-15}\n")
+
+		Expect(r.Suppressed).To(HaveLen(1))
+		Expect(r.SuppressedBy).To(Equal([]int{1}))
+	})
+
+	It("indexes the suppressions in force, after the expired ones are left out", func() {
+		r := checkWith("  - {rule: two-hubs, facility: BER-11, reason: long gone, until: 2026-11-01}\n" +
+			"  - {rule: two-hubs, facility: BER-11, reason: second hub at go-live, until: 2027-01-15}\n")
+
+		Expect(r.SuppressedBy).To(Equal([]int{0}), "the index is into the config's Suppress, which holds the live one alone")
+	})
+})

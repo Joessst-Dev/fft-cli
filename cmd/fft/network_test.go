@@ -1121,6 +1121,36 @@ var _ = Describe("fft network report", func() {
 		Expect(filepath.Join(dir, "s.report.html")).To(BeAnExistingFile())
 	})
 
+	It("lists under -o json exactly the findings 'fft network check -o json' prints, naming their facilities", func() {
+		s := gappySnapshot()
+		// A second copy of the supplier's connection adds a duplicate-edge finding,
+		// so the list spans three rules.
+		s.Edges = append(s.Edges, network.Edge{ID: "s2", Source: "id-SUP-01", Target: network.Target{Type: network.TypeManaged}})
+		s.Facilities[2].Name = "Old Town"
+		Expect(network.Save(path, s)).To(Succeed())
+
+		type key struct {
+			Rule     string   `json:"rule"`
+			Subject  string   `json:"subject"`
+			Profiles []string `json:"profiles"`
+		}
+		Expect(c.run("network", "check", "--snapshot", path, "-o", "json")).To(Equal(exitcode.ProblemsFound))
+		var checked []key
+		Expect(json.Unmarshal([]byte(c.out()), &checked)).To(Succeed())
+
+		c = newCLI()
+		Expect(c.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
+		var v struct {
+			FindingList []key                           `json:"findingList"`
+			Facilities  map[string]network.ViewFacility `json:"facilities"`
+		}
+		Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+
+		Expect(checked).To(HaveLen(3))
+		Expect(v.FindingList).To(Equal(checked))
+		Expect(v.Facilities).To(HaveKeyWithValue("OLD-01", HaveField("Name", "Old Town")))
+	})
+
 	It("says where the page went on stderr under -o json, so an agent can hand it over", func() {
 		Expect(c.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
 
@@ -1313,10 +1343,103 @@ expect:
 			network.MaxSourceMatrices)))
 	})
 
+	It("lists the suppressions in force with their counts under -o json, and the expired ones apart", func() {
+		config := filepath.Join(dir, "fft-network.yaml")
+		Expect(os.WriteFile(config, []byte("version: 1\nsuppress:\n"+
+			"  - {rule: peer-coverage, facility: BER-11, reason: new store, until: 2099-03-01}\n"+
+			"  - {rule: offline-ref, facility: OLD-01, reason: reopened, until: 2020-03-01}\n"), 0o600)).To(Succeed())
+
+		Expect(c.run("network", "report", "--snapshot", path, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
+
+		var v network.View
+		Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+		Expect(v.Suppressed).To(Equal(1))
+		Expect(v.Suppressions).To(Equal([]network.ViewSuppression{
+			{Rule: "peer-coverage", Matches: "facility BER-11", Reason: "new store", Until: "2099-03-01", Count: 1},
+		}))
+		Expect(v.ExpiredSuppressions).To(Equal([]network.ViewSuppression{
+			{Rule: "offline-ref", Matches: "facility OLD-01", Reason: "reopened", Until: "2020-03-01"},
+		}))
+		Expect(v.Findings).To(HaveKeyWithValue("offline-ref", 1), "an expired suppression suppresses nothing")
+	})
+
 	It("says on stderr how many facilities --max-facilities left out", func() {
 		Expect(c.run("network", "report", "--snapshot", path, "--max-facilities", "1")).To(Equal(exitcode.OK))
 
 		Expect(c.errOut()).To(ContainSubstring("1 more are left out (--max-facilities)"))
+	})
+
+	Describe("--explain", func() {
+		view := func(args ...string) network.View {
+			GinkgoHelper()
+			Expect(c.run(append([]string{"network", "report", "--snapshot", path, "-o", "json"}, args...)...)).To(Equal(exitcode.OK))
+			var v network.View
+			Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+			return v
+		}
+
+		It("explains every facility a role holds, and counts them as asked for", func() {
+			v := view("--explain", "role:hub")
+
+			Expect(v.Neighbourhoods).To(HaveKey("HUB-01"))
+			Expect(v.Explained).To(Equal(network.ViewExplained{Asked: 1, Findings: 2}))
+		})
+
+		It("adds to --facility, and is repeated for any of its selectors", func() {
+			v := view("--facility", "BER-03", "--explain", "type:SUPPLIER", "--explain", "role:hub")
+
+			Expect(v.Neighbourhoods).To(HaveKey("BER-03"))
+			Expect(v.Neighbourhoods).To(HaveKey("SUP-01"))
+			Expect(v.Neighbourhoods).To(HaveKey("HUB-01"))
+			Expect(v.Explained.Asked).To(Equal(3))
+		})
+
+		It("reads a selector's items as all to match, as coverage's --from does", func() {
+			v := view("--explain", "type:MANAGED_FACILITY,address.country=DE,BER-04")
+
+			Expect(v.Neighbourhoods).To(HaveKey("BER-04"))
+			Expect(v.Explained.Asked).To(Equal(1))
+		})
+
+		It("puts what it picks first under --max-facilities, and says what the cap left out", func() {
+			v := view("--explain", "role:store", "--max-facilities", "3")
+
+			Expect(v.Neighbourhoods).To(HaveLen(3))
+			Expect(v.Explained).To(Equal(network.ViewExplained{Asked: 3}))
+			Expect(v.Omitted).To(Equal(9), "the other eight stores and OLD-01, which a finding names")
+			Expect(c.errOut()).To(ContainSubstring("9 more are left out (--max-facilities)"))
+		})
+
+		It("says on stderr what the page explains, by why, and how large it is", func() {
+			view("--explain", "role:hub")
+
+			Expect(c.errOut()).To(MatchRegexp(`The page explains the connections of 3 facilities: 1 asked for, ` +
+				`2 a finding names, 0 a coverage cell lists\. It is [0-9.]+ kB\.`))
+		})
+
+		It("says so when a selector picks nothing, and still writes the page", func() {
+			view("--explain", "address.country=FR")
+
+			Expect(c.errOut()).To(ContainSubstring("--explain address.country=FR picks no facility."))
+			Expect(filepath.Join(dir, "s.report.html")).To(BeAnExistingFile())
+		})
+
+		DescribeTable("refuses a selector in the words coverage's --from does, and writes nothing",
+			func(selector, says string) {
+				Expect(c.run("network", "report", "--snapshot", path, "--explain", selector)).To(Equal(exitcode.Usage))
+
+				Expect(c.errOut()).To(ContainSubstring("--explain"))
+				Expect(c.errOut()).To(ContainSubstring(says))
+				Expect(c.out()).To(BeEmpty())
+				Expect(filepath.Join(dir, "s.report.html")).NotTo(BeAnExistingFile())
+			},
+			Entry("an empty role", "role:", "name exactly one role"),
+			Entry("a role mixed with a selector", "role:hub,type:SUPPLIER", "not both"),
+			Entry("a role nobody defined", "role:nope", `the role "nope" is neither a built-in role`),
+			Entry("a field that does not exist", "city=Berlin", `unknown field "city"`),
+			Entry("a type there is none of", "type:STORE", "type must be"),
+			Entry("a facility the snapshot does not have", "NOPE-01", "NOPE-01 is not a facility in the snapshot"),
+		)
 	})
 
 	DescribeTable("refuses what it cannot use, before writing anything",
