@@ -361,8 +361,8 @@ has a transit time. At any transit time a cell shows its transit range (`1-2 d`)
 it, slowest first with each one's fastest transit (up to 20), apart from the stores not
 reached at all, and counts the ones only an untimed connection reaches; columns fold at a
 limit only where they agree within it. The check's flags (`flagged`, `flaggedBy`) stay with
-the stores not reached at all, which the check judges at any transit time: a store a limit
-drops carries no flag. Under `-o json`, `transitLimits` are the
+the stores not reached at all: a store reached only beyond a limit carries no flag, even when
+an expectation with a `maxTransitDays` reports it (see the Expectations and Findings). Under `-o json`, `transitLimits` are the
 limits, each matrix's `within[k].have` its counts at `transitLimits[k]` and `within[k].folds`
 its folds there, `transitLimitsLeftOut` the expectations' limits the cap of 8 left out, and a
 cell's `transit`, `untimed` and `beyond` the range, the untimed count and the slow stores.

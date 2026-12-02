@@ -205,6 +205,22 @@ var _ = Describe("a view's transit filter", func() {
 			{Store: "BER-03", Days: 2}, {Store: "BER-04", Days: 2}}))
 	})
 
+	It("flags no store a limit drops, even one an expectation with that maxTransitDays reports", func() {
+		reported := []string{}
+		for _, f := range n.Check(cfg).Findings {
+			if f.Rule == network.RuleExpect && f.Subject == "VIE-02" {
+				reported = append(reported, f.Subject)
+			}
+		}
+		Expect(reported).NotTo(BeEmpty(), "the 4-day expectation reports a store only reached beyond 4 days")
+
+		hubs := matrixOf(v, network.KindHub)
+		at, std := indexOfPeer(v, "AT"), indexOfProfile(v, "orderType=standard")
+		c := hubs.Cells[at][std]
+		Expect(beyondStores(c, hubs.Within[limit(4)].Have[at][std])).To(Equal([]string{"VIE-02"}))
+		Expect(c.Flagged).To(BeZero())
+	})
+
 	It("drops none of a cell's stores at a count above what it reaches at all", func() {
 		c := network.Cell{Have: 2, Beyond: []network.BeyondStore{{Store: "VIE-02", Days: 5}}}
 
