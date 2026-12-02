@@ -346,10 +346,25 @@ heatmap shows it. These count what `fft network coverage --from <source>` counts
 counts as reached when some member of the role or set reaches it, and reach that depends
 on an item's category or the recipient's address does not count. A store that is itself
 in the set counts as missed unless another member reaches it. The expectation's
-`maxTransitDays` and `maxCost` are not applied, and expectations that name the same
-facilities share one heatmap. An expectation that names a role is that role's heatmap.
-The page carries at most 50 of these; it and stderr name the sources it leaves out, and the
-sources the snapshot's scope did not read.
+`maxTransitDays` and `maxCost` are not applied to its heatmap (the transit filter below
+offers the days), and expectations that name the same facilities share one heatmap. An
+expectation that names a role is that role's heatmap. The page carries at most 50 of these;
+it and stderr name the sources it leaves out, and the sources the snapshot's scope did not
+read.
+
+"Reached within [any | 1 | 2 | 3 | 5] days" counts every heatmap at a transit limit, as
+`fft network coverage --from <source> --max-transit-days N` counts it: only connections whose
+transit is at most N days, so a connection without a transit time counts at no limit. The
+limits are 1, 2, 3 and 5 and every `maxTransitDays` the expectations use, up to 8 (the
+expectations' first; the page names any left out), and there are none when no connection
+has a transit time. At any transit time a cell shows its transit range (`1-2 d`), as
+`coverage` prints a row's. At a limit, the cell detail lists the stores reached only beyond
+it, slowest first with each one's fastest transit (up to 20), apart from the stores not
+reached at all, and counts the ones only an untimed connection reaches; columns fold at a
+limit only where they agree within it. The check's flags stay with the stores not reached at
+all, which the check judges at any transit time. Under `-o json`, `transitLimits` are the
+limits, each matrix's `within[k].have` its counts at `transitLimits[k]`, and a cell's
+`transit`, `untimed` and `beyond` the range, the untimed count and the slow stores.
 
 With a config file, a Suppressed section lists each suppression in force with what it
 matches, its reason, its `until` date and how many findings it suppressed, marks one whose

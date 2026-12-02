@@ -302,3 +302,18 @@ var _ = Describe("a view's transit filter", func() {
 		Entry("a store only an untimed connection reaches", nil, "the same 1 day, but one store untimed"),
 	)
 })
+
+var _ = Describe("a rendered report's transit filter", func() {
+	It("carries the limits and each matrix's counts at them to the page", func() {
+		page := render(promise().with(promiseConfig(4)))
+		data := viewData.FindStringSubmatch(page)[1]
+
+		Expect(data).To(ContainSubstring(`"transitLimits":[1,2,3,4,5]`))
+		Expect(data).To(ContainSubstring(`"within":[{"have":`))
+		Expect(page).To(ContainSubstring(`"Reached within"`))
+	})
+})
+
+func (w *world) with(cfg network.Config) network.View {
+	return network.New(&w.s).View(cfg, network.ViewOptions{})
+}
