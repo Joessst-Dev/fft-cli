@@ -176,6 +176,8 @@ button.copy:hover { border-color: var(--text-secondary); }
 .unlisted p { margin: 6px 0; }
 .unlisted strong { overflow-wrap: anywhere; }
 .unlisted code.cmd span { white-space: normal; overflow-wrap: anywhere; }
+/* A number and its unit, "1–14 d" or "120 stores", are one value: a break
+   between them reads as two. Flag names are kept whole for the same reason. */
 .nowrap { white-space: nowrap; }
 
 .controls input, .controls select {
@@ -210,9 +212,6 @@ table.list td.until .date, .ends { white-space: nowrap; }
 #suppressed details { margin-top: 12px; }
 #suppressed summary { cursor: pointer; color: var(--text-secondary); }
 a { color: var(--accent); }
-/* A number and its unit, "1–14 d" or "120 stores", are one value: a break
-   between them reads as two. */
-.nowrap { white-space: nowrap; }
 
 /* Phones and narrow windows: tighter margins, one column of facts, and the
    lists turned into cards of "column: value" lines. */
