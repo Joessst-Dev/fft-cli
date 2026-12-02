@@ -711,11 +711,78 @@ var _ = Describe("a view's categories", func() {
 		Expect(render(world().view())).To(ContainSubstring("return p.alias || p.written || p.name;"))
 	})
 
+	It("is what the page shows in an exclusion reason and in the Suppressions table, never the platform id", func() {
+		page := render(world().view())
+
+		Expect(page).To(ContainSubstring(`el("td", null, spellIds(b.reason))`))
+		Expect(page).To(ContainSubstring(`spellCategories(s.matches, (s.categories || [])`))
+		Expect(page).To(ContainSubstring("function reachCommandLine"), "the command to copy is built from the platform id, which --category matches on")
+	})
+
+	It("spells a category in the graph's reason line by its reference alone, the name staying in the bundle table", func() {
+		page := render(world().view())
+
+		Expect(page).To(ContainSubstring("spellCategories(text, plainNeedles)"), "the SVG line is cut to data-max, so it takes the needles without the name")
+		Expect(page).To(ContainSubstring("category: { id: n.category.id, ref: n.category.ref }"), "a name in the needles would reach the SVG as a string part")
+	})
+
 	It("spells a profile without categories as its name", func() {
 		for _, p := range world().view().Profiles {
 			Expect(p.Written).To(Equal(p.Name))
 			Expect(p.CategoryRefs).To(BeNil())
 		}
+	})
+
+	Describe("the table the page spells platform ids in a sentence with", func() {
+		It("lists a category by its platform id, spelled as a config writes it, with its name", func() {
+			Expect(world().view().Categories).To(Equal(map[string]network.ViewCategory{
+				"HAZMAT": {ID: "HAZMAT", Ref: "tenant:dangerous-goods", Name: "Dangerous goods"},
+			}))
+		})
+
+		It("leaves out a category that is neither named nor referable, which reads as its id anyway", func() {
+			w := world().withItemCategories("HAZMAT-2", dangerousGoods)
+			w.s.ItemCategories[0].Names = nil
+
+			Expect(w.view().Categories).To(BeEmpty())
+		})
+
+		It("is absent from the view when the snapshot has no item categories", func() {
+			Expect(europe().view().Categories).To(BeNil())
+		})
+	})
+
+	Describe("a suppression that names categories", func() {
+		suppressed := func(snap *network.Snapshot, categories string) network.ViewSuppression {
+			GinkgoHelper()
+			lf, err := parse("version: 1\nsuppress:\n  - rule: connection-cost-outlier\n    connection: {to: {facilities: [XD-01]}, categories: " +
+				categories + "}\n    reason: free legs\n    until: 2027-03-31\n")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(lf.ResolveCategories(network.New(snap))).To(BeEmpty())
+			v := network.New(snap).View(lf.Settings(today), network.ViewOptions{})
+			Expect(v.Suppressions).To(HaveLen(1))
+			return v.Suppressions[0]
+		}
+
+		It("matches by the reference the config writes, and keeps the platform id for the tooltip", func() {
+			s := suppressed(&world().s, "[tenant:dangerous-goods]")
+
+			Expect(s.Matches).To(Equal("connections to facilities XD-01 in categories tenant:dangerous-goods"))
+			Expect(s.Categories).To(Equal([]network.ViewCategory{{ID: "HAZMAT", Ref: "tenant:dangerous-goods", Name: "Dangerous goods"}}))
+		})
+
+		It("keeps the platform id of a category the snapshot does not know", func() {
+			s := suppressed(&world().s, "["+unknownCategory+"]")
+
+			Expect(s.Matches).To(Equal("connections to facilities XD-01 in categories " + unknownCategory))
+			Expect(s.Categories).To(Equal([]network.ViewCategory{{ID: unknownCategory, Ref: unknownCategory}}))
+		})
+
+		It("keeps the platform id when two categories share the tenant id", func() {
+			s := suppressed(&world().withItemCategories("HAZMAT-2", dangerousGoods).s, "[HAZMAT]")
+
+			Expect(s.Matches).To(HaveSuffix("in categories HAZMAT"))
+		})
 	})
 
 	DescribeTable("names a category in English when it can, else by the first locale",
