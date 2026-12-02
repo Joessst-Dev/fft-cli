@@ -95,32 +95,11 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report, flags flagIndex)
 		return nil
 	}
 
-	union := n.empty()
-	for _, s := range sources {
-		union.Or(s.members)
+	sets := make([]Bitset, len(sources))
+	for s, src := range sources {
+		sets[s] = src.members
 	}
-	// reached[s][p] is what some member of sources[s] reaches for profile p.
-	reached := make([][]Bitset, len(sources))
-	for s := range reached {
-		reached[s] = make([]Bitset, len(r.Profiles))
-		for p := range reached[s] {
-			reached[s][p] = n.empty()
-		}
-	}
-	n.eachSourceReach(union, r.Roles.Stores, r.Profiles, nil, nil, func(src, p int, got Bitset) {
-		for s := range sources {
-			if !sources[s].members.Has(src) {
-				continue
-			}
-			acc := reached[s][p]
-			had := acc.Has(src)
-			acc.Or(got)
-			// A source is never its own source; another member may still reach it.
-			if !had && got.Has(src) {
-				acc[src/64] &^= 1 << (uint(src) % 64)
-			}
-		}
-	})
+	reached := n.setsReach(sets, r.Roles.Stores, r.Profiles, nil)
 
 	stores := n.peerStores(r.Peers)
 	for s, src := range sources {
@@ -287,6 +266,40 @@ func fromArg(items ...fromItem) string {
 		return ""
 	}
 	return arg
+}
+
+// setsReach is, for each set of sources and each profile, what some member of
+// the set reaches among targets, walking connections as eachSourceReach does
+// for reachableFrom: only those within maxDays when it is set. A source is
+// never its own source, so a member is reached only if another member reaches
+// it.
+func (n *Network) setsReach(sets []Bitset, targets Bitset, profiles []ProfileCount, maxDays *float64) [][]Bitset {
+	union := n.empty()
+	for _, s := range sets {
+		union.Or(s)
+	}
+	reached := make([][]Bitset, len(sets))
+	for s := range reached {
+		reached[s] = make([]Bitset, len(profiles))
+		for p := range reached[s] {
+			reached[s][p] = n.empty()
+		}
+	}
+	n.eachSourceReach(union, targets, profiles, maxDays, nil, func(src, p int, got Bitset) {
+		for s := range sets {
+			if !sets[s].Has(src) {
+				continue
+			}
+			acc := reached[s][p]
+			had := acc.Has(src)
+			acc.Or(got)
+			// A source is never its own source; another member may still reach it.
+			if !had && got.Has(src) {
+				acc[src/64] &^= 1 << (uint(src) % 64)
+			}
+		}
+	})
+	return reached
 }
 
 // setKey is a set as a map key.

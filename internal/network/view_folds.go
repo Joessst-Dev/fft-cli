@@ -43,9 +43,9 @@ func foldByReach(reach []Bitset, stores Bitset) [][]int {
 // filled in after the reach was walked, so this runs on the finished cells.
 //
 // It is the equality 'fft network coverage' folds its rows by (sameCoverage in
-// cmd/fft/network_coverage.go): the same stores reached and missed, and the
-// same counts beside them. A heatmap cell has no transit, so transit is not
-// compared here.
+// cmd/fft/network_coverage.go): the same stores reached and missed, the same
+// counts beside them, and the same transit. What a transit limit drops is
+// folded per limit, by foldWithin.
 func foldColumns(v *View) {
 	for mi := range v.Coverage {
 		m := &v.Coverage[mi]
@@ -75,7 +75,8 @@ func sameColumn(cells [][]Cell, a, b int) bool {
 		// FlaggedBy too: the same count can come from different rules, and a
 		// folded column shows one cell's split for all of them.
 		if x.Have != y.Have || x.Conditional != y.Conditional || x.Flagged != y.Flagged ||
-			!maps.Equal(x.FlaggedBy, y.FlaggedBy) || x.More != y.More || !slices.Equal(x.Missing, y.Missing) {
+			!maps.Equal(x.FlaggedBy, y.FlaggedBy) || x.More != y.More || !slices.Equal(x.Missing, y.Missing) ||
+			x.Untimed != y.Untimed || (x.Transit == nil) != (y.Transit == nil) || (x.Transit != nil && *x.Transit != *y.Transit) {
 			return false
 		}
 	}
