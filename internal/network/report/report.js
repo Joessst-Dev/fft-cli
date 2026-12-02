@@ -1507,6 +1507,7 @@
       value: at.asked || "" });
     var options = el("datalist", { id: "nb-facilities" });
     neighbourhoods.forEach(function (l) { options.appendChild(el("option", { value: l })); });
+    completeFromIndex(search, options);
     // Any id goes into the hash, explained or not: one the page does not
     // explain gets a message saying so, from a link as from the box.
     search.addEventListener("change", function () {
@@ -1563,6 +1564,51 @@
     nb.appendChild(el("p", { class: "note" }, ["Each connection, with its id: ", command(f, profile)]));
   }
 
+  // snapshotFacility is the facility of the snapshot with this id, as the index
+  // describes it, or null. The index is a Map built on first use: a label is
+  // tenant text, and on a plain object 'constructor' would find a facility.
+  var indexAt = null;
+  function snapshotFacility(label) {
+    var x = view.index;
+    if (!x) return null;
+    if (!indexAt) {
+      indexAt = new Map();
+      // The first of two facilities with one id, as the index lists them.
+      x.labels.forEach(function (l, k) { if (!indexAt.has(l)) indexAt.set(l, k); });
+    }
+    var k = indexAt.get(label);
+    if (k === undefined) return null;
+    return { name: x.names[k], type: x.typeNames[x.types[k]], peer: x.peers[k] >= 0 ? view.peers[x.peers[k]].key : "" };
+  }
+
+  // completeFromIndex offers every facility of the snapshot in the search box,
+  // not only the explained ones, which the box already lists. A datalist of tens
+  // of thousands of options makes a browser sluggish to type into, so the rest
+  // are added only once two characters narrow the field, and then at most
+  // maxCompletions of those that start with them.
+  var maxCompletions = 200;
+  function completeFromIndex(search, options) {
+    var x = view.index;
+    if (!x || !x.labels.length) return;
+    var shown = "";
+    search.addEventListener("input", function () {
+      var typed = search.value.trim().toLowerCase();
+      if (typed.length < 2) typed = "";
+      if (typed === shown) return;
+      shown = typed;
+      options.textContent = "";
+      neighbourhoods.forEach(function (l) { options.appendChild(el("option", { value: l })); });
+      if (!typed) return;
+      var added = 0;
+      for (var k = 0; k < x.labels.length && added < maxCompletions; k++) {
+        var l = x.labels[k];
+        if (explained(l) || l.toLowerCase().indexOf(typed) !== 0) continue;
+        options.appendChild(el("option", { value: l, label: x.names[k] || "" }));
+        added++;
+      }
+    });
+  }
+
   // explainedBy says why the page explains the facilities it does, as counts:
   // what the search box can find. It is a list of nodes for a note to hold.
   function explainedBy() {
@@ -1582,17 +1628,20 @@
   // flag is a flag's name in prose, kept whole: a break after "--" reads as two.
   function flag(name) { return el("span", { class: "nowrap", text: name }); }
 
-  // unlisted is the answer to an id the page does not explain: that it does
-  // not, why, and the two lines that would. The id is the reader's own text,
-  // quoted here as Go quotes tenant text, since a user pastes these lines.
+  // unlisted is the answer to an id the page does not explain. It tells an id
+  // that is a facility of the snapshot, which it names, from one that is none;
+  // for the first it gives the two lines that would explain it. The id is the
+  // reader's own text, quoted here as Go quotes tenant text, since a user pastes
+  // these lines.
   function unlisted(label, profile) {
-    var q = shellQuote(label);
     // Own property only: 'constructor' is no facility.
-    var known = hasOwn.call(view.facilities, label);
+    var f = snapshotFacility(label) || (hasOwn.call(view.facilities, label) ? view.facilities[label] : null);
+    if (!f) return notAFacility(label);
+    var q = shellQuote(label);
+    var what = [f.name, f.type, f.peer ? "peer group " + f.peer : ""].filter(Boolean).join(", ");
     return el("div", { class: "unlisted", role: "status" }, [
-      el("p", null, [el("strong", { text: label }), known ?
-        " is a facility of this snapshot, but this report does not explain its connections: it explains only " :
-        " is not in this report: it explains only ",
+      el("p", null, [el("strong", { text: label }), what ? " (" + what + ")" : "",
+        " is a facility of this snapshot, but this report does not explain its connections: it explains only ",
         "the facilities asked for with ", flag("--facility"), " or ", flag("--explain"),
         ", the ones a finding names and the stores the coverage cells list",
         view.omitted ? ", up to " : null, view.omitted ? flag("--max-facilities") : null, "."]),
@@ -1600,6 +1649,20 @@
       commandBox(reachCommandLine({ reachArg: q.quoted }, profile), !q.portable || !!profile.unportable),
       el("p", null, ["Or draw the report again with it:"]),
       commandBox("fft network report --facility " + q.quoted, !q.portable)
+    ]);
+  }
+
+  // notAFacility is the answer to an id that names nothing the page knows. It
+  // gives no command: with a mistyped id 'fft network report --facility' would
+  // run for minutes and explain nothing. The page knows a facility by its
+  // tenant id (its platform id where it has none), and the commands also take
+  // a platform id or a URN, so it does not claim more than that.
+  function notAFacility(label) {
+    return el("div", { class: "unlisted", role: "status" }, [
+      el("p", null, ["No facility of this snapshot has the tenant facility id ", el("strong", { text: label }),
+        ". The report looks facilities up by their tenant facility id: check the spelling."]),
+      el("p", { class: "note" }, ["This check covers tenant facility ids only. A facility known by its platform id or a URN is found by ",
+        flag("fft network reach --to"), " or added with ", flag("fft network report --facility"), "."])
     ]);
   }
 
