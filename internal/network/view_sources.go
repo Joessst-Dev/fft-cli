@@ -61,7 +61,9 @@ type viewSource struct {
 // recipient's address does not count (Conditional stays zero), and a source is
 // not its own source, so a store in the set is reached only if another member
 // reaches it, as the expectation would report it.
-func (n *Network) sourceMatrices(v *View, cfg Config, r Report, flags flagIndex) {
+//
+// It returns the members of each matrix it adds, by CoverageMatrix.Source.
+func (n *Network) sourceMatrices(v *View, cfg Config, r Report, flags flagIndex) map[string]Bitset {
 	all := n.viewSources(cfg, r.Roles)
 
 	// A source whose connections the crawl did not read would show "reaches
@@ -90,7 +92,7 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report, flags flagIndex)
 	}
 	sources = slices.DeleteFunc(sources, func(s viewSource) bool { return !kept[s.key] })
 	if len(sources) == 0 {
-		return
+		return nil
 	}
 
 	union := n.empty()
@@ -120,6 +122,7 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report, flags flagIndex)
 		}
 	})
 
+	stores := n.peerStores(r.Peers)
 	for s, src := range sources {
 		m := CoverageMatrix{Source: src.key, Label: src.label, Group: src.group, From: src.from, Cells: make([][]Cell, len(r.Peers))}
 		hit := flags.hits(src.members, src.key, src.aliases...)
@@ -155,8 +158,14 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report, flags flagIndex)
 				}
 			}
 		}
+		m.Folds = foldByReach(reached[s], stores)
 		v.Coverage = append(v.Coverage, m)
 	}
+	members := make(map[string]Bitset, len(sources))
+	for _, src := range sources {
+		members[src.key] = src.members
+	}
+	return members
 }
 
 // viewSources are the per-source matrices a view could carry, in the order the

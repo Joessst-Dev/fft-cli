@@ -187,4 +187,34 @@ expect:
 			Expect(cell.Flagged).To(Equal(1), source)
 		}
 	})
+
+	It("keeps apart columns whose flags differ only in the rules that flag them", func() {
+		// PAR-12 is missed by both hubs for either kind of order, and
+		// peer-coverage reports it for both; an expectation scoped to bulky
+		// orders reports it for those only. Each column flags one store, by
+		// different rules: folding them would lose the split. HUB-02 turns bulky
+		// orders away, which HUB-01 still serves, so the hubs reach the same
+		// stores in both columns.
+		w := newWorld().hub("HUB-01").hub("HUB-02").supplier("SUP-01").stores("PAR", "FR", 12).
+			edge("h1", "HUB-01", except(network.TypeManaged, "PAR-12")).
+			edge("h2", "HUB-02", except(network.TypeManaged, "PAR-12"), not(network.ContextTag, "bulky")).
+			edge("s1", "SUP-01", to(id("PAR-12")))
+		w.s.OrderProfiles = []network.OrderProfile{
+			{Tags: []network.TagValue{{ID: "orderType", Value: "standard"}}, Orders: 3},
+			{Tags: []network.TagValue{{ID: "orderType", Value: "bulky"}}, Orders: 2},
+		}
+		cfg := network.DefaultConfig()
+		cfg.Expect = []network.Expectation{{Name: "hub-bulky",
+			For:           network.ExpectFor{Role: string(network.KindStore)},
+			ReachableFrom: &network.ExpectFrom{Role: string(network.KindHub), AtLeast: 1},
+			Profiles:      []network.ProfileMatcher{{Tags: map[string]network.OneOrMany{"orderType": {"bulky"}}}}}}
+		v := network.New(&w.s).View(cfg, network.ViewOptions{})
+		hubs := matrixOf(v, network.KindHub)
+		Expect(v.Profiles[1].Name).To(Equal("orderType=bulky"))
+
+		Expect(hubs.Cells[0][0].FlaggedBy).To(Equal(map[string]int{network.RulePeerCoverage: 1}))
+		Expect(hubs.Cells[0][1].FlaggedBy).To(Equal(map[string]int{network.RuleExpect: 1, network.RulePeerCoverage: 1}))
+		Expect(hubs.Cells[0][0].Flagged).To(Equal(hubs.Cells[0][1].Flagged))
+		Expect(hubs.Folds).To(Equal([][]int{{0}, {1}}))
+	})
 })

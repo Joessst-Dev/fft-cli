@@ -195,7 +195,9 @@ fft network status
   `extends`, and with `--resolved` its tenant category references resolved against the
   snapshot. Read it before you reason about what a check does.
 - **`report` draws the coverage as an HTML page** for a person to open; `-o json` is the
-  same data for you. Like the snapshot, it stays on the user's machine.
+  same data for you. Like the snapshot, it stays on the user's machine. It explains the
+  connections into the facilities findings name; `--facility BER-01` and
+  `--explain role:hub` (a `coverage --from` selector) add more, each making the page larger.
 - **Report findings; do not fix them, and never add a `suppress` entry to go green.**
 - The whole workflow, every rule, `fft-network.yaml` and CI usage are in
   [network](network.md).

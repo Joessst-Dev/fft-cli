@@ -272,7 +272,7 @@ var _ = Describe("crawling a network", func() {
 		Expect(loaded.Categories).To(Equal([]network.Category{{ID: "cat-1"}}))
 		Expect(loaded.ItemCategoriesRead).To(BeTrue())
 		Expect(loaded.ItemCategories).To(Equal([]network.ItemCategory{
-			{ID: "0190d6e8-7f1a-4c55-9a2b-3c4d5e6f7a81", TenantID: "books-general"}}))
+			{ID: "0190d6e8-7f1a-4c55-9a2b-3c4d5e6f7a81", TenantID: "books-general", Names: map[string]string{"de_DE": "Bücher"}}}))
 		Expect(loaded.DecisionLogs).To(HaveLen(4))
 		Expect(loaded.DecisionLogs[0].OrderRef).To(Equal("o1"))
 		Expect(loaded.DecisionLogs[0].Connections).To(Equal([]string{"c1", "c3"}))

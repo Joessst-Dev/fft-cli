@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 
@@ -107,6 +108,40 @@ var _ = Describe("fft network: a category named by its tenantCategoryId", func()
 
 		Expect(c.out()).To(MatchRegexp(`(?m)^9\s+profiles\.declared\[1\]\.categories\[0\]\s+no item category in the snapshot has the tenantCategoryId bulky-good$`))
 		Expect(c.out()).NotTo(ContainSubstring("CATEGORY entry"))
+	})
+
+	Context("in a report", func() {
+		// reportProfile is the report's column for the declared profile named.
+		reportProfile := func(config, name string) network.ViewProfile {
+			GinkgoHelper()
+			Expect(c.run("network", "report", "--snapshot", snapshot, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
+			var v network.View
+			Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+			for _, p := range v.Profiles {
+				if p.Alias == name {
+					return p
+				}
+			}
+			Fail("no column " + name)
+			return network.ViewProfile{}
+		}
+
+		It("spells the category as the config writes it, whichever form the config used", func() {
+			p := reportProfile(write("by-id.yaml", hazmatID, bulkyID), "Hazmat")
+
+			Expect(p.Name).To(Equal("category=" + hazmatID))
+			Expect(p.Written).To(Equal("category=tenant:dangerous-goods"))
+			Expect(p.CategoryRefs).To(Equal([]network.ViewCategory{{ID: hazmatID, Ref: "tenant:dangerous-goods"}}))
+		})
+
+		It("offers a reach command that works: reach --category takes the platform id", func() {
+			p := reportProfile(write("by-ref.yaml", "tenant:dangerous-goods", "tenant:bulky-goods"), "Hazmat")
+			Expect(p.ReachFlags).To(Equal(" --category '" + hazmatID + "'"))
+
+			c = newCLI()
+			Expect(c.run("network", "reach", "--snapshot", snapshot, "--to", "BER-01", "--category", hazmatID, "-o", "json")).To(Equal(exitcode.OK))
+			Expect(c.out()).To(ContainSubstring(`"result": "applies"`))
+		})
 	})
 
 	It("is valid without a snapshot, which says it was not resolved", func() {

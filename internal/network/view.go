@@ -2,6 +2,7 @@ package network
 
 import (
 	"cmp"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -31,6 +32,16 @@ type View struct {
 	FFTVersion string    `json:"fftVersion"`
 	// Scope is the snapshot's --scope when it left some connections unread.
 	Scope string `json:"scope,omitempty"`
+	// SnapshotFFTVersion is the version of fft that took the snapshot, where
+	// FFTVersion is the one drawing it: what a crawl read is that version's.
+	// Empty when the snapshot does not say.
+	SnapshotFFTVersion string `json:"snapshotFftVersion,omitempty"`
+	// Unread describes the facilities whose connections the scope left out,
+	// as "3 suppliers"; empty when the snapshot read them all. LeftOut is the
+	// coverage columns the network has sources for and the page cannot draw,
+	// because some of those sources are among them.
+	Unread  string `json:"unread,omitempty"`
+	LeftOut []Kind `json:"leftOut,omitempty"`
 
 	Counts  ViewCounts  `json:"counts"`
 	Decided ViewDecided `json:"decided"`
@@ -53,6 +64,19 @@ type View struct {
 	// suppression accepted, shown so that a report cannot hide them either.
 	Findings   map[string]int `json:"findings"`
 	Suppressed int            `json:"suppressed"`
+	// FindingList is every finding of the check, once each and in the check's
+	// order (by rule, then subject), so the page can list them under their rule
+	// for a reader who does not run 'fft network check'. Each entry is the
+	// check's own finding, as 'fft network check -o json' prints it, with its
+	// evidence lists shortened where the check leaves them whole: the index of
+	// an entry is stable for a given snapshot and config.
+	FindingList []ViewFinding `json:"findingList"`
+	// Suppressions are the config's suppressions in force, in the file's order,
+	// each with how many of the Suppressed findings it accepted; the counts add
+	// up to Suppressed. ExpiredSuppressions are the ones whose until has passed,
+	// which suppress nothing and are listed so they are renewed or removed.
+	Suppressions        []ViewSuppression `json:"suppressions,omitempty"`
+	ExpiredSuppressions []ViewSuppression `json:"expiredSuppressions,omitempty"`
 	// Skipped are the rules the check could not run on this snapshot, or ran on
 	// part of it only, whose zero in Findings is not "found nothing".
 	Skipped []Skipped `json:"skipped,omitempty"`
@@ -67,6 +91,9 @@ type View struct {
 	// reach' explains any of them.
 	Neighbourhoods map[string]Neighbourhood `json:"neighbourhoods"`
 	Omitted        int                      `json:"omitted,omitempty"`
+	// Explained counts the neighbourhoods by why each facility is explained,
+	// which the page states, so a reader knows what the search box can find.
+	Explained ViewExplained `json:"explained"`
 }
 
 // Neighbourhood is every connection that could lead to one facility, counted
@@ -81,6 +108,17 @@ type Neighbourhood struct {
 	Role     Kind       `json:"role,omitempty"`
 	Sets     [][]Bundle `json:"sets"`
 	Profiles []int      `json:"profiles"`
+	// Missed says why a matrix's sources do not reach the facility, for each
+	// matrix whose cells name it among the stores they miss, by
+	// CoverageMatrix.Source.
+	Missed map[string]MissedBy `json:"missed,omitempty"`
+	// BySource is why each source a Missed names on its own does not reach the
+	// facility: BySource[label][set] are the indexes, into Sets[set], of the
+	// bundles its connections are in, which is what 'fft network reach --to'
+	// lists for it. Empty when none of them could lead here; null for a set no
+	// kind of order it is missed for has. A source is kept here once however
+	// many matrices hold it: a hub is in its own and in the hubs'.
+	BySource map[string][][]int `json:"bySource,omitempty"`
 }
 
 // Bundles is the bundles for the kind of order View.Profiles[k].
@@ -152,6 +190,13 @@ type ViewProfile struct {
 	// intact in every shell.
 	ReachFlags string `json:"reachFlags"`
 	Unportable bool   `json:"unportable,omitempty"`
+	// Written is the profile as a config file writes it: Name, with each
+	// category spelled as CategoryRefs gives it. The page shows it wherever it
+	// names an unaliased profile; Name, keyed on platform ids that differ on
+	// every tenant, is not what the reader wrote.
+	Written string `json:"written"`
+	// CategoryRefs are Categories as a reader knows them, in the same order.
+	CategoryRefs []ViewCategory `json:"categoryRefs,omitempty"`
 }
 
 // LeftOutSource names a source the view has no matrix for. From is the
@@ -186,6 +231,11 @@ type CoverageMatrix struct {
 	Sources     []string `json:"sources,omitempty"`
 	SourceCount int      `json:"sourceCount,omitempty"`
 	Cells       [][]Cell `json:"cells"`
+	// Folds groups the kinds of order whose columns are the same in every peer
+	// group, as indices into [View.Profiles]: ascending within a fold, and the
+	// folds in order of their first. The page draws a fold as one column, as
+	// 'fft network coverage' prints such rows as one line.
+	Folds [][]int `json:"folds,omitempty"`
 }
 
 // Cell is one peer group and one kind of order.
@@ -212,6 +262,36 @@ type Cell struct {
 	FlaggedBy map[string]int `json:"flaggedBy,omitempty"`
 }
 
+// ViewFinding is one finding of the check, embedded so that its fields are the
+// ones 'fft network check -o json' prints and the two cannot drift apart.
+type ViewFinding struct {
+	Finding
+	// Cut counts, for each evidence list the view shortened to its first
+	// maxEvidence entries, how many it left out. The check caps most lists
+	// itself; a duplicate-edge group's connections it keeps whole for the
+	// baseline, and a report is a page a browser loads.
+	Cut map[string]int `json:"cut,omitempty"`
+}
+
+// viewFinding is f as the view carries it: its string-list evidence capped,
+// on a copy, so the check's own finding is left as the check made it.
+func viewFinding(f Finding) ViewFinding {
+	vf := ViewFinding{Finding: f}
+	for k, val := range f.Evidence {
+		ids, ok := val.([]string)
+		if !ok || len(ids) <= maxEvidence {
+			continue
+		}
+		if vf.Cut == nil {
+			vf.Evidence = maps.Clone(f.Evidence)
+			vf.Cut = map[string]int{}
+		}
+		vf.Evidence[k] = capped(ids)
+		vf.Cut[k] = len(ids) - maxEvidence
+	}
+	return vf
+}
+
 // ViewFacility describes one facility the view names.
 type ViewFacility struct {
 	Name    string `json:"name,omitempty"`
@@ -236,11 +316,16 @@ type ViewOptions struct {
 	// FFTVersion is the version of fft that draws the report.
 	FFTVersion string
 	// Facilities are explained first, whatever the check found: the ones the
-	// reader asked for, by index.
+	// reader asked for, by index, with --facility or --explain ([Network.Selected]).
 	Facilities []int
 	// MaxFacilities caps the neighbourhoods; zero or less is
 	// DefaultMaxFacilities.
 	MaxFacilities int
+	// ExpiredSuppressions are the config's suppressions whose date has passed
+	// (see [LoadedFile.ExpiredSuppressions]). The config a view is drawn from
+	// has already dropped them, and whether a date has passed is the caller's
+	// clock, which the view does not read.
+	ExpiredSuppressions []Suppression
 	// ConfigFile and ConfigBase name the config file the Config came from and
 	// the base it extends, as the page shows them. A Config knows no path, and
 	// the page is a file people share, so the caller picks names that carry no
@@ -258,6 +343,9 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		SnapshotAt: s.CreatedAt,
 		FFTVersion: opts.FFTVersion,
 		Scope:      s.Scope,
+
+		SnapshotFFTVersion: s.FFTVersion,
+		Unread:             s.Unread(),
 		Counts: ViewCounts{
 			Facilities:  len(s.Facilities),
 			Connections: len(s.Edges),
@@ -277,6 +365,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		Coverage:       []CoverageMatrix{},
 		Findings:       map[string]int{},
 		Suppressed:     len(r.Suppressed),
+		FindingList:    make([]ViewFinding, 0, len(r.Findings)),
 		Skipped:        r.Skipped,
 		Facilities:     map[string]ViewFacility{},
 		Neighbourhoods: map[string]Neighbourhood{},
@@ -310,6 +399,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		v.Peers[i] = ViewPeer{Key: pg.Key, Size: pg.Size}
 	}
 	v.Decided.ProfilesFrom, v.Decided.RoutedOrders = ProfileOriginOf(cfg, r.Profiles)
+	categories := n.viewCategories()
 	for i, pc := range r.Profiles {
 		tags := pc.Profile.Tags
 		if tags == nil {
@@ -320,6 +410,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 			Name: pc.Profile.String(), Alias: pc.Profile.Alias, Tags: tags, Categories: pc.Profile.Categories, Recipient: pc.Profile.Recipient,
 			Orders: pc.Orders, ReachFlags: flags, Unportable: !portable,
 		}
+		v.Profiles[i].Written, v.Profiles[i].CategoryRefs = categories.written(pc.Profile)
 	}
 
 	for _, f := range r.Findings {
@@ -340,6 +431,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	if n.unreadIn(r.Roles.Hubs, r.Roles.Stores, r.Roles.Suppliers) == 0 {
 		kinds = append(kinds, KindAny)
 	}
+	v.LeftOut = leftOut(r, kinds)
 	for _, k := range kinds {
 		m := CoverageMatrix{Kind: k, Source: "kind:" + string(k), Label: kindLabels[k], Group: SourceGroupKinds,
 			Cells: make([][]Cell, len(r.Peers))}
@@ -357,6 +449,12 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		hits[ki] = flags.hits(kindSources[k], "kind:"+string(k))
 	}
 
+	// reached[k][p] is what kind k reaches for profile p, kept to fold the
+	// columns by the stores they miss, not by the names a cell can hold.
+	reached := make([][]Bitset, len(kinds))
+	for ki := range reached {
+		reached[ki] = make([]Bitset, len(r.Profiles))
+	}
 	groups := n.coverGroups(r.Roles)
 	for pi, pc := range r.Profiles {
 		pr := n.reachFor(groups, pc.Profile)
@@ -366,6 +464,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 			if k != KindAny {
 				reach, conditional = pr.reach[k], pr.conditionalBy[k]
 			}
+			reached[ki][pi] = reach
 			for gi, pg := range r.Peers {
 				c := &v.Coverage[ki].Cells[gi][pi]
 				missing := pg.members.Clone()
@@ -386,9 +485,17 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		}
 	}
 
-	n.sourceMatrices(&v, cfg, r, flags)
+	stores := n.peerStores(r.Peers)
+	for ki := range kinds {
+		v.Coverage[ki].Folds = foldByReach(reached[ki], stores)
+	}
+
+	members := n.sourceMatrices(&v, cfg, r, flags)
 
 	n.explain(&v, r, opts)
+	n.explainMissed(&v, r, members)
+	n.listFindings(&v, r, name)
+	v.Suppressions, v.ExpiredSuppressions = viewSuppressions(cfg.Suppress, r.SuppressedBy, opts.ExpiredSuppressions)
 
 	// The findings come sorted by rule, so each facility's rules do too.
 	for _, f := range r.Findings {
@@ -399,7 +506,45 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		vf.Rules = append(vf.Rules, f.Rule)
 		v.Facilities[f.Subject] = vf
 	}
+	foldColumns(&v)
 	return v
+}
+
+// leftOut is the coverage columns the network has sources for that are not
+// in drawn: the ones a scope left without every source's connections. A
+// network with no supplier never had a supplier column, and loses nothing.
+func leftOut(r Report, drawn []Kind) []Kind {
+	var out []Kind
+	for _, k := range []Kind{KindHub, KindSupplier, KindAny} {
+		if (k == KindHub && r.Roles.Hubs.Empty()) || (k == KindSupplier && r.Roles.Suppliers.Empty()) {
+			continue
+		}
+		if !slices.Contains(drawn, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// listFindings carries every finding into the view, and describes each facility
+// one names, so the page can put a name next to every id whether or not the
+// facility is a store a cell lists or one the neighbourhood cap kept.
+func (n *Network) listFindings(v *View, r Report, name func(int) string) {
+	describe := func(label string) {
+		// Only a label that is the facility's own: a subject can be a reference
+		// that names no facility, or a profile, and a lookup that resolves some
+		// other spelling of an id would describe it under a different key.
+		if i, ok := n.Locate(label); ok && n.Facility(i).Label() == label {
+			name(i)
+		}
+	}
+	for _, f := range r.Findings {
+		v.FindingList = append(v.FindingList, viewFinding(f))
+		describe(f.Subject)
+		for _, label := range f.Facilities {
+			describe(label)
+		}
+	}
 }
 
 // reachFlags spells a profile as the flags of 'fft network reach' that rebuild
@@ -439,26 +584,27 @@ func (n *Network) explain(v *View, r Report, opts ViewOptions) {
 	}
 	seen := map[int]bool{}
 	var chosen []int
-	choose := func(i int) {
+	choose := func(i int, reason *int) {
 		if seen[i] {
 			return
 		}
 		seen[i] = true
 		if len(chosen) < limit {
 			chosen = append(chosen, i)
+			*reason++
 		} else {
 			v.Omitted++
 		}
 	}
 	for _, i := range opts.Facilities {
-		choose(i)
+		choose(i, &v.Explained.Asked)
 	}
 	for _, f := range r.Findings {
 		if !slices.Contains(facilityRules, f.Rule) {
 			continue
 		}
 		if i, ok := n.Locate(f.Subject); ok {
-			choose(i)
+			choose(i, &v.Explained.Findings)
 		}
 	}
 	for _, m := range v.Coverage {
@@ -466,7 +612,7 @@ func (n *Network) explain(v *View, r Report, opts ViewOptions) {
 			for _, c := range row {
 				for _, label := range c.Missing {
 					if i, ok := n.Locate(label); ok {
-						choose(i)
+						choose(i, &v.Explained.Cells)
 					}
 				}
 			}
@@ -496,4 +642,105 @@ func (n *Network) explain(v *View, r Report, opts ViewOptions) {
 			}
 		}
 	}
+}
+
+// ViewSuppression is one suppression from the config, as the report lists it.
+type ViewSuppression struct {
+	// Rule is the rule id or the expectation's name.
+	Rule string `json:"rule"`
+	// Matches is what it accepts, in words: the facility, the where selector or
+	// the connections it names.
+	Matches string `json:"matches"`
+	Reason  string `json:"reason"`
+	// Until is its last day, YYYY-MM-DD. The view carries the date and not
+	// "ends soon": that depends on the day the page is read, and the view holds
+	// no clock.
+	Until string `json:"until,omitempty"`
+	// Count is how many findings it suppressed in this snapshot, each counted
+	// for the first suppression that accepts it. An expired one has none.
+	Count int `json:"count"`
+}
+
+// viewSuppressions lists the suppressions in force with the number of findings
+// each accepted (by[k] is the one that took the k-th suppressed finding), and
+// the expired ones apart.
+func viewSuppressions(inForce []Suppression, by []int, expired []Suppression) (live, gone []ViewSuppression) {
+	if len(inForce) > 0 {
+		live = make([]ViewSuppression, len(inForce))
+		for i, s := range inForce {
+			live[i] = viewSuppression(s)
+		}
+		for _, i := range by {
+			live[i].Count++
+		}
+	}
+	for _, s := range expired {
+		gone = append(gone, viewSuppression(s))
+	}
+	return live, gone
+}
+
+func viewSuppression(s Suppression) ViewSuppression {
+	v := ViewSuppression{Rule: s.Rule, Matches: s.matches(), Reason: s.Reason}
+	if !s.Until.IsZero() {
+		v.Until = s.Until.Format(time.DateOnly)
+	}
+	return v
+}
+
+// matches is what the suppression accepts, in words, from its own fields:
+// "facility BER-01", "where address.country=DE", "connections from role
+// supplier to facilities XD-01".
+func (s Suppression) matches() string {
+	switch {
+	case s.Connection != nil:
+		return s.Connection.String()
+	case len(s.Where) > 0:
+		return "where " + whereString(s.Where)
+	default:
+		return "facility " + s.Facility
+	}
+}
+
+// String spells the match in words, for a person reading a report.
+func (m ConnectionMatch) String() string {
+	parts := []string{"connections"}
+	if m.From != nil {
+		parts = append(parts, "from "+m.From.String())
+	}
+	if m.To != nil {
+		parts = append(parts, "to "+m.To.String())
+	}
+	if m.Categories != nil {
+		parts = append(parts, "in categories "+strings.Join(m.Categories, ", "))
+	}
+	return strings.Join(parts, " ")
+}
+
+// String spells the end in words: its role, or its selector's fields.
+func (e ConnectionEnd) String() string {
+	if !e.namesSet() {
+		return "role " + e.Role
+	}
+	var parts []string
+	if e.Type != "" {
+		parts = append(parts, "type "+e.Type)
+	}
+	if e.Facilities != nil {
+		parts = append(parts, "facilities "+strings.Join(e.Facilities, ", "))
+	}
+	if len(e.Where) > 0 {
+		parts = append(parts, "where "+whereString(e.Where))
+	}
+	return strings.Join(parts, " ")
+}
+
+// whereString is a where selector as key=value pairs, sorted by key so the
+// same config gives the same words.
+func whereString(where map[string]string) string {
+	pairs := make([]string, 0, len(where))
+	for _, k := range sortedStrings(where) {
+		pairs = append(pairs, k+"="+where[k])
+	}
+	return strings.Join(pairs, ", ")
 }

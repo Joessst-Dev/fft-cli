@@ -8,7 +8,9 @@ import (
 	"html"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -498,7 +500,7 @@ var _ = Describe("a rendered report", func() {
 
 		Expect(script).To(ContainSubstring("hasOwnProperty"))
 		Expect(strings.Count(script, "view.neighbourhoods[")).To(Equal(1))
-		Expect(script).To(ContainSubstring("view.neighbourhoods[at.label]"))
+		Expect(script).To(ContainSubstring("explained(label) ? view.neighbourhoods[label] : null"))
 	})
 
 	It("allows exactly the script and the styles it carries", func() {
@@ -537,6 +539,39 @@ var _ = Describe("a rendered report", func() {
 		Expect(style).To(MatchRegexp(`html, body \{[^}]*background: var\(--page\)`))
 	})
 
+	It("keeps every heatmap cell a 44 px tap target on a phone", func() {
+		// A finger needs about 44 px. There is no browser here, so this holds the
+		// rule's shape; the PR that set it measured each cell in Chromium at 390 px.
+		style := regexp.MustCompile(`(?s)<style>(.*?)</style>`).FindStringSubmatch(render(europe().view()))[1]
+		phone := regexp.MustCompile(`(?s)@media \(max-width: 640px\) \{(.*)\}`).FindStringSubmatch(style)
+		Expect(phone).NotTo(BeNil())
+		button := regexp.MustCompile(`table\.heat td button \{([^}]*)\}`).FindStringSubmatch(phone[1])
+		Expect(button).NotTo(BeNil())
+
+		px := func(prop string) int {
+			GinkgoHelper()
+			m := regexp.MustCompile(`(?:^|[;\s])` + prop + `:\s*(\d+)px`).FindStringSubmatch(button[1])
+			Expect(m).NotTo(BeNil(), "no %s in %q", prop, button[1])
+			n, err := strconv.Atoi(m[1])
+			Expect(err).NotTo(HaveOccurred())
+			return n
+		}
+		Expect(px("min-width")).To(BeNumerically(">=", 44))
+		Expect(px("min-height")).To(BeNumerically(">=", 44))
+		Expect(button[1]).NotTo(MatchRegexp(`(?:^|[;\s])height:\s*\d+px`), "a fixed height clips a cell whose flag wraps")
+	})
+
+	It("keeps a number with its unit on one line", func() {
+		page := render(europe().view())
+		style := regexp.MustCompile(`(?s)<style>(.*?)</style>`).FindStringSubmatch(page)[1]
+
+		Expect(style).To(MatchRegexp(`\.nowrap \{ white-space: nowrap; \}`))
+		Expect(page).To(ContainSubstring(`el("td", { class: "nowrap", text: transit })`))
+		for _, part := range []string{`\.orders \{[^}]*`, `\.size \{[^}]*`, `button \.of \{[^}]*`, `button \.share \{[^}]*`, `\.flag \{[^}]*`} {
+			Expect(style).To(MatchRegexp(part+`white-space: nowrap`), part)
+		}
+	})
+
 	It("carries the view as data, which a facility's name cannot break out of", func() {
 		const hostile = `</script><img src=x onerror=alert(1)><!--`
 		w := europe()
@@ -552,5 +587,323 @@ var _ = Describe("a rendered report", func() {
 		var v network.View
 		Expect(json.Unmarshal([]byte(viewData.FindStringSubmatch(page)[1]), &v)).To(Succeed())
 		Expect(v.Facilities["BER-11"].Name).To(Equal(hostile))
+	})
+})
+
+var _ = Describe("a view's header", func() {
+	It("carries the time the snapshot was taken and the fft that took it, beside the fft drawing it", func() {
+		w := europe()
+		w.s.CreatedAt = time.Date(2026, 1, 15, 8, 14, 0, 0, time.UTC)
+		w.s.FFTVersion = "0.15.0"
+
+		v := w.view()
+
+		Expect(v.SnapshotAt).To(Equal(w.s.CreatedAt))
+		Expect(v.SnapshotFFTVersion).To(Equal("0.15.0"))
+		Expect(v.FFTVersion).To(Equal("1.2.3"))
+	})
+
+	When("the snapshot read every facility's connections", func() {
+		It("says nothing is left out", func() {
+			v := europe().view()
+
+			Expect(v.Scope).To(BeEmpty())
+			Expect(v.Unread).To(BeEmpty())
+			Expect(v.LeftOut).To(BeEmpty())
+		})
+	})
+
+	When("the snapshot has --scope managed", func() {
+		It("names whose connections it did not read, and the coverage columns that leaves out", func() {
+			w := europe()
+			w.s.Scope = network.ScopeManaged
+
+			v := w.view()
+
+			Expect(v.Scope).To(Equal(network.ScopeManaged))
+			Expect(v.Unread).To(Equal("1 supplier"))
+			Expect(v.LeftOut).To(Equal([]network.Kind{network.KindSupplier, network.KindAny}))
+			// What is left out and what is drawn are one list, split.
+			for _, m := range v.Coverage {
+				Expect(v.LeftOut).NotTo(ContainElement(m.Kind))
+			}
+		})
+
+		It("leaves out no column a network without suppliers never had", func() {
+			w := newWorld().hub("HUB-01").stores("BER", "DE", 3).
+				edge("h1", "HUB-01", network.Target{Type: network.TypeManaged})
+			w.s.Scope = network.ScopeManaged
+
+			v := w.view()
+
+			Expect(v.Unread).To(BeEmpty())
+			Expect(v.LeftOut).To(BeEmpty())
+			Expect(v.Coverage).NotTo(BeEmpty())
+		})
+	})
+
+	It("holds no wall-clock time: the page works out the snapshot's age when it is opened", func() {
+		w := europe()
+		w.s.CreatedAt = time.Date(2026, 1, 15, 8, 14, 0, 0, time.UTC)
+		raw, err := json.Marshal(w.view())
+		Expect(err).NotTo(HaveOccurred())
+
+		// Any time in the view but the snapshot's own would make two reports of
+		// one snapshot differ, and a diff of them noise.
+		stamps := regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[^"]*`).FindAllString(string(raw), -1)
+		Expect(stamps).To(ConsistOf("2026-01-15T08:14:00Z"))
+	})
+})
+
+var _ = Describe("a view's categories", func() {
+	// HAZMAT and an unknown category stand for platform ids; only HAZMAT is an
+	// item category the snapshot read, by the tenant id dangerous-goods.
+	const unknownCategory = "0190d6e8-7f1a-4c55-9a2b-3c4d5e6f7a99"
+
+	viewOf := func(w *world) map[string]network.ViewProfile {
+		GinkgoHelper()
+		cfg := network.DefaultConfig()
+		cfg.Declared = []network.Profile{
+			network.NewProfile([]network.TagValue{{ID: "orderType", Value: "standard"}}).With([]string{"HAZMAT"}, nil),
+			network.NewProfile(nil).With([]string{unknownCategory}, nil),
+		}
+		byName := map[string]network.ViewProfile{}
+		for _, p := range network.New(&w.s).View(cfg, network.ViewOptions{}).Profiles {
+			byName[p.Name] = p
+		}
+		return byName
+	}
+	world := func() *world {
+		w := europe().withItemCategories("HAZMAT", dangerousGoods)
+		w.s.ItemCategories[0].Names = map[string]string{"de_DE": "Gefahrgut", "en_US": "Dangerous goods"}
+		return w
+	}
+
+	It("spells a category the snapshot knows by its tenant id, with its name", func() {
+		p := viewOf(world())["orderType=standard category=HAZMAT"]
+
+		Expect(p.Written).To(Equal("orderType=standard category=tenant:dangerous-goods"))
+		Expect(p.CategoryRefs).To(Equal([]network.ViewCategory{{ID: "HAZMAT", Ref: "tenant:dangerous-goods", Name: "Dangerous goods"}}))
+	})
+
+	It("keeps the platform id of a category the snapshot does not know", func() {
+		p := viewOf(world())["category="+unknownCategory]
+
+		Expect(p.Written).To(Equal("category=" + unknownCategory))
+		Expect(p.CategoryRefs).To(Equal([]network.ViewCategory{{ID: unknownCategory, Ref: unknownCategory}}))
+	})
+
+	It("keeps the platform id when two categories share the tenant id, which no config could resolve", func() {
+		w := world().withItemCategories("HAZMAT-2", dangerousGoods)
+
+		Expect(viewOf(w)["orderType=standard category=HAZMAT"].Written).To(Equal("orderType=standard category=HAZMAT"))
+	})
+
+	It("keeps naming the profile by its platform ids, which findings and suppressions are keyed on", func() {
+		Expect(viewOf(world())).To(HaveKey("orderType=standard category=HAZMAT"))
+	})
+
+	It("offers reach the platform id, since reach --category takes no tenant: reference", func() {
+		Expect(viewOf(world())["orderType=standard category=HAZMAT"].ReachFlags).To(Equal(" --tag orderType=standard --category HAZMAT"))
+	})
+
+	It("is what the page calls a column the config gives no name, never the platform id", func() {
+		Expect(render(world().view())).To(ContainSubstring("return p.alias || p.written || p.name;"))
+	})
+
+	It("spells a profile without categories as its name", func() {
+		for _, p := range world().view().Profiles {
+			Expect(p.Written).To(Equal(p.Name))
+			Expect(p.CategoryRefs).To(BeNil())
+		}
+	})
+
+	DescribeTable("names a category in English when it can, else by the first locale",
+		func(names map[string]string, want string) {
+			w := world()
+			w.s.ItemCategories[0].Names = names
+
+			Expect(viewOf(w)["orderType=standard category=HAZMAT"].CategoryRefs[0].Name).To(Equal(want))
+		},
+		Entry("en_US first", map[string]string{"de_DE": "Gefahrgut", "en_GB": "Hazardous goods", "en_US": "Dangerous goods"}, "Dangerous goods"),
+		Entry("then any English", map[string]string{"de_DE": "Gefahrgut", "en_GB": "Hazardous goods"}, "Hazardous goods"),
+		Entry("then the first locale", map[string]string{"fr_FR": "Matières dangereuses", "de_DE": "Gefahrgut"}, "Gefahrgut"),
+		Entry("none without names", map[string]string(nil), ""),
+	)
+})
+
+// troubled is europe with findings under three rules: BER-11's peer-coverage
+// gap, OLD-01 closed with two connections still leading to it, and a dozen
+// copies of one supplier connection, a group the check keeps whole.
+func troubled() *world {
+	w := europe().withAttrs("OLD-01", "OFFLINE", `{}`).
+		edge("o1", "HUB-01", network.Target{Type: network.TypeManaged, FacilityRef: id("OLD-01")}).
+		edge("o2", "HUB-02", network.Target{Type: network.TypeManaged, FacilityRef: id("OLD-01")})
+	w.s.Facilities[len(w.s.Facilities)-1].Name = "Old Town"
+	for i := range 12 {
+		w.edge(fmt.Sprintf("d%02d", i), "SUP-01", network.Target{Type: network.TypeManaged, FacilityRef: id("VIE-03")})
+	}
+	return w
+}
+
+var _ = Describe("a view's list of findings", func() {
+	It("holds every finding of the check once, in the check's order, as many per rule as it counts", func() {
+		w := troubled()
+		r := network.New(&w.s).Check(network.DefaultConfig())
+		v := w.view()
+
+		Expect(v.Findings).To(HaveLen(3), "the fixture must exercise several rules")
+		Expect(v.FindingList).To(HaveLen(len(r.Findings)))
+		perRule := map[string]int{}
+		for i, f := range v.FindingList {
+			Expect(f.Rule).To(Equal(r.Findings[i].Rule))
+			Expect(f.Subject).To(Equal(r.Findings[i].Subject))
+			Expect(f.Profiles).To(Equal(r.Findings[i].Profiles))
+			Expect(f.Detail).To(Equal(r.Findings[i].Detail))
+			Expect(f.Next).To(Equal(r.Findings[i].Next))
+			perRule[f.Rule]++
+		}
+		Expect(perRule).To(Equal(v.Findings))
+	})
+
+	It("describes each finding's facility, so the page can name it beside its id", func() {
+		v := troubled().view()
+
+		Expect(v.Facilities).To(HaveKeyWithValue("OLD-01", HaveField("Name", "Old Town")))
+		Expect(v.Facilities["OLD-01"].Rules).To(Equal([]string{network.RuleOfflineRef}))
+		for _, f := range v.FindingList {
+			Expect(v.Facilities).To(HaveKey(f.Subject), f.Rule)
+		}
+	})
+
+	It("names every finding's facility even when the neighbourhood cap leaves it unexplained", func() {
+		w := troubled()
+		v := network.New(&w.s).View(network.DefaultConfig(), network.ViewOptions{MaxFacilities: 1})
+
+		Expect(v.Neighbourhoods).NotTo(HaveKey("OLD-01"))
+		Expect(v.Facilities).To(HaveKeyWithValue("OLD-01", HaveField("Name", "Old Town")))
+	})
+
+	It("cuts an evidence list the check keeps whole, says how much it cut, and leaves the check's finding alone", func() {
+		w := troubled()
+		r := network.New(&w.s).Check(network.DefaultConfig())
+		v := w.view()
+
+		i := slices.IndexFunc(v.FindingList, func(f network.ViewFinding) bool { return f.Rule == network.RuleDuplicateEdge })
+		Expect(i).NotTo(Equal(-1))
+		Expect(v.FindingList[i].Evidence["connections"]).To(HaveLen(10))
+		Expect(v.FindingList[i].Cut).To(Equal(map[string]int{"connections": 2}))
+		Expect(r.Findings[i].Evidence["connections"]).To(HaveLen(12))
+	})
+
+	It("prints each entry with the check's own field names, beside the count by rule", func() {
+		b, err := json.Marshal(troubled().view())
+		Expect(err).NotTo(HaveOccurred())
+		var out struct {
+			FindingList []map[string]any `json:"findingList"`
+		}
+		Expect(json.Unmarshal(b, &out)).To(Succeed())
+
+		Expect(out.FindingList).NotTo(BeEmpty())
+		Expect(out.FindingList[0]).To(HaveKey("rule"))
+		Expect(out.FindingList[0]).To(HaveKey("subject"))
+		Expect(out.FindingList[0]).To(HaveKey("detail"))
+		Expect(out.FindingList[0]).To(HaveKey("next"))
+	})
+})
+
+var _ = Describe("a view's suppressions", func() {
+	// europe's bulky orders leave every store with one hub at most, and its
+	// standard ones leave BER-11 with one: an expectation of two hubs fails for
+	// all 21 stores. The suppressions below take those findings in file order.
+	const config = `version: 1
+expect:
+  - name: two-hubs
+    for: {role: store}
+    reachableFrom: {role: hub, atLeast: 2}
+suppress:
+  - {rule: two-hubs, where: {address.country: AT}, reason: Vienna opens its second hub in spring, until: 2027-03-31}
+  - {rule: two-hubs, facility: VIE-01, reason: flagship store, until: 2027-01-15}
+  - {rule: two-hubs, facility: BER-11, reason: second hub at go-live, until: 2026-12-10}
+  - {rule: dangling-ref, facility: BER-05, reason: an old reference, until: 2027-01-15}
+  - {rule: two-hubs, facility: BER-02, reason: was being moved, until: 2026-11-01}
+`
+	draw := func() (network.View, network.Report) {
+		GinkgoHelper()
+		lf, err := parse(config)
+		Expect(err).NotTo(HaveOccurred())
+		w := europe()
+		cfg := lf.Settings(today)
+		v := network.New(&w.s).View(cfg, network.ViewOptions{ExpiredSuppressions: lf.ExpiredSuppressions(today)})
+		return v, network.New(&w.s).Check(cfg)
+	}
+
+	It("lists each suppression in force with what it matches, its reason, its last day and its findings", func() {
+		v, _ := draw()
+
+		Expect(v.Suppressions).To(Equal([]network.ViewSuppression{
+			{Rule: "two-hubs", Matches: "where address.country=AT", Reason: "Vienna opens its second hub in spring", Until: "2027-03-31", Count: 10},
+			{Rule: "two-hubs", Matches: "facility VIE-01", Reason: "flagship store", Until: "2027-01-15", Count: 0},
+			{Rule: "two-hubs", Matches: "facility BER-11", Reason: "second hub at go-live", Until: "2026-12-10", Count: 1},
+			{Rule: "dangling-ref", Matches: "facility BER-05", Reason: "an old reference", Until: "2027-01-15", Count: 0},
+		}))
+	})
+
+	It("counts each finding for the first suppression that accepts it, so the counts add up to the suppressed", func() {
+		v, r := draw()
+
+		total := 0
+		for _, s := range v.Suppressions {
+			total += s.Count
+		}
+		Expect(total).To(Equal(v.Suppressed))
+		Expect(v.Suppressed).To(Equal(len(r.Suppressed)))
+		Expect(v.Suppressions[1].Count).To(BeZero(), "VIE-01's finding went to the where suppression above it")
+	})
+
+	It("lists the expired ones apart, suppressing nothing", func() {
+		v, _ := draw()
+
+		Expect(v.ExpiredSuppressions).To(Equal([]network.ViewSuppression{
+			{Rule: "two-hubs", Matches: "facility BER-02", Reason: "was being moved", Until: "2026-11-01"},
+		}))
+	})
+
+	It("carries the last day, not whether it is near: the view holds no clock", func() {
+		v, _ := draw()
+
+		b, err := json.Marshal(v.Suppressions[2])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(b)).To(MatchJSON(`{"rule": "two-hubs", "matches": "facility BER-11",
+			"reason": "second hub at go-live", "until": "2026-12-10", "count": 1}`))
+	})
+
+	It("spells a connection suppression from its own fields", func() {
+		lf, err := parse(`version: 1
+suppress:
+  - rule: connection-no-cutoff
+    connection:
+      from: {role: supplier}
+      to: {type: MANAGED_FACILITY, facilities: [XD-01, XD-02], where: {customAttributes.kind: crossdock}}
+      categories: [bulky]
+    reason: every leg into a crossdock is free
+    until: 2027-01-15
+`)
+		Expect(err).NotTo(HaveOccurred())
+		v := network.New(&europe().s).View(lf.Settings(today), network.ViewOptions{})
+
+		Expect(v.Suppressions).To(HaveLen(1))
+		Expect(v.Suppressions[0].Matches).To(Equal("connections from role supplier to type MANAGED_FACILITY " +
+			"facilities XD-01, XD-02 where customAttributes.kind=crossdock in categories bulky"))
+	})
+
+	It("leaves both lists out of the JSON when the config has no suppressions", func() {
+		b, err := json.Marshal(europe().view())
+		Expect(err).NotTo(HaveOccurred())
+		var top map[string]json.RawMessage
+		Expect(json.Unmarshal(b, &top)).To(Succeed())
+
+		Expect(top).NotTo(HaveKey("suppressions"))
+		Expect(top).NotTo(HaveKey("expiredSuppressions"))
 	})
 })

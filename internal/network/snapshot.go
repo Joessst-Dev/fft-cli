@@ -294,6 +294,10 @@ type Category struct {
 type ItemCategory struct {
 	ID       string `json:"id"`
 	TenantID string `json:"tenantCategoryId,omitempty"`
+	// Names is the category's name by locale, as the API gives it. A report
+	// shows it next to the reference, so a reader sees which category a
+	// profile means without looking its id up.
+	Names map[string]string `json:"nameLocalized,omitempty"`
 }
 
 // TagValue is one tag an order carries.

@@ -1326,6 +1326,18 @@ func (lf *LoadedFile) Expired(now time.Time) []Problem {
 	return lf.locate(out)
 }
 
+// ExpiredSuppressions are the suppressions [LoadedFile.Settings] leaves out on
+// now because their date has passed, in the file's order.
+func (lf *LoadedFile) ExpiredSuppressions(now time.Time) []Suppression {
+	var out []Suppression
+	for _, s := range lf.Suppress {
+		if s.Until.Passed(now) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // Unmatched is every selector, pinned facility and suppression that names
 // nothing in the snapshot: almost always a typo, or a facility since retired.
 func (lf *LoadedFile) Unmatched(n *Network) []Problem {
