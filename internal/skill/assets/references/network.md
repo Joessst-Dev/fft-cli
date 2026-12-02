@@ -321,6 +321,7 @@ first is compared, and stderr says so.
 ```sh
 fft network report
 fft network report -o json
+fft network report --baseline check.json
 ```
 
 `report` draws the check's own numbers as one HTML page beside the snapshot (the cache
@@ -357,6 +358,15 @@ unread, `profiles:` that match no kind of order) is marked not checked, holding 
 With a config file, a Suppressed section lists each suppression in force with what it
 matches, its reason, its `until` date and how many findings it suppressed, marks one whose
 date is within 30 days of the day the page is opened, and lists expired ones apart.
+
+With `--baseline check.json`, the page is set against an earlier check, exactly as
+`fft network check --baseline` sets it, with the same matching rules and the same refusal
+(exit 3) for a baseline it cannot match: the findings tile says how many are new and
+resolved since that file, each new finding is marked "new", each rule lists the findings it
+no longer makes in a folded "Resolved since the baseline" list (at most 200 per rule), and
+an "Only new" filter hides the rest. Each expectation's row counts its new and resolved
+findings. stderr carries `check --baseline`'s `Baseline …: N new, N resolved, N unchanged.`
+line. The baseline file holds no date, so the page names it by its file name.
 
 Choosing a store opens its neighbourhood: what `reach` lists, counted into bundles of one
 kind of source, result and reason, and drawn as lines into the store. It explains the
@@ -427,6 +437,12 @@ largest bundles. A store `--max-facilities` left out keeps only the `reach` comm
   failing ones (`more` counts the rest), each with `findings` (indices into
   `findingList`) and `suppressed` (`detail`, `profiles`, and `by`, an index into
   `suppressions`).
+  With `--baseline`, each `findingList` entry carries `baseline` (`new` or `unchanged`),
+  each expectation `baseline` (`new`, `unchanged`, `resolved`: its findings, not stores),
+  and `baseline` is `{source, counts: {new, unchanged, resolved}, notCompared,
+  nowSuppressed, resolved, resolvedCut}`, the counts `check --baseline -o json` gives and
+  `resolved` the baseline's own findings (`resolvedCut[rule]` counts those past 200).
+  Without `--baseline` none of these keys is there.
   Give the user the page's path to open.
 - It sends no request and exits 0 whatever it shows; `check` is the gate.
 - The page is the tenant's network, like the snapshot: never put it in a repository or
