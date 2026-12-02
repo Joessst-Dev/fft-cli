@@ -377,7 +377,8 @@ resolved since that file, each new finding is marked "new", each rule lists the 
 no longer makes in a folded "Resolved since the baseline" list (at most 200 per rule), and
 an "Only new" filter hides the rest. Each expectation's row counts its new and resolved
 findings. stderr carries `check --baseline`'s `Baseline …: N new, N resolved, N unchanged.`
-line. The baseline file holds no date, so the page names it by its file name.
+line. The baseline file holds no date, so the page names it as given on the command line, or by
+its file name when the path is absolute.
 
 Choosing a store opens its neighbourhood: what `reach` lists, counted into bundles of one
 kind of source, result and reason, and drawn as lines into the store. It explains the

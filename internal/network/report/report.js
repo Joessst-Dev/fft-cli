@@ -400,7 +400,7 @@
       });
     }
     function apply() {
-      var q = search.value.trim().toLowerCase(), only = filter.value, fresh = !!(onlyNew && onlyNew.checked), total = 0;
+      var q = search.value.trim().toLowerCase(), only = filter.value, fresh = !!(onlyNew && onlyNew.checked), total = 0, resolved = 0;
       groups.forEach(function (g) {
         g.shown = g.all.filter(function (i) { return matches(list[i], q) && (!fresh || isNew(list[i])); });
         // What is resolved is no news of the kind "only new" asks for.
@@ -408,14 +408,22 @@
         var narrowed = q || fresh;
         var visible = (!only || only === g.rule) && (!narrowed || g.shown.length > 0 || g.resolvedShown.length > 0);
         g.node.hidden = !visible;
-        g.matched.textContent = narrowed ? units(g.shown.length, "matching") : "";
-        if (visible) total += g.shown.length;
+        // The resolved list is searched too, so what it matches is counted: a
+        // search that finds only a resolved finding must not say "0 matching".
+        g.matched.textContent = narrowed ? units(g.shown.length, "matching") +
+          (g.resolvedShown.length ? ", " + units(g.resolvedShown.length, "resolved") : "") : "";
+        if (visible) { total += g.shown.length; resolved += g.resolvedShown.length; }
         // A filter or search names what the reader wants to see: show it open.
         if (visible && (only || narrowed)) g.node.open = true;
         g.drawn = false;
         if (g.node.open) drawGroup(g);
       });
-      status.textContent = q || only || fresh ? units(total, total === 1 ? "finding" : "findings") + (total === 1 ? " matches." : " match.") : "";
+      var text = units(total, total === 1 ? "finding" : "findings") + (total === 1 ? " matches." : " match.");
+      // Findings the baseline had and the check no longer makes: named apart,
+      // as they are not what the check reports now.
+      if (resolved) text = (total ? text + " " : "") + units(resolved, resolved === 1 ? "resolved finding" : "resolved findings") +
+        (resolved === 1 ? " matches." : " match.");
+      status.textContent = q || only || fresh ? text : "";
     }
     filter.addEventListener("change", apply);
     search.addEventListener("input", apply);
