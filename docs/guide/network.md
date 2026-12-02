@@ -369,6 +369,13 @@ Each explained facility makes the page larger; stderr says how many it explains 
 and the page's size. An id typed into the page that it does not explain gets a message with
 the `fft network reach --to` line that does, and the `--facility` line that adds it.
 
+For each store a cell lists, the cell's detail says why the heatmap's sources miss it: a
+line per source (`HUB-01: no connection could lead here`, `HUB-02: excluded: FACILITY NOT
+lists it`), the same reasons `reach --to` gives for that store and kind of order. A source
+set of more than 20 (the suppliers, any source, a large role) is bundled instead, by what
+the sources' connections do (`4,210 suppliers: no connection could lead here`), the five
+largest bundles. A store `--max-facilities` left out keeps only the `reach` command.
+
 - **Its header** says when the snapshot was taken (in UTC, with its age when the page is
   opened), its scope, the fft that took it and the fft that drew the page. Under `-o json`
   these are `snapshotAt`, `scope` (absent for `all`), `snapshotFftVersion` and
@@ -387,7 +394,13 @@ the `fft network reach --to` line that does, and the `--facility` line that adds
   `label`, `group` and `from`.
   `neighbourhoods[label]`, whose `sets[profiles[k]]` are
   the bundles for `profiles[k]`, each with `kind`, `result`, `reason`, `count` and up to
-  20 `sources`. `explained` counts the neighbourhoods as `asked`, `findings` and `cells`,
+  20 `sources`. Its `missed[source]`, for each matrix whose cells list the store, says
+  why that matrix's sources miss it. A matrix of up to 20 sources lists them in `sources`
+  (`itself` when the store is one of them), and `bySource[label][set]` holds each one's
+  reasons: indexes into `sets[set]`, empty when none of its connections could lead to the
+  store. A larger matrix has `bundled[set].lines` instead, each with up to 3 `sources`, a
+  `count` and the same `bundles` indexes; `more` counts the sources past the fifth line.
+  `explained` counts the neighbourhoods as `asked`, `findings` and `cells`,
   and `omitted` the ones the cap left out.
   `decided.profilesFrom` says where the kinds of order came from
   (`declared`, `orders` with `decided.routedOrders`, or `connections`), as `check`'s

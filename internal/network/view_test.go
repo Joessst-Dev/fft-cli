@@ -499,7 +499,7 @@ var _ = Describe("a rendered report", func() {
 
 		Expect(script).To(ContainSubstring("hasOwnProperty"))
 		Expect(strings.Count(script, "view.neighbourhoods[")).To(Equal(1))
-		Expect(script).To(ContainSubstring("view.neighbourhoods[at.label]"))
+		Expect(script).To(ContainSubstring("explained(label) ? view.neighbourhoods[label] : null"))
 	})
 
 	It("allows exactly the script and the styles it carries", func() {

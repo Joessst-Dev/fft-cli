@@ -108,6 +108,17 @@ type Neighbourhood struct {
 	Role     Kind       `json:"role,omitempty"`
 	Sets     [][]Bundle `json:"sets"`
 	Profiles []int      `json:"profiles"`
+	// Missed says why a matrix's sources do not reach the facility, for each
+	// matrix whose cells name it among the stores they miss, by
+	// CoverageMatrix.Source.
+	Missed map[string]MissedBy `json:"missed,omitempty"`
+	// BySource is why each source a Missed names on its own does not reach the
+	// facility: BySource[label][set] are the indexes, into Sets[set], of the
+	// bundles its connections are in, which is what 'fft network reach --to'
+	// lists for it. Empty when none of them could lead here; null for a set no
+	// kind of order it is missed for has. A source is kept here once however
+	// many matrices hold it: a hub is in its own and in the hubs'.
+	BySource map[string][][]int `json:"bySource,omitempty"`
 }
 
 // Bundles is the bundles for the kind of order View.Profiles[k].
@@ -474,9 +485,10 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		}
 	}
 
-	n.sourceMatrices(&v, cfg, r)
+	members := n.sourceMatrices(&v, cfg, r)
 
 	n.explain(&v, r, opts)
+	n.explainMissed(&v, r, members)
 	n.listFindings(&v, r, name)
 	v.Suppressions, v.ExpiredSuppressions = viewSuppressions(cfg.Suppress, r.SuppressedBy, opts.ExpiredSuppressions)
 
