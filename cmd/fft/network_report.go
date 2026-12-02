@@ -81,8 +81,9 @@ real one gives the 'fft network reach' line that explains it.
 
 --explain takes a selector as 'fft network coverage --from' does: role:<name>,
 or type:<TYPE>, <field>=<value> and facility ids, comma-separated, which all
-must match; repeat it for any of them. Each explained facility adds a few
-kilobytes to the page, and stderr says how large it is.
+must match; repeat it for any of them. Each explained facility adds to the page,
+less where stores share the same connections, which the page stores once, and
+stderr says how large it is.
 
 With a config file, an Expectations section lists every expectation in force,
 the base file's included: the stores it is about, what it requires, the kinds of
@@ -440,7 +441,9 @@ func selectExplained(deps *Deps, n *network.Network, cfg network.Config, path st
 }
 
 // largePage is the size past which a report is slow to open. The page is one
-// file a browser parses whole, and each explained facility adds a few kilobytes.
+// file a browser parses whole, and each explained facility adds to it; the sets of
+// connections that stores share are written once, so a facility costs most when
+// its connections are its own.
 const largePage = 10 * 1000 * 1000
 
 // describeExplained says on stderr which facilities the page explains, by why,
