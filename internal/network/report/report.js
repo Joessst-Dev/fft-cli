@@ -996,7 +996,7 @@
       var p = view.profiles[ks[0]];
       var note = groups.length === 1 ?
         categoryNote(p, null, "(all " + num(fold.length) + ")") :
-        categoryNote(p, ks.map(function (k) { return profileLabel(view.profiles[k]); }).join(", "));
+        categoryNote(p, ks.map(function (k) { return profileLabel(view.profiles[k]); }).join("; "));
       if (note) notes.push(note);
     });
     return notes;
@@ -1189,7 +1189,7 @@
       // each, wait in a <details> so the table follows the first paragraph.
       var aliased = fold.some(function (k) { return view.profiles[k].alias; });
       var same = el("p", { class: "note", text: "The same for each of these " + num(fold.length) + " kinds of order: " +
-        fold.map(function (k) { return profileLabel(view.profiles[k]); }).join(", ") + "." });
+        fold.map(function (k) { return profileLabel(view.profiles[k]); }).join("; ") + "." });
       detail.appendChild(same);
       if (aliased) {
         detail.appendChild(el("details", { class: "note" }, [el("summary", { text: "Written forms" }),
