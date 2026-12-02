@@ -1136,6 +1136,18 @@ var _ = Describe("fft network report", func() {
 		Expect(nbs["HUB-01"].Sets[0][0]).To(HaveKey("reason"))
 	})
 
+	It("indexes under -o json every facility of the snapshot, not only the ones the view names", func() {
+		Expect(c.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
+
+		var v struct {
+			Index network.ViewIndex `json:"index"`
+		}
+		Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+		snap := gappySnapshot()
+		Expect(v.Index.Labels).To(HaveLen(len(snap.Facilities)))
+		Expect(v.Index.Labels).To(ContainElement("BER-01"))
+	})
+
 	It("lists under -o json exactly the findings 'fft network check -o json' prints, naming their facilities", func() {
 		s := gappySnapshot()
 		// A second copy of the supplier's connection adds a duplicate-edge finding,
