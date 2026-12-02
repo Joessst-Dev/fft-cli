@@ -909,7 +909,7 @@
       parts.push("Within " + daysText(limitDays()) + ": counted as 'fft network coverage --max-transit-days " + limitArg() +
         "' counts them, through connections whose transit is at most " + daysText(limitDays()) +
         "; a connection without a transit time counts at no limit." +
-        " A flag still counts only stores not reached at all: the check judges reach at any transit time, so the stores a limit drops carry no flag.");
+        " A flag still counts only stores not reached at all. A store reached only beyond the limit carries none, even when an expectation with a maxTransitDays reports it as too slow: see Expectations and Findings.");
     }
     var out = view.transitLimitsLeftOut || [];
     if (out.length) {

@@ -205,6 +205,28 @@ var _ = Describe("a view's transit filter", func() {
 			{Store: "BER-03", Days: 2}, {Store: "BER-04", Days: 2}}))
 	})
 
+	// The check judges an expectation within its own maxTransitDays, so it
+	// reports stores a limit drops (reached, but too slowly). The heatmap
+	// flags only stores not reached at all; the docs say so and point to
+	// Findings, and this holds that deliberate gap in place.
+	It("flags no store a limit drops, though an expectation at that limit reports it", func() {
+		at, std := indexOfPeer(v, "AT"), indexOfProfile(v, "orderType=standard")
+		hubs := matrixOf(v, network.KindHub)
+		cell := hubs.Cells[at][std]
+		dropped := beyondStores(cell, hubs.Within[limit(4)].Have[at][std])
+		Expect(dropped).To(Equal([]string{"VIE-02"}))
+
+		reported := map[string]bool{}
+		for _, f := range v.FindingList {
+			if f.Rule == network.RuleExpect && f.Subject == "VIE-02" {
+				reported[f.Subject] = true
+			}
+		}
+		Expect(reported).To(HaveKey("VIE-02"), "the 4-day expectation must name the store the limit drops")
+		Expect(cell.Flagged).To(BeZero())
+		Expect(cell.FlaggedBy).To(BeEmpty())
+	})
+
 	It("drops none of a cell's stores at a count above what it reaches at all", func() {
 		c := network.Cell{Have: 2, Beyond: []network.BeyondStore{{Store: "VIE-02", Days: 5}}}
 
