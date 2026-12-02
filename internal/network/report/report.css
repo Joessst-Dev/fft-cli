@@ -117,6 +117,12 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 /* A list of sources beside the kinds: it reads as chosen when its source is. */
 .picker { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
 .picker.active select { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* "Show every profile": pressed while each kind of order has its own column. */
+button.toggle {
+  font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--axis); border-radius: 6px; padding: 5px 12px; cursor: pointer;
+}
+button.toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
 
 .scroll { overflow: auto; max-height: 70vh; }
 table.heat { border-collapse: separate; border-spacing: 2px; font-variant-numeric: tabular-nums; }

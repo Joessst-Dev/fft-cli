@@ -333,10 +333,16 @@ fft network report --baseline check.json
 directory, mode 0600): what the check assumed, and a heatmap with one row per peer group,
 one column per kind of order, each cell the share of the group's stores a hub, a supplier
 or any source reaches. A gap a whole country shares, which `peer-coverage` does not report
-because it is no outlier, is a dark row there. Under "Findings by rule" each rule opens
-into its findings, every one `check` reports for the same snapshot and config: the subject
-with the facility's name, the detail, the evidence and the `next` step, with a rule filter
-and a search over ids and names.
+because it is no outlier, is a dark row there. A flag (⚑ n) counts the missing stores a
+finding names about a source of that heatmap: `no-source` (every heatmap), `peer-coverage`
+(the kind of source it names) or an `expect` finding that a store is reached too rarely (the
+sources its `reachableFrom` names, so an expectation on HUB-01 flags the hubs' cells and
+HUB-01's, not HUB-02's). The cell's tooltip splits the count by rule. Kinds of order whose
+cells are the same in every group share one column, labelled as `coverage` labels a folded
+line ("every profile"); the page's "Show every profile" unfolds them. Under "Findings by
+rule" each rule opens into its findings, every one `check` reports for the same snapshot and
+config: the subject with the facility's name, the detail, the evidence and the `next` step,
+with a rule filter and a search over ids and names.
 
 The heatmap's source can also be one hub on its own (when there are several), a custom role,
 or a set of sources an expectation's `reachableFrom` names by facilities, type or where:
@@ -401,15 +407,19 @@ largest bundles. A store `--max-facilities` left out keeps only the `reach` comm
   these are `snapshotAt`, `scope` (absent for `all`), `snapshotFftVersion` and
   `fftVersion`; the JSON holds no other time, so two reports of one snapshot diff clean.
 - **You read `-o json`**, the data the page draws: `coverage[].cells[peer][profile]` with
-  `have`, `missing` (at most 200 labels, `more` counts the rest) and `flagged`, the missing
-  stores the check reported. Each matrix has a `source` (`kind:hub`, `hub:HUB-02`,
-  `role:<name>`, `expect:<name>`), a `label` and a `group` (`kinds`, `hubs`, `roles`,
-  `expectations`). The others also carry `from`, the argument that makes
-  `fft network coverage --from` count the same matrix (`HUB-02`, `role:xd`,
+  `have`, `missing` (at most 200 labels, `more` counts the rest), `flagged`, the missing
+  stores a finding names about the matrix's sources, and `flaggedBy`, that count by rule (a
+  store two rules name counts once in `flagged` and under both). Each matrix has a
+  `source` (`kind:hub`, `hub:HUB-02`, `role:<name>`, `expect:<name>`), a `label` and a
+  `group` (`kinds`, `hubs`, `roles`, `expectations`). The others also carry `from`, the
+  argument that makes `fft network coverage --from` count the same matrix (`HUB-02`, `role:xd`,
   `type:SUPPLIER`); it is absent when the sources have no portable spelling, and a role's
   bare `label` is not a valid `--from`. Only the kinds' matrices carry `kind`, so
   `select(.kind == "hub")` still finds the one for all hubs. The others name at most 20
-  missing stores per cell and leave `flagged` and `conditional` at 0.
+  missing stores per cell and leave `conditional` at 0.
+  Each matrix's `folds` groups the profile indices whose columns are the same in every
+  group (the same stores missed, not just the same 200 names, and the same flags by rule):
+  the page's folded columns.
   `sourcesOmitted` and `sourcesUnread` list the sources with no matrix, each with its
   `label`, `group` and `from`.
   `neighbourhoods[label]`, whose `sets[profiles[k]]` are
