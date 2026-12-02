@@ -119,10 +119,17 @@
     return { word: id, category: { id: id, ref: view.categories[id].ref, name: view.categories[id].name } };
   });
   function spellIds(text) { return idNeedles.length ? spellCategories(text, idNeedles) : [text]; }
+  // plainNeedles are idNeedles without the name: the SVG line is cut to
+  // data-max, so a long name would push the rest of the reason off the end.
+  var plainNeedles = idNeedles.map(function (n) {
+    return { word: n.word, category: { id: n.category.id, ref: n.category.ref } };
+  });
   // spellIdsPlain is spellIds for the SVG, whose text cannot hold a tooltip:
-  // the reference alone, the full text staying in the bundle's tooltip.
+  // the reference alone, the full text (with the name) staying in the bundle's
+  // tooltip.
   function spellIdsPlain(text) {
-    return spellIds(text).map(function (p) { return typeof p === "string" ? p : p.textContent; }).join("");
+    if (!plainNeedles.length) return text;
+    return spellCategories(text, plainNeedles).map(function (p) { return typeof p === "string" ? p : p.textContent; }).join("");
   }
   // units keeps a number with its unit: "120 stores" never breaks between them.
   function units(n, unit) { return num(n) + "\u00a0" + unit; }
