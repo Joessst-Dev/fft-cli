@@ -71,10 +71,13 @@
   // categoryNote names each category a profile declares the way the config
   // does, with its name; the platform id, which the check matches on, is the
   // tooltip of a reference that is not it.
-  function categoryNote(p) {
+  // A folded cell lists several profiles, so who says whose categories these are.
+  function categoryNote(p, who) {
     var refs = p.categoryRefs || [];
     if (!refs.length) return null;
-    var note = el("p", { class: "note" }, [refs.length === 1 ? "Category: " : "Categories: "]);
+    var lead = who ? (refs.length === 1 ? "Category of " : "Categories of ") + who + ": " :
+      refs.length === 1 ? "Category: " : "Categories: ";
+    var note = el("p", { class: "note" }, [lead]);
     refs.forEach(function (c, k) {
       if (k) note.appendChild(document.createTextNode(", "));
       note.appendChild(el("code", c.ref !== c.id ? { text: c.ref, title: c.id } : { text: c.ref }));
@@ -670,6 +673,19 @@
       return p.alias ? p.alias + " (" + profileWritten(p) + ")" : profileWritten(p);
     });
   }
+  // foldTitle is a folded column's tooltip: each kind of order, then the
+  // categories it declares with their names, as a one-profile column's
+  // profileTitle gives them.
+  function foldTitle(fold) {
+    var names = foldNames(fold), lines = [];
+    fold.forEach(function (k, i) {
+      lines.push(names[i]);
+      (view.profiles[k].categoryRefs || []).forEach(function (c) {
+        if (c.name) lines.push("  " + c.ref + ": " + c.name);
+      });
+    });
+    return lines.join("\n");
+  }
   // foldToggle unfolds the columns, and folds them back; a matrix whose
   // columns all differ has nothing to fold and gets none.
   function foldToggle(m) {
@@ -769,7 +785,7 @@
     var cols = columns(m);
     cols.forEach(function (fold) {
       if (fold.length > 1) {
-        thead.appendChild(el("th", { scope: "col", class: "fold", title: foldNames(fold).join("\n") },
+        thead.appendChild(el("th", { scope: "col", class: "fold", title: foldTitle(fold) },
           [el("span", { class: "name" }, breakable(foldLabel(fold))),
           el("span", { class: "orders", text: num(fold.length) + " kinds of order" })]));
         return;
@@ -844,6 +860,10 @@
     if (fold.length > 1) {
       detail.appendChild(el("p", { class: "note", text: "The same for each of these " + num(fold.length) +
         " kinds of order: " + foldNames(fold).join("; ") + "." }));
+      fold.forEach(function (k) {
+        var categories = categoryNote(view.profiles[k], profileLabel(view.profiles[k]));
+        if (categories) detail.appendChild(categories);
+      });
     } else {
       if (profile.alias) detail.appendChild(el("p", { class: "note" }, [el("code", { text: profileWritten(profile), title: profile.name })]));
       var categories = categoryNote(profile);
@@ -898,11 +918,11 @@
         rulesCell, whyCell(label, f, profile, m, state.cell[1])]));
     });
     detail.appendChild(listTable(heads, rows));
-    // The folded kinds of order miss the same stores, but 'reach' answers per
-    // profile (a connection can be excluded for another reason), so the command
-    // is built from the first profile's flags and the note says so.
+    // The folded kinds of order miss the same stores, but why is per profile (a
+    // connection can be excluded from each for another reason), so the reasons
+    // and commands are the first profile's and the note says so.
     if (fold.length > 1) {
-      detail.appendChild(el("p", { class: "note", text: "Each command asks for " + profileLabel(profile) +
+      detail.appendChild(el("p", { class: "note", text: "The reasons and commands are for " + profileLabel(profile) +
         "; the other " + num(fold.length - 1) + " kinds of order of this column miss the same stores, but a connection may be excluded from them for another reason: run 'reach' with their flags to see it." }));
     }
     if (c.more) {

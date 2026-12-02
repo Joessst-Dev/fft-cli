@@ -329,10 +329,10 @@ one column per kind of order, each cell the share of the group's stores a hub, a
 or any source reaches. A gap a whole country shares, which `peer-coverage` does not report
 because it is no outlier, is a dark row there. Kinds of order whose cells are the same in
 every group share one column, labelled as `coverage` labels a folded line ("every
-profile"); the page's "Show every profile" unfolds them. Under "Findings by rule" each
-rule opens into its findings, every one `check` reports for the same snapshot and config:
-the subject with the facility's name, the detail, the evidence and the `next` step, with a
-rule filter and a search over ids and names.
+profile"); the page's "Show every profile" unfolds them. Under "Findings by rule" each rule opens
+into its findings, every one `check` reports for the same snapshot and config: the subject
+with the facility's name, the detail, the evidence and the `next` step, with a rule filter
+and a search over ids and names.
 
 The heatmap's source can also be one hub on its own (when there are several), a custom role,
 or a set of sources an expectation's `reachableFrom` names by facilities, type or where:
