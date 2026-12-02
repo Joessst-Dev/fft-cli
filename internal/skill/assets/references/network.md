@@ -583,8 +583,12 @@ categories: [{ tenantCategoryId: books-general }]
 - The report shows a category as the config writes it, `tenant:books-general`, with its
   name when the snapshot has one, whichever form the file used; `-o json` carries it per
   profile as `written` (the profile string so spelled) and `categoryRefs` (`id`, `ref`,
-  `name`). `name` stays the identity. The `reach` line it offers keeps the platform id,
-  since `reach --category` takes the id and resolves no `tenant:` reference.
+  `name`). `name` stays the identity. The Suppressions table and the exclusion reasons
+  ("the order line is in none of …") spell their categories the same way, with the
+  platform id as a tooltip; `-o json` carries them as `categories` on the view (by platform
+  id) and on a suppression, and a suppression's `matches` is spelled with the reference. The
+  `reach` line it offers keeps the platform id, since `reach --category` takes the id and
+  resolves no `tenant:` reference.
 - `config validate` resolves them when it has a snapshot and lists each one that does not
   resolve with its line; without a snapshot it checks only their spelling, and says so.
 

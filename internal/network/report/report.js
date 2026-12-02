@@ -85,6 +85,45 @@
     });
     return note;
   }
+  // spellCategories turns a sentence of fft's that names categories into nodes:
+  // each known category as the tenant:<id> a config writes, with its name, and
+  // its platform id, which the check matches on, as the tooltip. needles pairs
+  // a text to find with the category it stands for. Tenant text only ever
+  // reaches the page as a text node or textContent.
+  var boundary = /[\s,;()]/;
+  function spellCategories(text, needles) {
+    var out = [], from = 0, at = 0;
+    while (at < text.length) {
+      var hit = null;
+      for (var i = 0; i < needles.length; i++) {
+        var w = needles[i].word;
+        if (!w || text.substr(at, w.length) !== w) continue;
+        if (at > 0 && !boundary.test(text.charAt(at - 1))) continue;
+        if (at + w.length < text.length && !boundary.test(text.charAt(at + w.length))) continue;
+        if (!hit || w.length > hit.word.length) hit = needles[i];
+      }
+      if (!hit) { at++; continue; }
+      if (at > from) out.push(text.slice(from, at));
+      var c = hit.category;
+      out.push(el("code", c.ref !== c.id ? { text: c.ref, title: c.id } : { text: c.ref }));
+      if (c.name) out.push(" (" + c.name + ")");
+      at += hit.word.length;
+      from = at;
+    }
+    if (from < text.length) out.push(text.slice(from));
+    return out;
+  }
+  // idNeedles are the platform ids of the snapshot's categories, for a text
+  // fft wrote from the ids the check holds.
+  var idNeedles = Object.keys(view.categories || {}).map(function (id) {
+    return { word: id, category: { id: id, ref: view.categories[id].ref, name: view.categories[id].name } };
+  });
+  function spellIds(text) { return idNeedles.length ? spellCategories(text, idNeedles) : [text]; }
+  // spellIdsPlain is spellIds for the SVG, whose text cannot hold a tooltip:
+  // the reference alone, the full text staying in the bundle's tooltip.
+  function spellIdsPlain(text) {
+    return spellIds(text).map(function (p) { return typeof p === "string" ? p : p.textContent; }).join("");
+  }
   // units keeps a number with its unit: "120 stores" never breaks between them.
   function units(n, unit) { return num(n) + "\u00a0" + unit; }
   // kindColumn names a coverage column inside running text, where a button's
@@ -639,7 +678,9 @@
         ends ? el("span", { class: "ends", text: ends }) : null]);
       var cells = [
         el("td", { class: "id" }, [el("code", { text: s.rule })]),
-        el("td", { class: "wrap matches", text: s.matches }),
+        el("td", { class: "wrap matches" }, spellCategories(s.matches, (s.categories || []).map(function (c) {
+          return { word: c.ref, category: c };
+        }))),
         el("td", { class: "wrap", text: s.reason }),
         el("td", { class: "until" }, [until])
       ];
@@ -1285,11 +1326,14 @@
   function missedLines(label, by, n, set, m) {
     var bundles = n.sets[set] || [];
     var why = function (ks) {
-      if (!ks.length) return "no connection could lead here: none names it, and none is a wildcard of its type";
-      return ks.map(function (k) {
+      if (!ks.length) return ["no connection could lead here: none names it, and none is a wildcard of its type"];
+      var out = [];
+      ks.forEach(function (k, i) {
         var b = bundles[k];
-        return resultIcon[b.result] + " " + missedResult[b.result] + ": " + b.reason;
-      }).join("; ");
+        out.push((i ? "; " : "") + resultIcon[b.result] + " " + missedResult[b.result] + ": ");
+        out.push.apply(out, spellIds(b.reason));
+      });
+      return out;
     };
     var out = [];
     if (by.itself) out.push({ parts: [el("code", { text: label }), ": the store itself, which is never its own source"] });
@@ -1299,7 +1343,7 @@
         var s = named[i];
         var ks = n.bySource && hasOwn.call(n.bySource, s) ? n.bySource[s][set] : null;
         if (!ks) return null;
-        out.push({ parts: [el("code", { text: s }), ": " + why(ks)] });
+        out.push({ parts: [el("code", { text: s }), ": "].concat(why(ks)) });
       }
       return out;
     }
@@ -1310,7 +1354,7 @@
       var who = l.count === 1 ? el("code", { text: l.sources[0] }) :
         el("span", { text: units(l.count, noun[1]) + " (" + l.sources.join(", ") +
           (l.count > l.sources.length ? ", …" : "") + ")" });
-      out.push({ parts: [who, ": " + why(l.bundles)] });
+      out.push({ parts: [who, ": "].concat(why(l.bundles)) });
     });
     if (b.more) {
       out.push({ note: true, parts: ["… and " + units(b.more, "more " + noun[b.more === 1 ? 0 : 1]) + " for other reasons."] });
@@ -1608,7 +1652,7 @@
           (nodeX - bend) + "," + mid + " " + (nodeX - 8) + "," + mid, "stroke-width": w.toFixed(2), fill: "none" }),
         svg("circle", { class: "dot", cx: dotX, cy: y, r: 4 }),
         svg("text", { class: "head", x: 0, y: y - 3, "data-max": textMax, text: bundleText(b) }),
-        svg("text", { class: "reason", x: 0, y: y + 12, "data-max": textMax, text: b.reason })
+        svg("text", { class: "reason", x: 0, y: y + 12, "data-max": textMax, text: spellIdsPlain(b.reason) })
       ]));
     });
     root.appendChild(svg("circle", { class: "target", cx: nodeX, cy: mid, r: 8 }));
@@ -1651,7 +1695,7 @@
         el("td", { class: "result", text: resultIcon[b.result] + " " + b.result }),
         el("td", { text: b.kind }),
         el("td", { class: "num", text: num(b.count) }),
-        el("td", { text: b.reason }),
+        el("td", null, spellIds(b.reason)),
         el("td", { text: b.sources.join(", ") + more }),
         el("td", { class: "nowrap", text: transit })
       ]));
