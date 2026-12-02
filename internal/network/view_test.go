@@ -719,7 +719,7 @@ var _ = Describe("a view's categories", func() {
 		Expect(page).To(ContainSubstring("function reachCommandLine"), "the command to copy is built from the platform id, which --category matches on")
 	})
 
-	It("spells a category in the graph's reason line by its reference alone, the name staying in the bundle's tooltip", func() {
+	It("spells a category in the graph's reason line by its reference alone, the name staying in the bundle table", func() {
 		page := render(world().view())
 
 		Expect(page).To(ContainSubstring("spellCategories(text, plainNeedles)"), "the SVG line is cut to data-max, so it takes the needles without the name")

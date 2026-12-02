@@ -125,8 +125,8 @@
     return { word: n.word, category: { id: n.category.id, ref: n.category.ref } };
   });
   // spellIdsPlain is spellIds for the SVG, whose text cannot hold a tooltip:
-  // the reference alone, the full text (with the name) staying in the bundle's
-  // tooltip.
+  // the reference alone. The name is in the bundle table below the graph, and
+  // the platform ids stay in the bundle's tooltip, which keeps the raw reason.
   function spellIdsPlain(text) {
     if (!plainNeedles.length) return text;
     return spellCategories(text, plainNeedles).map(function (p) { return typeof p === "string" ? p : p.textContent; }).join("");
