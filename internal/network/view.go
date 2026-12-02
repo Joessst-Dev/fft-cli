@@ -84,6 +84,12 @@ type View struct {
 	// which suppress nothing and are listed so they are renewed or removed.
 	Suppressions        []ViewSuppression `json:"suppressions,omitempty"`
 	ExpiredSuppressions []ViewSuppression `json:"expiredSuppressions,omitempty"`
+	// Categories spells the snapshot's item categories as a reader knows them,
+	// by platform id: the page shows a platform id that sits in a sentence of
+	// fft's (an exclusion reason) as the tenant:<id> a config writes. Only a
+	// category with a reference or a name is listed; one that is neither reads
+	// as its id anyway.
+	Categories map[string]ViewCategory `json:"categories,omitempty"`
 	// Expectations are the config's expectations in force, base file's
 	// included, in the file's order, each with the stores it holds and fails
 	// for as the check's expect findings count them.
@@ -539,7 +545,15 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	n.explain(&v, r, opts)
 	n.explainMissed(&v, r, members)
 	n.listFindings(&v, r, name)
-	v.Suppressions, v.ExpiredSuppressions = viewSuppressions(cfg.Suppress, r.SuppressedBy, opts.ExpiredSuppressions)
+	v.Suppressions, v.ExpiredSuppressions = viewSuppressions(cfg.Suppress, r.SuppressedBy, opts.ExpiredSuppressions, categories)
+	for id, c := range categories {
+		if c.Ref != id || c.Name != "" {
+			if v.Categories == nil {
+				v.Categories = map[string]ViewCategory{}
+			}
+			v.Categories[id] = c
+		}
+	}
 	n.viewExpectations(&v, cfg, r)
 	n.viewBaseline(&v, cfg, r, opts, n.describer(name))
 
@@ -701,9 +715,14 @@ type ViewSuppression struct {
 	// Rule is the rule id or the expectation's name.
 	Rule string `json:"rule"`
 	// Matches is what it accepts, in words: the facility, the where selector or
-	// the connections it names.
+	// the connections it names. A category is spelled as the config writes it
+	// (see Categories).
 	Matches string `json:"matches"`
-	Reason  string `json:"reason"`
+	// Categories are the categories a connection match names, as a reader knows
+	// them, so the page can show the platform id the check matches on beside
+	// the reference Matches spells.
+	Categories []ViewCategory `json:"categories,omitempty"`
+	Reason     string         `json:"reason"`
 	// Until is its last day, YYYY-MM-DD. The view carries the date and not
 	// "ends soon": that depends on the day the page is read, and the view holds
 	// no clock.
@@ -716,46 +735,56 @@ type ViewSuppression struct {
 // viewSuppressions lists the suppressions in force with the number of findings
 // each accepted (by[k] is the one that took the k-th suppressed finding), and
 // the expired ones apart.
-func viewSuppressions(inForce []Suppression, by []int, expired []Suppression) (live, gone []ViewSuppression) {
+func viewSuppressions(inForce []Suppression, by []int, expired []Suppression, categories viewCategories) (live, gone []ViewSuppression) {
 	if len(inForce) > 0 {
 		live = make([]ViewSuppression, len(inForce))
 		for i, s := range inForce {
-			live[i] = viewSuppression(s)
+			live[i] = viewSuppression(s, categories)
 		}
 		for _, i := range by {
 			live[i].Count++
 		}
 	}
 	for _, s := range expired {
-		gone = append(gone, viewSuppression(s))
+		gone = append(gone, viewSuppression(s, categories))
 	}
 	return live, gone
 }
 
-func viewSuppression(s Suppression) ViewSuppression {
-	v := ViewSuppression{Rule: s.Rule, Matches: s.matches(), Reason: s.Reason}
+func viewSuppression(s Suppression, categories viewCategories) ViewSuppression {
+	v := ViewSuppression{Rule: s.Rule, Reason: s.Reason}
+	v.Matches, v.Categories = s.written(categories)
 	if !s.Until.IsZero() {
 		v.Until = s.Until.Format(time.DateOnly)
 	}
 	return v
 }
 
-// matches is what the suppression accepts, in words, from its own fields:
+// written is what the suppression accepts, in words, from its own fields:
 // "facility BER-01", "where address.country=DE", "connections from role
-// supplier to facilities XD-01".
-func (s Suppression) matches() string {
+// supplier to facilities XD-01". The categories of a connection match are
+// spelled as the config writes them, and returned as a reader knows them.
+func (s Suppression) written(categories viewCategories) (string, []ViewCategory) {
 	switch {
 	case s.Connection != nil:
-		return s.Connection.String()
+		return s.Connection.written(categories)
 	case len(s.Where) > 0:
-		return "where " + whereString(s.Where)
+		return "where " + whereString(s.Where), nil
 	default:
-		return "facility " + s.Facility
+		return "facility " + s.Facility, nil
 	}
 }
 
 // String spells the match in words, for a person reading a report.
 func (m ConnectionMatch) String() string {
+	words, _ := m.written(nil)
+	return words
+}
+
+// written is String with each category spelled as categories gives it. A
+// category the snapshot does not know keeps its id: it is the only name fft
+// has for it.
+func (m ConnectionMatch) written(categories viewCategories) (string, []ViewCategory) {
 	parts := []string{"connections"}
 	if m.From != nil {
 		parts = append(parts, "from "+m.From.String())
@@ -763,10 +792,20 @@ func (m ConnectionMatch) String() string {
 	if m.To != nil {
 		parts = append(parts, "to "+m.To.String())
 	}
+	var refs []ViewCategory
 	if m.Categories != nil {
-		parts = append(parts, "in categories "+strings.Join(m.Categories, ", "))
+		spelled := make([]string, len(m.Categories))
+		refs = make([]ViewCategory, len(m.Categories))
+		for i, id := range m.Categories {
+			c, ok := categories[id]
+			if !ok {
+				c = ViewCategory{ID: id, Ref: id}
+			}
+			refs[i], spelled[i] = c, c.Ref
+		}
+		parts = append(parts, "in categories "+strings.Join(spelled, ", "))
 	}
-	return strings.Join(parts, " ")
+	return strings.Join(parts, " "), refs
 }
 
 // String spells the end in words: its role, or its selector's fields.
