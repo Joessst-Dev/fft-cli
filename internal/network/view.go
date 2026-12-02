@@ -109,6 +109,11 @@ type View struct {
 	// Explained counts the neighbourhoods by why each facility is explained,
 	// which the page states, so a reader knows what the search box can find.
 	Explained ViewExplained `json:"explained"`
+
+	// Index lists every facility of the snapshot, which Facilities does not:
+	// that describes only the ones the view names. It is what lets the page
+	// tell an id that is no facility from a real one it does not explain.
+	Index *ViewIndex `json:"index,omitempty"`
 }
 
 // Neighbourhood is every connection that could lead to one facility, counted
@@ -537,6 +542,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		profiles[i] = pc.Profile
 	}
 	classes := n.edgeClasses(r.Roles, profiles)
+	v.Index = n.viewIndex(r.Peers)
 	n.explain(&v, r, opts, classes)
 	n.explainMissed(&v, r, members, classes)
 	n.listFindings(&v, r, name)
