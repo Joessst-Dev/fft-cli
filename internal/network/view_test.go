@@ -584,7 +584,10 @@ var _ = Describe("a rendered report", func() {
 
 		Expect(strings.Count(page, "</script>")).To(Equal(2), "only the page's own script elements close")
 		Expect(page).NotTo(ContainSubstring("<img"))
-		var v network.View
+		// Not a View: the page names a neighbourhood's sets by index.
+		var v struct {
+			Facilities map[string]network.ViewFacility `json:"facilities"`
+		}
 		Expect(json.Unmarshal([]byte(viewData.FindStringSubmatch(page)[1]), &v)).To(Succeed())
 		Expect(v.Facilities["BER-11"].Name).To(Equal(hostile))
 	})

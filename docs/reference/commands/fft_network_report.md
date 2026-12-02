@@ -66,8 +66,9 @@ for each reason. Type an id it does not explain and it says so, with the
 
 --explain takes a selector as 'fft network coverage --from' does: role:&lt;name>,
 or type:&lt;TYPE>, &lt;field>=&lt;value> and facility ids, comma-separated, which all
-must match; repeat it for any of them. Each explained facility adds a few
-kilobytes to the page, and stderr says how large it is.
+must match; repeat it for any of them. Each explained facility adds to the page,
+less where stores share the same connections, which the page stores once, and
+stderr says how large it is.
 
 With a config file, an Expectations section lists every expectation in force,
 the base file's included: the stores it is about, what it requires, the kinds of
