@@ -37,6 +37,11 @@ them. Under "Findings by rule" each rule opens into its findings, every one
 'fft network check' reports, with the facility's name, the evidence and the
 next step, a filter by rule and a search over ids and names.
 
+Kinds of order whose cells are the same in every peer group share one column,
+labelled as 'fft network coverage' labels a folded line ("every profile", or
+"restock DE, restock AT +3 more"), so thirty kinds of order that differ in two
+are three columns. "Show every profile" gives each its own column again.
+
 The heatmap's source can also be each hub on its own, each custom role, and
 each set of sources an expectation's reachableFrom names: "some hub" hides a
 store HUB-02 misses while HUB-01 reaches it. These count what 'fft network

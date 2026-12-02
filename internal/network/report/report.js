@@ -71,10 +71,13 @@
   // categoryNote names each category a profile declares the way the config
   // does, with its name; the platform id, which the check matches on, is the
   // tooltip of a reference that is not it.
-  function categoryNote(p) {
+  // A folded cell lists several profiles, so who says whose categories these are.
+  function categoryNote(p, who) {
     var refs = p.categoryRefs || [];
     if (!refs.length) return null;
-    var note = el("p", { class: "note" }, [refs.length === 1 ? "Category: " : "Categories: "]);
+    var lead = who ? (refs.length === 1 ? "Category of " : "Categories of ") + who + ": " :
+      refs.length === 1 ? "Category: " : "Categories: ";
+    var note = el("p", { class: "note" }, [lead]);
     refs.forEach(function (c, k) {
       if (k) note.appendChild(document.createTextNode(", "));
       note.appendChild(el("code", c.ref !== c.id ? { text: c.ref, title: c.id } : { text: c.ref }));
@@ -562,8 +565,11 @@
   }
 
   // state is everything the reader chose on the heatmap: the source its
-  // matrix is of, by CoverageMatrix.source, and the cell.
-  var state = { source: view.coverage[0].source, cell: null };
+  // matrix is of, by CoverageMatrix.source, and the cell. A cell is [peer,
+  // profile], by index, whether its column is folded or not, so it stays the
+  // same cell when the reader folds or unfolds the columns. expanded says every
+  // kind of order has a column of its own.
+  var state = { source: view.coverage[0].source, cell: null, expanded: false };
   var heat = el("section", { class: "card" });
   app.appendChild(heat);
   var detail = el("section", { class: "card", id: "detail" });
@@ -630,6 +636,56 @@
     return parts.length ? el("p", { class: "note", text: parts.join(" ") }) : null;
   }
 
+  // columns are the heatmap's columns, each the kinds of order it stands for,
+  // as indices into view.profiles. fft folded the ones whose cells are the same
+  // in every group (CoverageMatrix.folds), as 'fft network coverage' prints
+  // such rows as one line; expanded, each has its own, as it had before folding.
+  function columns(m) {
+    if (state.expanded || !m.folds) return view.profiles.map(function (p, k) { return [k]; });
+    return m.folds;
+  }
+  function columnOf(m, pi) {
+    var cols = columns(m);
+    for (var k = 0; k < cols.length; k++) if (cols[k].indexOf(pi) >= 0) return cols[k];
+    return [pi];
+  }
+  // foldLabel names a column's kinds of order the way 'fft network coverage'
+  // names a folded line (profileCell): every profile, or the first three.
+  function foldLabel(fold) {
+    if (fold.length > 1 && fold.length === view.profiles.length) return "every profile";
+    var names = fold.map(function (k) { return profileLabel(view.profiles[k]); });
+    if (names.length <= 3) return names.join(", ");
+    return names.slice(0, 3).join(", ") + " +" + num(names.length - 3) + " more";
+  }
+  function foldNames(fold) {
+    return fold.map(function (k) {
+      var p = view.profiles[k];
+      return p.alias ? p.alias + " (" + profileWritten(p) + ")" : profileWritten(p);
+    });
+  }
+  // foldTitle is a folded column's tooltip: each kind of order, then the
+  // categories it declares with their names, as a one-profile column's
+  // profileTitle gives them.
+  function foldTitle(fold) {
+    var names = foldNames(fold), lines = [];
+    fold.forEach(function (k, i) {
+      lines.push(names[i]);
+      (view.profiles[k].categoryRefs || []).forEach(function (c) {
+        if (c.name) lines.push("  " + c.ref + ": " + c.name);
+      });
+    });
+    return lines.join("\n");
+  }
+  // foldToggle unfolds the columns, and folds them back; a matrix whose
+  // columns all differ has nothing to fold and gets none.
+  function foldToggle(m) {
+    if (!m.folds || m.folds.length === view.profiles.length) return null;
+    var b = el("button", { type: "button", class: "toggle", "aria-pressed": String(state.expanded),
+      text: "Show every profile" });
+    b.addEventListener("click", function () { state.expanded = !state.expanded; drawHeat(); drawDetail(); });
+    return b;
+  }
+
   function drawHeat() {
     heat.textContent = "";
     var m = matrix();
@@ -647,13 +703,27 @@
       }
       note += ".";
     }
+    var toggle = foldToggle(m);
+    if (toggle && !state.expanded) {
+      note += " Kinds of order whose cells are the same in every group share a column.";
+    }
     heat.appendChild(el("p", { class: "note", text: note }));
-    heat.appendChild(sourcePicker(m));
+    var controls = sourcePicker(m);
+    if (toggle) controls.appendChild(toggle);
+    heat.appendChild(controls);
     var omitted = leftOut();
     if (omitted) heat.appendChild(omitted);
 
     var thead = el("tr", null, [el("th", { scope: "col", text: view.decided.peerBy })]);
-    view.profiles.forEach(function (p) {
+    var cols = columns(m);
+    cols.forEach(function (fold) {
+      if (fold.length > 1) {
+        thead.appendChild(el("th", { scope: "col", class: "fold", title: foldTitle(fold) },
+          [el("span", { class: "name" }, breakable(foldLabel(fold))),
+          el("span", { class: "orders", text: num(fold.length) + " kinds of order" })]));
+        return;
+      }
+      var p = view.profiles[fold[0]];
       thead.appendChild(el("th", profileTitle(p) ? { scope: "col", title: profileTitle(p) } : { scope: "col" },
         [el("span", { class: "name" }, breakable(profileLabel(p))),
         el("span", { class: "orders", text: p.orders ? num(p.orders) + " orders" : "declared" })]));
@@ -662,11 +732,12 @@
     view.peers.forEach(function (peer, gi) {
       var row = el("tr", null, [el("th", { scope: "row" }, [el("span", { class: "name", text: peer.key }),
         el("span", { class: "size", text: num(peer.size) + (peer.size === 1 ? " store" : " stores") })])]);
-      view.profiles.forEach(function (p, pi) {
+      cols.forEach(function (fold) {
+        var pi = fold[0];
         var c = m.cells[gi][pi];
         var missing = peer.size - c.have;
-        var selected = state.cell && state.cell[0] === gi && state.cell[1] === pi;
-        var label = peer.key + ", " + profileLabel(p) + ": " + words.reaches + " " + num(c.have) + " of " +
+        var selected = state.cell && state.cell[0] === gi && fold.indexOf(state.cell[1]) >= 0;
+        var label = peer.key + ", " + foldLabel(fold) + ": " + words.reaches + " " + num(c.have) + " of " +
           num(peer.size) + " stores" + (missing ? "; " + num(missing) + " missing" : "") +
           (c.conditional ? ", " + num(c.conditional) + " of them only for some items or recipients" : "") +
           (c.flagged ? "; " + num(c.flagged) + " reported by the check" : "");
@@ -709,13 +780,23 @@
     var peer = view.peers[state.cell[0]], profile = view.profiles[state.cell[1]];
     var c = m.cells[state.cell[0]][state.cell[1]];
     var missing = peer.size - c.have;
-    detail.appendChild(el("h2", { text: peer.key + " · " + profileLabel(profile) }));
-    if (profile.alias) detail.appendChild(el("p", { class: "note" }, [el("code", { text: profileWritten(profile), title: profile.name })]));
-    var categories = categoryNote(profile);
-    if (categories) detail.appendChild(categories);
+    var fold = columnOf(m, state.cell[1]);
+    detail.appendChild(el("h2", { text: peer.key + " · " + (fold.length > 1 ? foldLabel(fold) : profileLabel(profile)) }));
+    if (fold.length > 1) {
+      detail.appendChild(el("p", { class: "note", text: "The same for each of these " + num(fold.length) +
+        " kinds of order: " + foldNames(fold).join("; ") + "." }));
+      fold.forEach(function (k) {
+        var categories = categoryNote(view.profiles[k], profileLabel(view.profiles[k]));
+        if (categories) detail.appendChild(categories);
+      });
+    } else {
+      if (profile.alias) detail.appendChild(el("p", { class: "note" }, [el("code", { text: profileWritten(profile), title: profile.name })]));
+      var categories = categoryNote(profile);
+      if (categories) detail.appendChild(categories);
+    }
     detail.appendChild(el("p", { class: "note", text: missing ?
       num(missing) + " of " + units(peer.size, "stores") + " " + sourceWords(m).misses +
-        " for this kind of order" + (c.conditional ? "; " + num(c.conditional) +
+        (fold.length > 1 ? " for any of these kinds of order" : " for this kind of order") + (c.conditional ? "; " + num(c.conditional) +
         " of them are reached only for some items or recipients" : "") + "." :
       "Every store in the group is reached." }));
     if (!missing) return;
@@ -734,6 +815,13 @@
         rulesCell, whyCell(label, f, profile, m, state.cell[1])]));
     });
     detail.appendChild(listTable(heads, rows));
+    // The folded kinds of order miss the same stores, but why is per profile (a
+    // connection can be excluded from each for another reason), so the reasons
+    // and commands are the first profile's and the note says so.
+    if (fold.length > 1) {
+      detail.appendChild(el("p", { class: "note", text: "The reasons and commands are for " + profileLabel(profile) +
+        "; the other " + num(fold.length - 1) + " kinds of order of this column miss the same stores, but a connection may be excluded from them for another reason: run 'reach' with their flags to see it." }));
+    }
     if (c.more) {
       detail.appendChild(el("p", { class: "note", text: "… and " + units(c.more, "more") + ". " + (m.group === "kinds" ?
         "'fft network check -o json' lists them all." : m.from ?

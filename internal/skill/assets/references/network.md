@@ -327,7 +327,9 @@ fft network report -o json
 directory, mode 0600): what the check assumed, and a heatmap with one row per peer group,
 one column per kind of order, each cell the share of the group's stores a hub, a supplier
 or any source reaches. A gap a whole country shares, which `peer-coverage` does not report
-because it is no outlier, is a dark row there. Under "Findings by rule" each rule opens
+because it is no outlier, is a dark row there. Kinds of order whose cells are the same in
+every group share one column, labelled as `coverage` labels a folded line ("every
+profile"); the page's "Show every profile" unfolds them. Under "Findings by rule" each rule opens
 into its findings, every one `check` reports for the same snapshot and config: the subject
 with the facility's name, the detail, the evidence and the `next` step, with a rule filter
 and a search over ids and names.
@@ -385,6 +387,8 @@ largest bundles. A store `--max-facilities` left out keeps only the `reach` comm
   bare `label` is not a valid `--from`. Only the kinds' matrices carry `kind`, so
   `select(.kind == "hub")` still finds the one for all hubs. The others name at most 20
   missing stores per cell and leave `flagged` and `conditional` at 0.
+  Each matrix's `folds` groups the profile indices whose columns are the same in every
+  group (the same stores missed, not just the same 200 names): the page's folded columns.
   `sourcesOmitted` and `sourcesUnread` list the sources with no matrix, each with its
   `label`, `group` and `from`.
   `neighbourhoods[label]`, whose `sets[profiles[k]]` are
