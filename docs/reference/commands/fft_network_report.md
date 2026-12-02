@@ -83,9 +83,17 @@ add up to the header's count. One whose date is within 30 days of the day the
 page is opened is marked; expired ones, which suppress nothing, are listed apart.
 
   fft network report
+  fft network report --baseline check.json
   fft network report --facility BER-01 --out gaps.html
   fft network report --explain role:hub --explain type:SUPPLIER
   fft network report -o json | jq '.coverage[] | select(.kind == "hub")'
+
+With --baseline, the page is set against an earlier check as 'fft network
+check --baseline' sets it, by the same rules: the header counts what is new and
+resolved since that file, each new finding is marked, each rule folds away the
+findings it no longer makes, and a filter shows only the new ones. Each
+expectation counts its new and resolved findings. A baseline it cannot match is
+refused with exit 3, as the check refuses it.
 
 Every number is the check's own, from the same snapshot and config file; the
 page only draws them, and names the config file (and any base it extends) it
@@ -108,6 +116,7 @@ fft network report [flags]
 ## Flags
 
 ```
+      --baseline string        Compare with the output of an earlier check, and mark what changed
       --config string          The config file to follow, when it exists (default "fft-network.yaml")
       --explain stringArray    Explain the connections of every facility this selector picks too: role:<name>, or type:<TYPE>, <field>=<value> and facility ids, comma-separated, which all must match (repeat for any of them)
       --facility stringArray   Explain this facility's connections too, by tenant id or platform id (repeatable)

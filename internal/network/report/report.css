@@ -283,6 +283,17 @@ details.rule-findings summary .count { display: inline-block; min-width: 3em; te
   font-variant-numeric: tabular-nums; font-weight: 600; }
 details.rule-findings summary .note { margin-left: 8px; }
 .finding-list { margin: 8px 0 4px; }
+/* Against a baseline: a new finding is marked, the resolved ones folded away. */
+.badge {
+  display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 3px;
+  font-size: 11px; font-weight: 600; line-height: 1.5; white-space: nowrap;
+}
+.badge.new { background: var(--g6); color: var(--g6-ink); }
+#expectations .line > .badge { margin-left: 0; }
+.finding-list details.resolved { margin: 8px 0 4px; }
+.finding-list details.resolved summary { cursor: pointer; color: var(--text-secondary); }
+.controls label.only-new { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.controls label.only-new input { flex: none; margin: 0; }
 .finding-list .next { display: block; color: var(--text-secondary); margin: 4px 0; }
 .finding-list td.detail .next { font-size: 13px; }
 .finding-list td.evidence .ev { display: block; }

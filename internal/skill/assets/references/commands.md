@@ -166,6 +166,7 @@ fft network reach --to BER-01 --tag orderType=express
 fft network coverage --from role:hub --by address.country
 fft network diff --base prod.snapshot.json.gz --other test.snapshot.json.gz
 fft network report
+fft network report --baseline check.json
 fft network infer
 fft network config validate
 fft network config show --resolved

@@ -399,18 +399,25 @@ func renderFindings(deps *Deps, r network.Report) error {
 	return &problemsError{findings: len(r.Findings)}
 }
 
+// describeBaseline counts on stderr what a comparison with the baseline found,
+// in the words 'check --baseline' and 'report --baseline' share.
+func describeBaseline(deps *Deps, baseline string, counts network.BaselineCounts, notCompared, nowSuppressed int) {
+	note := deps.Printer.Notef
+	note("Baseline %s: %d new, %d resolved, %d unchanged.", baseline, counts.New, counts.Resolved, counts.Unchanged)
+	if notCompared > 0 {
+		note("Not compared: %s of the baseline whose rule did not run in full.", countOf(notCompared, "finding"))
+	}
+	if nowSuppressed > 0 {
+		note("Now suppressed by the config: %s of the baseline.", countOf(nowSuppressed, "finding"))
+	}
+}
+
 // renderComparison prints what changed since the baseline and turns a new
 // finding into exit 11. The unchanged are counted on stderr, and listed only on
 // request: the point of a baseline is that they do not drown the news.
 func renderComparison(deps *Deps, r network.Report, c network.Comparison, baseline, show, failOn string) error {
 	note := deps.Printer.Notef
-	note("Baseline %s: %d new, %d resolved, %d unchanged.", baseline, c.Counts.New, c.Counts.Resolved, c.Counts.Unchanged)
-	if c.NotCompared > 0 {
-		note("Not compared: %s of the baseline whose rule did not run in full.", countOf(c.NotCompared, "finding"))
-	}
-	if c.NowSuppressed > 0 {
-		note("Now suppressed by the config: %s of the baseline.", countOf(c.NowSuppressed, "finding"))
-	}
+	describeBaseline(deps, baseline, c.Counts, c.NotCompared, c.NowSuppressed)
 
 	labels := newProfileLabels(r.Profiles)
 	var rows [][]string

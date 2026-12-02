@@ -216,8 +216,15 @@
   // what. It scrolls rather than set the hash: the hash is the neighbourhood's.
   function findingsTile() {
     var t = tile(totalFindings(), "findings");
-    if (!view.suppressed) return t;
     var label = t.lastChild;
+    // What changed since the baseline, as 'fft network check --baseline'
+    // counts it. The baseline file carries no date, so it is named instead.
+    if (view.baseline) {
+      var b = view.baseline;
+      label.appendChild(document.createTextNode(" · " + units(b.counts.new, "new") + ", " +
+        units(b.counts.resolved, "resolved") + " since " + b.source));
+    }
+    if (!view.suppressed) return t;
     label.appendChild(document.createTextNode(" · "));
     if (!hasSuppressions()) {
       label.appendChild(document.createTextNode(units(view.suppressed, "suppressed")));
@@ -300,7 +307,7 @@
   }
 
   if (view.expectations && view.expectations.length) app.appendChild(expectationsCard());
-  if (Object.keys(view.findings).length) app.appendChild(findingsByRule());
+  if (Object.keys(view.findings).length || (view.baseline && view.baseline.resolved.length)) app.appendChild(findingsByRule());
 
   // --- Findings by rule -------------------------------------------------------
 
@@ -308,12 +315,15 @@
   // worked them out: the page groups and filters them, and decides nothing. A
   // rule's rows are built when it is opened, and a long list shows its first
   // FINDINGS_SHOWN until asked for the rest, so a check with thousands of
-  // findings does not build thousands of rows up front.
+  // findings does not build thousands of rows up front. Against a baseline,
+  // each new finding is marked and each rule lists what it no longer finds,
+  // both as 'fft network check --baseline' decided them.
   function findingsByRule() {
     var FINDINGS_SHOWN = 50;
     var list = view.findingList || [];
+    var base = view.baseline || null;
     var own = Object.prototype.hasOwnProperty;
-    var byRule = {}, order = [];
+    var byRule = {}, order = [], resolvedBy = {};
     list.forEach(function (f, i) {
       if (!own.call(byRule, f.rule)) { byRule[f.rule] = []; order.push(f.rule); }
       byRule[f.rule].push(i);
@@ -321,6 +331,16 @@
     Object.keys(view.findings).forEach(function (r) {
       if (!own.call(byRule, r)) { byRule[r] = []; order.push(r); }
     });
+    (base ? base.resolved : []).forEach(function (f) {
+      if (!own.call(byRule, f.rule)) { byRule[f.rule] = []; order.push(f.rule); }
+      if (!own.call(resolvedBy, f.rule)) resolvedBy[f.rule] = [];
+      resolvedBy[f.rule].push(f);
+    });
+    function resolvedOf(r) {
+      var cut = base && base.resolvedCut && own.call(base.resolvedCut, r) ? base.resolvedCut[r] : 0;
+      return { list: own.call(resolvedBy, r) ? resolvedBy[r] : [], cut: cut };
+    }
+    function isNew(f) { return f.baseline === "new"; }
     var profileByName = {};
     view.profiles.forEach(function (p, k) { profileByName["=" + p.name] = k; });
     function facilityOf(label) { return own.call(view.facilities, label) ? view.facilities[label] : null; }
@@ -329,16 +349,29 @@
     var filter = el("select", { "aria-label": "Rule" }, [el("option", { value: "", text: "Every rule" })]);
     order.forEach(function (r) { filter.appendChild(el("option", { value: r, text: r + " (" + num(view.findings[r] || 0) + ")" })); });
     var search = el("input", { type: "search", placeholder: "Facility or name", "aria-label": "Search the findings by facility or name" });
-    card.appendChild(el("div", { class: "controls" }, [filter, search]));
+    var onlyNew = base ? el("input", { type: "checkbox" }) : null;
+    card.appendChild(el("div", { class: "controls" }, [filter, search,
+      onlyNew ? el("label", { class: "only-new" }, [onlyNew, "Only new"]) : null]));
+    if (base) card.appendChild(baselineNote());
     var status = el("p", { class: "note", "aria-live": "polite" });
     card.appendChild(status);
 
     var groups = order.map(function (r) {
-      var g = { rule: r, all: byRule[r], shown: byRule[r], showAll: false, drawn: false };
+      var res = resolvedOf(r);
+      var g = { rule: r, all: byRule[r], shown: byRule[r], resolved: res.list, resolvedShown: res.list, resolvedCut: res.cut,
+        showAll: false, showAllResolved: false, drawn: false };
       g.count = el("span", { class: "count", text: num(view.findings[r] || 0) });
       g.matched = el("span", { class: "note" });
       g.body = el("div", { class: "finding-list" });
-      g.node = el("details", { class: "rule-findings" }, [el("summary", null, [g.count, el("code", { text: r }), " ", g.matched]), g.body]);
+      var summary = el("summary", null, [g.count, el("code", { text: r })]);
+      if (base) {
+        var fresh = g.all.filter(function (i) { return isNew(list[i]); }).length;
+        if (fresh) summary.appendChild(el("span", { class: "badge new", text: units(fresh, "new") }));
+        if (res.list.length + res.cut) summary.appendChild(el("span", { class: "note", text: units(res.list.length + res.cut, "resolved") }));
+      }
+      summary.appendChild(document.createTextNode(" "));
+      summary.appendChild(g.matched);
+      g.node = el("details", { class: "rule-findings" }, [summary, g.body]);
       g.node.addEventListener("toggle", function () { if (g.node.open && !g.drawn) drawGroup(g); });
       card.appendChild(g.node);
       return g;
@@ -346,9 +379,20 @@
     card.appendChild(el("p", { class: "note", text: "Open a rule to list its findings, each with its evidence and what to look at first. " +
       "'fft network check' reports the same ones, and is the gate." }));
 
-    function matches(i, q) {
+    // baselineNote says what the page was compared with, and what of the
+    // baseline it could not compare, in the words of 'check --baseline'.
+    function baselineNote() {
+      var c = base.counts;
+      var text = "Compared with the baseline " + base.source + ": " + units(c.new, "new") + ", " +
+        units(c.unchanged, "unchanged") + ", " + units(c.resolved, "resolved") + ".";
+      if (base.notCompared) text += " " + plural(base.notCompared, "finding") + " of the baseline not compared: their rule did not run in full.";
+      if (base.nowSuppressed) text += " " + plural(base.nowSuppressed, "finding") + " of the baseline now suppressed by the config.";
+      if (base.resolvedCut) text += " Some resolved findings are left out to keep the page small; 'fft network check --baseline' lists them all.";
+      return el("p", { class: "note", text: text });
+    }
+
+    function matches(f, q) {
       if (!q) return true;
-      var f = list[i];
       var labels = [f.subject].concat(f.facilities || []);
       return labels.some(function (label) {
         var vf = facilityOf(label);
@@ -356,30 +400,54 @@
       });
     }
     function apply() {
-      var q = search.value.trim().toLowerCase(), only = filter.value, total = 0;
+      var q = search.value.trim().toLowerCase(), only = filter.value, fresh = !!(onlyNew && onlyNew.checked), total = 0, resolved = 0;
       groups.forEach(function (g) {
-        g.shown = g.all.filter(function (i) { return matches(i, q); });
-        var visible = (!only || only === g.rule) && (!q || g.shown.length > 0);
+        g.shown = g.all.filter(function (i) { return matches(list[i], q) && (!fresh || isNew(list[i])); });
+        // What is resolved is no news of the kind "only new" asks for.
+        g.resolvedShown = fresh ? [] : g.resolved.filter(function (f) { return matches(f, q); });
+        // The findings cut to keep the page small are still resolved: when
+        // nothing narrows the list they count, as drawResolved counts them, so
+        // the status line and the list's own heading agree on the number.
+        var rs = g.resolvedShown.length;
+        if (!fresh && rs === g.resolved.length) rs += g.resolvedCut;
+        var narrowed = q || fresh;
+        var visible = (!only || only === g.rule) && (!narrowed || g.shown.length > 0 || g.resolvedShown.length > 0);
         g.node.hidden = !visible;
-        g.matched.textContent = q ? units(g.shown.length, "matching") : "";
-        if (visible) total += g.shown.length;
+        // The resolved list is searched too, so what it matches is counted: a
+        // search that finds only a resolved finding must not say "0 matching".
+        g.matched.textContent = narrowed ? units(g.shown.length, "matching") +
+          (g.resolvedShown.length ? ", " + units(rs, "resolved") : "") : "";
+        if (visible) { total += g.shown.length; resolved += rs; }
         // A filter or search names what the reader wants to see: show it open.
-        if (visible && (only || q)) g.node.open = true;
+        if (visible && (only || narrowed)) g.node.open = true;
         g.drawn = false;
         if (g.node.open) drawGroup(g);
       });
-      status.textContent = q || only ? units(total, total === 1 ? "finding" : "findings") + (total === 1 ? " matches." : " match.") : "";
+      var text = units(total, total === 1 ? "finding" : "findings") + (total === 1 ? " matches." : " match.");
+      // Findings the baseline had and the check no longer makes: named apart,
+      // as they are not what the check reports now.
+      if (resolved) text = (total ? text + " " : "") + units(resolved, resolved === 1 ? "resolved finding" : "resolved findings") +
+        (resolved === 1 ? " matches." : " match.");
+      status.textContent = q || only || fresh ? text : "";
     }
     filter.addEventListener("change", apply);
     search.addEventListener("input", apply);
+    if (onlyNew) onlyNew.addEventListener("change", apply);
 
     function drawGroup(g) {
       g.drawn = true;
       g.body.textContent = "";
+      drawCurrent(g);
+      if (g.resolvedShown.length) drawResolved(g);
+    }
+
+    function drawCurrent(g) {
       var fs = g.shown.map(function (i) { return list[i]; });
       if (!fs.length) {
-        g.body.appendChild(el("p", { class: "note", text: g.all.length ? "No finding of this rule matches." :
-          "The findings themselves are not in this report's data; 'fft network check' lists them." }));
+        var text = "The findings themselves are not in this report's data; 'fft network check' lists them.";
+        if (g.all.length) text = "No " + (onlyNew && onlyNew.checked ? "new " : "") + "finding of this rule matches.";
+        else if (!view.findings[g.rule]) text = "The check finds nothing of this rule now.";
+        g.body.appendChild(el("p", { class: "note", text: text }));
         return;
       }
       // Most rules give every finding the same next step: say it once.
@@ -399,7 +467,9 @@
         var text = el("span", null, [el("span", { text: f.detail })]);
         if (!next && f.next) text.appendChild(el("span", { class: "next" }, [el("strong", { text: "Next: " }), f.next]));
         var detail = el("td", { class: "detail" }, [text]);
-        var cells = [el("td", { class: "id" }, [subjectOf(f)]), el("td", { text: vf && vf.name ? vf.name : "" }), detail];
+        var subject = subjectOf(f);
+        if (isNew(f)) subject.appendChild(el("span", { class: "badge new", text: "new" }));
+        var cells = [el("td", { class: "id" }, [subject]), el("td", { text: vf && vf.name ? vf.name : "" }), detail];
         if (withEvidence) cells.push(el("td", { class: "evidence" }, [evidenceOf(f)]));
         if (withProfiles) cells.push(el("td", null, [profilesOf(f)]));
         rows.appendChild(labelled(heads, cells));
@@ -410,6 +480,43 @@
         more.addEventListener("click", function () { g.showAll = true; drawGroup(g); });
         g.body.appendChild(el("p", { class: "note" }, ["Showing " + num(shown.length) + " of " + num(fs.length) + ". ", more]));
       }
+    }
+
+    // drawResolved is the rule's findings of the baseline that the check no
+    // longer makes, folded away: they are what got better, not what to do.
+    function drawResolved(g) {
+      var fs = g.resolvedShown;
+      var narrowed = fs.length < g.resolved.length;
+      var total = narrowed ? fs.length : fs.length + g.resolvedCut;
+      var box = el("details", { class: "resolved" }, [
+        el("summary", { text: "Resolved since the baseline: " + units(total, total === 1 ? "finding" : "findings") })]);
+      // A search that matches some opens them, as it opens the rule; and a
+      // redraw keeps them as the reader left them.
+      box.open = g.resolvedOpen || narrowed;
+      box.addEventListener("toggle", function () { g.resolvedOpen = box.open; });
+      var heads = ["Subject", "Name", "Detail"];
+      var withProfiles = fs.some(function (f) { return f.profiles && f.profiles.length; });
+      if (withProfiles) heads.push("Kinds of order");
+      var rows = el("tbody");
+      var shown = g.showAllResolved ? fs : fs.slice(0, FINDINGS_SHOWN);
+      shown.forEach(function (f) {
+        var vf = facilityOf(f.subject);
+        var cells = [el("td", { class: "id" }, [subjectOf(f)]), el("td", { text: vf && vf.name ? vf.name : "" }),
+          el("td", { class: "detail", text: f.detail })];
+        if (withProfiles) cells.push(el("td", null, [profilesOf(f)]));
+        rows.appendChild(labelled(heads, cells));
+      });
+      if (shown.length) box.appendChild(listTable(heads, rows));
+      if (shown.length < fs.length) {
+        var more = el("button", { type: "button", class: "show-all", text: "Show all " + num(fs.length) });
+        more.addEventListener("click", function () { g.showAllResolved = true; drawGroup(g); });
+        box.appendChild(el("p", { class: "note" }, ["Showing " + num(shown.length) + " of " + num(fs.length) + ". ", more]));
+      }
+      if (g.resolvedCut && !narrowed) {
+        box.appendChild(el("p", { class: "note", text: "… and " + units(g.resolvedCut, "more") +
+          ", left out to keep the page small. 'fft network check --baseline' lists them all." }));
+      }
+      g.body.appendChild(box);
     }
 
     // subjectOf is the finding's subject: a facility, linked to its
@@ -583,7 +690,8 @@
     card.appendChild(el("p", { class: "note", text: plural(view.expectations.length, "expectation") + " in force: " +
       units(open.filter(function (e) { return e.fails; }).length, "failing") +
       (open.some(function (e) { return e.skipped; }) ? ", some not checked" : "") + ". " +
-      "Holds and fails count the stores each is about, as the expect findings of 'fft network check' do." }));
+      "Holds and fails count the stores each is about, as the expect findings of 'fft network check' do." +
+      (view.baseline ? " New and resolved count those findings against the baseline " + view.baseline.source + "." : "") }));
     if (open.length) card.appendChild(table(open));
     if (held.length) {
       card.appendChild(el("details", { class: "held" }, [
@@ -613,6 +721,12 @@
 
       var fails = el("span", null, [el("span", { text: num(e.fails) })]);
       if (e.suppressed) fails.appendChild(el("span", { class: "line note", text: units(e.suppressed, "suppressed") }));
+      if (e.baseline && e.baseline.new) {
+        fails.appendChild(el("span", { class: "line" }, [el("span", { class: "badge new", text: plural(e.baseline.new, "new finding") })]));
+      }
+      if (e.baseline && e.baseline.resolved) {
+        fails.appendChild(el("span", { class: "line note", text: plural(e.baseline.resolved, "resolved finding") }));
+      }
       var examples = el("span");
       (e.stores || []).filter(function (s) { return s.findings && s.findings.length; }).slice(0, 3).forEach(function (s, k) {
         if (k) examples.appendChild(document.createTextNode(", "));
@@ -667,8 +781,12 @@
           kinds = kinds.concat(f.profiles || []);
         });
         var vf = own.call(view.facilities, s.store) ? view.facilities[s.store] : null;
+        var id = el("span", null, [storeLink(s)]);
+        if ((s.findings || []).some(function (i) { return list[i] && list[i].baseline === "new"; })) {
+          id.appendChild(el("span", { class: "badge new", text: "new" }));
+        }
         body.appendChild(labelled(sh, [
-          el("td", { class: "id" }, [storeLink(s)]),
+          el("td", { class: "id" }, [id]),
           el("td", { text: vf && vf.name ? vf.name : "" }),
           el("td", { class: "wrap" }, [why]),
           el("td", { class: "wrap", text: unique(kinds).map(kindName).join("; ") })

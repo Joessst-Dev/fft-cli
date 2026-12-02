@@ -91,6 +91,10 @@ type View struct {
 	// Skipped are the rules the check could not run on this snapshot, or ran on
 	// part of it only, whose zero in Findings is not "found nothing".
 	Skipped []Skipped `json:"skipped,omitempty"`
+	// Baseline is the check set against an earlier one, when ViewOptions named
+	// it: absent otherwise, and so is every mark it puts on FindingList and
+	// Expectations.
+	Baseline *ViewBaseline `json:"baseline,omitempty"`
 
 	// Facilities describes every facility the view names, by label.
 	Facilities map[string]ViewFacility `json:"facilities"`
@@ -295,6 +299,10 @@ type ViewFinding struct {
 	// itself; a duplicate-edge group's connections it keeps whole for the
 	// baseline, and a report is a page a browser loads.
 	Cut map[string]int `json:"cut,omitempty"`
+	// Baseline is BaselineNew or BaselineUnchanged when the view was compared
+	// with a baseline: the key and values 'fft network check --baseline -o
+	// json' marks a finding with.
+	Baseline string `json:"baseline,omitempty"`
 }
 
 // viewFinding is f as the view carries it: its string-list evidence capped,
@@ -355,6 +363,11 @@ type ViewOptions struct {
 	// the page is a file people share, so the caller picks names that carry no
 	// more of the user's disk than they wrote.
 	ConfigFile, ConfigBase string
+	// Baseline is an earlier check to compare with ([ReadBaseline]), and
+	// BaselineSource how the page names it, for the reason ConfigFile is
+	// picked by the caller.
+	Baseline       *Baseline
+	BaselineSource string
 }
 
 // View runs the check and works out everything a report draws.
@@ -522,6 +535,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	n.listFindings(&v, r, name)
 	v.Suppressions, v.ExpiredSuppressions = viewSuppressions(cfg.Suppress, r.SuppressedBy, opts.ExpiredSuppressions)
 	n.viewExpectations(&v, cfg, r)
+	n.viewBaseline(&v, cfg, r, opts, n.describer(name))
 
 	// The findings come sorted by rule, so each facility's rules do too.
 	for _, f := range r.Findings {
@@ -557,19 +571,24 @@ func leftOut(r Report, drawn []Kind) []Kind {
 // one names, so the page can put a name next to every id whether or not the
 // facility is a store a cell lists or one the neighbourhood cap kept.
 func (n *Network) listFindings(v *View, r Report, name func(int) string) {
-	describe := func(label string) {
-		// Only a label that is the facility's own: a subject can be a reference
-		// that names no facility, or a profile, and a lookup that resolves some
-		// other spelling of an id would describe it under a different key.
-		if i, ok := n.Locate(label); ok && n.Facility(i).Label() == label {
-			name(i)
-		}
-	}
+	describe := n.describer(name)
 	for _, f := range r.Findings {
 		v.FindingList = append(v.FindingList, viewFinding(f))
 		describe(f.Subject)
 		for _, label := range f.Facilities {
 			describe(label)
+		}
+	}
+}
+
+// describer describes, through name, the facility a finding names by label.
+func (n *Network) describer(name func(int) string) func(string) {
+	return func(label string) {
+		// Only a label that is the facility's own: a subject can be a reference
+		// that names no facility, or a profile, and a lookup that resolves some
+		// other spelling of an id would describe it under a different key.
+		if i, ok := n.Locate(label); ok && n.Facility(i).Label() == label {
+			name(i)
 		}
 	}
 }
