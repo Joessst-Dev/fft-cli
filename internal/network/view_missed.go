@@ -80,7 +80,7 @@ type MissedLine struct {
 // line says what 'fft network reach --to' says about that source's
 // connections; this only sorts the sources into them. members are the
 // per-source matrices' sources, by CoverageMatrix.Source.
-func (n *Network) explainMissed(v *View, r Report, members map[string]Bitset) {
+func (n *Network) explainMissed(v *View, r Report, members map[string]Bitset, classes *classIndex) {
 	// listed[label][matrix] is the kinds of order the matrix's cells name the
 	// facility for.
 	listed := map[string]map[int][]int{}
@@ -114,20 +114,26 @@ func (n *Network) explainMissed(v *View, r Report, members map[string]Bitset) {
 		return members[m.Source]
 	}
 
-	classes := n.edgeClasses(r.Roles)
-	for _, label := range slices.Sorted(maps.Keys(listed)) {
+	// Each facility's reasons are its own work, and are put into the view once
+	// all are in.
+	labels := slices.Sorted(maps.Keys(listed))
+	explained := make([]Neighbourhood, len(labels))
+	done := make([]bool, len(labels))
+	forEach(len(labels), func(c int) {
+		label := labels[c]
 		i, ok := n.Locate(label)
 		if !ok {
-			continue
+			return
 		}
 		nb := v.Neighbourhoods[label]
 		// The bundles of a set are the same for every kind of order that has it,
 		// so they are worked out again once per set, from its first.
+		fb := classes.forFacility(i)
 		sources := make([][]Bitset, len(nb.Sets))
 		setSources := func(set int) []Bitset {
 			if sources[set] == nil {
 				k := slices.Index(nb.Profiles, set)
-				_, sources[set] = n.bundleSources(classes, i, r.Profiles[k].Profile)
+				_, sources[set] = fb.bundleSources(k)
 			}
 			return sources[set]
 		}
@@ -171,12 +177,17 @@ func (n *Network) explainMissed(v *View, r Report, members map[string]Bitset) {
 			} else {
 				by.Bundled = make([]*MissedLines, len(nb.Sets))
 				for _, s := range sets {
-					by.Bundled[s] = n.bundled(i, set, setSources(s))
+					by.Bundled[s] = n.bundled(i, set, setSources(s), classes.rank)
 				}
 			}
 			nb.Missed[m.Source] = by
 		}
-		v.Neighbourhoods[label] = nb
+		explained[c], done[c] = nb, true
+	})
+	for c, label := range labels {
+		if done[c] {
+			v.Neighbourhoods[label] = explained[c]
+		}
 	}
 }
 
@@ -200,7 +211,7 @@ func bundlesOf(src int, sources []Bitset) []int {
 // patterns, not sources: a matrix of any source holds every store. The
 // facility is left out: among thousands, that it does not source itself is no
 // news.
-func (n *Network) bundled(i int, members Bitset, sources []Bitset) *MissedLines {
+func (n *Network) bundled(i int, members Bitset, sources []Bitset, rank []int) *MissedLines {
 	type part struct {
 		set     Bitset
 		bundles []int
@@ -235,16 +246,28 @@ func (n *Network) bundled(i int, members Bitset, sources []Bitset) *MissedLines 
 		line := MissedLine{Count: p.set.Count(), Bundles: p.bundles, Sources: make([]string, 0, MaxMissedNames+1)}
 		// The first few labels in order, kept as they come: a part can hold
 		// every store, and sorting thousands of labels to name three is most of
-		// the work otherwise.
+		// the work otherwise. They are compared by rank, which orders the
+		// facilities as their labels, so no string is compared per source.
+		var best [MaxMissedNames]int
+		found := 0
 		p.set.Each(func(src int) {
-			label := n.Facility(src).Label()
-			if len(line.Sources) == MaxMissedNames && label >= line.Sources[MaxMissedNames-1] {
+			r := rank[src]
+			if found == MaxMissedNames && r >= rank[best[MaxMissedNames-1]] {
 				return
 			}
-			k, _ := slices.BinarySearch(line.Sources, label)
-			line.Sources = slices.Insert(line.Sources, k, label)
-			line.Sources = line.Sources[:min(len(line.Sources), MaxMissedNames)]
+			at := found
+			for at > 0 && rank[best[at-1]] > r {
+				at--
+			}
+			if found < MaxMissedNames {
+				found++
+			}
+			copy(best[at+1:found], best[at:found-1])
+			best[at] = src
 		})
+		for _, src := range best[:found] {
+			line.Sources = append(line.Sources, n.Facility(src).Label())
+		}
 		lines = append(lines, line)
 	}
 	slices.SortFunc(lines, func(a, b MissedLine) int {

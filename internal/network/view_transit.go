@@ -176,36 +176,50 @@ func (n *Network) transitFilter(v *View, cfg Config, r Report, kindReach [][]Bit
 			prev[mi][p] = n.empty()
 		}
 	}
-	for _, d := range points {
-		reached := n.setsReach(sets, r.Roles.Stores, r.Profiles, &d)
-		li := slices.Index(limits, d)
-		for mi := range v.Coverage {
-			for p := range r.Profiles {
-				// Never more than anyReach: a limit only drops connections, a
-				// kind's sources are the ones reachFor files under it (the roles
-				// do not overlap), and the targets are the stores, every one of
-				// them in a peer group.
-				got := reached[mi][p]
-				fresh := got.Clone()
-				fresh.AndNot(prev[mi][p])
-				fresh.Each(func(i int) {
-					g := groupOf[i]
-					c := &v.Coverage[mi].Cells[g][p]
-					if c.Transit == nil {
-						c.Transit = &Transit{Min: d}
-					}
-					c.Transit.Max = d
-					if d > limits[0] {
-						slower[mi][g][p] = append(slower[mi][g][p], slow{i, d})
-					}
-				})
-				prev[mi][p] = got
-				if li >= 0 {
-					within[mi][li] = append(within[mi][li], got)
-					for g, pg := range r.Peers {
-						in := pg.members.Clone()
-						in.And(got)
-						v.Coverage[mi].Within[li].Have[g][p] = in.Count()
+	// The walks at the points are independent; their results are folded in
+	// ascending order, as each fold needs the one before. They run a batch of
+	// workers(0) at a time and each batch is folded before the next is walked,
+	// so only that many results are alive at once, as the serial loop held one:
+	// a tenant with hour-grained transit times has hundreds of points.
+	batch := max(1, workers(0))
+	for lo := 0; lo < len(points); lo += batch {
+		hi := min(lo+batch, len(points))
+		reachedAt := make([][][]Bitset, hi-lo)
+		forEach(hi-lo, func(k int) {
+			reachedAt[k] = n.setsReach(sets, r.Roles.Stores, r.Profiles, &points[lo+k])
+		})
+		for k, reached := range reachedAt {
+			d := points[lo+k]
+			reachedAt[k] = nil
+			li := slices.Index(limits, d)
+			for mi := range v.Coverage {
+				for p := range r.Profiles {
+					// Never more than anyReach: a limit only drops connections, a
+					// kind's sources are the ones reachFor files under it (the roles
+					// do not overlap), and the targets are the stores, every one of
+					// them in a peer group.
+					got := reached[mi][p]
+					fresh := got.Clone()
+					fresh.AndNot(prev[mi][p])
+					fresh.Each(func(i int) {
+						g := groupOf[i]
+						c := &v.Coverage[mi].Cells[g][p]
+						if c.Transit == nil {
+							c.Transit = &Transit{Min: d}
+						}
+						c.Transit.Max = d
+						if d > limits[0] {
+							slower[mi][g][p] = append(slower[mi][g][p], slow{i, d})
+						}
+					})
+					prev[mi][p] = got
+					if li >= 0 {
+						within[mi][li] = append(within[mi][li], got)
+						for g, pg := range r.Peers {
+							in := pg.members.Clone()
+							in.And(got)
+							v.Coverage[mi].Within[li].Have[g][p] = in.Count()
+						}
 					}
 				}
 			}
