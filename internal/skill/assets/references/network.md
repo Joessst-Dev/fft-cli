@@ -146,8 +146,11 @@ A snapshot taken with `--scope managed` holds no connections of suppliers. `chec
   they find is real. What a supplier's connection would have shown, they never saw.
 - **Run in full:** `peer-coverage` for hubs, `facility-ungrouped`, expectations sourced from hubs or other
   managed facilities, the `strategy-*` rules and `toolkit-hardcoded-id`.
-- **The report** draws no supplier and no any-source column. `reach` warns that a
-  supplier's route is not in the snapshot.
+- **The report** draws no supplier and no any-source column, and no single-source view of a
+  source whose connections were not read, and says so in a banner at the top of the page,
+  with what else the scope left out; `-o json` carries it as `unread` ("2 suppliers"),
+  `leftOut` (the kinds' columns not drawn) and `sourcesUnread`. `reach` warns that a supplier's
+  route is not in the snapshot.
 - **Which scope?** `fft network status` and `check`'s stderr say which scope a snapshot has.
   `-o json` stays the findings array.
 
@@ -361,6 +364,10 @@ Each explained facility makes the page larger; stderr says how many it explains 
 and the page's size. An id typed into the page that it does not explain gets a message with
 the `fft network reach --to` line that does, and the `--facility` line that adds it.
 
+- **Its header** says when the snapshot was taken (in UTC, with its age when the page is
+  opened), its scope, the fft that took it and the fft that drew the page. Under `-o json`
+  these are `snapshotAt`, `scope` (absent for `all`), `snapshotFftVersion` and
+  `fftVersion`; the JSON holds no other time, so two reports of one snapshot diff clean.
 - **You read `-o json`**, the data the page draws: `coverage[].cells[peer][profile]` with
   `have`, `missing` (at most 200 labels, `more` counts the rest) and `flagged`, the missing
   stores the check reported. Each matrix has a `source` (`kind:hub`, `hub:HUB-02`,

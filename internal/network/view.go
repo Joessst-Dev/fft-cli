@@ -32,6 +32,16 @@ type View struct {
 	FFTVersion string    `json:"fftVersion"`
 	// Scope is the snapshot's --scope when it left some connections unread.
 	Scope string `json:"scope,omitempty"`
+	// SnapshotFFTVersion is the version of fft that took the snapshot, where
+	// FFTVersion is the one drawing it: what a crawl read is that version's.
+	// Empty when the snapshot does not say.
+	SnapshotFFTVersion string `json:"snapshotFftVersion,omitempty"`
+	// Unread describes the facilities whose connections the scope left out,
+	// as "3 suppliers"; empty when the snapshot read them all. LeftOut is the
+	// coverage columns the network has sources for and the page cannot draw,
+	// because some of those sources are among them.
+	Unread  string `json:"unread,omitempty"`
+	LeftOut []Kind `json:"leftOut,omitempty"`
 
 	Counts  ViewCounts  `json:"counts"`
 	Decided ViewDecided `json:"decided"`
@@ -313,6 +323,9 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		SnapshotAt: s.CreatedAt,
 		FFTVersion: opts.FFTVersion,
 		Scope:      s.Scope,
+
+		SnapshotFFTVersion: s.FFTVersion,
+		Unread:             s.Unread(),
 		Counts: ViewCounts{
 			Facilities:  len(s.Facilities),
 			Connections: len(s.Edges),
@@ -419,6 +432,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	if n.unreadIn(r.Roles.Hubs, r.Roles.Stores, r.Roles.Suppliers) == 0 {
 		kinds = append(kinds, KindAny)
 	}
+	v.LeftOut = leftOut(r, kinds)
 	for _, k := range kinds {
 		m := CoverageMatrix{Kind: k, Source: "kind:" + string(k), Label: kindLabels[k], Group: SourceGroupKinds,
 			Cells: make([][]Cell, len(r.Peers))}
@@ -476,6 +490,22 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		v.Facilities[f.Subject] = vf
 	}
 	return v
+}
+
+// leftOut is the coverage columns the network has sources for that are not
+// in drawn: the ones a scope left without every source's connections. A
+// network with no supplier never had a supplier column, and loses nothing.
+func leftOut(r Report, drawn []Kind) []Kind {
+	var out []Kind
+	for _, k := range []Kind{KindHub, KindSupplier, KindAny} {
+		if (k == KindHub && r.Roles.Hubs.Empty()) || (k == KindSupplier && r.Roles.Suppliers.Empty()) {
+			continue
+		}
+		if !slices.Contains(drawn, k) {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // listFindings carries every finding into the view, and describes each facility

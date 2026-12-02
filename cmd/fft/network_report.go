@@ -42,6 +42,11 @@ reaches it, and reach that depends on an item's category or the recipient's
 address does not count. The page carries at most 50 of them, and says which
 sources it leaves out.
 
+The header says when the snapshot was taken, in UTC and how long ago (worked
+out when the page is opened, so the file itself holds no clock time), its
+--scope, and which fft took it and which drew the page. A snapshot of --scope
+managed is marked incomplete there, with what the scope left out.
+
 Choose a store to see its neighbourhood: every connection that could lead to
 it, as 'fft network reach' lists them, drawn in bundles of the same kind of
 source, result and reason. Where one context entry shuts out two thousand

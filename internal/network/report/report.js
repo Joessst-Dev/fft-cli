@@ -84,6 +84,9 @@
   }
   // units keeps a number with its unit: "120 stores" never breaks between them.
   function units(n, unit) { return num(n) + "\u00a0" + unit; }
+  // kindColumn names a coverage column inside running text, where a button's
+  // capitalised label would read as a stray proper noun.
+  var kindColumn = { hub: "hub", supplier: "supplier", any: "any-source" };
   var kindNoun = { hub: "a hub", supplier: "a supplier", any: "some source" };
   // sourceWords is how a sentence names a matrix's source: as reaching a store,
   // and as missing one. A kind's matrix and a set's count "some member reaches".
@@ -103,11 +106,11 @@
 
   // --- Header -----------------------------------------------------------------
 
-  var date = view.snapshotAt ? view.snapshotAt.slice(0, 10) : "unknown";
   app.appendChild(el("header", null, [
     el("h1", { text: "Routing coverage — " + (view.project || "snapshot") }),
-    el("div", { class: "sub", text: "Snapshot taken " + date + ", drawn by fft " + (view.fftVersion || "dev") +
+    el("div", { class: "sub", text: provenance() +
       ". Every number comes from the same analysis as 'fft network check'." }),
+    scopeBanner(),
     el("div", { class: "tiles" }, [
       tile(view.counts.facilities, "facilities", units(view.counts.online, "online")),
       tile(view.counts.connections, "connections"),
@@ -117,6 +120,79 @@
       findingsTile()
     ])
   ]));
+
+  // provenance says when the snapshot was taken, by which fft, of what scope,
+  // and which fft drew it. The time is spelled in UTC with the zone named, the
+  // same for every reader whatever their locale. The age is the one thing on
+  // the page fft did not work out: the view holds no wall-clock time, so that
+  // two reports of one snapshot diff clean, and the age is measured here, when
+  // the page is opened.
+  function provenance() {
+    var at = view.snapshotAt ? new Date(view.snapshotAt) : null;
+    // A snapshot that never recorded its time carries Go's zero time.
+    var when = "at an unknown time";
+    if (at && !isNaN(at.getTime()) && at.getUTCFullYear() > 1) {
+      when = at.getUTCFullYear() + "-" + pad(at.getUTCMonth() + 1) + "-" + pad(at.getUTCDate()) + " " +
+        pad(at.getUTCHours()) + ":" + pad(at.getUTCMinutes()) + " UTC";
+      var age = ageOf(Date.now() - at.getTime());
+      if (age) when += " (" + age + ")";
+    }
+    return "Snapshot taken " + when +
+      (view.snapshotFftVersion ? " by " + nowrap("fft " + view.snapshotFftVersion) : " by an unknown fft version") +
+      ", " + nowrap("scope " + (view.scope || "all")) + " · drawn by " + nowrap("fft " + (view.fftVersion || "dev"));
+  }
+  function pad(n) { return n < 10 ? "0" + n : String(n); }
+  // nowrap keeps a phrase on one line: "fft" alone at a line's end, its version on
+  // the next, reads as two things.
+  function nowrap(s) { return s.replace(/ /g, "\u00a0"); }
+  // ageOf is how long ago, in the largest unit that keeps it a whole number
+  // worth reading; nothing for a time in the future, which a skewed clock gives.
+  function ageOf(ms) {
+    if (!(ms >= 0)) return "";
+    var min = Math.floor(ms / 60000);
+    if (min < 1) return "under a minute ago";
+    if (min < 60) return units(min, "min") + " ago";
+    var h = Math.floor(min / 60);
+    if (h < 48) return units(h, "h") + " ago";
+    return units(Math.floor(h / 24), "days") + " ago";
+  }
+
+  // scopeBanner marks a scoped snapshot where nobody can miss it: a page that
+  // looks complete and is not would be read as the network. It names what the
+  // scope left out of each section below.
+  function scopeBanner() {
+    if (!view.scope) return null;
+    var flag = nowrap("--scope " + view.scope);
+    if (!view.unread) {
+      return el("div", { class: "scope-banner scope-whole", role: "note" }, [
+        el("strong", { text: "Scoped snapshot (" + flag + ")" }),
+        el("span", { text: ", but it read every facility's connections: nothing below is left out." })]);
+    }
+    var gaps = el("ul");
+    function gap(section, text) { gaps.appendChild(el("li", null, [el("strong", { text: section + ": " }), text])); }
+    // The kinds' columns and the single sources' views the scope dropped: the
+    // heatmap's own note names the latter one by one.
+    var dropped = [];
+    if (view.leftOut && view.leftOut.length) {
+      dropped.push("no " + view.leftOut.map(function (k) { return kindColumn[k] || k; }).join(" or ") + " column");
+    }
+    if (view.sourcesUnread && view.sourcesUnread.length) {
+      dropped.push("no view of " + units(view.sourcesUnread.length,
+        view.sourcesUnread.length === 1 ? "source" : "sources") + " on its own");
+    }
+    if (dropped.length) {
+      gap("Coverage", dropped.join(", and ") + ", since some of those sources' connections are unread");
+    }
+    if (view.skipped && view.skipped.length) {
+      gap("Findings", "the rules under 'Not fully checked' were skipped or ran on part of the network");
+    }
+    gap("Neighbourhoods", "each facility's neighbourhood leaves out the connections of " + view.unread);
+    return el("div", { class: "scope-banner", role: "note" }, [
+      el("p", null, [el("strong", { text: "Incomplete: scoped snapshot (" + flag + ")." }),
+        " The crawl did not read the connections of " + view.unread + ", so this report leaves out:"]),
+      gaps,
+      el("p", { text: "A complete snapshot, '" + nowrap("fft network snapshot --scope all") + "', shows all of it." })]);
+  }
 
   function tile(value, label, extra) {
     return el("div", { class: "tile" }, [
@@ -189,8 +265,13 @@
     (profilesFrom[view.decided.profilesFrom] || profilesFrom.connections));
   fact("Config file", configFact(view.decided));
   if (view.scope) {
-    fact("Snapshot scope", "--scope " + view.scope + ": the crawl read every facility, but only some facilities' " +
-      "connections, so the rules and columns that need the others are left out (see below)");
+    // Branches on view.unread exactly as scopeBanner does: a scope that still
+    // read every facility's connections left nothing out, and saying otherwise
+    // here would contradict the banner above.
+    fact("Snapshot scope", "--scope " + view.scope + (view.unread
+      ? ": the crawl read every facility, but not the connections of " + view.unread +
+        ", so the rules and columns that need them are left out (the banner above lists them)"
+      : ", but every facility's connections were read, so nothing is left out"));
   }
   decided.appendChild(facts);
   app.appendChild(decided);
