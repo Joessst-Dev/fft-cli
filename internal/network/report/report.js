@@ -83,7 +83,8 @@
   // does, with its name; the platform id, which the check matches on, is the
   // tooltip of a reference that is not it.
   // A folded cell lists several profiles, so who says whose categories these are.
-  function categoryNote(p, who) {
+  // tail closes the lead when the note speaks for a group: "(all 6)".
+  function categoryNote(p, who, tail) {
     var refs = p.categoryRefs || [];
     if (!refs.length) return null;
     var lead = who ? (refs.length === 1 ? "Category of " : "Categories of ") + who + ": " :
@@ -94,6 +95,7 @@
       note.appendChild(el("code", c.ref !== c.id ? { text: c.ref, title: c.id } : { text: c.ref }));
       if (c.name) note.appendChild(document.createTextNode(" (" + c.name + ")"));
     });
+    if (tail) note.appendChild(document.createTextNode(" " + tail));
     return note;
   }
   // spellCategories turns a sentence of fft's that names categories into nodes:
@@ -848,7 +850,7 @@
           el("td", { class: "id" }, [id]),
           el("td", { text: vf && vf.name ? vf.name : "" }),
           el("td", { class: "wrap" }, [why]),
-          el("td", { class: "wrap", text: unique(kinds).map(kindName).join("; ") })
+          el("td", { class: "wrap" }, [kindsOf(e, unique(kinds))])
         ]));
       });
       td.appendChild(listTable(sh, body));
@@ -858,6 +860,28 @@
       tr.appendChild(td);
     }
 
+    // kindsOf is the kinds of order a store fails: "all N kinds of order" when
+    // they are every kind the expectation covers (a scoped one covers its
+    // profiles, any other every profile), else each by its short name with the
+    // written form on hover, as the Findings list gives them.
+    function kindsOf(e, names) {
+      var box = el("span");
+      var covered = e.scoped ? (e.profiles || []) : view.profiles.map(function (_, k) { return k; });
+      var failed = {};
+      names.forEach(function (n) { failed[n] = true; });
+      var all = covered.length > 1 && covered.every(function (k) { return failed[view.profiles[k].name]; });
+      if (all) {
+        box.appendChild(document.createTextNode("all " + num(covered.length) + " kinds of order"));
+        return box;
+      }
+      names.forEach(function (name, j) {
+        var k = profileByName["=" + name];
+        if (j) box.appendChild(document.createTextNode("; "));
+        box.appendChild(el("span", k !== undefined ? { text: profileLabel(view.profiles[k]), title: profileWritten(view.profiles[k]) } : { text: name }));
+      });
+      return box;
+    }
+
     // reason is a finding's detail without the expectation's name it opens
     // with, which the row already shows: "HUB-02 does not reach it".
     function reason(e, detail) {
@@ -865,10 +889,6 @@
       return detail.indexOf(prefix) === 0 ? detail.slice(prefix.length) : detail;
     }
     function unique(xs) { return xs.filter(function (x, k) { return xs.indexOf(x) === k; }); }
-    function kindName(name) {
-      var k = profileByName["=" + name];
-      return k !== undefined ? kindText(view.profiles[k]) : name;
-    }
     // kindText is a kind of order by the name the page gives it, with the
     // config's own spelling beside an alias, so it reads as profiles: wrote it.
     function kindText(p) {
@@ -1019,6 +1039,26 @@
       var p = view.profiles[k];
       return p.alias ? p.alias + " (" + profileWritten(p) + ")" : profileWritten(p);
     });
+  }
+  // foldCategories says the categories of a fold's kinds once per distinct
+  // set: kinds of one config mostly share them, and a line per kind would push
+  // the stores a cell was opened for below the first screen.
+  function foldCategories(fold) {
+    var groups = [], bySig = {};
+    fold.forEach(function (k) {
+      var sig = JSON.stringify((view.profiles[k].categoryRefs || []).map(function (c) { return [c.ref, c.id]; }));
+      if (!Object.prototype.hasOwnProperty.call(bySig, sig)) { bySig[sig] = []; groups.push(bySig[sig]); }
+      bySig[sig].push(k);
+    });
+    var notes = [];
+    groups.forEach(function (ks) {
+      var p = view.profiles[ks[0]];
+      var note = groups.length === 1 ?
+        categoryNote(p, null, "(all " + num(fold.length) + ")") :
+        categoryNote(p, ks.map(function (k) { return profileLabel(view.profiles[k]); }).join("; "));
+      if (note) notes.push(note);
+    });
+    return notes;
   }
   // foldTitle is a folded column's tooltip: each kind of order, then the
   // categories it declares with their names, as a one-profile column's
@@ -1204,12 +1244,17 @@
     detail.appendChild(el("h2", { text: peer.key + " · " + (fold.length > 1 ? foldLabel(fold) : profileLabel(profile)) +
       (within(m) ? " · within " + daysText(limitDays()) : "") }));
     if (fold.length > 1) {
-      detail.appendChild(el("p", { class: "note", text: "The same for each of these " + num(fold.length) +
-        " kinds of order: " + foldNames(fold).join("; ") + "." }));
-      fold.forEach(function (k) {
-        var categories = categoryNote(view.profiles[k], profileLabel(view.profiles[k]));
-        if (categories) detail.appendChild(categories);
-      });
+      // The aliases name the kinds; their written forms, which can be a line
+      // each, wait in a <details> so the table follows the first paragraph.
+      var aliased = fold.some(function (k) { return view.profiles[k].alias; });
+      var same = el("p", { class: "note", text: "The same for each of these " + num(fold.length) + " kinds of order: " +
+        fold.map(function (k) { return profileLabel(view.profiles[k]); }).join("; ") + "." });
+      detail.appendChild(same);
+      if (aliased) {
+        detail.appendChild(el("details", { class: "note" }, [el("summary", { text: "Written forms" }),
+          el("p", { class: "note", text: foldNames(fold).join("; ") })]));
+      }
+      foldCategories(fold).forEach(function (n) { detail.appendChild(n); });
     } else {
       if (profile.alias) detail.appendChild(el("p", { class: "note" }, [el("code", { text: profileWritten(profile), title: profile.name })]));
       var categories = categoryNote(profile);
