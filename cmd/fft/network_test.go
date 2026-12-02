@@ -1417,6 +1417,79 @@ expect:
 		Expect(c.errOut()).To(ContainSubstring("1 more are left out (--max-facilities)"))
 	})
 
+	Describe("--explain", func() {
+		view := func(args ...string) network.View {
+			GinkgoHelper()
+			Expect(c.run(append([]string{"network", "report", "--snapshot", path, "-o", "json"}, args...)...)).To(Equal(exitcode.OK))
+			var v network.View
+			Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+			return v
+		}
+
+		It("explains every facility a role holds, and counts them as asked for", func() {
+			v := view("--explain", "role:hub")
+
+			Expect(v.Neighbourhoods).To(HaveKey("HUB-01"))
+			Expect(v.Explained).To(Equal(network.ViewExplained{Asked: 1, Findings: 2}))
+		})
+
+		It("adds to --facility, and is repeated for any of its selectors", func() {
+			v := view("--facility", "BER-03", "--explain", "type:SUPPLIER", "--explain", "role:hub")
+
+			Expect(v.Neighbourhoods).To(HaveKey("BER-03"))
+			Expect(v.Neighbourhoods).To(HaveKey("SUP-01"))
+			Expect(v.Neighbourhoods).To(HaveKey("HUB-01"))
+			Expect(v.Explained.Asked).To(Equal(3))
+		})
+
+		It("reads a selector's items as all to match, as coverage's --from does", func() {
+			v := view("--explain", "type:MANAGED_FACILITY,address.country=DE,BER-04")
+
+			Expect(v.Neighbourhoods).To(HaveKey("BER-04"))
+			Expect(v.Explained.Asked).To(Equal(1))
+		})
+
+		It("puts what it picks first under --max-facilities, and says what the cap left out", func() {
+			v := view("--explain", "role:store", "--max-facilities", "3")
+
+			Expect(v.Neighbourhoods).To(HaveLen(3))
+			Expect(v.Explained).To(Equal(network.ViewExplained{Asked: 3}))
+			Expect(v.Omitted).To(Equal(9), "the other eight stores and OLD-01, which a finding names")
+			Expect(c.errOut()).To(ContainSubstring("9 more are left out (--max-facilities)"))
+		})
+
+		It("says on stderr what the page explains, by why, and how large it is", func() {
+			view("--explain", "role:hub")
+
+			Expect(c.errOut()).To(MatchRegexp(`The page explains the connections of 3 facilities: 1 asked for, ` +
+				`2 a finding names, 0 a coverage cell lists\. It is [0-9.]+ kB\.`))
+		})
+
+		It("says so when a selector picks nothing, and still writes the page", func() {
+			view("--explain", "address.country=FR")
+
+			Expect(c.errOut()).To(ContainSubstring("--explain address.country=FR picks no facility."))
+			Expect(filepath.Join(dir, "s.report.html")).To(BeAnExistingFile())
+		})
+
+		DescribeTable("refuses a selector in the words coverage's --from does, and writes nothing",
+			func(selector, says string) {
+				Expect(c.run("network", "report", "--snapshot", path, "--explain", selector)).To(Equal(exitcode.Usage))
+
+				Expect(c.errOut()).To(ContainSubstring("--explain"))
+				Expect(c.errOut()).To(ContainSubstring(says))
+				Expect(c.out()).To(BeEmpty())
+				Expect(filepath.Join(dir, "s.report.html")).NotTo(BeAnExistingFile())
+			},
+			Entry("an empty role", "role:", "name exactly one role"),
+			Entry("a role mixed with a selector", "role:hub,type:SUPPLIER", "not both"),
+			Entry("a role nobody defined", "role:nope", `the role "nope" is neither a built-in role`),
+			Entry("a field that does not exist", "city=Berlin", `unknown field "city"`),
+			Entry("a type there is none of", "type:STORE", "type must be"),
+			Entry("a facility the snapshot does not have", "NOPE-01", "NOPE-01 is not a facility in the snapshot"),
+		)
+	})
+
 	DescribeTable("refuses what it cannot use, before writing anything",
 		func(args ...string) {
 			Expect(c.run(append([]string{"network", "report", "--snapshot", path}, args...)...)).To(Equal(exitcode.Usage))

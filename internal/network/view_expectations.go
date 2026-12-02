@@ -222,10 +222,16 @@ func (n *Network) expectationSources(v *View, cfg Config, roles Roles) map[strin
 	for _, m := range v.Coverage {
 		drawn[m.Source] = true
 	}
+	// An expectation's own key names its set's matrix, or is an alias of the
+	// matrix it shares with an earlier expectation naming the same set.
 	key := map[string]string{}
 	for _, s := range n.viewSources(cfg, roles) {
-		for _, name := range s.expects {
-			key[name] = s.key
+		if s.group != SourceGroupExpectations {
+			continue
+		}
+		key[s.key] = s.key
+		for _, alias := range s.aliases {
+			key[alias] = s.key
 		}
 	}
 	out := map[string]string{}
@@ -234,7 +240,7 @@ func (n *Network) expectationSources(v *View, cfg Config, roles Roles) map[strin
 		if !rf.given() {
 			continue
 		}
-		k := key[exp.Name]
+		k := key["expect:"+exp.Name]
 		if !rf.namesSet() {
 			switch Kind(rf.Role) {
 			case KindHub, KindSupplier:

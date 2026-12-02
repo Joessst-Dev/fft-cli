@@ -83,6 +83,21 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .tile .value { font-size: 22px; font-weight: 600; }
 .tile .label { color: var(--text-secondary); font-size: 12px; }
 
+/* A scoped snapshot's report is incomplete, and says so above everything it
+   draws: the warning hue on the edge, the page's own ink for the words. */
+.scope-banner {
+  background: var(--surface-1);
+  border: 1px solid var(--ring);
+  border-left: 6px solid var(--warning);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-top: 12px;
+}
+.scope-banner.scope-whole { border-left-color: var(--axis); }
+.scope-banner p { margin: 0; }
+.scope-banner p + ul, .scope-banner ul + p { margin-top: 6px; }
+.scope-banner ul { margin: 6px 0 0; padding-left: 20px; }
+
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
 .facts dt { color: var(--text-secondary); }
 .facts dd { margin: 0; }
@@ -102,6 +117,12 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 /* A list of sources beside the kinds: it reads as chosen when its source is. */
 .picker { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
 .picker.active select { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* "Show every profile": pressed while each kind of order has its own column. */
+button.toggle {
+  font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--axis); border-radius: 6px; padding: 5px 12px; cursor: pointer;
+}
+button.toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
 
 .scroll { overflow: auto; max-height: 70vh; }
 table.heat { border-collapse: separate; border-spacing: 2px; font-variant-numeric: tabular-nums; }
@@ -109,22 +130,22 @@ table.heat th { font-weight: 500; color: var(--text-secondary); text-align: left
   background: var(--surface-1); padding: 4px 8px; }
 table.heat thead th { position: sticky; top: 0; z-index: 1; vertical-align: bottom; white-space: normal; min-width: 6em; }
 table.heat thead th:first-child { left: 0; z-index: 2; }
-table.heat thead th .orders { display: block; font-size: 11px; }
+table.heat thead th .orders { display: block; font-size: 11px; white-space: nowrap; }
 table.heat tbody th { position: sticky; left: 0; }
 /* A long group or tag name wraps within a bounded width instead of widening
    its column: a sticky row header as wide as the screen leaves no room for
    the cells it labels. */
 table.heat th .name { display: inline-block; max-width: 12em; overflow-wrap: break-word; vertical-align: middle; }
 table.heat tbody th { white-space: normal; }
-table.heat tbody th .size { display: block; color: var(--text-secondary); font-size: 11px; }
+table.heat tbody th .size { display: block; color: var(--text-secondary); font-size: 11px; white-space: nowrap; }
 table.heat td { padding: 0; }
 table.heat td button {
   font: inherit; width: 100%; min-width: 92px; height: 44px; border: 0; border-radius: 4px;
   cursor: pointer; padding: 2px 6px; text-align: center; line-height: 1.15;
   background: var(--surface-1); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--grid);
 }
-table.heat td button .share { font-weight: 600; }
-table.heat td button .of { display: block; font-size: 11px; opacity: 0.85; }
+table.heat td button .share { font-weight: 600; white-space: nowrap; }
+table.heat td button .of { display: block; font-size: 11px; opacity: 0.85; white-space: nowrap; }
 table.heat td button:focus-visible, table.heat td button[aria-pressed="true"] {
   outline: 2px solid var(--text-primary); outline-offset: 1px;
 }
@@ -136,7 +157,7 @@ table.heat td button.g5 { background: var(--g5); color: var(--g5-ink); box-shado
 table.heat td button.g6 { background: var(--g6); color: var(--g6-ink); box-shadow: none; }
 
 .flag {
-  display: inline-block; margin-left: 4px; padding: 0 4px; border-radius: 3px;
+  display: inline-block; white-space: nowrap; margin-left: 4px; padding: 0 4px; border-radius: 3px;
   background: var(--warning); color: var(--warning-ink); font-size: 11px; font-weight: 600;
 }
 
@@ -163,11 +184,27 @@ table.list td.result, table.list td.id { white-space: nowrap; }
 /* A shell line: words stay whole when it wraps, and a button copies it. */
 .command { display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 code.cmd span { white-space: nowrap; }
+/* Why a cell's store is not reached: a line per source, the command behind it. */
+.why-lines { margin: 0; padding-left: 1.1em; }
+.why-lines li + li { margin-top: 2px; }
+.why details { margin-top: 4px; }
+.why summary { color: var(--text-secondary); font-size: 13px; cursor: pointer; min-height: 24px; }
 button.copy {
   font: inherit; font-size: 12px; color: var(--text-primary); background: var(--surface-1);
   border: 1px solid var(--axis); border-radius: 4px; padding: 0 8px; cursor: pointer;
 }
 button.copy:hover { border-color: var(--text-secondary); }
+
+/* The answer to an id the page does not explain: set off from the note below
+   it, since it answers what the reader just typed. A typed id can be longer
+   than a phone is wide, so it alone may break anywhere. */
+.unlisted { border-left: 3px solid var(--warning); padding: 2px 0 2px 12px; margin: 0 0 12px; }
+.unlisted p { margin: 6px 0; }
+.unlisted strong { overflow-wrap: anywhere; }
+.unlisted code.cmd span { white-space: normal; overflow-wrap: anywhere; }
+/* A number and its unit, "1–14 d" or "120 stores", are one value: a break
+   between them reads as two. Flag names are kept whole for the same reason. */
+.nowrap { white-space: nowrap; }
 
 .controls input, .controls select {
   font: inherit; color: var(--text-primary); background: var(--surface-1);
@@ -212,7 +249,9 @@ a { color: var(--accent); }
   .tile .value { font-size: 18px; }
   .facts { grid-template-columns: 1fr; gap: 0; }
   .facts dd { margin-bottom: 6px; }
-  table.heat td button { min-width: 64px; height: 40px; }
+  /* A cell is a tap target: at least 44 px square, the size a finger hits
+     reliably. The table scrolls sideways rather than shrinking them. */
+  table.heat td button { min-width: 64px; height: auto; min-height: 44px; }
   table.heat thead th { min-width: 4.5em; font-size: 12px; }
   table.heat th .name { max-width: 7em; }
   table.heat th { padding: 4px; }

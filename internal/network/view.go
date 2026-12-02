@@ -32,6 +32,16 @@ type View struct {
 	FFTVersion string    `json:"fftVersion"`
 	// Scope is the snapshot's --scope when it left some connections unread.
 	Scope string `json:"scope,omitempty"`
+	// SnapshotFFTVersion is the version of fft that took the snapshot, where
+	// FFTVersion is the one drawing it: what a crawl read is that version's.
+	// Empty when the snapshot does not say.
+	SnapshotFFTVersion string `json:"snapshotFftVersion,omitempty"`
+	// Unread describes the facilities whose connections the scope left out,
+	// as "3 suppliers"; empty when the snapshot read them all. LeftOut is the
+	// coverage columns the network has sources for and the page cannot draw,
+	// because some of those sources are among them.
+	Unread  string `json:"unread,omitempty"`
+	LeftOut []Kind `json:"leftOut,omitempty"`
 
 	Counts  ViewCounts  `json:"counts"`
 	Decided ViewDecided `json:"decided"`
@@ -85,6 +95,9 @@ type View struct {
 	// reach' explains any of them.
 	Neighbourhoods map[string]Neighbourhood `json:"neighbourhoods"`
 	Omitted        int                      `json:"omitted,omitempty"`
+	// Explained counts the neighbourhoods by why each facility is explained,
+	// which the page states, so a reader knows what the search box can find.
+	Explained ViewExplained `json:"explained"`
 }
 
 // Neighbourhood is every connection that could lead to one facility, counted
@@ -99,6 +112,17 @@ type Neighbourhood struct {
 	Role     Kind       `json:"role,omitempty"`
 	Sets     [][]Bundle `json:"sets"`
 	Profiles []int      `json:"profiles"`
+	// Missed says why a matrix's sources do not reach the facility, for each
+	// matrix whose cells name it among the stores they miss, by
+	// CoverageMatrix.Source.
+	Missed map[string]MissedBy `json:"missed,omitempty"`
+	// BySource is why each source a Missed names on its own does not reach the
+	// facility: BySource[label][set] are the indexes, into Sets[set], of the
+	// bundles its connections are in, which is what 'fft network reach --to'
+	// lists for it. Empty when none of them could lead here; null for a set no
+	// kind of order it is missed for has. A source is kept here once however
+	// many matrices hold it: a hub is in its own and in the hubs'.
+	BySource map[string][][]int `json:"bySource,omitempty"`
 }
 
 // Bundles is the bundles for the kind of order View.Profiles[k].
@@ -170,6 +194,13 @@ type ViewProfile struct {
 	// intact in every shell.
 	ReachFlags string `json:"reachFlags"`
 	Unportable bool   `json:"unportable,omitempty"`
+	// Written is the profile as a config file writes it: Name, with each
+	// category spelled as CategoryRefs gives it. The page shows it wherever it
+	// names an unaliased profile; Name, keyed on platform ids that differ on
+	// every tenant, is not what the reader wrote.
+	Written string `json:"written"`
+	// CategoryRefs are Categories as a reader knows them, in the same order.
+	CategoryRefs []ViewCategory `json:"categoryRefs,omitempty"`
 }
 
 // LeftOutSource names a source the view has no matrix for. From is the
@@ -204,6 +235,11 @@ type CoverageMatrix struct {
 	Sources     []string `json:"sources,omitempty"`
 	SourceCount int      `json:"sourceCount,omitempty"`
 	Cells       [][]Cell `json:"cells"`
+	// Folds groups the kinds of order whose columns are the same in every peer
+	// group, as indices into [View.Profiles]: ascending within a fold, and the
+	// folds in order of their first. The page draws a fold as one column, as
+	// 'fft network coverage' prints such rows as one line.
+	Folds [][]int `json:"folds,omitempty"`
 }
 
 // Cell is one peer group and one kind of order.
@@ -218,12 +254,16 @@ type Cell struct {
 	// matrix: MaxSourceMissing, sorted); More counts the rest.
 	Missing []string `json:"missing,omitempty"`
 	More    int      `json:"more,omitempty"`
-	// Flagged is how many of the missing stores the check reported for this
-	// kind of source and order. A cell can miss stores no finding names: a gap
-	// most of a group shares is no outlier, and the matrix is what shows it.
-	// A per-source matrix leaves it zero: which findings flag a store for one
-	// hub, role or set is not decided here yet.
+	// Flagged is how many of the missing stores a finding of the check reports
+	// for this kind of order and about a source of this matrix: no-source (about
+	// every source), peer-coverage (about the kind of source it names) or an
+	// expectation's lower bound (about the sources its reachableFrom names). A
+	// cell can miss stores no finding names: a gap most of a group shares is no
+	// outlier, and the matrix is what shows it.
 	Flagged int `json:"flagged,omitempty"`
+	// FlaggedBy counts Flagged by rule. A store two rules name counts once in
+	// Flagged and once under each rule here, so these can add up to more.
+	FlaggedBy map[string]int `json:"flaggedBy,omitempty"`
 }
 
 // ViewFinding is one finding of the check, embedded so that its fields are the
@@ -280,7 +320,7 @@ type ViewOptions struct {
 	// FFTVersion is the version of fft that draws the report.
 	FFTVersion string
 	// Facilities are explained first, whatever the check found: the ones the
-	// reader asked for, by index.
+	// reader asked for, by index, with --facility or --explain ([Network.Selected]).
 	Facilities []int
 	// MaxFacilities caps the neighbourhoods; zero or less is
 	// DefaultMaxFacilities.
@@ -307,6 +347,9 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		SnapshotAt: s.CreatedAt,
 		FFTVersion: opts.FFTVersion,
 		Scope:      s.Scope,
+
+		SnapshotFFTVersion: s.FFTVersion,
+		Unread:             s.Unread(),
 		Counts: ViewCounts{
 			Facilities:  len(s.Facilities),
 			Connections: len(s.Edges),
@@ -360,6 +403,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		v.Peers[i] = ViewPeer{Key: pg.Key, Size: pg.Size}
 	}
 	v.Decided.ProfilesFrom, v.Decided.RoutedOrders = ProfileOriginOf(cfg, r.Profiles)
+	categories := n.viewCategories()
 	for i, pc := range r.Profiles {
 		tags := pc.Profile.Tags
 		if tags == nil {
@@ -370,33 +414,13 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 			Name: pc.Profile.String(), Alias: pc.Profile.Alias, Tags: tags, Categories: pc.Profile.Categories, Recipient: pc.Profile.Recipient,
 			Orders: pc.Orders, ReachFlags: flags, Unportable: !portable,
 		}
+		v.Profiles[i].Written, v.Profiles[i].CategoryRefs = categories.written(pc.Profile)
 	}
 
-	// flagged answers "did the check report this store, for this kind of
-	// source and this kind of order?" A no-source finding is the any column's;
-	// a peer-coverage finding names its kind in the evidence.
-	type flag struct {
-		kind    Kind
-		label   string
-		profile string
-	}
-	flagged := map[flag]bool{}
 	for _, f := range r.Findings {
 		v.Findings[f.Rule]++
-		var kind Kind
-		switch f.Rule {
-		case RuleNoSource:
-			kind = KindAny
-		case RulePeerCoverage:
-			k, _ := f.Evidence["kind"].(string)
-			kind = Kind(k)
-		default:
-			continue
-		}
-		for _, p := range f.Profiles {
-			flagged[flag{kind, f.Subject, p}] = true
-		}
 	}
+	flags := n.flags(cfg, r)
 
 	// A column is drawn only where the snapshot holds every connection it is
 	// about: on a scoped snapshot a supplier column would show the suppliers'
@@ -411,6 +435,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	if n.unreadIn(r.Roles.Hubs, r.Roles.Stores, r.Roles.Suppliers) == 0 {
 		kinds = append(kinds, KindAny)
 	}
+	v.LeftOut = leftOut(r, kinds)
 	for _, k := range kinds {
 		m := CoverageMatrix{Kind: k, Source: "kind:" + string(k), Label: kindLabels[k], Group: SourceGroupKinds,
 			Cells: make([][]Cell, len(r.Peers))}
@@ -419,7 +444,21 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		}
 		v.Coverage = append(v.Coverage, m)
 	}
+	anySource := r.Roles.Hubs.Clone()
+	anySource.Or(r.Roles.Stores)
+	anySource.Or(r.Roles.Suppliers)
+	kindSources := map[Kind]Bitset{KindHub: r.Roles.Hubs, KindSupplier: r.Roles.Suppliers, KindAny: anySource}
+	hits := make([][]bool, len(kinds))
+	for ki, k := range kinds {
+		hits[ki] = flags.hits(kindSources[k], "kind:"+string(k))
+	}
 
+	// reached[k][p] is what kind k reaches for profile p, kept to fold the
+	// columns by the stores they miss, not by the names a cell can hold.
+	reached := make([][]Bitset, len(kinds))
+	for ki := range reached {
+		reached[ki] = make([]Bitset, len(r.Profiles))
+	}
 	groups := n.coverGroups(r.Roles)
 	for pi, pc := range r.Profiles {
 		pr := n.reachFor(groups, pc.Profile)
@@ -429,6 +468,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 			if k != KindAny {
 				reach, conditional = pr.reach[k], pr.conditionalBy[k]
 			}
+			reached[ki][pi] = reach
 			for gi, pg := range r.Peers {
 				c := &v.Coverage[ki].Cells[gi][pi]
 				missing := pg.members.Clone()
@@ -438,10 +478,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 					if conditional.Has(i) {
 						c.Conditional++
 					}
-					label := n.Facility(i).Label()
-					if flagged[flag{k, label, profile}] {
-						c.Flagged++
-					}
+					flags.count(c, hits[ki], n.Facility(i).Label(), profile)
 					if len(c.Missing) < MaxMissing {
 						c.Missing = append(c.Missing, name(i))
 					} else {
@@ -452,9 +489,15 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		}
 	}
 
-	n.sourceMatrices(&v, cfg, r)
+	stores := n.peerStores(r.Peers)
+	for ki := range kinds {
+		v.Coverage[ki].Folds = foldByReach(reached[ki], stores)
+	}
+
+	members := n.sourceMatrices(&v, cfg, r, flags)
 
 	n.explain(&v, r, opts)
+	n.explainMissed(&v, r, members)
 	n.listFindings(&v, r, name)
 	v.Suppressions, v.ExpiredSuppressions = viewSuppressions(cfg.Suppress, r.SuppressedBy, opts.ExpiredSuppressions)
 	n.viewExpectations(&v, cfg, r)
@@ -468,7 +511,24 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		vf.Rules = append(vf.Rules, f.Rule)
 		v.Facilities[f.Subject] = vf
 	}
+	foldColumns(&v)
 	return v
+}
+
+// leftOut is the coverage columns the network has sources for that are not
+// in drawn: the ones a scope left without every source's connections. A
+// network with no supplier never had a supplier column, and loses nothing.
+func leftOut(r Report, drawn []Kind) []Kind {
+	var out []Kind
+	for _, k := range []Kind{KindHub, KindSupplier, KindAny} {
+		if (k == KindHub && r.Roles.Hubs.Empty()) || (k == KindSupplier && r.Roles.Suppliers.Empty()) {
+			continue
+		}
+		if !slices.Contains(drawn, k) {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // listFindings carries every finding into the view, and describes each facility
@@ -529,26 +589,27 @@ func (n *Network) explain(v *View, r Report, opts ViewOptions) {
 	}
 	seen := map[int]bool{}
 	var chosen []int
-	choose := func(i int) {
+	choose := func(i int, reason *int) {
 		if seen[i] {
 			return
 		}
 		seen[i] = true
 		if len(chosen) < limit {
 			chosen = append(chosen, i)
+			*reason++
 		} else {
 			v.Omitted++
 		}
 	}
 	for _, i := range opts.Facilities {
-		choose(i)
+		choose(i, &v.Explained.Asked)
 	}
 	for _, f := range r.Findings {
 		if !slices.Contains(facilityRules, f.Rule) {
 			continue
 		}
 		if i, ok := n.Locate(f.Subject); ok {
-			choose(i)
+			choose(i, &v.Explained.Findings)
 		}
 	}
 	for _, m := range v.Coverage {
@@ -556,7 +617,7 @@ func (n *Network) explain(v *View, r Report, opts ViewOptions) {
 			for _, c := range row {
 				for _, label := range c.Missing {
 					if i, ok := n.Locate(label); ok {
-						choose(i)
+						choose(i, &v.Explained.Cells)
 					}
 				}
 			}

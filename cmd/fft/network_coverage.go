@@ -171,32 +171,37 @@ func newNetworkCoverageCmd(deps *Deps) *cobra.Command {
 // excludes them, which MeasureCoverage refuses with the same words as for a query
 // built any other way.
 func parseEnd(values []string) (network.ConnectionEnd, error) {
+	return parseEndFlag("--from", values)
+}
+
+// parseEndFlag is [parseEnd] for a flag of another name, which its errors say.
+func parseEndFlag(flag string, values []string) (network.ConnectionEnd, error) {
 	var end network.ConnectionEnd
 	for _, v := range values {
 		v = strings.TrimSpace(v)
 		switch role, isRole := strings.CutPrefix(v, "role:"); {
 		case v == "":
-			return end, exitcode.UsageError{Err: fmt.Errorf("--from: an item is empty")}
+			return end, exitcode.UsageError{Err: fmt.Errorf("%s: an item is empty", flag)}
 		case isRole:
 			if role == "" || end.Role != "" {
-				return end, exitcode.UsageError{Err: fmt.Errorf("--from %q: name exactly one role, as role:hub", v)}
+				return end, exitcode.UsageError{Err: fmt.Errorf("%s %q: name exactly one role, as role:hub", flag, v)}
 			}
 			end.Role = role
 		case strings.HasPrefix(v, "type:"):
 			if end.Type != "" {
-				return end, exitcode.UsageError{Err: fmt.Errorf("--from %q: a second type", v)}
+				return end, exitcode.UsageError{Err: fmt.Errorf("%s %q: a second type", flag, v)}
 			}
 			end.Type = strings.ToUpper(strings.TrimPrefix(v, "type:"))
 		case strings.Contains(v, "="):
 			field, value, _ := strings.Cut(v, "=")
 			if field == "" || value == "" {
-				return end, exitcode.UsageError{Err: fmt.Errorf("--from %q: want <field>=<value>, such as address.country=DE", v)}
+				return end, exitcode.UsageError{Err: fmt.Errorf("%s %q: want <field>=<value>, such as address.country=DE", flag, v)}
 			}
 			if end.Where == nil {
 				end.Where = map[string]string{}
 			}
 			if prev, ok := end.Where[field]; ok && prev != value {
-				return end, exitcode.UsageError{Err: fmt.Errorf("--from: %s is both %s and %s, which no facility is", field, prev, value)}
+				return end, exitcode.UsageError{Err: fmt.Errorf("%s: %s is both %s and %s, which no facility is", flag, field, prev, value)}
 			}
 			end.Where[field] = value
 		default:
