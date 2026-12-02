@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -26,24 +28,53 @@ kinds of order) and a coverage heatmap: one row per peer group of stores, one
 column per kind of order, each cell the share of the group's stores a hub (or a
 supplier, or any source) reaches. A gap most of a country shares, which no
 outlier rule reports, is the dark row. Choose a cell to list the stores it
-misses. Its header says when the snapshot was taken, in UTC and how long ago
-(worked out when the page is opened, so the file itself holds no clock time),
-its --scope, and which fft took it and which drew the page; a snapshot of
---scope managed is marked incomplete there, with what the scope left out.
+misses. A kind of order is named as fft-network.yaml writes it: its name, or
+its tags and its categories by tenant:<tenantCategoryId> with their names, when
+the snapshot has them. Under "Findings by rule" each rule opens into its
+findings, every one 'fft network check' reports, with the facility's name, the
+evidence and the next step, a filter by rule and a search over ids and names.
+
+The heatmap's source can also be each hub on its own, each custom role, and
+each set of sources an expectation's reachableFrom names: "some hub" hides a
+store HUB-02 misses while HUB-01 reaches it. These count what 'fft network
+coverage --from <source>' counts: a store counts as reached when some member
+reaches it, and reach that depends on an item's category or the recipient's
+address does not count. The page carries at most 50 of them, and says which
+sources it leaves out.
+
+The header says when the snapshot was taken, in UTC and how long ago (worked
+out when the page is opened, so the file itself holds no clock time), its
+--scope, and which fft took it and which drew the page. A snapshot of --scope
+managed is marked incomplete there, with what the scope left out.
 
 Choose a store to see its neighbourhood: every connection that could lead to
 it, as 'fft network reach' lists them, drawn in bundles of the same kind of
 source, result and reason. Where one context entry shuts out two thousand
-connections, that is one line. It explains every facility a finding names and
-the stores the cells list, up to --max-facilities; --facility adds others.
+connections, that is one line. It explains the facilities --facility and
+--explain ask for first, then every facility a finding names, then the stores
+the cells list, up to --max-facilities, and the page says how many it explains
+for each reason. Type an id it does not explain and it says so, with the
+'fft network reach' line that explains it.
+
+--explain takes a selector as 'fft network coverage --from' does: role:<name>,
+or type:<TYPE>, <field>=<value> and facility ids, comma-separated, which all
+must match; repeat it for any of them. Each explained facility adds a few
+kilobytes to the page, and stderr says how large it is.
+
+With a config file, it lists each suppression in force: the rule, what it
+matches, its reason, its until date and how many findings it suppressed, which
+add up to the header's count. One whose date is within 30 days of the day the
+page is opened is marked; expired ones, which suppress nothing, are listed apart.
 
   fft network report
   fft network report --facility BER-01 --out gaps.html
+  fft network report --explain role:hub --explain type:SUPPLIER
   fft network report -o json | jq '.coverage[] | select(.kind == "hub")'
 
-Every number is the check's own, from the same snapshot and fft-network.yaml;
-the page only draws them. It is one file with nothing to fetch: it needs no
-server, works offline, and its Content-Security-Policy forbids it any request.
+Every number is the check's own, from the same snapshot and config file; the
+page only draws them, and names the config file (and any base it extends) it
+was drawn with. It is one file with nothing to fetch: it needs no server, works
+offline, and its Content-Security-Policy forbids it any request.
 
 The report holds the tenant's network, as the snapshot does. It is written
 next to the snapshot, in the cache directory, readable by its owner only; keep
@@ -58,6 +89,7 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 		configPath    string
 		out           string
 		facilities    []string
+		explain       []string
 		maxFacilities int
 	)
 
@@ -78,6 +110,10 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 			if maxFacilities < 1 {
 				return exitcode.UsageError{Err: fmt.Errorf("--max-facilities must be at least 1, not %d", maxFacilities)}
 			}
+			ends, err := parseExplain(explain)
+			if err != nil {
+				return err
+			}
 			path, err := snapshotPath(deps, snapshot)
 			if err != nil {
 				return err
@@ -89,15 +125,20 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 			n := network.New(s)
 
 			cfg := network.DefaultConfig()
+			opts := network.ViewOptions{FFTVersion: buildinfo.Version, MaxFacilities: maxFacilities}
 			lf, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"), n)
 			if err != nil {
 				return err
 			}
 			if lf != nil {
-				cfg = lf.Settings(time.Now())
+				// One clock for both halves, so a suppression is in force or
+				// expired, never both or neither.
+				now := time.Now()
+				cfg = lf.Settings(now)
+				opts.ExpiredSuppressions = lf.ExpiredSuppressions(now)
+				opts.ConfigFile, opts.ConfigBase = reportConfigNames(lf)
 			}
 
-			opts := network.ViewOptions{FFTVersion: buildinfo.Version, MaxFacilities: maxFacilities}
 			for _, ref := range facilities {
 				i, ok := n.Locate(ref)
 				if !ok {
@@ -105,6 +146,11 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 				}
 				opts.Facilities = append(opts.Facilities, i)
 			}
+			picked, err := selectExplained(deps, n, cfg, path, explain, ends)
+			if err != nil {
+				return err
+			}
+			opts.Facilities = append(opts.Facilities, picked...)
 
 			v := n.View(cfg, opts)
 			page, err := network.RenderReport(v)
@@ -112,6 +158,7 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 			describeReport(deps, v)
+			describeExplained(deps, v, len(page), len(explain) > 0)
 			describeSkipped(deps, v.Skipped)
 
 			if out == "-" {
@@ -149,6 +196,9 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 	f.StringVar(&out, "out", "", "Write the page here instead of next to the snapshot; '-' prints it on stdout")
 	f.StringArrayVar(&facilities, "facility", nil,
 		"Explain this facility's connections too, by tenant id or platform id (repeatable)")
+	f.StringArrayVar(&explain, "explain", nil,
+		"Explain the connections of every facility this selector picks too: role:<name>, or type:<TYPE>, "+
+			"<field>=<value> and facility ids, comma-separated, which all must match (repeat for any of them)")
 	f.IntVar(&maxFacilities, "max-facilities", network.DefaultMaxFacilities,
 		"Explain at most this many facilities' connections")
 	f.StringVar(&snapshot, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
@@ -167,6 +217,28 @@ func reportPathFor(path string) string {
 		}
 	}
 	return path + ".report.html"
+}
+
+// reportConfigNames is how the page names the config file and the base it
+// extends: the file as --config gave it, the base as its extends: wrote it.
+// The page is a file people pass around, so neither is made absolute, which
+// would carry the user's home directory along; an absolute --config is named
+// by its file name for the same reason.
+func reportConfigNames(lf *network.LoadedFile) (file, base string) {
+	file = lf.Path
+	if filepath.IsAbs(file) {
+		file = filepath.Base(file)
+	}
+	if lf.Base == "" {
+		return file, ""
+	}
+	// Base is the config's directory joined with what extends: says, so this
+	// takes the join back off.
+	rel, err := filepath.Rel(filepath.Dir(lf.Path), lf.Base)
+	if err != nil {
+		return file, filepath.Base(lf.Base)
+	}
+	return file, filepath.ToSlash(rel)
 }
 
 // enclosingRepo is the root of the git working tree path would be written
@@ -205,5 +277,133 @@ func describeReport(deps *Deps, v network.View) {
 		deps.Printer.Notef("It explains the connections of %d facilities; %d more are left out "+
 			"(--max-facilities), and fft network reach --to <facility> explains any of them.",
 			len(v.Neighbourhoods), v.Omitted)
+	}
+	describeSourcesLeftOut(deps, v)
+}
+
+// maxSourcesNamed is how many left-out heatmap sources stderr names; the page
+// names them all.
+const maxSourcesNamed = 10
+
+// describeSourcesLeftOut names the heatmap sources the page has no matrix for,
+// so a source missing from its picker is never taken for one it forgot.
+//
+// A source is named by the --from argument that measures it, not by its label: a
+// role's label is a bare name that --from reads as a facility id, and
+// 'coverage --from xd' answers an empty table with exit 0 instead of an error.
+func describeSourcesLeftOut(deps *Deps, v network.View) {
+	if len(v.SourcesOmitted) > 0 {
+		names := leftOutNames(v.SourcesOmitted, true)
+		if len(names) > maxSourcesNamed {
+			names = append(names[:maxSourcesNamed:maxSourcesNamed], "…")
+		}
+		deps.Printer.Notef("The heatmap shows %d sources on their own; %d more are left out, and "+
+			"fft network coverage --from <source> measures any of them: %s.",
+			network.MaxSourceMatrices, len(v.SourcesOmitted), strings.Join(names, "; "))
+	}
+	if len(v.SourcesUnread) > 0 {
+		deps.Printer.Notef("The heatmap has no view of %s: the snapshot's scope did not read their connections.",
+			strings.Join(leftOutNames(v.SourcesUnread, false), "; "))
+	}
+}
+
+// leftOutNames is each source as its --from argument (with the flag, when
+// asked), or, where it has no portable spelling, as its label and what to name
+// by hand.
+func leftOutNames(sources []network.LeftOutSource, flag bool) []string {
+	out := make([]string, len(sources))
+	for i, s := range sources {
+		switch {
+		case s.From != "" && flag:
+			out[i] = "--from " + s.From
+		case s.From != "":
+			out[i] = s.From
+		case s.Group == network.SourceGroupExpectations:
+			out[i] = s.Label + " (the sources its reachableFrom names)"
+		default:
+			out[i] = s.Label + " (no --from spelling: name its facilities)"
+		}
+	}
+	return out
+}
+
+// parseExplain reads --explain: each value one selector, its items
+// comma-separated and read as --from reads them, so that a selector means the
+// same in every command that takes one.
+func parseExplain(values []string) ([]network.ConnectionEnd, error) {
+	ends := make([]network.ConnectionEnd, 0, len(values))
+	for _, v := range values {
+		// The same CSV reading pflag gives --from, so a quoted item may hold a comma.
+		items, err := csv.NewReader(strings.NewReader(v)).Read()
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, exitcode.UsageError{Err: fmt.Errorf("--explain %q: %w", v, err)}
+		}
+		end, err := parseEndFlag("--explain", items)
+		if err != nil {
+			return nil, err
+		}
+		ends = append(ends, end)
+	}
+	return ends, nil
+}
+
+// selectExplained is the facilities each --explain selector picks, in the order
+// given. A selector is refused the way 'fft network coverage --from' refuses it,
+// and one that picks nothing is said on stderr: it is no mistake, but a page
+// that explains nothing more looks like one.
+func selectExplained(deps *Deps, n *network.Network, cfg network.Config, path string,
+	values []string, ends []network.ConnectionEnd) ([]int, error) {
+	var picked []int
+	for k, end := range ends {
+		for _, id := range end.Facilities {
+			if _, ok := n.Locate(id); !ok {
+				return nil, exitcode.UsageError{Err: fmt.Errorf("--explain %q: %s is not a facility in the snapshot %s",
+					values[k], id, path)}
+			}
+		}
+		sel, err := n.Selected(cfg, end)
+		if errors.Is(err, network.ErrBadQuery) {
+			return nil, exitcode.UsageError{Err: fmt.Errorf("--explain %q: %w", values[k], err)}
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(sel) == 0 {
+			deps.Printer.Notef("--explain %s picks no facility.", values[k])
+		}
+		picked = append(picked, sel...)
+	}
+	return picked, nil
+}
+
+// largePage is the size past which a report is slow to open. The page is one
+// file a browser parses whole, and each explained facility adds a few kilobytes.
+const largePage = 10 * 1000 * 1000
+
+// describeExplained says on stderr which facilities the page explains, by why,
+// and how large the page is: a selector such as --explain role:store can make a
+// page a browser struggles to open.
+func describeExplained(deps *Deps, v network.View, size int, explain bool) {
+	e := v.Explained
+	explained := "1 facility"
+	if len(v.Neighbourhoods) != 1 {
+		explained = fmt.Sprintf("%d facilities", len(v.Neighbourhoods))
+	}
+	deps.Printer.Notef("The page explains the connections of %s: %d asked for, %d a finding names, "+
+		"%d a coverage cell lists. It is %s.", explained, e.Asked, e.Findings, e.Cells, byteSize(size))
+	if explain && size > largePage {
+		deps.Printer.Notef("A page this large is slow to open; a narrower --explain or a lower --max-facilities makes it smaller.")
+	}
+}
+
+// byteSize spells a size in bytes the way a file manager does, in powers of 1000.
+func byteSize(n int) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprintf("%d bytes", n)
+	case n < 1000*1000:
+		return fmt.Sprintf("%.1f kB", float64(n)/1000)
+	default:
+		return fmt.Sprintf("%.1f MB", float64(n)/1000/1000)
 	}
 }
