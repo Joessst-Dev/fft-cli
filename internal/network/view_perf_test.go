@@ -42,6 +42,18 @@ var _ = Describe("a large network's view", func() {
 		Expect(digest(parallel)).To(Equal(digest(serial)))
 	})
 
+	It("is the same bytes when the transit walks run in batches smaller than the transit times", func() {
+		DeferCleanup(network.SetWorkers(1))
+		_, _, serial := viewOf(midShape)
+		// Two at a time: the walks at the transit times need several batches,
+		// each folded before the next, so a batch boundary must not show.
+		restore := network.SetWorkers(2)
+		DeferCleanup(restore)
+		_, _, batched := viewOf(midShape)
+
+		Expect(digest(batched)).To(Equal(digest(serial)))
+	})
+
 	It("is the same bytes every time", func() {
 		_, _, first := viewOf(midShape)
 		_, _, second := viewOf(midShape)
