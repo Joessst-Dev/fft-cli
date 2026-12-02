@@ -363,8 +363,9 @@ it, slowest first with each one's fastest transit (up to 20), apart from the sto
 reached at all, and counts the ones only an untimed connection reaches; columns fold at a
 limit only where they agree within it. The check's flags stay with the stores not reached at
 all, which the check judges at any transit time. Under `-o json`, `transitLimits` are the
-limits, each matrix's `within[k].have` its counts at `transitLimits[k]`, and a cell's
-`transit`, `untimed` and `beyond` the range, the untimed count and the slow stores.
+limits, each matrix's `within[k].have` its counts at `transitLimits[k]` and `within[k].folds`
+its folds there, `transitLimitsLeftOut` the expectations' limits the cap of 8 left out, and a
+cell's `transit`, `untimed` and `beyond` the range, the untimed count and the slow stores.
 
 With a config file, a Suppressed section lists each suppression in force with what it
 matches, its reason, its `until` date and how many findings it suppressed, marks one whose
