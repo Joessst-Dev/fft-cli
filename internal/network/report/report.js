@@ -405,14 +405,19 @@
         g.shown = g.all.filter(function (i) { return matches(list[i], q) && (!fresh || isNew(list[i])); });
         // What is resolved is no news of the kind "only new" asks for.
         g.resolvedShown = fresh ? [] : g.resolved.filter(function (f) { return matches(f, q); });
+        // The findings cut to keep the page small are still resolved: when
+        // nothing narrows the list they count, as drawResolved counts them, so
+        // the status line and the list's own heading agree on the number.
+        var rs = g.resolvedShown.length;
+        if (!fresh && rs === g.resolved.length) rs += g.resolvedCut;
         var narrowed = q || fresh;
         var visible = (!only || only === g.rule) && (!narrowed || g.shown.length > 0 || g.resolvedShown.length > 0);
         g.node.hidden = !visible;
         // The resolved list is searched too, so what it matches is counted: a
         // search that finds only a resolved finding must not say "0 matching".
         g.matched.textContent = narrowed ? units(g.shown.length, "matching") +
-          (g.resolvedShown.length ? ", " + units(g.resolvedShown.length, "resolved") : "") : "";
-        if (visible) { total += g.shown.length; resolved += g.resolvedShown.length; }
+          (g.resolvedShown.length ? ", " + units(rs, "resolved") : "") : "";
+        if (visible) { total += g.shown.length; resolved += rs; }
         // A filter or search names what the reader wants to see: show it open.
         if (visible && (only || narrowed)) g.node.open = true;
         g.drawn = false;
