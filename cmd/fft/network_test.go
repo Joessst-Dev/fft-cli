@@ -1595,4 +1595,107 @@ expect:
 			Expect(d).To(HaveKeyWithValue("suppressions", BeNumerically("==", 1)))
 		})
 	})
+
+	// The report's comparison is check --baseline's, run on the same Report:
+	// these hold the two commands to the same counts, refusal and words.
+	Describe("--baseline", func() {
+		without := func(edgeIDs ...string) *network.Snapshot {
+			s := gappySnapshot()
+			s.Edges = slices.DeleteFunc(s.Edges, func(e network.Edge) bool { return slices.Contains(edgeIDs, e.ID) })
+			return s
+		}
+		// keep is what CI kept of an earlier check of s. It leaves the harness
+		// fresh, so what a spec reads afterwards is its own run's output.
+		keep := func(s *network.Snapshot) string {
+			GinkgoHelper()
+			Expect(network.Save(path, s)).To(Succeed())
+			c.run("network", "check", "--snapshot", path, "-o", "json")
+			file := filepath.Join(GinkgoT().TempDir(), "check.json")
+			Expect(os.WriteFile(file, []byte(c.out()), 0o600)).To(Succeed())
+			c = newCLI()
+			return file
+		}
+		type report struct {
+			FindingList []struct{ Rule, Subject, Baseline string }
+			Baseline    *struct {
+				Source   string
+				Counts   network.BaselineCounts
+				Resolved []struct{ Rule, Subject string }
+			}
+		}
+
+		When("one finding is new, one unchanged and one resolved", func() {
+			var baseline string
+			BeforeEach(func() {
+				// Without s1 BER-11 has no source at all; without o1 nothing
+				// leads to OLD-01 any more.
+				baseline = keep(gappySnapshot())
+				Expect(network.Save(path, without("s1", "o1"))).To(Succeed())
+			})
+
+			It("counts under -o json what 'fft network check --baseline' counts, and exits 0", func() {
+				Expect(c.run("network", "check", "--snapshot", path, "--baseline", baseline, "-o", "json")).
+					To(Equal(exitcode.ProblemsFound))
+				var checked struct{ Counts network.BaselineCounts }
+				Expect(json.Unmarshal([]byte(c.out()), &checked)).To(Succeed())
+				Expect(checked.Counts).To(Equal(network.BaselineCounts{New: 1, Unchanged: 1, Resolved: 1}), "the spec's premise")
+				c = newCLI()
+
+				Expect(c.run("network", "report", "--snapshot", path, "--baseline", baseline, "-o", "json")).
+					To(Equal(exitcode.OK), "the report draws; the check is the gate")
+
+				var v report
+				Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+				Expect(v.Baseline).NotTo(BeNil())
+				Expect(v.Baseline.Counts).To(Equal(checked.Counts))
+				// The page is passed around: an absolute path is named by its file.
+				Expect(v.Baseline.Source).To(Equal("check.json"))
+				Expect(v.Baseline.Resolved).To(HaveLen(1))
+				Expect(v.Baseline.Resolved[0].Rule).To(Equal("offline-ref"))
+				Expect(v.Baseline.Resolved[0].Subject).To(Equal("OLD-01"))
+				marked := map[string]string{}
+				for _, f := range v.FindingList {
+					marked[f.Rule+" "+f.Subject] = f.Baseline
+				}
+				Expect(marked).To(Equal(map[string]string{
+					"no-source BER-11":     network.BaselineNew,
+					"peer-coverage BER-11": network.BaselineUnchanged,
+				}))
+			})
+
+			It("counts on stderr in the words of 'fft network check --baseline'", func() {
+				Expect(c.run("network", "report", "--snapshot", path, "--baseline", baseline)).To(Equal(exitcode.OK))
+
+				Expect(c.errOut()).To(ContainSubstring("Baseline " + baseline + ": 1 new, 1 resolved, 1 unchanged."))
+				Expect(c.out()).To(Equal(filepath.Join(dir, "s.report.html")+"\n"), "stdout is still the page's path")
+			})
+		})
+
+		It("exits as 'fft network check' does, with its message, for a baseline it cannot match", func() {
+			bad := tempFile(`[{"rule":"from-the-future","subject":"BER-01"}]`)
+			checkCode := c.run("network", "check", "--snapshot", path, "--baseline", bad)
+			checkErr := c.errOut()
+			Expect(checkCode).To(Equal(exitcode.Config), "the spec's premise")
+			c = newCLI()
+
+			Expect(c.run("network", "report", "--snapshot", path, "--baseline", bad)).To(Equal(checkCode))
+
+			Expect(c.errOut()).To(Equal(checkErr))
+			Expect(c.out()).To(BeEmpty())
+			Expect(filepath.Join(dir, "s.report.html")).NotTo(BeAnExistingFile(), "it refuses before drawing anything")
+		})
+
+		It("leaves the report as it was without the flag", func() {
+			Expect(c.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
+
+			var v map[string]any
+			Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+			Expect(v).NotTo(HaveKey("baseline"))
+			Expect(v["findingList"]).NotTo(BeEmpty())
+			for _, f := range v["findingList"].([]any) {
+				Expect(f).NotTo(HaveKey("baseline"))
+			}
+			Expect(c.errOut()).NotTo(ContainSubstring("Baseline"))
+		})
+	})
 })

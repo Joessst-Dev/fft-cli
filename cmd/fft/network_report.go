@@ -78,9 +78,17 @@ add up to the header's count. One whose date is within 30 days of the day the
 page is opened is marked; expired ones, which suppress nothing, are listed apart.
 
   fft network report
+  fft network report --baseline check.json
   fft network report --facility BER-01 --out gaps.html
   fft network report --explain role:hub --explain type:SUPPLIER
   fft network report -o json | jq '.coverage[] | select(.kind == "hub")'
+
+With --baseline, the page is set against an earlier check as 'fft network
+check --baseline' sets it, by the same rules: the header counts what is new and
+resolved since that file, each new finding is marked, each rule folds away the
+findings it no longer makes, and a filter shows only the new ones. Each
+expectation counts its new and resolved findings. A baseline it cannot match is
+refused with exit 3, as the check refuses it.
 
 Every number is the check's own, from the same snapshot and config file; the
 page only draws them, and names the config file (and any base it extends) it
@@ -102,6 +110,7 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 		facilities    []string
 		explain       []string
 		maxFacilities int
+		baseline      string
 	)
 
 	cmd := &cobra.Command{
@@ -124,6 +133,14 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 			ends, err := parseExplain(explain)
 			if err != nil {
 				return err
+			}
+			// Read before the snapshot, as 'check --baseline' does: a baseline
+			// that cannot be matched fails at once, with the check's own error.
+			var base *network.Baseline
+			if baseline != "" {
+				if base, err = network.ReadBaseline(baseline); err != nil {
+					return err
+				}
 			}
 			path, err := snapshotPath(deps, snapshot)
 			if err != nil {
@@ -162,6 +179,9 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 			opts.Facilities = append(opts.Facilities, picked...)
+			if base != nil {
+				opts.Baseline, opts.BaselineSource = base, pageName(base.Path)
+			}
 
 			v := n.View(cfg, opts)
 			page, err := network.RenderReport(v)
@@ -169,6 +189,9 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 			describeReport(deps, v)
+			if b := v.Baseline; b != nil {
+				describeBaseline(deps, base.Path, b.Counts, b.NotCompared, b.NowSuppressed)
+			}
 			describeExplained(deps, v, len(page), len(explain) > 0)
 			describeSkipped(deps, v.Skipped)
 
@@ -214,6 +237,8 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 		"Explain at most this many facilities' connections")
 	f.StringVar(&snapshot, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
 	f.StringVar(&configPath, "config", network.DefaultConfigFile, "The config file to follow, when it exists")
+	f.StringVar(&baseline, "baseline", "",
+		"Compare with the output of an earlier check, and mark what changed")
 
 	return cmd
 }
@@ -236,10 +261,7 @@ func reportPathFor(path string) string {
 // would carry the user's home directory along; an absolute --config is named
 // by its file name for the same reason.
 func reportConfigNames(lf *network.LoadedFile) (file, base string) {
-	file = lf.Path
-	if filepath.IsAbs(file) {
-		file = filepath.Base(file)
-	}
+	file = pageName(lf.Path)
 	if lf.Base == "" {
 		return file, ""
 	}
@@ -250,6 +272,16 @@ func reportConfigNames(lf *network.LoadedFile) (file, base string) {
 		return file, filepath.Base(lf.Base)
 	}
 	return file, filepath.ToSlash(rel)
+}
+
+// pageName is how the page names a file the user gave on the command line: as
+// given, or by its file name when that was absolute, which would carry the
+// user's home directory into a file people pass around.
+func pageName(path string) string {
+	if filepath.IsAbs(path) {
+		return filepath.Base(path)
+	}
+	return path
 }
 
 // enclosingRepo is the root of the git working tree path would be written
