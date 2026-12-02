@@ -45,6 +45,10 @@ type ViewExpectation struct {
 	// Skipped is why the check could not judge it, when it could not: Holds is
 	// then zero, for a store it did not judge is not one that holds.
 	Skipped string `json:"skipped,omitempty"`
+	// Baseline counts its findings by what the baseline says of them, when the
+	// view was compared with one: the expect rule's share of
+	// ViewBaseline.Counts, findings rather than stores, as the comparison counts.
+	Baseline *BaselineCounts `json:"baseline,omitempty"`
 }
 
 // ViewExpectStore is one store an expectation fails.
