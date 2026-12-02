@@ -1151,6 +1151,54 @@ var _ = Describe("fft network report", func() {
 		Expect(v.Facilities).To(HaveKeyWithValue("OLD-01", HaveField("Name", "Old Town")))
 	})
 
+	It("counts under -o json each expectation's fails as 'fft network check -o json' reports its findings", func() {
+		config := filepath.Join(dir, "fft-network.yaml")
+		Expect(os.WriteFile(config, []byte(`version: 1
+expect:
+  - name: reached
+    for: {role: store}
+    reachableFrom: {role: hub, atLeast: 1}
+  - name: supplied
+    for: {role: store}
+    reachableFrom: {role: supplier, atLeast: 1}
+  - name: from-hub-01
+    for: {role: store}
+    reachableFrom: {facilities: [HUB-01], atLeast: 1}
+suppress:
+  - {rule: from-hub-01, facility: BER-11, reason: second route at go-live, until: 2099-01-15}
+`), 0o600)).To(Succeed())
+
+		Expect(c.run("network", "check", "--snapshot", path, "--config", config, "-o", "json")).To(Equal(exitcode.ProblemsFound))
+		var checked []network.Finding
+		Expect(json.Unmarshal([]byte(c.out()), &checked)).To(Succeed())
+		failing := map[string]map[string]bool{}
+		for _, f := range checked {
+			if name, ok := f.Evidence["expectation"].(string); ok && f.Rule == network.RuleExpect {
+				if failing[name] == nil {
+					failing[name] = map[string]bool{}
+				}
+				failing[name][f.Subject] = true
+			}
+		}
+
+		c = newCLI()
+		Expect(c.run("network", "report", "--snapshot", path, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
+		var v network.View
+		Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+
+		type counts struct{ Targets, Holds, Fails, Suppressed int }
+		got := map[string]counts{}
+		for _, e := range v.Expectations {
+			got[e.Name] = counts{e.Targets, e.Holds, e.Fails, e.Suppressed}
+			Expect(e.Fails).To(Equal(len(failing[e.Name])), e.Name)
+		}
+		Expect(got).To(Equal(map[string]counts{
+			"reached":     {Targets: 11, Holds: 10, Fails: 1},
+			"supplied":    {Targets: 11, Holds: 11},
+			"from-hub-01": {Targets: 11, Holds: 10, Suppressed: 1},
+		}))
+	})
+
 	It("says where the page went on stderr under -o json, so an agent can hand it over", func() {
 		Expect(c.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
 

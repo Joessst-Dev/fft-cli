@@ -350,6 +350,16 @@ facilities share one heatmap. An expectation that names a role is that role's he
 The page carries at most 50 of these; it and stderr name the sources it leaves out, and the
 sources the snapshot's scope did not read.
 
+With a config file, an Expectations section lists every expectation in force, the base
+file's included, once each: the stores it is about, what it requires, the kinds of order a
+`profiles:` scopes it to, and how many stores hold and fail it, the failing ones first and
+the rest folded away. The counts are the `expect` findings `check` reports: a store fails
+when it has an unsuppressed finding of that expectation, and holds when it has none. Its
+details list each failing store with the finding's detail ("HUB-02 does not reach it"),
+a suppressed failure marked as such with the suppression's reason, and an expectation the
+check could not judge (a `maxCost` without one currency, a scope that left its sources
+unread, `profiles:` that match no kind of order) is marked not checked, holding for none.
+
 With a config file, a Suppressed section lists each suppression in force with what it
 matches, its reason, its `until` date and how many findings it suppressed, marks one whose
 date is within 30 days of the day the page is opened, and lists expired ones apart.
@@ -420,6 +430,13 @@ largest bundles. A store `--max-facilities` left out keeps only the `reach` comm
   `findingList` is every finding of the check once, in its order, with the fields
   `check -o json` prints (an evidence list the check keeps whole is cut to 10, and
   `cut[key]` counts the rest).
+  `expectations[]` are the config's expectations in file order, each with `name`, `for`,
+  `requires`, `targets`, `holds`, `fails` and `suppressed`; `scoped` and `profiles`
+  (indices into `profiles`) when it has `profiles:`; `source`, the matrix of its sources;
+  `skipped` with the reason when the check could not judge it; and `stores`, at most 100
+  failing ones (`more` counts the rest), each with `findings` (indices into
+  `findingList`) and `suppressed` (`detail`, `profiles`, and `by`, an index into
+  `suppressions`).
   Give the user the page's path to open.
 - It sends no request and exits 0 whatever it shows; `check` is the gate.
 - The page is the tenant's network, like the snapshot: never put it in a repository or

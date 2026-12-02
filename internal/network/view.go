@@ -77,6 +77,10 @@ type View struct {
 	// which suppress nothing and are listed so they are renewed or removed.
 	Suppressions        []ViewSuppression `json:"suppressions,omitempty"`
 	ExpiredSuppressions []ViewSuppression `json:"expiredSuppressions,omitempty"`
+	// Expectations are the config's expectations in force, base file's
+	// included, in the file's order, each with the stores it holds and fails
+	// for as the check's expect findings count them.
+	Expectations []ViewExpectation `json:"expectations,omitempty"`
 	// Skipped are the rules the check could not run on this snapshot, or ran on
 	// part of it only, whose zero in Findings is not "found nothing".
 	Skipped []Skipped `json:"skipped,omitempty"`
@@ -496,6 +500,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	n.explainMissed(&v, r, members)
 	n.listFindings(&v, r, name)
 	v.Suppressions, v.ExpiredSuppressions = viewSuppressions(cfg.Suppress, r.SuppressedBy, opts.ExpiredSuppressions)
+	n.viewExpectations(&v, cfg, r)
 
 	// The findings come sorted by rule, so each facility's rules do too.
 	for _, f := range r.Findings {

@@ -815,13 +815,11 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 	for _, exp := range cfg.Expect {
 		// The facilities the expectation is about come first: has is judged on
 		// them even when the reach part cannot be.
-		forSet, ok := r.roleSet(exp.For.Role)
+		targets, ok := n.expectTargets(exp, r)
 		if !ok {
 			out = append(out, undefinedRole(exp, exp.For.Role))
 			continue
 		}
-		targets := forSet.Clone()
-		targets.And(n.Select(&Selector{Where: exp.For.Where}))
 		out = append(out, n.expectHas(exp, targets)...)
 		if !exp.ReachableFrom.given() {
 			continue
@@ -899,6 +897,20 @@ func (n *Network) expectations(cfg Config, r Report) ([]Finding, []Skipped) {
 		out = append(out, n.overReached(exp, profiles, sources, targets, counts)...)
 	}
 	return out, skipped
+}
+
+// expectTargets is the facilities exp is about: the members of its for role
+// that its for.where picks. ok is false when the role is undefined. A report
+// counts an expectation's holds from this same set, so the two cannot differ
+// on which stores it is about.
+func (n *Network) expectTargets(exp Expectation, r Report) (targets Bitset, ok bool) {
+	forSet, ok := r.roleSet(exp.For.Role)
+	if !ok {
+		return nil, false
+	}
+	targets = forSet.Clone()
+	targets.And(n.Select(&Selector{Where: exp.For.Where}))
+	return targets, true
 }
 
 // overReached is the findings for an expectation's upper bound: the facilities
