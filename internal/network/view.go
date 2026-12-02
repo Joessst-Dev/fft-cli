@@ -59,6 +59,13 @@ type View struct {
 	// connections were not read would show stores it does reach as missed.
 	SourcesOmitted []LeftOutSource `json:"sourcesOmitted,omitempty"`
 	SourcesUnread  []LeftOutSource `json:"sourcesUnread,omitempty"`
+	// TransitLimits are the "reached within N days" the heatmap offers besides
+	// any transit time, ascending; every matrix's Within has one entry per limit.
+	// Empty when no connection of the matrices' sources has a transit time.
+	// TransitLimitsLeftOut are the limits the expectations use that
+	// MaxTransitLimits left out.
+	TransitLimits        []float64 `json:"transitLimits,omitempty"`
+	TransitLimitsLeftOut []float64 `json:"transitLimitsLeftOut,omitempty"`
 
 	// Findings counts the check's findings by rule; Suppressed is how many a
 	// suppression accepted, shown so that a report cannot hide them either.
@@ -236,6 +243,8 @@ type CoverageMatrix struct {
 	// folds in order of their first. The page draws a fold as one column, as
 	// 'fft network coverage' prints such rows as one line.
 	Folds [][]int `json:"folds,omitempty"`
+	// Within is the matrix counted at each of [View.TransitLimits], in order.
+	Within []WithinLimit `json:"within,omitempty"`
 }
 
 // Cell is one peer group and one kind of order.
@@ -256,6 +265,17 @@ type Cell struct {
 	// A per-source matrix leaves it zero: which findings flag a store for one
 	// hub, role or set is not decided here yet.
 	Flagged int `json:"flagged,omitempty"`
+	// Transit is, over the reached stores, the smallest and the largest transit
+	// at which the source reaches them, and Untimed counts the reached stores
+	// only connections without a transit time lead to: [CoverageRow.Transit]
+	// and [CoverageRow.Untimed], for the cell's group and kind of order.
+	Transit *Transit `json:"transit,omitempty"`
+	Untimed int      `json:"untimed,omitempty"`
+	// Beyond are the reached stores with a transit time some transit limit
+	// leaves out, slowest first, up to MaxBeyond: at a limit, the first
+	// Have-Within.Have-Untimed of them (as many as are listed) are the stores
+	// reached only beyond it, and the untimed ones are too.
+	Beyond []BeyondStore `json:"beyond,omitempty"`
 }
 
 // ViewFinding is one finding of the check, embedded so that its fields are the
@@ -503,6 +523,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	}
 
 	members := n.sourceMatrices(&v, cfg, r)
+	within := n.transitFilter(&v, cfg, r, reached, members)
 
 	n.explain(&v, r, opts)
 	n.explainMissed(&v, r, members)
@@ -519,6 +540,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		v.Facilities[f.Subject] = vf
 	}
 	foldColumns(&v)
+	foldWithin(&v, within)
 	return v
 }
 

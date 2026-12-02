@@ -1325,6 +1325,53 @@ expect:
 		}
 	})
 
+	It("counts each per-source matrix within a transit limit as 'fft network coverage --max-transit-days' does", func() {
+		s := gappySnapshot()
+		s.Facilities = append(s.Facilities, network.Facility{ID: "id-HUB-02", TenantFacilityID: "HUB-02",
+			Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE"})
+		s.Edges[0].Transit = &network.Transit{Min: 1, Max: 1}
+		// HUB-02 reaches BER-01 to BER-04 in a day and the rest of Berlin in four.
+		s.Edges = append(s.Edges,
+			network.Edge{ID: "h2-fast", Source: "id-HUB-02", Target: network.Target{Type: network.TypeManaged,
+				ExcludedFacilities: []string{"id-BER-05", "id-BER-06", "id-BER-07", "id-BER-08", "id-BER-09", "id-BER-10", "id-BER-11"}},
+				Transit: &network.Transit{Min: 1, Max: 1}},
+			network.Edge{ID: "h2-slow", Source: "id-HUB-02", Target: network.Target{Type: network.TypeManaged},
+				Transit: &network.Transit{Min: 3, Max: 4}})
+		Expect(network.Save(path, s)).To(Succeed())
+		Expect(c.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
+		var v network.View
+		Expect(json.Unmarshal([]byte(c.out()), &v)).To(Succeed())
+		li := slices.Index(v.TransitLimits, 2)
+		Expect(li).To(BeNumerically(">=", 0), "%v", v.TransitLimits)
+
+		checked := 0
+		for _, m := range v.Coverage {
+			if m.From == "" {
+				continue
+			}
+			c.stderr.Reset()
+			c.stdout.Reset()
+			Expect(c.run("network", "coverage", "--snapshot", path, "--from", m.From,
+				"--max-transit-days", "2", "--missing", "-o", "json")).To(Equal(exitcode.OK), m.Source)
+			var rows []network.CoverageRow
+			Expect(json.Unmarshal([]byte(c.out()), &rows)).To(Succeed(), m.Source)
+			Expect(rows).To(HaveLen(1), m.Source)
+			cell := m.Cells[0][0]
+			within := m.Within[li].Have[0][0]
+			Expect(within).To(Equal(rows[0].Reached), m.Source)
+			named := slices.Clone(cell.Missing)
+			for _, b := range cell.BeyondAt(within) {
+				named = append(named, b.Store)
+			}
+			Expect(named).To(ConsistOf(rows[0].Missing), m.Source)
+			checked++
+		}
+		Expect(checked).To(Equal(2))
+		hub2 := v.Coverage[slices.IndexFunc(v.Coverage, func(m network.CoverageMatrix) bool { return m.Source == "hub:HUB-02" })]
+		Expect(hub2.Within[li].Have[0][0]).To(Equal(4))
+		Expect(hub2.Cells[0][0].BeyondAt(4)).To(HaveLen(7), "BER-05 to BER-11, reached in four days")
+	})
+
 	It("says on stderr which sources the heatmap has no matrix of, when there are too many to carry", func() {
 		s := gappySnapshot()
 		for i := 1; i <= network.MaxSourceMatrices+1; i++ {
