@@ -46,7 +46,8 @@ maxTransitDays the config's expectations use, up to 8 (the expectations' first).
 At any transit time a cell shows its transit range ("1-2 d"); at a limit, its
 detail lists the stores reached only beyond it, each with its fastest transit,
 apart from the stores not reached at all. The check's flags stay with the
-stores not reached at all, which the check judges at any transit time.
+stores not reached at all, which the check judges at any transit time: a store
+reached only beyond the limit carries no flag.
 
 The header says when the snapshot was taken, in UTC and how long ago (worked
 out when the page is opened, so the file itself holds no clock time), its
