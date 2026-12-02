@@ -738,8 +738,11 @@
   // matrix is of, by CoverageMatrix.source, and the cell. A cell is [peer,
   // profile], by index, whether its column is folded or not, so it stays the
   // same cell when the reader folds or unfolds the columns. expanded says every
-  // kind of order has a column of its own.
-  var state = { source: view.coverage[0].source, cell: null, expanded: false };
+  // kind of order has a column of its own. limit is the transit limit the cells
+  // count at, an index into view.transitLimits; -1 is any transit time. It
+  // stays when the source changes, as a promise is the reader's question, not
+  // the source's.
+  var state = { source: view.coverage[0].source, cell: null, expanded: false, limit: -1 };
   var heat = el("section", { class: "card" });
   app.appendChild(heat);
   var detail = el("section", { class: "card", id: "detail" });
@@ -811,8 +814,15 @@
   // in every group (CoverageMatrix.folds), as 'fft network coverage' prints
   // such rows as one line; expanded, each has its own, as it had before folding.
   function columns(m) {
-    if (state.expanded || !m.folds) return view.profiles.map(function (p, k) { return [k]; });
-    return m.folds;
+    var folds = foldsOf(m);
+    if (state.expanded || !folds) return view.profiles.map(function (p, k) { return [k]; });
+    return folds;
+  }
+  // foldsOf are the matrix's folds at the chosen limit: a column that misses
+  // the same stores at any transit time may not within two days.
+  function foldsOf(m) {
+    var w = within(m);
+    return w ? w.folds : m.folds;
   }
   function columnOf(m, pi) {
     var cols = columns(m);
@@ -849,11 +859,64 @@
   // foldToggle unfolds the columns, and folds them back; a matrix whose
   // columns all differ has nothing to fold and gets none.
   function foldToggle(m) {
-    if (!m.folds || m.folds.length === view.profiles.length) return null;
+    var folds = foldsOf(m);
+    if (!folds || folds.length === view.profiles.length) return null;
     var b = el("button", { type: "button", class: "toggle", "aria-pressed": String(state.expanded),
       text: "Show every profile" });
     b.addEventListener("click", function () { state.expanded = !state.expanded; drawHeat(); drawDetail(); });
     return b;
+  }
+
+  // --- Transit limits ---------------------------------------------------------
+
+  // within is the matrix counted at the chosen transit limit
+  // (CoverageMatrix.within), or null at any transit time.
+  function within(m) { return state.limit >= 0 && m.within ? m.within[state.limit] : null; }
+  function limitDays() { return view.transitLimits[state.limit]; }
+  // daysText is a transit time as the page writes it; the number in a command
+  // is the limit as JavaScript prints it, which round-trips, where num rounds.
+  function daysText(d) { return units(d, d === 1 ? "day" : "days"); }
+  function limitArg() { return String(limitDays()); }
+  // transitText is a cell's transit range, as 'fft network coverage' prints a
+  // row's: "1–2 d", never broken across lines.
+  function transitText(t) { return t.minTransitDays === t.maxTransitDays ? units(t.minTransitDays, "d") : num(t.minTransitDays) + "–" + units(t.maxTransitDays, "d"); }
+  // beyondAt is Cell.BeyondAt: the stores with a transit time a limit drops
+  // from the cell, given how many it reaches within the limit. The untimed
+  // stores it drops too are counted, not named.
+  function beyondAt(c, have) {
+    var b = c.beyond || [];
+    return b.slice(0, Math.max(0, Math.min(b.length, c.have - have - (c.untimed || 0))));
+  }
+  function chooseLimit(k) { state.limit = k; drawHeat(); drawDetail(); }
+  // limitPicker offers the limits as a segmented control; a network whose
+  // connections have no transit time has none, and gets none.
+  function limitPicker() {
+    if (!view.transitLimits || !view.transitLimits.length) return null;
+    var seg = el("div", { class: "segmented", role: "group", "aria-label": "Reached within, in days" });
+    [-1].concat(view.transitLimits.map(function (d, k) { return k; })).forEach(function (k) {
+      var b = el("button", { type: "button", "aria-pressed": String(state.limit === k),
+        text: k < 0 ? "any" : num(view.transitLimits[k]) });
+      b.addEventListener("click", function () { chooseLimit(k); });
+      seg.appendChild(b);
+    });
+    return el("div", { class: "picker within" }, [el("span", { text: "Reached within" }), seg, el("span", { text: "days" })]);
+  }
+  // limitNote says what a limit counts, and which limits the expectations use
+  // that the page does not offer.
+  function limitNote(m) {
+    var parts = [];
+    if (state.limit >= 0) {
+      parts.push("Within " + daysText(limitDays()) + ": counted as 'fft network coverage --max-transit-days " + limitArg() +
+        "' counts them, through connections whose transit is at most " + daysText(limitDays()) +
+        "; a connection without a transit time counts at no limit." +
+        " A flag still counts only stores not reached at all: a store reached only beyond the limit carries no flag here, even when an expectation with a maxTransitDays reports it (see Expectations and Findings).");
+    }
+    var out = view.transitLimitsLeftOut || [];
+    if (out.length) {
+      parts.push("The expectations also use " + out.map(function (d) { return daysText(d); }).join(", ") +
+        ", left out to keep the page small; 'fft network coverage --max-transit-days N' counts any limit.");
+    }
+    return parts.length ? el("p", { class: "note", text: parts.join(" ") }) : null;
   }
 
   function drawHeat() {
@@ -880,8 +943,12 @@
     }
     heat.appendChild(el("p", { class: "note", text: note }));
     var controls = sourcePicker(m);
+    var limits = limitPicker();
+    if (limits) controls.appendChild(limits);
     if (toggle) controls.appendChild(toggle);
     heat.appendChild(controls);
+    var limitNotes = limitNote(m);
+    if (limitNotes) heat.appendChild(limitNotes);
     var omitted = leftOut();
     if (omitted) heat.appendChild(omitted);
 
@@ -906,17 +973,24 @@
       cols.forEach(function (fold) {
         var pi = fold[0];
         var c = m.cells[gi][pi];
-        var missing = peer.size - c.have;
+        var w = within(m);
+        var have = w ? w.have[gi][pi] : c.have;
+        var missing = peer.size - have;
+        var slow = c.have - have;
         var selected = state.cell && state.cell[0] === gi && fold.indexOf(state.cell[1]) >= 0;
-        var label = peer.key + ", " + foldLabel(fold) + ": " + words.reaches + " " + num(c.have) + " of " +
-          num(peer.size) + " stores" + (missing ? "; " + num(missing) + " missing" : "") +
-          (c.conditional ? ", " + num(c.conditional) + " of them only for some items or recipients" : "") +
-          (c.flagged ? "; " + units(c.flagged, "reported by the check") + " (" + flagSplit(c) + ")" : "");
+        var label = peer.key + ", " + foldLabel(fold) + ": " + words.reaches + " " + num(have) + " of " +
+          num(peer.size) + " stores" + (w ? " within " + daysText(limitDays()) : "") +
+          (missing ? "; " + num(missing) + " missing" : "") +
+          (slow ? ", " + num(slow) + " of them reached only beyond it" : "") +
+          (c.conditional ? "; " + num(c.conditional) + " reached only for some items or recipients" : "") +
+          (c.flagged ? "; " + units(c.flagged, "reported by the check") + " (" + flagSplit(c) + ")" : "") +
+          (!w && c.transit ? "; in " + transitText(c.transit) : "");
         var b = el("button", { type: "button", class: bucket(missing, peer.size), title: label, "aria-label": label,
           "aria-pressed": String(!!selected) }, [
-          el("span", { class: "share", text: pct(c.have, peer.size) }),
+          el("span", { class: "share", text: pct(have, peer.size) }),
           c.flagged ? el("span", { class: "flag", text: "⚑ " + num(c.flagged) }) : null,
-          el("span", { class: "of", text: num(c.have) + "/" + num(peer.size) })
+          el("span", { class: "of", text: num(have) + "/" + num(peer.size) }),
+          !w && c.transit ? el("span", { class: "of", text: transitText(c.transit) }) : null
         ]);
         b.addEventListener("click", function () { state.cell = [gi, pi]; drawHeat(); drawDetail();
           if (detail.scrollIntoView) detail.scrollIntoView({ block: "nearest" }); });
@@ -950,7 +1024,8 @@
     var c = m.cells[state.cell[0]][state.cell[1]];
     var missing = peer.size - c.have;
     var fold = columnOf(m, state.cell[1]);
-    detail.appendChild(el("h2", { text: peer.key + " · " + (fold.length > 1 ? foldLabel(fold) : profileLabel(profile)) }));
+    detail.appendChild(el("h2", { text: peer.key + " · " + (fold.length > 1 ? foldLabel(fold) : profileLabel(profile)) +
+      (within(m) ? " · within " + daysText(limitDays()) : "") }));
     if (fold.length > 1) {
       detail.appendChild(el("p", { class: "note", text: "The same for each of these " + num(fold.length) +
         " kinds of order: " + foldNames(fold).join("; ") + "." }));
@@ -963,15 +1038,43 @@
       var categories = categoryNote(profile);
       if (categories) detail.appendChild(categories);
     }
-    detail.appendChild(el("p", { class: "note", text: missing ?
-      num(missing) + " of " + units(peer.size, "stores") + " " + sourceWords(m).misses +
-        (fold.length > 1 ? " for any of these kinds of order" : " for this kind of order") + (c.conditional ? "; " + num(c.conditional) +
-        " of them are reached only for some items or recipients" : "") + "." +
-        (c.flagged ? " The check reports " + units(c.flagged, "of them") + " about these sources (" + flagSplit(c) +
-        "). Findings lists every rule with a finding about the store, whatever its source." : "") :
-      "Every store in the group is reached." }));
-    if (!missing) return;
+    var w = within(m);
+    var have = w ? w.have[state.cell[0]][state.cell[1]] : c.have;
+    var forWhat = fold.length > 1 ? " for any of these kinds of order" : " for this kind of order";
+    var notReached = num(missing) + " of " + units(peer.size, "stores") + " " + sourceWords(m).misses + forWhat +
+      (c.conditional ? "; " + num(c.conditional) + " of them are reached only for some items or recipients" : "") + "." +
+      (c.flagged ? " The check reports " + units(c.flagged, "of them") + " about these sources (" + flagSplit(c) +
+      "). Findings lists every rule with a finding about the store, whatever its source." : "");
+    var slow = c.have - have;
+    if (!w) {
+      detail.appendChild(el("p", { class: "note", text: missing ? notReached : "Every store in the group is reached." }));
+      if (c.transit || c.untimed) {
+        detail.appendChild(el("p", { class: "note", text: "Reached in " + (c.transit ? transitText(c.transit) : "no time a connection states") +
+          (c.untimed ? "; " + units(c.untimed, c.untimed === 1 ? "store" : "stores") +
+            " only through connections without a transit time" : "") + "." }));
+      }
+    } else if (!missing && !slow) {
+      detail.appendChild(el("p", { class: "note", text: "Every store in the group is reached within " + daysText(limitDays()) + "." }));
+    } else {
+      var lead = num(missing + slow) + " of " + units(peer.size, "stores");
+      detail.appendChild(el("p", { class: "note", text: !missing ?
+        lead + " are reached only beyond " + daysText(limitDays()) + forWhat + "." :
+        lead + " are not reached within " + daysText(limitDays()) + forWhat + ": " + num(missing) + " not at all" +
+          (slow ? ", " + num(slow) + " only beyond it" : "") + "." }));
+    }
+    if (missing) {
+      if (w) {
+        detail.appendChild(el("h3", { text: "Not reached" }));
+        detail.appendChild(el("p", { class: "note", text: notReached }));
+      }
+      notReachedTable(m, c, fold, profile);
+    }
+    if (w && slow) beyondTable(m, c, have, fold);
+  }
 
+  // notReachedTable lists the stores a cell misses at any transit time, and
+  // why its sources miss each.
+  function notReachedTable(m, c, fold, profile) {
     var heads = ["Store", "Name", "Findings", "Why it is not reached"];
     var rows = el("tbody");
     (c.missing || []).forEach(function (label) {
@@ -1000,6 +1103,38 @@
         "'fft network coverage --from <source> --missing' lists them all, naming the sources " +
         "(" + (m.sources || []).join(", ") + (m.sourceCount > (m.sources || []).length ? ", …" : "") + ") as its facilities.") }));
     }
+  }
+
+  // beyondTable lists the stores a cell reaches, but only beyond the chosen
+  // limit, each with its fastest transit: Go listed the slowest, and the limit
+  // drops the first of them. The ones only an untimed connection reaches it
+  // counts.
+  function beyondTable(m, c, have, fold) {
+    var d = limitDays();
+    detail.appendChild(el("h3", { text: "Reached only beyond " + daysText(d) }));
+    var listed = beyondAt(c, have);
+    var heads = ["Store", "Name", "Fastest transit"];
+    var rows = el("tbody");
+    listed.forEach(function (b) {
+      var f = view.facilities[b.store] || {};
+      rows.appendChild(labelled(heads, [el("td", { class: "id" }, [facilityLink(b.store, state.cell[1])]),
+        el("td", { text: f.name || "" }), el("td", { class: "nowrap", text: daysText(b.days) })]));
+    });
+    if (listed.length) detail.appendChild(listTable(heads, rows));
+    var notes = [];
+    var timed = c.have - have - (c.untimed || 0);
+    if (timed > listed.length) notes.push("… and " + units(timed - listed.length, "more") + ", slower than " + daysText(d) + ".");
+    if (c.untimed) {
+      notes.push(units(c.untimed, c.untimed === 1 ? "store is" : "stores are") +
+        " reached only through connections without a transit time, which no limit counts.");
+    }
+    if (timed > listed.length || c.untimed) {
+      notes.push(m.from ? "'fft network coverage --from " + m.from + " --max-transit-days " + limitArg() +
+        " --missing' lists every store not reached within " + daysText(d) + "." :
+        "'fft network coverage --from <source> --max-transit-days " + limitArg() + " --missing' lists them per source.");
+    }
+    if (fold.length > 1) notes.push("The same stores, in the same days, for each kind of order of this column.");
+    if (notes.length) detail.appendChild(el("p", { class: "note", text: notes.join(" ") }));
   }
 
   // whyCell says why the matrix's sources miss a store: a line per source, or

@@ -38,6 +38,18 @@ reaches it, and reach that depends on an item's category or the recipient's
 address does not count. The page carries at most 50 of them, and says which
 sources it leaves out.
 
+"Reached within [any | 1 | 2 | 3 | 5] days" counts every heatmap at a transit
+limit: a cell within 2 days equals 'fft network coverage --from &lt;source>
+--max-transit-days 2' for its group and kind of order, and a connection without
+a transit time counts at no limit. The limits are 1, 2, 3 and 5 days and every
+maxTransitDays the config's expectations use, up to 8 (the expectations' first).
+At any transit time a cell shows its transit range ("1-2 d"); at a limit, its
+detail lists the stores reached only beyond it, each with its fastest transit,
+apart from the stores not reached at all. The check's flags stay with the
+stores not reached at all: a store reached only beyond the limit carries no flag
+here, even when an expectation with a maxTransitDays reports it (see the
+Expectations and Findings).
+
 The header says when the snapshot was taken, in UTC and how long ago (worked
 out when the page is opened, so the file itself holds no clock time), its
 --scope, and which fft took it and which drew the page. A snapshot of --scope

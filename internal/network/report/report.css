@@ -59,6 +59,7 @@ html, body { margin: 0; background: var(--page); }
 }
 h1 { font-size: 20px; margin: 0 0 4px; }
 h2 { font-size: 16px; margin: 0 0 8px; }
+h3 { font-size: 14px; margin: 16px 0 6px; }
 .sub, .note { color: var(--text-secondary); }
 .note { font-size: 13px; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
@@ -123,6 +124,9 @@ button.toggle {
   border: 1px solid var(--axis); border-radius: 6px; padding: 5px 12px; cursor: pointer;
 }
 button.toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+/* "Reached within [any | 1 | 2 …] days": the limits wrap under the words
+   before a button is squeezed. */
+.picker.within { flex-wrap: wrap; }
 
 .scroll { overflow: auto; max-height: 70vh; }
 table.heat { border-collapse: separate; border-spacing: 2px; font-variant-numeric: tabular-nums; }
@@ -261,6 +265,8 @@ a { color: var(--accent); }
   .controls .picker { flex: 1 1 100%; min-width: 0; }
   .controls .picker span { flex: 0 0 7.5em; }
   .controls .picker select { flex: 1 1 auto; width: 0; }
+  .controls .picker.within span { flex: 0 0 auto; }
+  .picker.within .segmented button { padding: 5px 9px; }
 
   table.list thead { display: none; }
   table.list, table.list tbody, table.list tr, table.list td { display: block; }
