@@ -8,7 +8,9 @@ import (
 	"html"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -497,7 +499,7 @@ var _ = Describe("a rendered report", func() {
 
 		Expect(script).To(ContainSubstring("hasOwnProperty"))
 		Expect(strings.Count(script, "view.neighbourhoods[")).To(Equal(1))
-		Expect(script).To(ContainSubstring("view.neighbourhoods[at.label]"))
+		Expect(script).To(ContainSubstring("explained(label) ? view.neighbourhoods[label] : null"))
 	})
 
 	It("allows exactly the script and the styles it carries", func() {
@@ -536,6 +538,39 @@ var _ = Describe("a rendered report", func() {
 		Expect(style).To(MatchRegexp(`html, body \{[^}]*background: var\(--page\)`))
 	})
 
+	It("keeps every heatmap cell a 44 px tap target on a phone", func() {
+		// A finger needs about 44 px. There is no browser here, so this holds the
+		// rule's shape; the PR that set it measured each cell in Chromium at 390 px.
+		style := regexp.MustCompile(`(?s)<style>(.*?)</style>`).FindStringSubmatch(render(europe().view()))[1]
+		phone := regexp.MustCompile(`(?s)@media \(max-width: 640px\) \{(.*)\}`).FindStringSubmatch(style)
+		Expect(phone).NotTo(BeNil())
+		button := regexp.MustCompile(`table\.heat td button \{([^}]*)\}`).FindStringSubmatch(phone[1])
+		Expect(button).NotTo(BeNil())
+
+		px := func(prop string) int {
+			GinkgoHelper()
+			m := regexp.MustCompile(`(?:^|[;\s])` + prop + `:\s*(\d+)px`).FindStringSubmatch(button[1])
+			Expect(m).NotTo(BeNil(), "no %s in %q", prop, button[1])
+			n, err := strconv.Atoi(m[1])
+			Expect(err).NotTo(HaveOccurred())
+			return n
+		}
+		Expect(px("min-width")).To(BeNumerically(">=", 44))
+		Expect(px("min-height")).To(BeNumerically(">=", 44))
+		Expect(button[1]).NotTo(MatchRegexp(`(?:^|[;\s])height:\s*\d+px`), "a fixed height clips a cell whose flag wraps")
+	})
+
+	It("keeps a number with its unit on one line", func() {
+		page := render(europe().view())
+		style := regexp.MustCompile(`(?s)<style>(.*?)</style>`).FindStringSubmatch(page)[1]
+
+		Expect(style).To(MatchRegexp(`\.nowrap \{ white-space: nowrap; \}`))
+		Expect(page).To(ContainSubstring(`el("td", { class: "nowrap", text: transit })`))
+		for _, part := range []string{`\.orders \{[^}]*`, `\.size \{[^}]*`, `button \.of \{[^}]*`, `button \.share \{[^}]*`, `\.flag \{[^}]*`} {
+			Expect(style).To(MatchRegexp(part+`white-space: nowrap`), part)
+		}
+	})
+
 	It("carries the view as data, which a facility's name cannot break out of", func() {
 		const hostile = `</script><img src=x onerror=alert(1)><!--`
 		w := europe()
@@ -552,6 +587,148 @@ var _ = Describe("a rendered report", func() {
 		Expect(json.Unmarshal([]byte(viewData.FindStringSubmatch(page)[1]), &v)).To(Succeed())
 		Expect(v.Facilities["BER-11"].Name).To(Equal(hostile))
 	})
+})
+
+var _ = Describe("a view's header", func() {
+	It("carries the time the snapshot was taken and the fft that took it, beside the fft drawing it", func() {
+		w := europe()
+		w.s.CreatedAt = time.Date(2026, 1, 15, 8, 14, 0, 0, time.UTC)
+		w.s.FFTVersion = "0.15.0"
+
+		v := w.view()
+
+		Expect(v.SnapshotAt).To(Equal(w.s.CreatedAt))
+		Expect(v.SnapshotFFTVersion).To(Equal("0.15.0"))
+		Expect(v.FFTVersion).To(Equal("1.2.3"))
+	})
+
+	When("the snapshot read every facility's connections", func() {
+		It("says nothing is left out", func() {
+			v := europe().view()
+
+			Expect(v.Scope).To(BeEmpty())
+			Expect(v.Unread).To(BeEmpty())
+			Expect(v.LeftOut).To(BeEmpty())
+		})
+	})
+
+	When("the snapshot has --scope managed", func() {
+		It("names whose connections it did not read, and the coverage columns that leaves out", func() {
+			w := europe()
+			w.s.Scope = network.ScopeManaged
+
+			v := w.view()
+
+			Expect(v.Scope).To(Equal(network.ScopeManaged))
+			Expect(v.Unread).To(Equal("1 supplier"))
+			Expect(v.LeftOut).To(Equal([]network.Kind{network.KindSupplier, network.KindAny}))
+			// What is left out and what is drawn are one list, split.
+			for _, m := range v.Coverage {
+				Expect(v.LeftOut).NotTo(ContainElement(m.Kind))
+			}
+		})
+
+		It("leaves out no column a network without suppliers never had", func() {
+			w := newWorld().hub("HUB-01").stores("BER", "DE", 3).
+				edge("h1", "HUB-01", network.Target{Type: network.TypeManaged})
+			w.s.Scope = network.ScopeManaged
+
+			v := w.view()
+
+			Expect(v.Unread).To(BeEmpty())
+			Expect(v.LeftOut).To(BeEmpty())
+			Expect(v.Coverage).NotTo(BeEmpty())
+		})
+	})
+
+	It("holds no wall-clock time: the page works out the snapshot's age when it is opened", func() {
+		w := europe()
+		w.s.CreatedAt = time.Date(2026, 1, 15, 8, 14, 0, 0, time.UTC)
+		raw, err := json.Marshal(w.view())
+		Expect(err).NotTo(HaveOccurred())
+
+		// Any time in the view but the snapshot's own would make two reports of
+		// one snapshot differ, and a diff of them noise.
+		stamps := regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[^"]*`).FindAllString(string(raw), -1)
+		Expect(stamps).To(ConsistOf("2026-01-15T08:14:00Z"))
+	})
+})
+
+var _ = Describe("a view's categories", func() {
+	// HAZMAT and an unknown category stand for platform ids; only HAZMAT is an
+	// item category the snapshot read, by the tenant id dangerous-goods.
+	const unknownCategory = "0190d6e8-7f1a-4c55-9a2b-3c4d5e6f7a99"
+
+	viewOf := func(w *world) map[string]network.ViewProfile {
+		GinkgoHelper()
+		cfg := network.DefaultConfig()
+		cfg.Declared = []network.Profile{
+			network.NewProfile([]network.TagValue{{ID: "orderType", Value: "standard"}}).With([]string{"HAZMAT"}, nil),
+			network.NewProfile(nil).With([]string{unknownCategory}, nil),
+		}
+		byName := map[string]network.ViewProfile{}
+		for _, p := range network.New(&w.s).View(cfg, network.ViewOptions{}).Profiles {
+			byName[p.Name] = p
+		}
+		return byName
+	}
+	world := func() *world {
+		w := europe().withItemCategories("HAZMAT", dangerousGoods)
+		w.s.ItemCategories[0].Names = map[string]string{"de_DE": "Gefahrgut", "en_US": "Dangerous goods"}
+		return w
+	}
+
+	It("spells a category the snapshot knows by its tenant id, with its name", func() {
+		p := viewOf(world())["orderType=standard category=HAZMAT"]
+
+		Expect(p.Written).To(Equal("orderType=standard category=tenant:dangerous-goods"))
+		Expect(p.CategoryRefs).To(Equal([]network.ViewCategory{{ID: "HAZMAT", Ref: "tenant:dangerous-goods", Name: "Dangerous goods"}}))
+	})
+
+	It("keeps the platform id of a category the snapshot does not know", func() {
+		p := viewOf(world())["category="+unknownCategory]
+
+		Expect(p.Written).To(Equal("category=" + unknownCategory))
+		Expect(p.CategoryRefs).To(Equal([]network.ViewCategory{{ID: unknownCategory, Ref: unknownCategory}}))
+	})
+
+	It("keeps the platform id when two categories share the tenant id, which no config could resolve", func() {
+		w := world().withItemCategories("HAZMAT-2", dangerousGoods)
+
+		Expect(viewOf(w)["orderType=standard category=HAZMAT"].Written).To(Equal("orderType=standard category=HAZMAT"))
+	})
+
+	It("keeps naming the profile by its platform ids, which findings and suppressions are keyed on", func() {
+		Expect(viewOf(world())).To(HaveKey("orderType=standard category=HAZMAT"))
+	})
+
+	It("offers reach the platform id, since reach --category takes no tenant: reference", func() {
+		Expect(viewOf(world())["orderType=standard category=HAZMAT"].ReachFlags).To(Equal(" --tag orderType=standard --category HAZMAT"))
+	})
+
+	It("is what the page calls a column the config gives no name, never the platform id", func() {
+		Expect(render(world().view())).To(ContainSubstring("return p.alias || p.written || p.name;"))
+	})
+
+	It("spells a profile without categories as its name", func() {
+		for _, p := range world().view().Profiles {
+			Expect(p.Written).To(Equal(p.Name))
+			Expect(p.CategoryRefs).To(BeNil())
+		}
+	})
+
+	DescribeTable("names a category in English when it can, else by the first locale",
+		func(names map[string]string, want string) {
+			w := world()
+			w.s.ItemCategories[0].Names = names
+
+			Expect(viewOf(w)["orderType=standard category=HAZMAT"].CategoryRefs[0].Name).To(Equal(want))
+		},
+		Entry("en_US first", map[string]string{"de_DE": "Gefahrgut", "en_GB": "Hazardous goods", "en_US": "Dangerous goods"}, "Dangerous goods"),
+		Entry("then any English", map[string]string{"de_DE": "Gefahrgut", "en_GB": "Hazardous goods"}, "Hazardous goods"),
+		Entry("then the first locale", map[string]string{"fr_FR": "Matières dangereuses", "de_DE": "Gefahrgut"}, "Gefahrgut"),
+		Entry("none without names", map[string]string(nil), ""),
+	)
 })
 
 // troubled is europe with findings under three rules: BER-11's peer-coverage

@@ -151,8 +151,11 @@ A snapshot taken with `--scope managed` holds no connections of suppliers. `chec
   they find is real. What a supplier's connection would have shown, they never saw.
 - **Run in full:** `peer-coverage` for hubs, `facility-ungrouped`, expectations sourced from hubs or other
   managed facilities, the `strategy-*` rules and `toolkit-hardcoded-id`.
-- **The report** draws no supplier and no any-source column. `reach` warns that a
-  supplier's route is not in the snapshot.
+- **The report** draws no supplier and no any-source column, and no single-source view of a
+  source whose connections were not read, and says so in a banner at the top of the page,
+  with what else the scope left out; `-o json` carries it as `unread` ("2 suppliers"),
+  `leftOut` (the kinds' columns not drawn) and `sourcesUnread`. `reach` warns that a supplier's
+  route is not in the snapshot.
 - **Which scope?** `fft network status` and `check`'s stderr say which scope a snapshot has.
   `-o json` stays the findings array.
 
@@ -361,10 +364,32 @@ matches, its reason, its `until` date and how many findings it suppressed, marks
 date is within 30 days of the day the page is opened, and lists expired ones apart.
 
 Choosing a store opens its neighbourhood: what `reach` lists, counted into bundles of one
-kind of source, result and reason, and drawn as lines into the store. It explains every
-facility a finding names and the stores the cells list, up to `--max-facilities` (500);
-`--facility BER-01` adds one.
+kind of source, result and reason, and drawn as lines into the store. It explains the
+facilities asked for first, then every facility a finding names, then the stores the cells
+list, up to `--max-facilities` (500), and the page says how many it explains for each
+reason. `--facility BER-01` adds one; `--explain` adds every facility a selector picks, in
+the grammar of `coverage --from` (comma-separated items all match; repeat for any of them):
 
+```sh
+fft network report --explain role:hub --explain type:SUPPLIER
+fft network report --explain type:MANAGED_FACILITY,address.country=AT
+```
+
+Each explained facility makes the page larger; stderr says how many it explains by reason,
+and the page's size. An id typed into the page that it does not explain gets a message with
+the `fft network reach --to` line that does, and the `--facility` line that adds it.
+
+For each store a cell lists, the cell's detail says why the heatmap's sources miss it: a
+line per source (`HUB-01: no connection could lead here`, `HUB-02: excluded: FACILITY NOT
+lists it`), the same reasons `reach --to` gives for that store and kind of order. A source
+set of more than 20 (the suppliers, any source, a large role) is bundled instead, by what
+the sources' connections do (`4,210 suppliers: no connection could lead here`), the five
+largest bundles. A store `--max-facilities` left out keeps only the `reach` command.
+
+- **Its header** says when the snapshot was taken (in UTC, with its age when the page is
+  opened), its scope, the fft that took it and the fft that drew the page. Under `-o json`
+  these are `snapshotAt`, `scope` (absent for `all`), `snapshotFftVersion` and
+  `fftVersion`; the JSON holds no other time, so two reports of one snapshot diff clean.
 - **You read `-o json`**, the data the page draws: `coverage[].cells[peer][profile]` with
   `have`, `missing` (at most 200 labels, `more` counts the rest) and `flagged`, the missing
   stores the check reported. Each matrix has a `source` (`kind:hub`, `hub:HUB-02`,
@@ -379,7 +404,15 @@ facility a finding names and the stores the cells list, up to `--max-facilities`
   `label`, `group` and `from`.
   `neighbourhoods[label]`, whose `sets[profiles[k]]` are
   the bundles for `profiles[k]`, each with `kind`, `result`, `reason`, `count` and up to
-  20 `sources`. `decided.profilesFrom` says where the kinds of order came from
+  20 `sources`. Its `missed[source]`, for each matrix whose cells list the store, says
+  why that matrix's sources miss it. A matrix of up to 20 sources lists them in `sources`
+  (`itself` when the store is one of them), and `bySource[label][set]` holds each one's
+  reasons: indexes into `sets[set]`, empty when none of its connections could lead to the
+  store. A larger matrix has `bundled[set].lines` instead, each with up to 3 `sources`, a
+  `count` and the same `bundles` indexes; `more` counts the sources past the fifth line.
+  `explained` counts the neighbourhoods as `asked`, `findings` and `cells`,
+  and `omitted` the ones the cap left out.
+  `decided.profilesFrom` says where the kinds of order came from
   (`declared`, `orders` with `decided.routedOrders`, or `connections`), as `check`'s
   `Order profiles:` line on stderr does.
   `decided` says what the page drew with: `configFile` as `--config` gave it (an absolute
@@ -508,6 +541,11 @@ categories: [{ tenantCategoryId: books-general }]
   without `CATEGORY_READ`): a profile with an unresolved category would match nothing.
 - The resolved platform id is what the profile string carries, so findings and
   suppressions are the same as with the id written out; `name` still labels the profile.
+- The report shows a category as the config writes it, `tenant:books-general`, with its
+  name when the snapshot has one, whichever form the file used; `-o json` carries it per
+  profile as `written` (the profile string so spelled) and `categoryRefs` (`id`, `ref`,
+  `name`). `name` stays the identity. The `reach` line it offers keeps the platform id,
+  since `reach --category` takes the id and resolves no `tenant:` reference.
 - `config validate` resolves them when it has a snapshot and lists each one that does not
   resolve with its line; without a snapshot it checks only their spelling, and says so.
 
