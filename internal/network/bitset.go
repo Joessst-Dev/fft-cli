@@ -80,3 +80,18 @@ func (b Bitset) Each(fn func(i int)) {
 		}
 	}
 }
+
+// First is up to limit members, in ascending order, without visiting the rest.
+func (b Bitset) First(limit int) []int {
+	out := make([]int, 0, limit)
+	for wi, w := range b {
+		for w != 0 {
+			if len(out) == limit {
+				return out
+			}
+			out = append(out, wi*64+bits.TrailingZeros64(w))
+			w &= w - 1
+		}
+	}
+	return out
+}

@@ -176,8 +176,15 @@ func (n *Network) transitFilter(v *View, cfg Config, r Report, kindReach [][]Bit
 			prev[mi][p] = n.empty()
 		}
 	}
-	for _, d := range points {
-		reached := n.setsReach(sets, r.Roles.Stores, r.Profiles, &d)
+	// The walks at the points are independent; their results are folded in
+	// ascending order, as each fold needs the one before.
+	reachedAt := make([][][]Bitset, len(points))
+	forEach(len(points), func(j int) {
+		reachedAt[j] = n.setsReach(sets, r.Roles.Stores, r.Profiles, &points[j])
+	})
+	for j, d := range points {
+		reached := reachedAt[j]
+		reachedAt[j] = nil
 		li := slices.Index(limits, d)
 		for mi := range v.Coverage {
 			for p := range r.Profiles {

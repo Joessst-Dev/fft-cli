@@ -130,6 +130,7 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 		explain       []string
 		maxFacilities int
 		baseline      string
+		cpuProfile    *string
 	)
 
 	cmd := &cobra.Command{
@@ -153,6 +154,11 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			stop, err := startCPUProfile(deps, *cpuProfile)
+			if err != nil {
+				return err
+			}
+			defer stop()
 			// Read before the snapshot, as 'check --baseline' does: a baseline
 			// that cannot be matched fails at once, with the check's own error.
 			var base *network.Baseline
@@ -245,6 +251,7 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
+	cpuProfile = cpuProfileFlag(cmd)
 	f := cmd.Flags()
 	f.StringVar(&out, "out", "", "Write the page here instead of next to the snapshot; '-' prints it on stdout")
 	f.StringArrayVar(&facilities, "facility", nil,
