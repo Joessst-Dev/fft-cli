@@ -122,11 +122,9 @@ var _ = Describe("a report page's neighbourhoods", func() {
 
 	It("is smaller than the same neighbourhoods stored in full", func() {
 		v := view(60)
-		full, err := json.Marshal(v.Neighbourhoods)
-		Expect(err).NotTo(HaveOccurred())
-		e, err := json.Marshal(pageOf(v))
+		full, err := json.Marshal(v)
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(len(e)).To(BeNumerically("<", len(full)))
+		Expect(len(viewData.FindStringSubmatch(render(v))[1])).To(BeNumerically("<", len(full)))
 	})
 })
