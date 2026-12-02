@@ -1121,6 +1121,21 @@ var _ = Describe("fft network report", func() {
 		Expect(filepath.Join(dir, "s.report.html")).To(BeAnExistingFile())
 	})
 
+	It("prints each neighbourhood's sets in full under -o json, although the page stores them once", func() {
+		Expect(c.run("network", "report", "--snapshot", path, "--explain", "role:hub", "-o", "json")).To(Equal(exitcode.OK))
+
+		var doc map[string]json.RawMessage
+		Expect(json.Unmarshal([]byte(c.out()), &doc)).To(Succeed())
+		Expect(doc).NotTo(HaveKey("bundleSets"))
+		var nbs map[string]struct {
+			Sets [][]map[string]any `json:"sets"`
+		}
+		Expect(json.Unmarshal(doc["neighbourhoods"], &nbs)).To(Succeed())
+		Expect(nbs).To(HaveKey("HUB-01"))
+		Expect(nbs["HUB-01"].Sets).NotTo(BeEmpty())
+		Expect(nbs["HUB-01"].Sets[0][0]).To(HaveKey("reason"))
+	})
+
 	It("indexes under -o json every facility of the snapshot, not only the ones the view names", func() {
 		Expect(c.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
 
