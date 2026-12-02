@@ -386,6 +386,8 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	r := n.Check(cfg)
 	s := n.snap
 
+	// The view works on several facilities and limits at once: see warmSets.
+	n.warmSets()
 	v := View{
 		Project:    s.Source.Project,
 		SnapshotAt: s.CreatedAt,
@@ -541,9 +543,14 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 	members := n.sourceMatrices(&v, cfg, r, flags)
 	within := n.transitFilter(&v, cfg, r, reached, members)
 
+	profiles := make([]Profile, len(r.Profiles))
+	for i, pc := range r.Profiles {
+		profiles[i] = pc.Profile
+	}
+	classes := n.edgeClasses(r.Roles, profiles)
 	v.Index = n.viewIndex(r.Peers)
-	n.explain(&v, r, opts)
-	n.explainMissed(&v, r, members)
+	n.explain(&v, r, opts, classes)
+	n.explainMissed(&v, r, members, classes)
 	n.listFindings(&v, r, name)
 	v.Suppressions, v.ExpiredSuppressions = viewSuppressions(cfg.Suppress, r.SuppressedBy, opts.ExpiredSuppressions, categories)
 	for id, c := range categories {
@@ -643,7 +650,7 @@ var facilityRules = []string{RuleNoSource, RulePeerCoverage, RuleExpect, RuleOff
 
 // explain fills the view's neighbourhoods: the facilities asked for, then the
 // findings' subjects, then the stores the coverage cells name, up to the cap.
-func (n *Network) explain(v *View, r Report, opts ViewOptions) {
+func (n *Network) explain(v *View, r Report, opts ViewOptions, classes *classIndex) {
 	limit := opts.MaxFacilities
 	if limit <= 0 {
 		limit = DefaultMaxFacilities
@@ -685,13 +692,16 @@ func (n *Network) explain(v *View, r Report, opts ViewOptions) {
 		}
 	}
 
-	classes := n.edgeClasses(r.Roles)
-	for _, i := range chosen {
-		f := n.Facility(i)
+	// Each facility's bundles are its own work, and the view is put together from
+	// them in the order the facilities were chosen.
+	explained := make([]Neighbourhood, len(chosen))
+	forEach(len(chosen), func(c int) {
+		i := chosen[c]
 		role, _ := r.Roles.kind(i)
 		nb := Neighbourhood{Role: role, Sets: [][]Bundle{}, Profiles: make([]int, len(r.Profiles))}
-		for k, pc := range r.Profiles {
-			bundles := n.bundlesTo(classes, i, pc.Profile)
+		fb := classes.forFacility(i)
+		for k := range r.Profiles {
+			bundles := fb.bundlesTo(k)
 			set := slices.IndexFunc(nb.Sets, func(b []Bundle) bool { return reflect.DeepEqual(b, bundles) })
 			if set < 0 {
 				set = len(nb.Sets)
@@ -699,7 +709,11 @@ func (n *Network) explain(v *View, r Report, opts ViewOptions) {
 			}
 			nb.Profiles[k] = set
 		}
-		v.Neighbourhoods[f.Label()] = nb
+		explained[c] = nb
+	})
+	for c, i := range chosen {
+		f := n.Facility(i)
+		v.Neighbourhoods[f.Label()] = explained[c]
 		if _, ok := v.Facilities[f.Label()]; !ok {
 			arg, portable := shellquote.Quote(f.Label())
 			v.Facilities[f.Label()] = ViewFacility{

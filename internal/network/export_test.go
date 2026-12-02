@@ -22,3 +22,11 @@ func BaselineKeyed(id string) bool {
 
 // BaselineKeyedLen is how many rules the census classifies.
 func BaselineKeyedLen() int { return len(baselineKeys) }
+
+// SetWorkers makes a view spread its work over n goroutines, whatever
+// GOMAXPROCS says, and returns what puts it back.
+func SetWorkers(n int) (restore func()) {
+	was := workers
+	workers = func(int) int { return n }
+	return func() { workers = was }
+}

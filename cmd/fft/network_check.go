@@ -101,6 +101,7 @@ func newNetworkCheckCmd(deps *Deps) *cobra.Command {
 		baseline   string
 		show       string
 		failOn     string
+		cpuProfile *string
 	)
 
 	cmd := &cobra.Command{
@@ -120,11 +121,16 @@ func newNetworkCheckCmd(deps *Deps) *cobra.Command {
 				}
 			}
 
+			stop, err := startCPUProfile(deps, *cpuProfile)
+			if err != nil {
+				return err
+			}
+			defer stop()
+
 			// Read before the check: a baseline that cannot be matched fails
 			// at once, not after the work.
 			var base *network.Baseline
 			if baseline != "" {
-				var err error
 				if base, err = network.ReadBaseline(baseline); err != nil {
 					return err
 				}
@@ -163,6 +169,7 @@ func newNetworkCheckCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
+	cpuProfile = cpuProfileFlag(cmd)
 	f := cmd.Flags()
 	f.StringVar(&snapshot, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
 	f.StringVar(&configPath, "config", network.DefaultConfigFile,

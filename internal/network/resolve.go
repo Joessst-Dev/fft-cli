@@ -438,6 +438,25 @@ func (n *Network) facilitySet(values int) Bitset {
 	return set
 }
 
+// warmSets fills the caches facilitySet and groupSet keep, for every value list a
+// connection's context holds. They fill on first use and are not safe to fill
+// from two goroutines, so a view that works on several at once fills them first;
+// afterwards they are only read.
+func (n *Network) warmSets() {
+	for k := range n.snap.Edges {
+		for _, c := range n.snap.Edges[k].Context {
+			// Explain reads facilitySet for a group entry too, before it picks groupSet.
+			switch c.Type {
+			case ContextFacility:
+				n.facilitySet(c.Values)
+			case ContextFacilityGroup:
+				n.facilitySet(c.Values)
+				n.groupSet(c.Values)
+			}
+		}
+	}
+}
+
 // groupSet is the members of every group a FACILITY_GROUP value list names.
 func (n *Network) groupSet(values int) Bitset {
 	if set, ok := n.groupSets[values]; ok {
@@ -495,8 +514,20 @@ func (n *Network) Explain(e *Edge, i int, p Profile) Reason {
 		}
 	}
 
+	return n.explainContext(e.Context, i, p)
+}
+
+// explainContext is Explain's verdict on a connection's context, once its
+// target is known to name the facility at i and not to exclude it. It reads
+// nothing of the connection but its context, and nothing of i but the facility
+// lists a FACILITY or FACILITY_GROUP entry holds, so a report works it out once
+// for every connection that shares a context.
+func (n *Network) explainContext(context []ContextEntry, i int, p Profile) Reason {
+	out := func(entry int, format string, args ...any) Reason {
+		return Reason{Entry: entry, Why: fmt.Sprintf(format, args...)}
+	}
 	conditional := Reason{Entry: -1}
-	for k, c := range e.Context {
+	for k, c := range context {
 		values := n.Values(c)
 		not := c.Operator == OperatorNot
 		switch {
