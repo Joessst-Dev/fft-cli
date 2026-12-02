@@ -3370,6 +3370,8 @@ var operations = []Operation{
 		Path:           "/api/configurations/loadunit",
 		Tags:           []string{"Picking configuration"},
 		Summary:        "Get load unit config",
+		Description:    "Returns the load unit configuration for the given facility.",
+		Permissions:    []string{"CONFIG_READ"},
 		SampleResponse: "{\n  \"created\": \"2020-02-03T08:45:51.525Z\",\n  \"lastModified\": \"2020-02-03T09:45:51.525Z\",\n  \"maxCount\": 20,\n  \"version\": 42\n}\n",
 	},
 	{
@@ -6093,6 +6095,8 @@ var operations = []Operation{
 		Path:           "/api/configurations/loadunit",
 		Tags:           []string{"Picking configuration"},
 		Summary:        "Update load unit config",
+		Description:    "Updates the load unit configuration for the given facility.",
+		Permissions:    []string{"CONFIG_WRITE"},
 		HasBody:        true,
 		BodyRequired:   true,
 		SampleBody:     "{\n  \"created\": \"2020-02-03T08:45:51.525Z\",\n  \"lastModified\": \"2020-02-03T09:45:51.525Z\",\n  \"maxCount\": 20,\n  \"version\": 42\n}\n",

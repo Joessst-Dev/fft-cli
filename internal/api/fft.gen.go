@@ -7795,6 +7795,7 @@ const (
 	RatingImplementationGEODISTANCE          RatingImplementation = "GEO-DISTANCE"
 	RatingImplementationMATCHINGBUSINESSTYPE RatingImplementation = "MATCHING-BUSINESSTYPE"
 	RatingImplementationNUMBEROFDELIVERIES   RatingImplementation = "NUMBER-OF-DELIVERIES"
+	RatingImplementationORDERSPLITCOUNT      RatingImplementation = "ORDER-SPLIT-COUNT"
 	RatingImplementationPREFERSTORE          RatingImplementation = "PREFER-STORE"
 	RatingImplementationPREFERWAREHOUSE      RatingImplementation = "PREFER-WAREHOUSE"
 	RatingImplementationSTOCKAVAILABILITY    RatingImplementation = "STOCK-AVAILABILITY"
@@ -7825,6 +7826,8 @@ func (e RatingImplementation) Valid() bool {
 	case RatingImplementationMATCHINGBUSINESSTYPE:
 		return true
 	case RatingImplementationNUMBEROFDELIVERIES:
+		return true
+	case RatingImplementationORDERSPLITCOUNT:
 		return true
 	case RatingImplementationPREFERSTORE:
 		return true
@@ -10465,6 +10468,7 @@ func (e RoutingPlanStatusEnumFilterNotEq) Valid() bool {
 
 // Defines values for RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq.
 const (
+	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqFALLBACKREROUTED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq = "FALLBACK_REROUTED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqMANUALLYASSIGNED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq = "MANUALLY_ASSIGNED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqMANUALLYREROUTED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq = "MANUALLY_REROUTED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqORDERMODIFIED         RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq = "ORDER_MODIFIED"
@@ -10474,6 +10478,8 @@ const (
 // Valid indicates whether the value is a known member of the RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq enum.
 func (e RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq) Valid() bool {
 	switch e {
+	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqFALLBACKREROUTED:
+		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqMANUALLYASSIGNED:
 		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqMANUALLYREROUTED:
@@ -10489,6 +10495,7 @@ func (e RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq) Valid
 
 // Defines values for RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn.
 const (
+	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInFALLBACKREROUTED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn = "FALLBACK_REROUTED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInMANUALLYASSIGNED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn = "MANUALLY_ASSIGNED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInMANUALLYREROUTED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn = "MANUALLY_REROUTED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInORDERMODIFIED         RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn = "ORDER_MODIFIED"
@@ -10498,6 +10505,8 @@ const (
 // Valid indicates whether the value is a known member of the RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn enum.
 func (e RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn) Valid() bool {
 	switch e {
+	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInFALLBACKREROUTED:
+		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInMANUALLYASSIGNED:
 		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInMANUALLYREROUTED:
@@ -10513,6 +10522,7 @@ func (e RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn) Valid
 
 // Defines values for RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq.
 const (
+	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqFALLBACKREROUTED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq = "FALLBACK_REROUTED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqMANUALLYASSIGNED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq = "MANUALLY_ASSIGNED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqMANUALLYREROUTED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq = "MANUALLY_REROUTED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqORDERMODIFIED         RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq = "ORDER_MODIFIED"
@@ -10522,6 +10532,8 @@ const (
 // Valid indicates whether the value is a known member of the RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq enum.
 func (e RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq) Valid() bool {
 	switch e {
+	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqFALLBACKREROUTED:
+		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqMANUALLYASSIGNED:
 		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqMANUALLYREROUTED:
