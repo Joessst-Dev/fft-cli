@@ -408,7 +408,9 @@ Each explained facility makes the page larger; stderr says how many it explains 
 and the page's size. An id typed into the page that it does not explain gets a message that
 says which it is: a facility of the snapshot (named, with its type) comes with the
 `fft network reach --to` line that explains it and the `--facility` line that adds it, and
-an id that is no facility of the snapshot (a typo) is told so, with no command. The search
+an id that is no tenant facility id of the snapshot (a typo) is told so, with no command; the
+check covers tenant ids only, and the message points a platform id or a URN to `reach --to` and
+`--facility`. The search
 box completes every facility of the snapshot once two characters are typed.
 
 For each store a cell lists, the cell's detail says why the heatmap's sources miss it: a

@@ -1614,9 +1614,10 @@
   // a platform id or a URN, so it does not claim more than that.
   function notAFacility(label) {
     return el("div", { class: "unlisted", role: "status" }, [
-      el("p", null, ["No facility of this snapshot has the id ", el("strong", { text: label }),
+      el("p", null, ["No facility of this snapshot has the tenant facility id ", el("strong", { text: label }),
         ". The report looks facilities up by their tenant facility id: check the spelling."]),
-      el("p", { class: "note" }, ["A facility known by its platform id or a URN is found by ", flag("fft network reach --to"), "."])
+      el("p", { class: "note" }, ["This check covers tenant facility ids only. A facility known by its platform id or a URN is found by ",
+        flag("fft network reach --to"), " or added with ", flag("fft network report --facility"), "."])
     ]);
   }
 
