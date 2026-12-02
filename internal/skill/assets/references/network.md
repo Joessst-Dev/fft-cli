@@ -405,8 +405,13 @@ fft network report --explain type:MANAGED_FACILITY,address.country=AT
 ```
 
 Each explained facility makes the page larger; stderr says how many it explains by reason,
-and the page's size. An id typed into the page that it does not explain gets a message with
-the `fft network reach --to` line that does, and the `--facility` line that adds it.
+and the page's size. An id typed into the page that it does not explain gets a message that
+says which it is: a facility of the snapshot (named, with its type) comes with the
+`fft network reach --to` line that explains it and the `--facility` line that adds it, and
+an id that is no tenant facility id of the snapshot (a typo) is told so, with no command; the
+check covers tenant ids only, and the message points a platform id or a URN to `reach --to` and
+`--facility`. The search
+box completes every facility of the snapshot once two characters are typed.
 
 For each store a cell lists, the cell's detail says why the heatmap's sources miss it: a
 line per source (`HUB-01: no connection could lead here`, `HUB-02: excluded: FACILITY NOT
@@ -435,6 +440,11 @@ largest bundles. A store `--max-facilities` left out keeps only the `reach` comm
   the same transit range): the page's folded columns.
   `sourcesOmitted` and `sourcesUnread` list the sources with no matrix, each with its
   `label`, `group` and `from`.
+  `index` lists every facility of the snapshot, which `facilities` does not (it describes
+  only the ones the view names), in parallel columns sorted by `labels`: row k is
+  `labels[k]`, its `names[k]` (empty when it has none or it is the label), its type
+  `typeNames[types[k]]` and its peer group `peers[k]`, an index into `peers` (-1 for a
+  facility in no group).
   `neighbourhoods[label]`, whose `sets[profiles[k]]` are
   the bundles for `profiles[k]`, each with `kind`, `result`, `reason`, `count` and up to
   20 `sources`. Its `missed[source]`, for each matrix whose cells list the store, says

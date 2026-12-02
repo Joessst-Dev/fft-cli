@@ -75,8 +75,9 @@ source, result and reason. Where one context entry shuts out two thousand
 connections, that is one line. It explains the facilities --facility and
 --explain ask for first, then every facility a finding names, then the stores
 the cells list, up to --max-facilities, and the page says how many it explains
-for each reason. Type an id it does not explain and it says so, with the
-'fft network reach' line that explains it.
+for each reason. Type an id it does not explain and it says whether that is a
+facility of the snapshot, which it names, or no facility at all, and for a
+real one gives the 'fft network reach' line that explains it.
 
 --explain takes a selector as 'fft network coverage --from' does: role:<name>,
 or type:<TYPE>, <field>=<value> and facility ids, comma-separated, which all
