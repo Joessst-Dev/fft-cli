@@ -109,22 +109,22 @@ table.heat th { font-weight: 500; color: var(--text-secondary); text-align: left
   background: var(--surface-1); padding: 4px 8px; }
 table.heat thead th { position: sticky; top: 0; z-index: 1; vertical-align: bottom; white-space: normal; min-width: 6em; }
 table.heat thead th:first-child { left: 0; z-index: 2; }
-table.heat thead th .orders { display: block; font-size: 11px; }
+table.heat thead th .orders { display: block; font-size: 11px; white-space: nowrap; }
 table.heat tbody th { position: sticky; left: 0; }
 /* A long group or tag name wraps within a bounded width instead of widening
    its column: a sticky row header as wide as the screen leaves no room for
    the cells it labels. */
 table.heat th .name { display: inline-block; max-width: 12em; overflow-wrap: break-word; vertical-align: middle; }
 table.heat tbody th { white-space: normal; }
-table.heat tbody th .size { display: block; color: var(--text-secondary); font-size: 11px; }
+table.heat tbody th .size { display: block; color: var(--text-secondary); font-size: 11px; white-space: nowrap; }
 table.heat td { padding: 0; }
 table.heat td button {
   font: inherit; width: 100%; min-width: 92px; height: 44px; border: 0; border-radius: 4px;
   cursor: pointer; padding: 2px 6px; text-align: center; line-height: 1.15;
   background: var(--surface-1); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--grid);
 }
-table.heat td button .share { font-weight: 600; }
-table.heat td button .of { display: block; font-size: 11px; opacity: 0.85; }
+table.heat td button .share { font-weight: 600; white-space: nowrap; }
+table.heat td button .of { display: block; font-size: 11px; opacity: 0.85; white-space: nowrap; }
 table.heat td button:focus-visible, table.heat td button[aria-pressed="true"] {
   outline: 2px solid var(--text-primary); outline-offset: 1px;
 }
@@ -136,7 +136,7 @@ table.heat td button.g5 { background: var(--g5); color: var(--g5-ink); box-shado
 table.heat td button.g6 { background: var(--g6); color: var(--g6-ink); box-shadow: none; }
 
 .flag {
-  display: inline-block; margin-left: 4px; padding: 0 4px; border-radius: 3px;
+  display: inline-block; white-space: nowrap; margin-left: 4px; padding: 0 4px; border-radius: 3px;
   background: var(--warning); color: var(--warning-ink); font-size: 11px; font-weight: 600;
 }
 
@@ -176,6 +176,8 @@ button.copy:hover { border-color: var(--text-secondary); }
 .unlisted p { margin: 6px 0; }
 .unlisted strong { overflow-wrap: anywhere; }
 .unlisted code.cmd span { white-space: normal; overflow-wrap: anywhere; }
+/* A number and its unit, "1–14 d" or "120 stores", are one value: a break
+   between them reads as two. Flag names are kept whole for the same reason. */
 .nowrap { white-space: nowrap; }
 
 .controls input, .controls select {
@@ -221,7 +223,9 @@ a { color: var(--accent); }
   .tile .value { font-size: 18px; }
   .facts { grid-template-columns: 1fr; gap: 0; }
   .facts dd { margin-bottom: 6px; }
-  table.heat td button { min-width: 64px; height: 40px; }
+  /* A cell is a tap target: at least 44 px square, the size a finger hits
+     reliably. The table scrolls sideways rather than shrinking them. */
+  table.heat td button { min-width: 64px; height: auto; min-height: 44px; }
   table.heat thead th { min-width: 4.5em; font-size: 12px; }
   table.heat th .name { max-width: 7em; }
   table.heat th { padding: 4px; }

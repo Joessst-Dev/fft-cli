@@ -169,6 +169,13 @@ type ViewProfile struct {
 	// intact in every shell.
 	ReachFlags string `json:"reachFlags"`
 	Unportable bool   `json:"unportable,omitempty"`
+	// Written is the profile as a config file writes it: Name, with each
+	// category spelled as CategoryRefs gives it. The page shows it wherever it
+	// names an unaliased profile; Name, keyed on platform ids that differ on
+	// every tenant, is not what the reader wrote.
+	Written string `json:"written"`
+	// CategoryRefs are Categories as a reader knows them, in the same order.
+	CategoryRefs []ViewCategory `json:"categoryRefs,omitempty"`
 }
 
 // LeftOutSource names a source the view has no matrix for. From is the
@@ -359,6 +366,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 		v.Peers[i] = ViewPeer{Key: pg.Key, Size: pg.Size}
 	}
 	v.Decided.ProfilesFrom, v.Decided.RoutedOrders = ProfileOriginOf(cfg, r.Profiles)
+	categories := n.viewCategories()
 	for i, pc := range r.Profiles {
 		tags := pc.Profile.Tags
 		if tags == nil {
@@ -369,6 +377,7 @@ func (n *Network) View(cfg Config, opts ViewOptions) View {
 			Name: pc.Profile.String(), Alias: pc.Profile.Alias, Tags: tags, Categories: pc.Profile.Categories, Recipient: pc.Profile.Recipient,
 			Orders: pc.Orders, ReachFlags: flags, Unportable: !portable,
 		}
+		v.Profiles[i].Written, v.Profiles[i].CategoryRefs = categories.written(pc.Profile)
 	}
 
 	// flagged answers "did the check report this store, for this kind of

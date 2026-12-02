@@ -55,9 +55,35 @@
     return out;
   }
   // profileLabel is what the page calls a kind of order: the name the config
-  // gives a declared profile, or else its tags. p.name stays the profile's
-  // identity, the string findings and suppressions use.
-  function profileLabel(p) { return p.alias || p.name; }
+  // gives a declared profile, or else the profile as the config writes it, its
+  // categories by tenant id. p.name stays the profile's identity, the string
+  // findings and suppressions use, so it stays in the tooltip.
+  function profileLabel(p) { return p.alias || p.written || p.name; }
+  function profileWritten(p) { return p.written || p.name; }
+  // profileTitle is a column's tooltip: what the label leaves out.
+  function profileTitle(p) {
+    var lines = [];
+    if (p.alias) lines.push(profileWritten(p));
+    (p.categoryRefs || []).forEach(function (c) { if (c.name) lines.push(c.ref + ": " + c.name); });
+    if (profileLabel(p) !== p.name && profileWritten(p) !== p.name) lines.push(p.name);
+    return lines.join("\n");
+  }
+  // categoryNote names each category a profile declares the way the config
+  // does, with its name; the platform id, which the check matches on, is the
+  // tooltip of a reference that is not it.
+  function categoryNote(p) {
+    var refs = p.categoryRefs || [];
+    if (!refs.length) return null;
+    var note = el("p", { class: "note" }, [refs.length === 1 ? "Category: " : "Categories: "]);
+    refs.forEach(function (c, k) {
+      if (k) note.appendChild(document.createTextNode(", "));
+      note.appendChild(el("code", c.ref !== c.id ? { text: c.ref, title: c.id } : { text: c.ref }));
+      if (c.name) note.appendChild(document.createTextNode(" (" + c.name + ")"));
+    });
+    return note;
+  }
+  // units keeps a number with its unit: "120 stores" never breaks between them.
+  function units(n, unit) { return num(n) + "\u00a0" + unit; }
   var kindNoun = { hub: "a hub", supplier: "a supplier", any: "some source" };
   // sourceWords is how a sentence names a matrix's source: as reaching a store,
   // and as missing one. A kind's matrix and a set's count "some member reaches".
@@ -83,7 +109,7 @@
     el("div", { class: "sub", text: "Snapshot taken " + date + ", drawn by fft " + (view.fftVersion || "dev") +
       ". Every number comes from the same analysis as 'fft network check'." }),
     el("div", { class: "tiles" }, [
-      tile(view.counts.facilities, "facilities", num(view.counts.online) + " online"),
+      tile(view.counts.facilities, "facilities", units(view.counts.online, "online")),
       tile(view.counts.connections, "connections"),
       tile(view.counts.hubs, "hubs"),
       tile(view.counts.stores, "stores"),
@@ -106,10 +132,10 @@
     var label = t.lastChild;
     label.appendChild(document.createTextNode(" · "));
     if (!hasSuppressions()) {
-      label.appendChild(document.createTextNode(num(view.suppressed) + " suppressed"));
+      label.appendChild(document.createTextNode(units(view.suppressed, "suppressed")));
       return t;
     }
-    var a = el("a", { href: "#suppressed", text: num(view.suppressed) + " suppressed" });
+    var a = el("a", { href: "#suppressed", text: units(view.suppressed, "suppressed") });
     a.addEventListener("click", function (e) {
       var card = document.getElementById("suppressed");
       if (!card) return;
@@ -132,17 +158,17 @@
   function configFact(d) {
     if (!d.fromFile) return "none; everything was inferred";
     var s = (d.configFile || "a config file") + (d.configBase ? ", extending " + d.configBase : "");
-    return s + "; " + num(d.expectations) + (d.expectations === 1 ? " expectation, " : " expectations, ") +
-      num(d.suppressions) + (d.suppressions === 1 ? " suppression" : " suppressions") + " in force";
+    return s + "; " + units(d.expectations, d.expectations === 1 ? "expectation" : "expectations") + ", " +
+      units(d.suppressions, d.suppressions === 1 ? "suppression" : "suppressions") + " in force";
   }
   var decided = el("section", { class: "card" }, [el("h2", { text: "What the check assumed" })]);
   var facts = el("dl", { class: "facts" });
   function fact(term, value) { facts.appendChild(el("dt", { text: term })); facts.appendChild(el("dd", null, [value])); }
   if (view.decided.hubCut) {
-    fact("Hubs", view.counts.hubs + " facilities whose connections reach " + num(view.decided.hubCut) +
+    fact("Hubs", units(view.counts.hubs, "facilities") + " whose connections reach " + num(view.decided.hubCut) +
       " or more online facilities, " + view.decided.hubJump.toFixed(1) + "× the next one down");
   } else {
-    fact("Hubs", view.counts.hubs ? view.counts.hubs + " facilities, as the config file pins them" :
+    fact("Hubs", view.counts.hubs ? units(view.counts.hubs, "facilities") + ", as the config file pins them" :
       "none: no facility's connections reach far more facilities than the rest");
   }
   if (view.decided.hubs.length) {
@@ -151,7 +177,7 @@
         (view.decided.hubs.length < view.counts.hubs ? " …" : "") })]);
     fact("", details);
   }
-  fact("Peer groups", "stores grouped by " + view.decided.peerBy + ": " + view.peers.length + " groups");
+  fact("Peer groups", "stores grouped by " + view.decided.peerBy + ": " + units(view.peers.length, "groups"));
   // Worded as fft network check words it on stderr, from the source Go decided:
   // declared profiles carry no orders, which is not a snapshot without any.
   var profilesFrom = {
@@ -159,7 +185,7 @@
     orders: "from " + num(view.decided.routedOrders || 0) + " routed orders",
     connections: "one per tag value a connection asks for (the snapshot has no routed orders)"
   };
-  fact("Order profiles", view.profiles.length + " kinds of order, " +
+  fact("Order profiles", units(view.profiles.length, "kinds") + " of order, " +
     (profilesFrom[view.decided.profilesFrom] || profilesFrom.connections));
   fact("Config file", configFact(view.decided));
   if (view.scope) {
@@ -241,14 +267,14 @@
         g.shown = g.all.filter(function (i) { return matches(i, q); });
         var visible = (!only || only === g.rule) && (!q || g.shown.length > 0);
         g.node.hidden = !visible;
-        g.matched.textContent = q ? num(g.shown.length) + " matching" : "";
+        g.matched.textContent = q ? units(g.shown.length, "matching") : "";
         if (visible) total += g.shown.length;
         // A filter or search names what the reader wants to see: show it open.
         if (visible && (only || q)) g.node.open = true;
         g.drawn = false;
         if (g.node.open) drawGroup(g);
       });
-      status.textContent = q || only ? num(total) + (total === 1 ? " finding matches." : " findings match.") : "";
+      status.textContent = q || only ? units(total, total === 1 ? "finding" : "findings") + (total === 1 ? " matches." : " match.") : "";
     }
     filter.addEventListener("change", apply);
     search.addEventListener("input", apply);
@@ -301,7 +327,7 @@
       if (k !== undefined && !facilityOf(f.subject)) {
         var p = view.profiles[k];
         box.appendChild(el("span", { text: profileLabel(p) }));
-        if (p.alias) box.appendChild(el("code", { text: " " + p.name }));
+        if (p.alias) box.appendChild(el("code", { text: " " + profileWritten(p), title: p.name }));
         return box;
       }
       box.appendChild(subjectLink(f.subject, firstColumn(f)));
@@ -354,7 +380,7 @@
         if (!own.call(ev, key)) return;
         var text = evidenceText(ev[key]);
         if (text === "") return;
-        if (own.call(cut, key)) text += " and " + num(cut[key]) + " more";
+        if (own.call(cut, key)) text += " and " + units(cut[key], "more");
         lines.push([name, text]);
       };
       (own.call(evidenceNames, f.rule) ? evidenceNames[f.rule] : []).forEach(function (kn) { add(kn[0], kn[1]); });
@@ -437,9 +463,9 @@
     if (days < 0) return "ended since this report was drawn";
     if (days === 0) return "ends today";
     if (days === 1) return "ends tomorrow";
-    return "ends in " + days + " days";
+    return "ends in " + units(days, "days");
   }
-  function plural(n, noun) { return num(n) + " " + noun + (n === 1 ? "" : "s"); }
+  function plural(n, noun) { return units(n, noun + (n === 1 ? "" : "s")); }
 
   // --- Coverage heatmap -------------------------------------------------------
 
@@ -512,7 +538,7 @@
   function leftOut() {
     var parts = [];
     if (view.sourcesOmitted && view.sourcesOmitted.length) {
-      parts.push(num(view.sourcesOmitted.length) + " more sources are left out, to keep the page small. " +
+      parts.push(units(view.sourcesOmitted.length, "more") + " sources are left out, to keep the page small. " +
         "'fft network coverage --from <source>' measures any of them: " +
         view.sourcesOmitted.map(function (s) { return fromName(s, true); }).join("; ") + ".");
     }
@@ -536,7 +562,7 @@
       note += "Counted as 'fft network coverage --from' counts them";
       if (m.sources) {
         note += ", over " + m.sources.join(", ") +
-          (m.sourceCount > m.sources.length ? " and " + num(m.sourceCount - m.sources.length) + " more" : "");
+          (m.sourceCount > m.sources.length ? " and " + units(m.sourceCount - m.sources.length, "more") : "");
       }
       note += ".";
     }
@@ -547,7 +573,7 @@
 
     var thead = el("tr", null, [el("th", { scope: "col", text: view.decided.peerBy })]);
     view.profiles.forEach(function (p) {
-      thead.appendChild(el("th", p.alias ? { scope: "col", title: p.name } : { scope: "col" },
+      thead.appendChild(el("th", profileTitle(p) ? { scope: "col", title: profileTitle(p) } : { scope: "col" },
         [el("span", { class: "name" }, breakable(profileLabel(p))),
         el("span", { class: "orders", text: p.orders ? num(p.orders) + " orders" : "declared" })]));
     });
@@ -603,9 +629,11 @@
     var c = m.cells[state.cell[0]][state.cell[1]];
     var missing = peer.size - c.have;
     detail.appendChild(el("h2", { text: peer.key + " · " + profileLabel(profile) }));
-    if (profile.alias) detail.appendChild(el("p", { class: "note" }, [el("code", { text: profile.name })]));
+    if (profile.alias) detail.appendChild(el("p", { class: "note" }, [el("code", { text: profileWritten(profile), title: profile.name })]));
+    var categories = categoryNote(profile);
+    if (categories) detail.appendChild(categories);
     detail.appendChild(el("p", { class: "note", text: missing ?
-      num(missing) + " of " + num(peer.size) + " stores " + sourceWords(m).misses +
+      num(missing) + " of " + units(peer.size, "stores") + " " + sourceWords(m).misses +
         " for this kind of order" + (c.conditional ? "; " + num(c.conditional) +
         " of them are reached only for some items or recipients" : "") + "." :
       "Every store in the group is reached." }));
@@ -626,7 +654,7 @@
     });
     detail.appendChild(listTable(heads, rows));
     if (c.more) {
-      detail.appendChild(el("p", { class: "note", text: "… and " + num(c.more) + " more. " + (m.group === "kinds" ?
+      detail.appendChild(el("p", { class: "note", text: "… and " + units(c.more, "more") + ". " + (m.group === "kinds" ?
         "'fft network check -o json' lists them all." : m.from ?
         "'fft network coverage --from " + m.from + " --missing' lists them all." :
         "'fft network coverage --from <source> --missing' lists them all, naming the sources " +
@@ -794,7 +822,7 @@
       else at.profile = parseInt(select.value, 10);
     });
     nb.appendChild(el("div", { class: "controls" }, [search, options, select]));
-    var omitted = view.omitted ? " " + num(view.omitted) + " more were left out; 'fft network reach' explains them." : "";
+    var omitted = view.omitted ? " " + units(view.omitted, "more") + " were left out; 'fft network reach' explains them." : "";
     if (!at.label) {
       if (at.asked) nb.appendChild(unlisted(at.asked, view.profiles[at.profile]));
       nb.appendChild(el("p", { class: "note" }, ["Choose a facility: " + num(neighbourhoods.length) +
@@ -811,8 +839,11 @@
 
     nb.appendChild(el("p", null, [el("strong", { text: at.label }), (f.name ? " — " + f.name : "") + ", " +
       [n.role || "no source role", f.status ? f.status.toLowerCase() : "", f.country || ""].filter(Boolean).join(", ") +
-      ". Connections for " + (profile.alias ? profile.alias + " (" + profile.name + ")" : "an order with " + profile.name) + ": " + num(count.applies) + " apply, " +
-      num(count.conditional) + " apply only for some items or recipients, " + num(count.excluded) + " excluded."]));
+      ". Connections for " + (profile.alias ? profile.alias + " (" + profileWritten(profile) + ")" : "an order with " + profileWritten(profile)) + ": " +
+      units(count.applies, "apply") + ", " + units(count.conditional, "apply") + " only for some items or recipients, " +
+      units(count.excluded, "excluded") + "."]));
+    var categories = categoryNote(profile);
+    if (categories) nb.appendChild(categories);
     if (f.rules && f.rules.length) {
       var r = el("p", { class: "note" }, ["Findings: "]);
       f.rules.forEach(function (rule) { r.appendChild(el("code", { text: rule })); r.appendChild(document.createTextNode(" ")); });
@@ -836,7 +867,7 @@
     var e = view.explained;
     if (!e) return [];
     var parts = [];
-    if (e.asked) parts.push([num(e.asked) + " asked for with ", flag("--facility"), " or ", flag("--explain")]);
+    if (e.asked) parts.push([units(e.asked, "asked") + " for with ", flag("--facility"), " or ", flag("--explain")]);
     if (e.findings) parts.push([num(e.findings) + (e.findings === 1 ? " that a finding names" : " that findings name")]);
     if (e.cells) parts.push([num(e.cells) + (e.cells === 1 ? " store a coverage cell lists" : " stores the coverage cells list")]);
     var out = [];
@@ -863,7 +894,7 @@
         "the facilities asked for with ", flag("--facility"), " or ", flag("--explain"),
         ", the ones a finding names and the stores the coverage cells list",
         view.omitted ? ", up to " : null, view.omitted ? flag("--max-facilities") : null, "."]),
-      el("p", null, ["This explains it, for " + (profile.alias || "an order with " + profile.name) + ":"]),
+      el("p", null, ["This explains it, for " + (profile.alias || "an order with " + profileWritten(profile)) + ":"]),
       commandBox(reachCommandLine({ reachArg: q.quoted }, profile), !q.portable || !!profile.unportable),
       el("p", null, ["Or draw the report again with it:"]),
       commandBox("fft network report --facility " + q.quoted, !q.portable)
@@ -958,14 +989,14 @@
     var body = el("tbody");
     bundles.forEach(function (b) {
       var transit = b.transit ? b.transit.minTransitDays + "–" + b.transit.maxTransitDays + " d" : "–";
-      var more = b.sourceCount > b.sources.length ? " and " + num(b.sourceCount - b.sources.length) + " more" : "";
+      var more = b.sourceCount > b.sources.length ? " and " + units(b.sourceCount - b.sources.length, "more") : "";
       body.appendChild(labelled(heads, [
         el("td", { class: "result", text: resultIcon[b.result] + " " + b.result }),
         el("td", { text: b.kind }),
         el("td", { class: "num", text: num(b.count) }),
         el("td", { text: b.reason }),
         el("td", { text: b.sources.join(", ") + more }),
-        el("td", { text: transit })
+        el("td", { class: "nowrap", text: transit })
       ]));
     });
     return listTable(heads, body);

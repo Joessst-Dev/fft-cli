@@ -499,6 +499,11 @@ categories: [{ tenantCategoryId: books-general }]
   without `CATEGORY_READ`): a profile with an unresolved category would match nothing.
 - The resolved platform id is what the profile string carries, so findings and
   suppressions are the same as with the id written out; `name` still labels the profile.
+- The report shows a category as the config writes it, `tenant:books-general`, with its
+  name when the snapshot has one, whichever form the file used; `-o json` carries it per
+  profile as `written` (the profile string so spelled) and `categoryRefs` (`id`, `ref`,
+  `name`). `name` stays the identity. The `reach` line it offers keeps the platform id,
+  since `reach --category` takes the id and resolves no `tenant:` reference.
 - `config validate` resolves them when it has a snapshot and lists each one that does not
   resolve with its line; without a snapshot it checks only their spelling, and says so.
 
