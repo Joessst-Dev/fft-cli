@@ -1,5 +1,19 @@
 # fft
 
+## 0.17.0
+
+### Minor Changes
+
+- 0d9e4bf: `fft network report` spells categories as `tenant:<id>` in the Suppressions table and in exclusion reasons too (with the category's name where the snapshot has it), with the platform id on hover; the `reach` command to copy keeps the platform id. `-o json` gains `categories` on the view and on each suppression, and a suppression's `matches` now names a category as the config does.
+- 5325669: `fft network report` tells a mistyped id from a facility of the snapshot the report does not explain, names that facility and its type, and completes every facility's id. `-o json` gains `index`.
+
+### Patch Changes
+
+- 881ea7e: `fft network report` pages are smaller when they explain many facilities: neighbourhoods that share the same connections now store them once. `-o json` is unchanged.
+- d10d481: `fft network report`'s folded cell detail names its kinds of order by alias and states a shared category once, so the missing stores are on the first screen; Expectations → Details says "all N kinds of order" instead of listing each.
+- eb4c924: `fft network report` is fast again on a large network. On a network of tens of thousands of suppliers, hundreds of stores and about thirty kinds of order, 0.16.0 took minutes: it worked out "why it is not reached" connection by connection for every store, kind of order and source. It now works it out once per distinct context and spreads the rest over your cores. The report, in HTML and under `-o json`, is byte for byte what it was.
+- 684cb85: Sync the fulfillmenttools API spec: no user-visible command changes (a new `TIME_TRIGGERED_REROUTE_LIMIT_REACHED` process-history event type is now a documented value).
+
 ## 0.16.0
 
 ### Minor Changes
