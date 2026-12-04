@@ -20065,6 +20065,7 @@ paths:
               - SHIPMENT_WRITE
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
+              - HANDOVERJOB_RELEASE
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -34144,6 +34145,23 @@ components:
         name: CancelationReasons
       title: CancelationReasons
       description: CancelationReasons
+    CanceledItemHistoryLog:
+      properties:
+        titleLocalized:
+          $ref: '#/components/schemas/LocaleString'
+        quantity:
+          type: number
+        tenantArticleId:
+          type: string
+        title:
+          type: string
+      required:
+        - tenantArticleId
+        - title
+        - quantity
+      type: object
+      title: CanceledItemHistoryLog
+      description: CanceledItemHistoryLog
     CancelHandoverjob:
       additionalProperties: false
       deprecated: true
@@ -45214,6 +45232,7 @@ components:
         - $ref: '#/components/schemas/HandoverJobCancelActionParameter'
         - $ref: '#/components/schemas/HandoverJobLineItemUpdateActionParameter'
         - $ref: '#/components/schemas/FinishHandoverJobActionParameter'
+        - $ref: '#/components/schemas/ReleaseHandoverJobActionParameter'
         - $ref: '#/components/schemas/SetHandoverJobToWaitingForInputActionParameter'
         - $ref: '#/components/schemas/HandoverJobReplaceAssignedUsersActionParameter'
         - $ref: '#/components/schemas/HandoverJobSplitLineItemsActionParameter'
@@ -68209,7 +68228,7 @@ components:
           format: date-time
           type: string
         startTime:
-          description: needs to be before end time
+          description: needs to be before end time and in the future
           example: 2026-06-17T12:00:00.000Z
           format: date-time
           type: string
@@ -69103,6 +69122,7 @@ components:
             - SHIPMENT_WRITE
             - HANDOVERJOB_READ
             - HANDOVERJOB_WRITE
+            - HANDOVERJOB_RELEASE
             - PICKJOB_READ
             - PICKJOB_WRITE
             - PICKJOB_REROUTE
@@ -69240,6 +69260,7 @@ components:
             - QUANTITY_INCREASE
             - QUANTITY_DECREASE
             - ADD
+            - RELEASE
           type: string
         subGroup:
           description: The subgroup of the permission
@@ -73551,6 +73572,7 @@ components:
         - ORDER_CREATED_FROM_PROMISE
         - ORDER_MANUAL_REROUTE
         - UNROUTABLE_ITEMS_REROUTE
+        - UNROUTABLE_ITEMS_CANCELED
         - REROUTE_FAILED
         - ORDER_MANUAL_FACILITY_ASSIGNMENT
         - ORDER_TIME_TRIGGERED_REROUTE
@@ -73608,6 +73630,7 @@ components:
           oneOf:
             - $ref: '#/components/schemas/RerouteLogPayload'
             - $ref: '#/components/schemas/RerouteLogPayloadBase'
+            - $ref: '#/components/schemas/UnroutableItemsCanceledPayload'
             - $ref: '#/components/schemas/OrderCancellationPayload'
             - $ref: '#/components/schemas/OrderModificationPayloadBase'
             - $ref: '#/components/schemas/ConsumerAddressModifiedLogPayload'
@@ -77581,6 +77604,26 @@ components:
       type: object
       title: ReleaseBeforeHandoverConfiguration
       description: ReleaseBeforeHandoverConfiguration
+    ReleaseHandoverJobActionEnum:
+      enum:
+        - RELEASE_HANDOVER_JOB
+      type: string
+      title: ReleaseHandoverJobActionEnum
+      description: ReleaseHandoverJobActionEnum
+    ReleaseHandoverJobActionParameter:
+      additionalProperties: false
+      description: Action to release a handover job.
+      properties:
+        name:
+          $ref: '#/components/schemas/ReleaseHandoverJobActionEnum'
+        version:
+          description: Version of the entity to be changed
+          minimum: 0
+          type: integer
+      required:
+        - name
+        - version
+      title: ReleaseHandoverJobActionParameter
     RemoteConfiguration:
       properties:
         created:
@@ -79993,6 +80036,7 @@ components:
               - SHIPMENT_WRITE
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
+              - HANDOVERJOB_RELEASE
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -80235,6 +80279,7 @@ components:
               - SHIPMENT_WRITE
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
+              - HANDOVERJOB_RELEASE
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -80468,6 +80513,7 @@ components:
               - SHIPMENT_WRITE
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
+              - HANDOVERJOB_RELEASE
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -80707,6 +80753,7 @@ components:
               - SHIPMENT_WRITE
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
+              - HANDOVERJOB_RELEASE
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -81342,6 +81389,12 @@ components:
             The id of the facility reference. The given ID has to be present in
             the system.
           example: Esb20gpHBL94X5NdMp3C
+          type: string
+        fallbackFacilityRef:
+          description: >-
+            ID of the facility this routing plan is assigned to when its
+            fallback routing runs, if any. Only set for plans of the advanced
+            routing engine.
           type: string
         fallbackRoutingAfterTimeInSeconds:
           description: >-
@@ -97631,6 +97684,19 @@ components:
       title: UBSendCarrierConfigurationForUpdate
       type: object
       description: UBSendCarrierConfigurationForUpdate
+    UnroutableItemsCanceledPayload:
+      allOf:
+        - $ref: '#/components/schemas/RerouteLogPayloadBase'
+      properties:
+        canceledItems:
+          description: Items of the canceled routing plan
+          items:
+            $ref: '#/components/schemas/CanceledItemHistoryLog'
+          type: array
+      required:
+        - canceledItems
+      title: UnroutableItemsCanceledPayload
+      description: UnroutableItemsCanceledPayload
     UpcomingTimeTriggeredRerouteWebHookEvent:
       allOf:
         - $ref: '#/components/schemas/WebHookEvent'
@@ -98842,6 +98908,7 @@ components:
               - SHIPMENT_WRITE
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
+              - HANDOVERJOB_RELEASE
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
