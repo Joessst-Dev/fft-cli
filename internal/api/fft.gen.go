@@ -5113,6 +5113,7 @@ const (
 	PermissionKeyHANDOVERCONTAINERREAD                 PermissionKey = "HANDOVER_CONTAINER_READ"
 	PermissionKeyHANDOVERCONTAINERWRITE                PermissionKey = "HANDOVER_CONTAINER_WRITE"
 	PermissionKeyHANDOVERJOBREAD                       PermissionKey = "HANDOVERJOB_READ"
+	PermissionKeyHANDOVERJOBRELEASE                    PermissionKey = "HANDOVERJOB_RELEASE"
 	PermissionKeyHANDOVERJOBWRITE                      PermissionKey = "HANDOVERJOB_WRITE"
 	PermissionKeyINBOUNDPROCESSREAD                    PermissionKey = "INBOUND_PROCESS_READ"
 	PermissionKeyINBOUNDPROCESSWRITE                   PermissionKey = "INBOUND_PROCESS_WRITE"
@@ -5335,6 +5336,8 @@ func (e PermissionKey) Valid() bool {
 	case PermissionKeyHANDOVERCONTAINERWRITE:
 		return true
 	case PermissionKeyHANDOVERJOBREAD:
+		return true
+	case PermissionKeyHANDOVERJOBRELEASE:
 		return true
 	case PermissionKeyHANDOVERJOBWRITE:
 		return true
@@ -5602,6 +5605,7 @@ const (
 	PermissionOperationQUANTITYDECREASE      PermissionOperation = "QUANTITY_DECREASE"
 	PermissionOperationQUANTITYINCREASE      PermissionOperation = "QUANTITY_INCREASE"
 	PermissionOperationREAD                  PermissionOperation = "READ"
+	PermissionOperationRELEASE               PermissionOperation = "RELEASE"
 	PermissionOperationREROUTE               PermissionOperation = "REROUTE"
 	PermissionOperationRESET                 PermissionOperation = "RESET"
 	PermissionOperationTOTALREAD             PermissionOperation = "TOTAL_READ"
@@ -5641,6 +5645,8 @@ func (e PermissionOperation) Valid() bool {
 	case PermissionOperationQUANTITYINCREASE:
 		return true
 	case PermissionOperationREAD:
+		return true
+	case PermissionOperationRELEASE:
 		return true
 	case PermissionOperationREROUTE:
 		return true
@@ -7978,6 +7984,7 @@ const (
 	RolePermissionsHANDOVERCONTAINERREAD                 RolePermissions = "HANDOVER_CONTAINER_READ"
 	RolePermissionsHANDOVERCONTAINERWRITE                RolePermissions = "HANDOVER_CONTAINER_WRITE"
 	RolePermissionsHANDOVERJOBREAD                       RolePermissions = "HANDOVERJOB_READ"
+	RolePermissionsHANDOVERJOBRELEASE                    RolePermissions = "HANDOVERJOB_RELEASE"
 	RolePermissionsHANDOVERJOBWRITE                      RolePermissions = "HANDOVERJOB_WRITE"
 	RolePermissionsINBOUNDPROCESSREAD                    RolePermissions = "INBOUND_PROCESS_READ"
 	RolePermissionsINBOUNDPROCESSWRITE                   RolePermissions = "INBOUND_PROCESS_WRITE"
@@ -8200,6 +8207,8 @@ func (e RolePermissions) Valid() bool {
 	case RolePermissionsHANDOVERCONTAINERWRITE:
 		return true
 	case RolePermissionsHANDOVERJOBREAD:
+		return true
+	case RolePermissionsHANDOVERJOBRELEASE:
 		return true
 	case RolePermissionsHANDOVERJOBWRITE:
 		return true
@@ -8500,6 +8509,7 @@ const (
 	RoleForCreationPermissionsHANDOVERCONTAINERREAD                 RoleForCreationPermissions = "HANDOVER_CONTAINER_READ"
 	RoleForCreationPermissionsHANDOVERCONTAINERWRITE                RoleForCreationPermissions = "HANDOVER_CONTAINER_WRITE"
 	RoleForCreationPermissionsHANDOVERJOBREAD                       RoleForCreationPermissions = "HANDOVERJOB_READ"
+	RoleForCreationPermissionsHANDOVERJOBRELEASE                    RoleForCreationPermissions = "HANDOVERJOB_RELEASE"
 	RoleForCreationPermissionsHANDOVERJOBWRITE                      RoleForCreationPermissions = "HANDOVERJOB_WRITE"
 	RoleForCreationPermissionsINBOUNDPROCESSREAD                    RoleForCreationPermissions = "INBOUND_PROCESS_READ"
 	RoleForCreationPermissionsINBOUNDPROCESSWRITE                   RoleForCreationPermissions = "INBOUND_PROCESS_WRITE"
@@ -8722,6 +8732,8 @@ func (e RoleForCreationPermissions) Valid() bool {
 	case RoleForCreationPermissionsHANDOVERCONTAINERWRITE:
 		return true
 	case RoleForCreationPermissionsHANDOVERJOBREAD:
+		return true
+	case RoleForCreationPermissionsHANDOVERJOBRELEASE:
 		return true
 	case RoleForCreationPermissionsHANDOVERJOBWRITE:
 		return true
@@ -9022,6 +9034,7 @@ const (
 	RoleForPatchPermissionsHANDOVERCONTAINERREAD                 RoleForPatchPermissions = "HANDOVER_CONTAINER_READ"
 	RoleForPatchPermissionsHANDOVERCONTAINERWRITE                RoleForPatchPermissions = "HANDOVER_CONTAINER_WRITE"
 	RoleForPatchPermissionsHANDOVERJOBREAD                       RoleForPatchPermissions = "HANDOVERJOB_READ"
+	RoleForPatchPermissionsHANDOVERJOBRELEASE                    RoleForPatchPermissions = "HANDOVERJOB_RELEASE"
 	RoleForPatchPermissionsHANDOVERJOBWRITE                      RoleForPatchPermissions = "HANDOVERJOB_WRITE"
 	RoleForPatchPermissionsINBOUNDPROCESSREAD                    RoleForPatchPermissions = "INBOUND_PROCESS_READ"
 	RoleForPatchPermissionsINBOUNDPROCESSWRITE                   RoleForPatchPermissions = "INBOUND_PROCESS_WRITE"
@@ -9244,6 +9257,8 @@ func (e RoleForPatchPermissions) Valid() bool {
 	case RoleForPatchPermissionsHANDOVERCONTAINERWRITE:
 		return true
 	case RoleForPatchPermissionsHANDOVERJOBREAD:
+		return true
+	case RoleForPatchPermissionsHANDOVERJOBRELEASE:
 		return true
 	case RoleForPatchPermissionsHANDOVERJOBWRITE:
 		return true
@@ -9544,6 +9559,7 @@ const (
 	RoleForUpdatePermissionsHANDOVERCONTAINERREAD                 RoleForUpdatePermissions = "HANDOVER_CONTAINER_READ"
 	RoleForUpdatePermissionsHANDOVERCONTAINERWRITE                RoleForUpdatePermissions = "HANDOVER_CONTAINER_WRITE"
 	RoleForUpdatePermissionsHANDOVERJOBREAD                       RoleForUpdatePermissions = "HANDOVERJOB_READ"
+	RoleForUpdatePermissionsHANDOVERJOBRELEASE                    RoleForUpdatePermissions = "HANDOVERJOB_RELEASE"
 	RoleForUpdatePermissionsHANDOVERJOBWRITE                      RoleForUpdatePermissions = "HANDOVERJOB_WRITE"
 	RoleForUpdatePermissionsINBOUNDPROCESSREAD                    RoleForUpdatePermissions = "INBOUND_PROCESS_READ"
 	RoleForUpdatePermissionsINBOUNDPROCESSWRITE                   RoleForUpdatePermissions = "INBOUND_PROCESS_WRITE"
@@ -9766,6 +9782,8 @@ func (e RoleForUpdatePermissions) Valid() bool {
 	case RoleForUpdatePermissionsHANDOVERCONTAINERWRITE:
 		return true
 	case RoleForUpdatePermissionsHANDOVERJOBREAD:
+		return true
+	case RoleForUpdatePermissionsHANDOVERJOBRELEASE:
 		return true
 	case RoleForUpdatePermissionsHANDOVERJOBWRITE:
 		return true
@@ -12889,6 +12907,7 @@ const (
 	UserRoleWithPermissionsPermissionsHANDOVERCONTAINERREAD                 UserRoleWithPermissionsPermissions = "HANDOVER_CONTAINER_READ"
 	UserRoleWithPermissionsPermissionsHANDOVERCONTAINERWRITE                UserRoleWithPermissionsPermissions = "HANDOVER_CONTAINER_WRITE"
 	UserRoleWithPermissionsPermissionsHANDOVERJOBREAD                       UserRoleWithPermissionsPermissions = "HANDOVERJOB_READ"
+	UserRoleWithPermissionsPermissionsHANDOVERJOBRELEASE                    UserRoleWithPermissionsPermissions = "HANDOVERJOB_RELEASE"
 	UserRoleWithPermissionsPermissionsHANDOVERJOBWRITE                      UserRoleWithPermissionsPermissions = "HANDOVERJOB_WRITE"
 	UserRoleWithPermissionsPermissionsINBOUNDPROCESSREAD                    UserRoleWithPermissionsPermissions = "INBOUND_PROCESS_READ"
 	UserRoleWithPermissionsPermissionsINBOUNDPROCESSWRITE                   UserRoleWithPermissionsPermissions = "INBOUND_PROCESS_WRITE"
@@ -13111,6 +13130,8 @@ func (e UserRoleWithPermissionsPermissions) Valid() bool {
 	case UserRoleWithPermissionsPermissionsHANDOVERCONTAINERWRITE:
 		return true
 	case UserRoleWithPermissionsPermissionsHANDOVERJOBREAD:
+		return true
+	case UserRoleWithPermissionsPermissionsHANDOVERJOBRELEASE:
 		return true
 	case UserRoleWithPermissionsPermissionsHANDOVERJOBWRITE:
 		return true
@@ -13615,6 +13636,7 @@ const (
 	GetPermissionsParamsKeyHANDOVERCONTAINERREAD                 GetPermissionsParamsKey = "HANDOVER_CONTAINER_READ"
 	GetPermissionsParamsKeyHANDOVERCONTAINERWRITE                GetPermissionsParamsKey = "HANDOVER_CONTAINER_WRITE"
 	GetPermissionsParamsKeyHANDOVERJOBREAD                       GetPermissionsParamsKey = "HANDOVERJOB_READ"
+	GetPermissionsParamsKeyHANDOVERJOBRELEASE                    GetPermissionsParamsKey = "HANDOVERJOB_RELEASE"
 	GetPermissionsParamsKeyHANDOVERJOBWRITE                      GetPermissionsParamsKey = "HANDOVERJOB_WRITE"
 	GetPermissionsParamsKeyINBOUNDPROCESSREAD                    GetPermissionsParamsKey = "INBOUND_PROCESS_READ"
 	GetPermissionsParamsKeyINBOUNDPROCESSWRITE                   GetPermissionsParamsKey = "INBOUND_PROCESS_WRITE"
@@ -13837,6 +13859,8 @@ func (e GetPermissionsParamsKey) Valid() bool {
 	case GetPermissionsParamsKeyHANDOVERCONTAINERWRITE:
 		return true
 	case GetPermissionsParamsKeyHANDOVERJOBREAD:
+		return true
+	case GetPermissionsParamsKeyHANDOVERJOBRELEASE:
 		return true
 	case GetPermissionsParamsKeyHANDOVERJOBWRITE:
 		return true
