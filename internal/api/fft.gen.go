@@ -12250,6 +12250,7 @@ const (
 	ToolkitAllowedEntitiesCARRIERCONNECTION      ToolkitAllowedEntities = "CARRIERCONNECTION"
 	ToolkitAllowedEntitiesFACILITY               ToolkitAllowedEntities = "FACILITY"
 	ToolkitAllowedEntitiesFACILITYCONNECTION     ToolkitAllowedEntities = "FACILITY_CONNECTION"
+	ToolkitAllowedEntitiesINITIALROUTINGFACILITY ToolkitAllowedEntities = "INITIAL_ROUTING_FACILITY"
 	ToolkitAllowedEntitiesLISTING                ToolkitAllowedEntities = "LISTING"
 	ToolkitAllowedEntitiesORDER                  ToolkitAllowedEntities = "ORDER"
 	ToolkitAllowedEntitiesORDERINGFACILITY       ToolkitAllowedEntities = "ORDERING_FACILITY"
@@ -12265,6 +12266,8 @@ func (e ToolkitAllowedEntities) Valid() bool {
 	case ToolkitAllowedEntitiesFACILITY:
 		return true
 	case ToolkitAllowedEntitiesFACILITYCONNECTION:
+		return true
+	case ToolkitAllowedEntitiesINITIALROUTINGFACILITY:
 		return true
 	case ToolkitAllowedEntitiesLISTING:
 		return true
@@ -25030,6 +25033,7 @@ type RoutingStrategyToolkitFence struct {
 	//   * `ORDERING_FACILITY` - left side only
 	//   * `ORDERING_FACILITY_GROUPS` - left side only
 	//   * `ROUTING_CONTEXT` - routing strategy conditions only, with optimizer routing
+	//   * `INITIAL_ROUTING_FACILITY` - left side only, routing strategies with optimizer routing only. The facility the units of the evaluated path were sourced from in the initial routing of the process (the stock origin, not a hub; a manual process assignment starts a new initial routing). Checked on every layer of the path. If there is no single such facility (e.g. the first routing, units that were not routable initially or units from several facilities), a fence or rating using it is skipped and passes.
 	Entity1 *ToolkitAllowedEntities `json:"entity1,omitempty"`
 
 	// Entity2 The entities that can be compared by the toolkit fence or rating
@@ -25041,6 +25045,7 @@ type RoutingStrategyToolkitFence struct {
 	//   * `ORDERING_FACILITY` - left side only
 	//   * `ORDERING_FACILITY_GROUPS` - left side only
 	//   * `ROUTING_CONTEXT` - routing strategy conditions only, with optimizer routing
+	//   * `INITIAL_ROUTING_FACILITY` - left side only, routing strategies with optimizer routing only. The facility the units of the evaluated path were sourced from in the initial routing of the process (the stock origin, not a hub; a manual process assignment starts a new initial routing). Checked on every layer of the path. If there is no single such facility (e.g. the first routing, units that were not routable initially or units from several facilities), a fence or rating using it is skipped and passes.
 	Entity2 *ToolkitAllowedEntities `json:"entity2,omitempty"`
 
 	// Name The name of the fence.
@@ -28000,6 +28005,7 @@ type TimeZoneForCreation struct {
 //   - `ORDERING_FACILITY` - left side only
 //   - `ORDERING_FACILITY_GROUPS` - left side only
 //   - `ROUTING_CONTEXT` - routing strategy conditions only, with optimizer routing
+//   - `INITIAL_ROUTING_FACILITY` - left side only, routing strategies with optimizer routing only. The facility the units of the evaluated path were sourced from in the initial routing of the process (the stock origin, not a hub; a manual process assignment starts a new initial routing). Checked on every layer of the path. If there is no single such facility (e.g. the first routing, units that were not routable initially or units from several facilities), a fence or rating using it is skipped and passes.
 type ToolkitAllowedEntities string
 
 // ToolkitComparisonPredicate The predicate for a Toolkit V2 Fence that defines how conditions are constructed
@@ -28016,6 +28022,7 @@ type ToolkitComparisonPredicate struct {
 	//   * `ORDERING_FACILITY` - left side only
 	//   * `ORDERING_FACILITY_GROUPS` - left side only
 	//   * `ROUTING_CONTEXT` - routing strategy conditions only, with optimizer routing
+	//   * `INITIAL_ROUTING_FACILITY` - left side only, routing strategies with optimizer routing only. The facility the units of the evaluated path were sourced from in the initial routing of the process (the stock origin, not a hub; a manual process assignment starts a new initial routing). Checked on every layer of the path. If there is no single such facility (e.g. the first routing, units that were not routable initially or units from several facilities), a fence or rating using it is skipped and passes.
 	LeftEntity       ToolkitAllowedEntities `json:"leftEntity"`
 	LeftPropertyPath string                 `json:"leftPropertyPath"`
 
@@ -28032,6 +28039,7 @@ type ToolkitComparisonPredicate struct {
 	//   * `ORDERING_FACILITY` - left side only
 	//   * `ORDERING_FACILITY_GROUPS` - left side only
 	//   * `ROUTING_CONTEXT` - routing strategy conditions only, with optimizer routing
+	//   * `INITIAL_ROUTING_FACILITY` - left side only, routing strategies with optimizer routing only. The facility the units of the evaluated path were sourced from in the initial routing of the process (the stock origin, not a hub; a manual process assignment starts a new initial routing). Checked on every layer of the path. If there is no single such facility (e.g. the first routing, units that were not routable initially or units from several facilities), a fence or rating using it is skipped and passes.
 	RightEntity       ToolkitAllowedEntities `json:"rightEntity"`
 	RightPropertyPath string                 `json:"rightPropertyPath"`
 
@@ -28092,6 +28100,7 @@ type ToolkitPredicate struct {
 	//   * `ORDERING_FACILITY` - left side only
 	//   * `ORDERING_FACILITY_GROUPS` - left side only
 	//   * `ROUTING_CONTEXT` - routing strategy conditions only, with optimizer routing
+	//   * `INITIAL_ROUTING_FACILITY` - left side only, routing strategies with optimizer routing only. The facility the units of the evaluated path were sourced from in the initial routing of the process (the stock origin, not a hub; a manual process assignment starts a new initial routing). Checked on every layer of the path. If there is no single such facility (e.g. the first routing, units that were not routable initially or units from several facilities), a fence or rating using it is skipped and passes.
 	Entity ToolkitAllowedEntities `json:"entity"`
 
 	// EntityOperator The possible operator types that can be used on given entities

@@ -96008,6 +96008,7 @@ components:
           * `ORDERING_FACILITY` - left side only
           * `ORDERING_FACILITY_GROUPS` - left side only
           * `ROUTING_CONTEXT` - routing strategy conditions only, with optimizer routing
+          * `INITIAL_ROUTING_FACILITY` - left side only, routing strategies with optimizer routing only. The facility the units of the evaluated path were sourced from in the initial routing of the process (the stock origin, not a hub; a manual process assignment starts a new initial routing). Checked on every layer of the path. If there is no single such facility (e.g. the first routing, units that were not routable initially or units from several facilities), a fence or rating using it is skipped and passes.
       enum:
         - ORDER
         - FACILITY
@@ -96017,6 +96018,7 @@ components:
         - ORDERING_FACILITY
         - ORDERING_FACILITY_GROUPS
         - ROUTING_CONTEXT
+        - INITIAL_ROUTING_FACILITY
       type: string
       xml:
         name: ToolkitAllowedEntities
