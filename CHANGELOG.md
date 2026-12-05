@@ -1,5 +1,12 @@
 # fft
 
+## 0.17.1
+
+### Patch Changes
+
+- 48722a6: Sync the fulfillmenttools API spec: `fft user-management get-permissions` now accepts the new `HANDOVERJOB_RELEASE` permission key, and the handover-job patch action `RELEASE_HANDOVER_JOB` is available in request bodies; no commands were added or removed.
+- a08fcc8: Sync the fulfillmenttools API spec: routing strategy fences and ratings can now use the new `INITIAL_ROUTING_FACILITY` toolkit entity (left side only, optimizer routing); no commands were added or removed.
+
 ## 0.17.0
 
 ### Minor Changes
