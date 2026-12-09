@@ -20066,6 +20066,7 @@ paths:
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
               - HANDOVERJOB_RELEASE
+              - HANDOVERJOB_LOCK
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -22234,8 +22235,9 @@ paths:
         href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
         target="_blank">API release lifecycle documentation</a>.<br /><br
         />Apply a bulk action to multiple processes, such as reroute or
-        assigning a facility. BULK_REROUTE requires PROCESS_REROUTE,
-        BULK_ASSIGN_FACILITY requires PROCESS_REROUTE and PROCESS_WRITE.
+        assigning a facility. BULK_REROUTE and BULK_REROUTE_UNROUTABLE require
+        PROCESS_REROUTE, BULK_ASSIGN_FACILITY requires PROCESS_REROUTE and
+        PROCESS_WRITE.
       operationId: bulkProcessesAction
       requestBody:
         content:
@@ -33800,6 +33802,7 @@ components:
       oneOf:
         - $ref: '#/components/schemas/BulkProcessRerouteActionParameter'
         - $ref: '#/components/schemas/BulkProcessAssignFacilityActionParameter'
+        - $ref: '#/components/schemas/BulkProcessRerouteUnroutableActionParameter'
       title: BulkProcessActionsParameter
       description: BulkProcessActionsParameter
     BulkProcessAssignFacilityActionParameter:
@@ -33848,6 +33851,26 @@ components:
         - processes
       title: BulkProcessRerouteActionParameter
       type: object
+    BulkProcessRerouteUnroutableActionParameter:
+      description: >-
+        Action to trigger a new routing attempt for the not routable items of
+        processes.
+      properties:
+        name:
+          enum:
+            - BULK_REROUTE_UNROUTABLE
+          type: string
+        processes:
+          items:
+            $ref: '#/components/schemas/BulkRerouteUnroutableProcessParameter'
+          maxItems: 15
+          minItems: 1
+          type: array
+      required:
+        - name
+        - processes
+      title: BulkProcessRerouteUnroutableActionParameter
+      type: object
     BulkPromiseOrderParameter:
       properties:
         orderId:
@@ -33876,6 +33899,20 @@ components:
       type: object
       title: BulkRerouteProcessParameter
       description: BulkRerouteProcessParameter
+    BulkRerouteUnroutableProcessParameter:
+      properties:
+        processId:
+          type: string
+        version:
+          description: Version of the entity to be changed
+          minimum: 0
+          type: integer
+      required:
+        - processId
+        - version
+      type: object
+      title: BulkRerouteUnroutableProcessParameter
+      description: BulkRerouteUnroutableProcessParameter
     BulkUnlockOrderParameter:
       properties:
         orderId:
@@ -37753,7 +37790,11 @@ components:
     DateListFilter:
       properties:
         contains:
-          $ref: '#/components/schemas/DateEqFilter'
+          allOf:
+            - $ref: '#/components/schemas/DateEqFilter'
+          description: >-
+            Matches all lists with at least one element fulfilling the given
+            condition. Only one operator per condition is allowed
       title: DateListFilter
       type: object
       description: DateListFilter
@@ -45233,6 +45274,8 @@ components:
         - $ref: '#/components/schemas/HandoverJobLineItemUpdateActionParameter'
         - $ref: '#/components/schemas/FinishHandoverJobActionParameter'
         - $ref: '#/components/schemas/ReleaseHandoverJobActionParameter'
+        - $ref: '#/components/schemas/LockHandoverJobActionParameter'
+        - $ref: '#/components/schemas/UnlockHandoverJobActionParameter'
         - $ref: '#/components/schemas/SetHandoverJobToWaitingForInputActionParameter'
         - $ref: '#/components/schemas/HandoverJobReplaceAssignedUsersActionParameter'
         - $ref: '#/components/schemas/HandoverJobSplitLineItemsActionParameter'
@@ -45747,6 +45790,7 @@ components:
             - OBSOLETE
             - CANCELED
             - WAITING_FOR_INPUT
+            - LOCKED
           type: string
         in:
           description: Search by status
@@ -45757,6 +45801,7 @@ components:
               - OBSOLETE
               - CANCELED
               - WAITING_FOR_INPUT
+              - LOCKED
             type: string
           maxItems: 500
           type: array
@@ -45768,6 +45813,7 @@ components:
             - OBSOLETE
             - CANCELED
             - WAITING_FOR_INPUT
+            - LOCKED
           type: string
       title: HandoverJobHandoverjobStatusEnumFilter
       type: object
@@ -46343,12 +46389,14 @@ components:
         - HANDED_OVER: Items have been handed over (completion state)
         - CANCELED: Handover job was canceled
         - OBSOLETE: No longer relevant (terminal state, cannot transition out)
+        - LOCKED: Manually locked. Lock needs to be removed before continuation.
       enum:
         - OPEN
         - HANDED_OVER
         - OBSOLETE
         - CANCELED
         - WAITING_FOR_INPUT
+        - LOCKED
       type: string
       title: HandoverjobStatus
     HandoverJobSubStatus:
@@ -46359,14 +46407,22 @@ components:
         which need transition to regular line items
 
         - WAITING_FOR_RELEASE: Needs manual release via action
+
+        - WAITING_FOR_UNLOCK: Needs manual unlock via action
       enum:
         - EXPECTED_LINE_ITEMS_PRESENT
         - WAITING_FOR_RELEASE
+        - WAITING_FOR_UNLOCK
       type: string
       title: HandoverJobSubStatus
     HandoverJobSubStatusValue:
       additionalProperties: false
       properties:
+        reasonLocalized:
+          $ref: '#/components/schemas/LocaleString'
+        reason:
+          description: Translated reasons
+          type: string
         status:
           $ref: '#/components/schemas/HandoverJobSubStatus'
       required:
@@ -55416,6 +55472,9 @@ components:
           maxLength: 256
           type: string
         in:
+          description: >-
+            Matches all values contained in the given list. The list must not be
+            empty
           items:
             maxLength: 256
             type: string
@@ -55434,7 +55493,7 @@ components:
         notIn:
           description: >-
             Matches all values not contained in the given list, including
-            entities where the field is not set
+            entities where the field is not set. The list must not be empty
           items:
             maxLength: 256
             type: string
@@ -55458,6 +55517,30 @@ components:
         name: Location
       title: Location
       description: Location
+    LockHandoverJobActionEnum:
+      enum:
+        - LOCK_HANDOVER_JOB
+      type: string
+      title: LockHandoverJobActionEnum
+      description: LockHandoverJobActionEnum
+    LockHandoverJobActionParameter:
+      additionalProperties: false
+      description: Action to lock a handover job.
+      properties:
+        reasonLocalized:
+          $ref: '#/components/schemas/LocaleString'
+        name:
+          $ref: '#/components/schemas/LockHandoverJobActionEnum'
+        version:
+          description: Version of the entity to be changed
+          minimum: 0
+          type: integer
+      required:
+        - name
+        - version
+        - reasonLocalized
+      title: LockHandoverJobActionParameter
+      type: object
     LongGoodsDetails:
       properties:
         ldmToWeightFactor:
@@ -59159,6 +59242,9 @@ components:
         gte:
           type: number
         in:
+          description: >-
+            Matches all values contained in the given list. The list must not be
+            empty
           items:
             type: number
           maxItems: 25
@@ -59175,7 +59261,7 @@ components:
         notIn:
           description: >-
             Matches all values not contained in the given list, including
-            entities where the field is not set
+            entities where the field is not set. The list must not be empty
           items:
             type: number
           maxItems: 25
@@ -69123,6 +69209,7 @@ components:
             - HANDOVERJOB_READ
             - HANDOVERJOB_WRITE
             - HANDOVERJOB_RELEASE
+            - HANDOVERJOB_LOCK
             - PICKJOB_READ
             - PICKJOB_WRITE
             - PICKJOB_REROUTE
@@ -69250,6 +69337,7 @@ components:
             - RESET
             - FORCE_CANCEL
             - UNLOCK
+            - LOCK
             - CANCEL
             - CONSUMER_WRITE
             - CUSTOM_ATTRIBUTES_WRITE
@@ -74204,6 +74292,7 @@ components:
             - OBSOLETE
             - CANCELED
             - WAITING_FOR_INPUT
+            - LOCKED
           type: string
         in:
           description: Search by status
@@ -74214,6 +74303,7 @@ components:
               - OBSOLETE
               - CANCELED
               - WAITING_FOR_INPUT
+              - LOCKED
             type: string
           maxItems: 500
           type: array
@@ -74225,6 +74315,7 @@ components:
             - OBSOLETE
             - CANCELED
             - WAITING_FOR_INPUT
+            - LOCKED
           type: string
       title: ProcessReferencedHandoverJobHandoverjobStatusEnumFilter
       type: object
@@ -76426,6 +76517,14 @@ components:
         - $ref: '#/components/schemas/AbstractOrderActionsParameter'
       description: Action to confirm a promise.
       properties:
+        lockOrder:
+          default: false
+          description: >-
+            If true, the confirmed promise results in an order in status LOCKED
+            instead of OPEN. The order keeps the promised result and does not
+            start routing or fulfillment until it is released via the UNLOCK
+            action.
+          type: boolean
         name:
           enum:
             - CONFIRM_PROMISE
@@ -77023,6 +77122,7 @@ components:
         - NUMBER-OF-DELIVERIES
         - CAPACITY-UTILIZATION
         - STOCK-RELIABILITY
+        - STOCK-RELIABILITY-BINARY
         - ORDER-SPLIT-COUNT
       type: string
       xml:
@@ -80037,6 +80137,7 @@ components:
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
               - HANDOVERJOB_RELEASE
+              - HANDOVERJOB_LOCK
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -80280,6 +80381,7 @@ components:
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
               - HANDOVERJOB_RELEASE
+              - HANDOVERJOB_LOCK
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -80514,6 +80616,7 @@ components:
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
               - HANDOVERJOB_RELEASE
+              - HANDOVERJOB_LOCK
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -80754,6 +80857,7 @@ components:
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
               - HANDOVERJOB_RELEASE
+              - HANDOVERJOB_LOCK
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -81262,6 +81366,7 @@ components:
             - ORDER_MODIFIED
             - TIME_TRIGGERED_INACTIVITY_REROUTE
             - FALLBACK_REROUTE
+            - ROUTING_PLAN_CANCELED
           type: string
         created:
           description: Creation date of this routing journal entry
@@ -93617,6 +93722,15 @@ components:
         eq:
           maxLength: 256
           type: string
+        in:
+          description: >-
+            Matches all values contained in the given list. The list must not be
+            empty
+          items:
+            maxLength: 256
+            type: string
+          maxItems: 25
+          type: array
         notEq:
           description: >-
             Matches all values not equal to the given value, including entities
@@ -93632,6 +93746,9 @@ components:
           maxLength: 256
           type: string
         in:
+          description: >-
+            Matches all values contained in the given list. The list must not be
+            empty
           items:
             maxLength: 256
             type: string
@@ -93646,7 +93763,7 @@ components:
         notIn:
           description: >-
             Matches all values not contained in the given list, including
-            entities where the field is not set
+            entities where the field is not set. The list must not be empty
           items:
             maxLength: 256
             type: string
@@ -93658,7 +93775,11 @@ components:
     StringListExistsFilter:
       properties:
         contains:
-          $ref: '#/components/schemas/StringEqFilter'
+          allOf:
+            - $ref: '#/components/schemas/StringEqFilter'
+          description: >-
+            Matches all lists with at least one element fulfilling the given
+            condition. Only one operator per condition is allowed
         exists:
           description: Search all entities which have or do not have this key defined
           type: boolean
@@ -93668,7 +93789,11 @@ components:
     StringListFilter:
       properties:
         contains:
-          $ref: '#/components/schemas/StringEqFilter'
+          allOf:
+            - $ref: '#/components/schemas/StringEqFilter'
+          description: >-
+            Matches all lists with at least one element fulfilling the given
+            condition. Only one operator per condition is allowed
       title: StringListFilter
       type: object
       description: StringListFilter
@@ -93678,6 +93803,9 @@ components:
           maxLength: 256
           type: string
         in:
+          description: >-
+            Matches all values contained in the given list. The list must not be
+            empty
           items:
             maxLength: 256
             type: string
@@ -93696,7 +93824,7 @@ components:
         notIn:
           description: >-
             Matches all values not contained in the given list, including
-            entities where the field is not set
+            entities where the field is not set. The list must not be empty
           items:
             maxLength: 256
             type: string
@@ -97686,6 +97814,27 @@ components:
       title: UBSendCarrierConfigurationForUpdate
       type: object
       description: UBSendCarrierConfigurationForUpdate
+    UnlockHandoverJobActionEnum:
+      enum:
+        - UNLOCK_HANDOVER_JOB
+      type: string
+      title: UnlockHandoverJobActionEnum
+      description: UnlockHandoverJobActionEnum
+    UnlockHandoverJobActionParameter:
+      additionalProperties: false
+      description: Action to unlock a handover job.
+      properties:
+        name:
+          $ref: '#/components/schemas/UnlockHandoverJobActionEnum'
+        version:
+          description: Version of the entity to be changed
+          minimum: 0
+          type: integer
+      required:
+        - name
+        - version
+      title: UnlockHandoverJobActionParameter
+      type: object
     UnroutableItemsCanceledPayload:
       allOf:
         - $ref: '#/components/schemas/RerouteLogPayloadBase'
@@ -98911,6 +99060,7 @@ components:
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
               - HANDOVERJOB_RELEASE
+              - HANDOVERJOB_LOCK
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE

@@ -2271,6 +2271,7 @@ func (e HandoverJobChannelEnumEnumFilterNotEq) Valid() bool {
 const (
 	HandoverJobHandoverjobStatusEnumFilterEqCANCELED        HandoverJobHandoverjobStatusEnumFilterEq = "CANCELED"
 	HandoverJobHandoverjobStatusEnumFilterEqHANDEDOVER      HandoverJobHandoverjobStatusEnumFilterEq = "HANDED_OVER"
+	HandoverJobHandoverjobStatusEnumFilterEqLOCKED          HandoverJobHandoverjobStatusEnumFilterEq = "LOCKED"
 	HandoverJobHandoverjobStatusEnumFilterEqOBSOLETE        HandoverJobHandoverjobStatusEnumFilterEq = "OBSOLETE"
 	HandoverJobHandoverjobStatusEnumFilterEqOPEN            HandoverJobHandoverjobStatusEnumFilterEq = "OPEN"
 	HandoverJobHandoverjobStatusEnumFilterEqWAITINGFORINPUT HandoverJobHandoverjobStatusEnumFilterEq = "WAITING_FOR_INPUT"
@@ -2282,6 +2283,8 @@ func (e HandoverJobHandoverjobStatusEnumFilterEq) Valid() bool {
 	case HandoverJobHandoverjobStatusEnumFilterEqCANCELED:
 		return true
 	case HandoverJobHandoverjobStatusEnumFilterEqHANDEDOVER:
+		return true
+	case HandoverJobHandoverjobStatusEnumFilterEqLOCKED:
 		return true
 	case HandoverJobHandoverjobStatusEnumFilterEqOBSOLETE:
 		return true
@@ -2298,6 +2301,7 @@ func (e HandoverJobHandoverjobStatusEnumFilterEq) Valid() bool {
 const (
 	HandoverJobHandoverjobStatusEnumFilterInCANCELED        HandoverJobHandoverjobStatusEnumFilterIn = "CANCELED"
 	HandoverJobHandoverjobStatusEnumFilterInHANDEDOVER      HandoverJobHandoverjobStatusEnumFilterIn = "HANDED_OVER"
+	HandoverJobHandoverjobStatusEnumFilterInLOCKED          HandoverJobHandoverjobStatusEnumFilterIn = "LOCKED"
 	HandoverJobHandoverjobStatusEnumFilterInOBSOLETE        HandoverJobHandoverjobStatusEnumFilterIn = "OBSOLETE"
 	HandoverJobHandoverjobStatusEnumFilterInOPEN            HandoverJobHandoverjobStatusEnumFilterIn = "OPEN"
 	HandoverJobHandoverjobStatusEnumFilterInWAITINGFORINPUT HandoverJobHandoverjobStatusEnumFilterIn = "WAITING_FOR_INPUT"
@@ -2309,6 +2313,8 @@ func (e HandoverJobHandoverjobStatusEnumFilterIn) Valid() bool {
 	case HandoverJobHandoverjobStatusEnumFilterInCANCELED:
 		return true
 	case HandoverJobHandoverjobStatusEnumFilterInHANDEDOVER:
+		return true
+	case HandoverJobHandoverjobStatusEnumFilterInLOCKED:
 		return true
 	case HandoverJobHandoverjobStatusEnumFilterInOBSOLETE:
 		return true
@@ -2325,6 +2331,7 @@ func (e HandoverJobHandoverjobStatusEnumFilterIn) Valid() bool {
 const (
 	HandoverJobHandoverjobStatusEnumFilterNotEqCANCELED        HandoverJobHandoverjobStatusEnumFilterNotEq = "CANCELED"
 	HandoverJobHandoverjobStatusEnumFilterNotEqHANDEDOVER      HandoverJobHandoverjobStatusEnumFilterNotEq = "HANDED_OVER"
+	HandoverJobHandoverjobStatusEnumFilterNotEqLOCKED          HandoverJobHandoverjobStatusEnumFilterNotEq = "LOCKED"
 	HandoverJobHandoverjobStatusEnumFilterNotEqOBSOLETE        HandoverJobHandoverjobStatusEnumFilterNotEq = "OBSOLETE"
 	HandoverJobHandoverjobStatusEnumFilterNotEqOPEN            HandoverJobHandoverjobStatusEnumFilterNotEq = "OPEN"
 	HandoverJobHandoverjobStatusEnumFilterNotEqWAITINGFORINPUT HandoverJobHandoverjobStatusEnumFilterNotEq = "WAITING_FOR_INPUT"
@@ -2336,6 +2343,8 @@ func (e HandoverJobHandoverjobStatusEnumFilterNotEq) Valid() bool {
 	case HandoverJobHandoverjobStatusEnumFilterNotEqCANCELED:
 		return true
 	case HandoverJobHandoverjobStatusEnumFilterNotEqHANDEDOVER:
+		return true
+	case HandoverJobHandoverjobStatusEnumFilterNotEqLOCKED:
 		return true
 	case HandoverJobHandoverjobStatusEnumFilterNotEqOBSOLETE:
 		return true
@@ -5112,6 +5121,7 @@ const (
 	PermissionKeyFILTERENTITYREAD                      PermissionKey = "FILTER_ENTITY_READ"
 	PermissionKeyHANDOVERCONTAINERREAD                 PermissionKey = "HANDOVER_CONTAINER_READ"
 	PermissionKeyHANDOVERCONTAINERWRITE                PermissionKey = "HANDOVER_CONTAINER_WRITE"
+	PermissionKeyHANDOVERJOBLOCK                       PermissionKey = "HANDOVERJOB_LOCK"
 	PermissionKeyHANDOVERJOBREAD                       PermissionKey = "HANDOVERJOB_READ"
 	PermissionKeyHANDOVERJOBRELEASE                    PermissionKey = "HANDOVERJOB_RELEASE"
 	PermissionKeyHANDOVERJOBWRITE                      PermissionKey = "HANDOVERJOB_WRITE"
@@ -5334,6 +5344,8 @@ func (e PermissionKey) Valid() bool {
 	case PermissionKeyHANDOVERCONTAINERREAD:
 		return true
 	case PermissionKeyHANDOVERCONTAINERWRITE:
+		return true
+	case PermissionKeyHANDOVERJOBLOCK:
 		return true
 	case PermissionKeyHANDOVERJOBREAD:
 		return true
@@ -5600,6 +5612,7 @@ const (
 	PermissionOperationFORCECANCEL           PermissionOperation = "FORCE_CANCEL"
 	PermissionOperationLINEITEMWRITE         PermissionOperation = "LINEITEM_WRITE"
 	PermissionOperationLIST                  PermissionOperation = "LIST"
+	PermissionOperationLOCK                  PermissionOperation = "LOCK"
 	PermissionOperationMODIFY                PermissionOperation = "MODIFY"
 	PermissionOperationPRICINGREAD           PermissionOperation = "PRICING_READ"
 	PermissionOperationQUANTITYDECREASE      PermissionOperation = "QUANTITY_DECREASE"
@@ -5635,6 +5648,8 @@ func (e PermissionOperation) Valid() bool {
 	case PermissionOperationLINEITEMWRITE:
 		return true
 	case PermissionOperationLIST:
+		return true
+	case PermissionOperationLOCK:
 		return true
 	case PermissionOperationMODIFY:
 		return true
@@ -6354,6 +6369,7 @@ func (e ProcessReferencedHandoverJobHandoverjobChannelEnumFilterNotEq) Valid() b
 const (
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEqCANCELED        ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEq = "CANCELED"
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEqHANDEDOVER      ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEq = "HANDED_OVER"
+	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEqLOCKED          ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEq = "LOCKED"
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEqOBSOLETE        ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEq = "OBSOLETE"
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEqOPEN            ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEq = "OPEN"
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEqWAITINGFORINPUT ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEq = "WAITING_FOR_INPUT"
@@ -6365,6 +6381,8 @@ func (e ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEq) Valid() bool 
 	case ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEqCANCELED:
 		return true
 	case ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEqHANDEDOVER:
+		return true
+	case ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEqLOCKED:
 		return true
 	case ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEqOBSOLETE:
 		return true
@@ -6381,6 +6399,7 @@ func (e ProcessReferencedHandoverJobHandoverjobStatusEnumFilterEq) Valid() bool 
 const (
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterInCANCELED        ProcessReferencedHandoverJobHandoverjobStatusEnumFilterIn = "CANCELED"
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterInHANDEDOVER      ProcessReferencedHandoverJobHandoverjobStatusEnumFilterIn = "HANDED_OVER"
+	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterInLOCKED          ProcessReferencedHandoverJobHandoverjobStatusEnumFilterIn = "LOCKED"
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterInOBSOLETE        ProcessReferencedHandoverJobHandoverjobStatusEnumFilterIn = "OBSOLETE"
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterInOPEN            ProcessReferencedHandoverJobHandoverjobStatusEnumFilterIn = "OPEN"
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterInWAITINGFORINPUT ProcessReferencedHandoverJobHandoverjobStatusEnumFilterIn = "WAITING_FOR_INPUT"
@@ -6392,6 +6411,8 @@ func (e ProcessReferencedHandoverJobHandoverjobStatusEnumFilterIn) Valid() bool 
 	case ProcessReferencedHandoverJobHandoverjobStatusEnumFilterInCANCELED:
 		return true
 	case ProcessReferencedHandoverJobHandoverjobStatusEnumFilterInHANDEDOVER:
+		return true
+	case ProcessReferencedHandoverJobHandoverjobStatusEnumFilterInLOCKED:
 		return true
 	case ProcessReferencedHandoverJobHandoverjobStatusEnumFilterInOBSOLETE:
 		return true
@@ -6408,6 +6429,7 @@ func (e ProcessReferencedHandoverJobHandoverjobStatusEnumFilterIn) Valid() bool 
 const (
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEqCANCELED        ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEq = "CANCELED"
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEqHANDEDOVER      ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEq = "HANDED_OVER"
+	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEqLOCKED          ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEq = "LOCKED"
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEqOBSOLETE        ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEq = "OBSOLETE"
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEqOPEN            ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEq = "OPEN"
 	ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEqWAITINGFORINPUT ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEq = "WAITING_FOR_INPUT"
@@ -6419,6 +6441,8 @@ func (e ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEq) Valid() bo
 	case ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEqCANCELED:
 		return true
 	case ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEqHANDEDOVER:
+		return true
+	case ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEqLOCKED:
 		return true
 	case ProcessReferencedHandoverJobHandoverjobStatusEnumFilterNotEqOBSOLETE:
 		return true
@@ -7792,24 +7816,25 @@ func (e RatingConfigurationType) Valid() bool {
 
 // Defines values for RatingImplementation.
 const (
-	RatingImplementationCAPACITY             RatingImplementation = "CAPACITY"
-	RatingImplementationCAPACITYUTILIZATION  RatingImplementation = "CAPACITY-UTILIZATION"
-	RatingImplementationCOSTCOMPONENTS       RatingImplementation = "COST-COMPONENTS"
-	RatingImplementationDELIVERYCOSTS        RatingImplementation = "DELIVERY-COSTS"
-	RatingImplementationDELIVERYTIME         RatingImplementation = "DELIVERY-TIME"
-	RatingImplementationEXPIRYDATE           RatingImplementation = "EXPIRY-DATE"
-	RatingImplementationGEODISTANCE          RatingImplementation = "GEO-DISTANCE"
-	RatingImplementationMATCHINGBUSINESSTYPE RatingImplementation = "MATCHING-BUSINESSTYPE"
-	RatingImplementationNUMBEROFDELIVERIES   RatingImplementation = "NUMBER-OF-DELIVERIES"
-	RatingImplementationORDERSPLITCOUNT      RatingImplementation = "ORDER-SPLIT-COUNT"
-	RatingImplementationPREFERSTORE          RatingImplementation = "PREFER-STORE"
-	RatingImplementationPREFERWAREHOUSE      RatingImplementation = "PREFER-WAREHOUSE"
-	RatingImplementationSTOCKAVAILABILITY    RatingImplementation = "STOCK-AVAILABILITY"
-	RatingImplementationSTOCKBALANCING       RatingImplementation = "STOCK-BALANCING"
-	RatingImplementationSTOCKRELIABILITY     RatingImplementation = "STOCK-RELIABILITY"
-	RatingImplementationTURNOVER             RatingImplementation = "TURNOVER"
-	RatingImplementationWORKLOADBALANCING    RatingImplementation = "WORKLOAD-BALANCING"
-	RatingImplementationZONE                 RatingImplementation = "ZONE"
+	RatingImplementationCAPACITY               RatingImplementation = "CAPACITY"
+	RatingImplementationCAPACITYUTILIZATION    RatingImplementation = "CAPACITY-UTILIZATION"
+	RatingImplementationCOSTCOMPONENTS         RatingImplementation = "COST-COMPONENTS"
+	RatingImplementationDELIVERYCOSTS          RatingImplementation = "DELIVERY-COSTS"
+	RatingImplementationDELIVERYTIME           RatingImplementation = "DELIVERY-TIME"
+	RatingImplementationEXPIRYDATE             RatingImplementation = "EXPIRY-DATE"
+	RatingImplementationGEODISTANCE            RatingImplementation = "GEO-DISTANCE"
+	RatingImplementationMATCHINGBUSINESSTYPE   RatingImplementation = "MATCHING-BUSINESSTYPE"
+	RatingImplementationNUMBEROFDELIVERIES     RatingImplementation = "NUMBER-OF-DELIVERIES"
+	RatingImplementationORDERSPLITCOUNT        RatingImplementation = "ORDER-SPLIT-COUNT"
+	RatingImplementationPREFERSTORE            RatingImplementation = "PREFER-STORE"
+	RatingImplementationPREFERWAREHOUSE        RatingImplementation = "PREFER-WAREHOUSE"
+	RatingImplementationSTOCKAVAILABILITY      RatingImplementation = "STOCK-AVAILABILITY"
+	RatingImplementationSTOCKBALANCING         RatingImplementation = "STOCK-BALANCING"
+	RatingImplementationSTOCKRELIABILITY       RatingImplementation = "STOCK-RELIABILITY"
+	RatingImplementationSTOCKRELIABILITYBINARY RatingImplementation = "STOCK-RELIABILITY-BINARY"
+	RatingImplementationTURNOVER               RatingImplementation = "TURNOVER"
+	RatingImplementationWORKLOADBALANCING      RatingImplementation = "WORKLOAD-BALANCING"
+	RatingImplementationZONE                   RatingImplementation = "ZONE"
 )
 
 // Valid indicates whether the value is a known member of the RatingImplementation enum.
@@ -7844,6 +7869,8 @@ func (e RatingImplementation) Valid() bool {
 	case RatingImplementationSTOCKBALANCING:
 		return true
 	case RatingImplementationSTOCKRELIABILITY:
+		return true
+	case RatingImplementationSTOCKRELIABILITYBINARY:
 		return true
 	case RatingImplementationTURNOVER:
 		return true
@@ -7983,6 +8010,7 @@ const (
 	RolePermissionsFILTERENTITYREAD                      RolePermissions = "FILTER_ENTITY_READ"
 	RolePermissionsHANDOVERCONTAINERREAD                 RolePermissions = "HANDOVER_CONTAINER_READ"
 	RolePermissionsHANDOVERCONTAINERWRITE                RolePermissions = "HANDOVER_CONTAINER_WRITE"
+	RolePermissionsHANDOVERJOBLOCK                       RolePermissions = "HANDOVERJOB_LOCK"
 	RolePermissionsHANDOVERJOBREAD                       RolePermissions = "HANDOVERJOB_READ"
 	RolePermissionsHANDOVERJOBRELEASE                    RolePermissions = "HANDOVERJOB_RELEASE"
 	RolePermissionsHANDOVERJOBWRITE                      RolePermissions = "HANDOVERJOB_WRITE"
@@ -8205,6 +8233,8 @@ func (e RolePermissions) Valid() bool {
 	case RolePermissionsHANDOVERCONTAINERREAD:
 		return true
 	case RolePermissionsHANDOVERCONTAINERWRITE:
+		return true
+	case RolePermissionsHANDOVERJOBLOCK:
 		return true
 	case RolePermissionsHANDOVERJOBREAD:
 		return true
@@ -8508,6 +8538,7 @@ const (
 	RoleForCreationPermissionsFILTERENTITYREAD                      RoleForCreationPermissions = "FILTER_ENTITY_READ"
 	RoleForCreationPermissionsHANDOVERCONTAINERREAD                 RoleForCreationPermissions = "HANDOVER_CONTAINER_READ"
 	RoleForCreationPermissionsHANDOVERCONTAINERWRITE                RoleForCreationPermissions = "HANDOVER_CONTAINER_WRITE"
+	RoleForCreationPermissionsHANDOVERJOBLOCK                       RoleForCreationPermissions = "HANDOVERJOB_LOCK"
 	RoleForCreationPermissionsHANDOVERJOBREAD                       RoleForCreationPermissions = "HANDOVERJOB_READ"
 	RoleForCreationPermissionsHANDOVERJOBRELEASE                    RoleForCreationPermissions = "HANDOVERJOB_RELEASE"
 	RoleForCreationPermissionsHANDOVERJOBWRITE                      RoleForCreationPermissions = "HANDOVERJOB_WRITE"
@@ -8730,6 +8761,8 @@ func (e RoleForCreationPermissions) Valid() bool {
 	case RoleForCreationPermissionsHANDOVERCONTAINERREAD:
 		return true
 	case RoleForCreationPermissionsHANDOVERCONTAINERWRITE:
+		return true
+	case RoleForCreationPermissionsHANDOVERJOBLOCK:
 		return true
 	case RoleForCreationPermissionsHANDOVERJOBREAD:
 		return true
@@ -9033,6 +9066,7 @@ const (
 	RoleForPatchPermissionsFILTERENTITYREAD                      RoleForPatchPermissions = "FILTER_ENTITY_READ"
 	RoleForPatchPermissionsHANDOVERCONTAINERREAD                 RoleForPatchPermissions = "HANDOVER_CONTAINER_READ"
 	RoleForPatchPermissionsHANDOVERCONTAINERWRITE                RoleForPatchPermissions = "HANDOVER_CONTAINER_WRITE"
+	RoleForPatchPermissionsHANDOVERJOBLOCK                       RoleForPatchPermissions = "HANDOVERJOB_LOCK"
 	RoleForPatchPermissionsHANDOVERJOBREAD                       RoleForPatchPermissions = "HANDOVERJOB_READ"
 	RoleForPatchPermissionsHANDOVERJOBRELEASE                    RoleForPatchPermissions = "HANDOVERJOB_RELEASE"
 	RoleForPatchPermissionsHANDOVERJOBWRITE                      RoleForPatchPermissions = "HANDOVERJOB_WRITE"
@@ -9255,6 +9289,8 @@ func (e RoleForPatchPermissions) Valid() bool {
 	case RoleForPatchPermissionsHANDOVERCONTAINERREAD:
 		return true
 	case RoleForPatchPermissionsHANDOVERCONTAINERWRITE:
+		return true
+	case RoleForPatchPermissionsHANDOVERJOBLOCK:
 		return true
 	case RoleForPatchPermissionsHANDOVERJOBREAD:
 		return true
@@ -9558,6 +9594,7 @@ const (
 	RoleForUpdatePermissionsFILTERENTITYREAD                      RoleForUpdatePermissions = "FILTER_ENTITY_READ"
 	RoleForUpdatePermissionsHANDOVERCONTAINERREAD                 RoleForUpdatePermissions = "HANDOVER_CONTAINER_READ"
 	RoleForUpdatePermissionsHANDOVERCONTAINERWRITE                RoleForUpdatePermissions = "HANDOVER_CONTAINER_WRITE"
+	RoleForUpdatePermissionsHANDOVERJOBLOCK                       RoleForUpdatePermissions = "HANDOVERJOB_LOCK"
 	RoleForUpdatePermissionsHANDOVERJOBREAD                       RoleForUpdatePermissions = "HANDOVERJOB_READ"
 	RoleForUpdatePermissionsHANDOVERJOBRELEASE                    RoleForUpdatePermissions = "HANDOVERJOB_RELEASE"
 	RoleForUpdatePermissionsHANDOVERJOBWRITE                      RoleForUpdatePermissions = "HANDOVERJOB_WRITE"
@@ -9780,6 +9817,8 @@ func (e RoleForUpdatePermissions) Valid() bool {
 	case RoleForUpdatePermissionsHANDOVERCONTAINERREAD:
 		return true
 	case RoleForUpdatePermissionsHANDOVERCONTAINERWRITE:
+		return true
+	case RoleForUpdatePermissionsHANDOVERJOBLOCK:
 		return true
 	case RoleForUpdatePermissionsHANDOVERJOBREAD:
 		return true
@@ -12909,6 +12948,7 @@ const (
 	UserRoleWithPermissionsPermissionsFILTERENTITYREAD                      UserRoleWithPermissionsPermissions = "FILTER_ENTITY_READ"
 	UserRoleWithPermissionsPermissionsHANDOVERCONTAINERREAD                 UserRoleWithPermissionsPermissions = "HANDOVER_CONTAINER_READ"
 	UserRoleWithPermissionsPermissionsHANDOVERCONTAINERWRITE                UserRoleWithPermissionsPermissions = "HANDOVER_CONTAINER_WRITE"
+	UserRoleWithPermissionsPermissionsHANDOVERJOBLOCK                       UserRoleWithPermissionsPermissions = "HANDOVERJOB_LOCK"
 	UserRoleWithPermissionsPermissionsHANDOVERJOBREAD                       UserRoleWithPermissionsPermissions = "HANDOVERJOB_READ"
 	UserRoleWithPermissionsPermissionsHANDOVERJOBRELEASE                    UserRoleWithPermissionsPermissions = "HANDOVERJOB_RELEASE"
 	UserRoleWithPermissionsPermissionsHANDOVERJOBWRITE                      UserRoleWithPermissionsPermissions = "HANDOVERJOB_WRITE"
@@ -13131,6 +13171,8 @@ func (e UserRoleWithPermissionsPermissions) Valid() bool {
 	case UserRoleWithPermissionsPermissionsHANDOVERCONTAINERREAD:
 		return true
 	case UserRoleWithPermissionsPermissionsHANDOVERCONTAINERWRITE:
+		return true
+	case UserRoleWithPermissionsPermissionsHANDOVERJOBLOCK:
 		return true
 	case UserRoleWithPermissionsPermissionsHANDOVERJOBREAD:
 		return true
@@ -13638,6 +13680,7 @@ const (
 	GetPermissionsParamsKeyFILTERENTITYREAD                      GetPermissionsParamsKey = "FILTER_ENTITY_READ"
 	GetPermissionsParamsKeyHANDOVERCONTAINERREAD                 GetPermissionsParamsKey = "HANDOVER_CONTAINER_READ"
 	GetPermissionsParamsKeyHANDOVERCONTAINERWRITE                GetPermissionsParamsKey = "HANDOVER_CONTAINER_WRITE"
+	GetPermissionsParamsKeyHANDOVERJOBLOCK                       GetPermissionsParamsKey = "HANDOVERJOB_LOCK"
 	GetPermissionsParamsKeyHANDOVERJOBREAD                       GetPermissionsParamsKey = "HANDOVERJOB_READ"
 	GetPermissionsParamsKeyHANDOVERJOBRELEASE                    GetPermissionsParamsKey = "HANDOVERJOB_RELEASE"
 	GetPermissionsParamsKeyHANDOVERJOBWRITE                      GetPermissionsParamsKey = "HANDOVERJOB_WRITE"
@@ -13860,6 +13903,8 @@ func (e GetPermissionsParamsKey) Valid() bool {
 	case GetPermissionsParamsKeyHANDOVERCONTAINERREAD:
 		return true
 	case GetPermissionsParamsKeyHANDOVERCONTAINERWRITE:
+		return true
+	case GetPermissionsParamsKeyHANDOVERJOBLOCK:
 		return true
 	case GetPermissionsParamsKeyHANDOVERJOBREAD:
 		return true
@@ -15481,7 +15526,7 @@ type DateFilter struct {
 
 // DateListFilter DateListFilter
 type DateListFilter struct {
-	// Contains DateEqFilter
+	// Contains Matches all lists with at least one element fulfilling the given condition. Only one operator per condition is allowed
 	Contains *DateEqFilter `json:"contains,omitempty"`
 }
 
@@ -19069,7 +19114,9 @@ type LocaleString map[string]string
 
 // LocalizedStringSearchFilter LocalizedStringSearchFilter
 type LocalizedStringSearchFilter struct {
-	Eq *string   `json:"eq,omitempty"`
+	Eq *string `json:"eq,omitempty"`
+
+	// In Matches all values contained in the given list. The list must not be empty
 	In *[]string `json:"in,omitempty"`
 
 	// Like Search by regex pattern
@@ -19078,7 +19125,7 @@ type LocalizedStringSearchFilter struct {
 	// NotEq Matches all values not equal to the given value, including entities where the field is not set
 	NotEq *string `json:"notEq,omitempty"`
 
-	// NotIn Matches all values not contained in the given list, including entities where the field is not set
+	// NotIn Matches all values not contained in the given list, including entities where the field is not set. The list must not be empty
 	NotIn *[]string `json:"notIn,omitempty"`
 }
 
@@ -19947,9 +19994,11 @@ type NumberEqFilter struct {
 
 // NumberFilter NumberFilter
 type NumberFilter struct {
-	Eq  *float32   `json:"eq,omitempty"`
-	Gt  *float32   `json:"gt,omitempty"`
-	Gte *float32   `json:"gte,omitempty"`
+	Eq  *float32 `json:"eq,omitempty"`
+	Gt  *float32 `json:"gt,omitempty"`
+	Gte *float32 `json:"gte,omitempty"`
+
+	// In Matches all values contained in the given list. The list must not be empty
 	In  *[]float32 `json:"in,omitempty"`
 	Lt  *float32   `json:"lt,omitempty"`
 	Lte *float32   `json:"lte,omitempty"`
@@ -19957,7 +20006,7 @@ type NumberFilter struct {
 	// NotEq Matches all values not equal to the given value, including entities where the field is not set
 	NotEq *float32 `json:"notEq,omitempty"`
 
-	// NotIn Matches all values not contained in the given list, including entities where the field is not set
+	// NotIn Matches all values not contained in the given list, including entities where the field is not set. The list must not be empty
 	NotIn *[]float32 `json:"notIn,omitempty"`
 }
 
@@ -23173,7 +23222,9 @@ type PromiseCarrier struct {
 
 // PromiseConfirmActionParameter Action to confirm a promise.
 type PromiseConfirmActionParameter struct {
-	Name PromiseConfirmActionParameterName `json:"name"`
+	// LockOrder If true, the confirmed promise results in an order in status LOCKED instead of OPEN. The order keeps the promised result and does not start routing or fulfillment until it is released via the UNLOCK action.
+	LockOrder *bool                             `json:"lockOrder,omitempty"`
+	Name      PromiseConfirmActionParameterName `json:"name"`
 
 	// TenantOrderId The tenantOrderId to be used for the resulting order
 	TenantOrderId *string `json:"tenantOrderId,omitempty"`
@@ -27297,25 +27348,30 @@ type StowJobStowLineItemsTakeFromTakenFilter struct {
 type StringEqFilter struct {
 	Eq *string `json:"eq,omitempty"`
 
+	// In Matches all values contained in the given list. The list must not be empty
+	In *[]string `json:"in,omitempty"`
+
 	// NotEq Matches all values not equal to the given value, including entities where the field is not set
 	NotEq *string `json:"notEq,omitempty"`
 }
 
 // StringFilter StringFilter
 type StringFilter struct {
-	Eq *string   `json:"eq,omitempty"`
+	Eq *string `json:"eq,omitempty"`
+
+	// In Matches all values contained in the given list. The list must not be empty
 	In *[]string `json:"in,omitempty"`
 
 	// NotEq Matches all values not equal to the given value, including entities where the field is not set
 	NotEq *string `json:"notEq,omitempty"`
 
-	// NotIn Matches all values not contained in the given list, including entities where the field is not set
+	// NotIn Matches all values not contained in the given list, including entities where the field is not set. The list must not be empty
 	NotIn *[]string `json:"notIn,omitempty"`
 }
 
 // StringListExistsFilter StringListExistsFilter
 type StringListExistsFilter struct {
-	// Contains StringEqFilter
+	// Contains Matches all lists with at least one element fulfilling the given condition. Only one operator per condition is allowed
 	Contains *StringEqFilter `json:"contains,omitempty"`
 
 	// Exists Search all entities which have or do not have this key defined
@@ -27324,13 +27380,15 @@ type StringListExistsFilter struct {
 
 // StringListFilter StringListFilter
 type StringListFilter struct {
-	// Contains StringEqFilter
+	// Contains Matches all lists with at least one element fulfilling the given condition. Only one operator per condition is allowed
 	Contains *StringEqFilter `json:"contains,omitempty"`
 }
 
 // StringSearchFilter StringSearchFilter
 type StringSearchFilter struct {
-	Eq *string   `json:"eq,omitempty"`
+	Eq *string `json:"eq,omitempty"`
+
+	// In Matches all values contained in the given list. The list must not be empty
 	In *[]string `json:"in,omitempty"`
 
 	// Like Search by regex pattern
@@ -27339,7 +27397,7 @@ type StringSearchFilter struct {
 	// NotEq Matches all values not equal to the given value, including entities where the field is not set
 	NotEq *string `json:"notEq,omitempty"`
 
-	// NotIn Matches all values not contained in the given list, including entities where the field is not set
+	// NotIn Matches all values not contained in the given list, including entities where the field is not set. The list must not be empty
 	NotIn *[]string `json:"notIn,omitempty"`
 }
 
