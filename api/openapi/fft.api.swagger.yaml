@@ -2576,11 +2576,7 @@ paths:
         - Configurations
   /api/configurations/handover:
     get:
-      description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br
-        />Returns the handover configuration for the tenant
+      description: Returns the handover configuration for the tenant
       operationId: getHandoverConfiguration
       responses:
         '200':
@@ -2614,16 +2610,10 @@ paths:
       summary: Get handover config
       tags:
         - Handovers configuration
-      x-badges:
-        - color: orange
-          label: BETA
     put:
       description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br
-        />Updates the handover configuration for the tenant. If the
-        configuration does not exist, it will be created.
+        Updates the handover configuration for the tenant. If the configuration
+        does not exist, it will be created.
       operationId: upsertHandoverConfiguration
       requestBody:
         content:
@@ -2662,9 +2652,6 @@ paths:
       summary: Update handover configuration
       tags:
         - Handovers configuration
-      x-badges:
-        - color: orange
-          label: BETA
   /api/configurations/handover/refusereasons:
     get:
       description: ''
@@ -4774,7 +4761,7 @@ paths:
     get:
       deprecated: false
       description: >-
-        This part of the API is in Alpha status. For details, see the <a
+        This part of the API is in Beta status. For details, see the <a
         href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
         target="_blank">API release lifecycle documentation</a>.<br /><br
         />Retrieves the tenant-wide shipping configuration. A default
@@ -4808,12 +4795,12 @@ paths:
       tags:
         - Shipping configuration
       x-badges:
-        - color: red
-          label: ALPHA
+        - color: orange
+          label: BETA
     patch:
       deprecated: false
       description: >-
-        This part of the API is in Alpha status. For details, see the <a
+        This part of the API is in Beta status. For details, see the <a
         href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
         target="_blank">API release lifecycle documentation</a>.<br /><br
         />Creates or updates the tenant-wide shipping configuration. The version
@@ -4853,8 +4840,8 @@ paths:
       tags:
         - Shipping configuration
       x-badges:
-        - color: red
-          label: ALPHA
+        - color: orange
+          label: BETA
   /api/configurations/stock:
     get:
       description: Read current stock configuration
@@ -5278,11 +5265,7 @@ paths:
   /api/configurations/tags/parcel:
     get:
       deprecated: false
-      description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br
-        />Returns the tag configuration for parcels
+      description: Returns the tag configuration for parcels
       operationId: getParcelTagConfiguration
       parameters: []
       responses:
@@ -5317,16 +5300,9 @@ paths:
         - CONFIG_READ
       tags:
         - Shipments configuration
-      x-badges:
-        - color: orange
-          label: BETA
     put:
       deprecated: false
-      description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br
-        />Updates the tag configuration for parcels.
+      description: Updates the tag configuration for parcels.
       operationId: putParcelTagConfiguration
       parameters: []
       requestBody:
@@ -5367,9 +5343,6 @@ paths:
         - CONFIG_WRITE
       tags:
         - Shipments configuration
-      x-badges:
-        - color: orange
-          label: BETA
   /api/configurations/tags/pickjob:
     get:
       description: ''
@@ -11302,11 +11275,7 @@ paths:
   /api/handovercontainers:
     get:
       deprecated: false
-      description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br />Get
-        all Handover Container respecting the given filter
+      description: Get all Handover Container respecting the given filter
       operationId: getHandoverContainers
       parameters:
         - description: entity to start after
@@ -11369,16 +11338,9 @@ paths:
         - HANDOVER_CONTAINER_READ
       tags:
         - Handovers
-      x-badges:
-        - color: orange
-          label: BETA
     post:
       deprecated: false
-      description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br
-        />Create new Handover Container
+      description: Create new Handover Container
       operationId: createHandoverContainer
       parameters: []
       requestBody:
@@ -11419,17 +11381,10 @@ paths:
         - HANDOVER_CONTAINER_WRITE
       tags:
         - Handovers
-      x-badges:
-        - color: orange
-          label: BETA
   /api/handovercontainers/{handoverContainerId}:
     delete:
       deprecated: false
-      description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br
-        />Delete handover container
+      description: Delete handover container
       operationId: deleteHandoverContainerById
       parameters:
         - description: id of the handover container
@@ -11466,16 +11421,9 @@ paths:
         - HANDOVER_CONTAINER_WRITE
       tags:
         - Handovers
-      x-badges:
-        - color: orange
-          label: BETA
     get:
       deprecated: false
-      description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br />Get
-        handover container
+      description: Get handover container
       operationId: getHandoverContainerById
       parameters:
         - description: id of the handover container
@@ -11516,9 +11464,6 @@ paths:
         - HANDOVER_CONTAINER_READ
       tags:
         - Handovers
-      x-badges:
-        - color: orange
-          label: BETA
   /api/handovercontainers/{handoverContainerId}/identifierdocument:
     get:
       deprecated: false
@@ -11994,15 +11939,21 @@ paths:
                 format: binary
                 type: string
           description: The signature draft pdf was successfully created.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Invalid input. See response for details
         '401':
           content:
-            application/pdf:
+            application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
           description: Your user is not allowed to operate against this API instance
         '403':
           content:
-            application/pdf:
+            application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
           description: >-
@@ -12010,7 +11961,7 @@ paths:
             endpoint
         '404':
           content:
-            application/pdf:
+            application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
           description: handover job not found
@@ -12047,19 +11998,19 @@ paths:
           description: The signature pdf was successfully created.
         '400':
           content:
-            application/pdf:
+            application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
           description: Invalid input. See response for details
         '401':
           content:
-            application/pdf:
+            application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
           description: Your user is not allowed to operate against this API instance
         '403':
           content:
-            application/pdf:
+            application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
           description: >-
@@ -12067,7 +12018,7 @@ paths:
             endpoint
         '404':
           content:
-            application/pdf:
+            application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
           description: Entity not found
@@ -14833,10 +14784,7 @@ paths:
     patch:
       deprecated: false
       description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br
-        />LoadUnitPatchActions: Deprecated - For future usage please use the
+        LoadUnitPatchActions: Deprecated - For future usage please use the
         /actions endpoints mentioned in the corresponding - PatchActions 
         LoadUnit: Partial Patch on this entity.
       operationId: patchLoadUnitByID
@@ -14886,17 +14834,11 @@ paths:
         - LOADUNIT_WRITE
       tags:
         - Picking
-      x-badges:
-        - color: orange
-          label: BETA
   /api/loadunits/{loadUnitId}/actions:
     post:
       deprecated: false
       description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br
-        />Applies actions to a load unit. Check LoadUnitActionsParameter for
+        Applies actions to a load unit. Check LoadUnitActionsParameter for
         available actions.
       operationId: loadUnitActions
       parameters:
@@ -14947,9 +14889,6 @@ paths:
         - LOADUNIT_WRITE
       tags:
         - Picking
-      x-badges:
-        - color: orange
-          label: BETA
   /api/loadunits/{loadUnitId}/stack:
     get:
       deprecated: true
@@ -16602,7 +16541,7 @@ paths:
     post:
       deprecated: false
       description: >-
-        This part of the API is in Alpha status. For details, see the <a
+        This part of the API is in Beta status. For details, see the <a
         href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
         target="_blank">API release lifecycle documentation</a>.<br /><br
         />Perform action for the given operative process
@@ -16667,13 +16606,13 @@ paths:
       tags:
         - Operative processes
       x-badges:
-        - color: red
-          label: ALPHA
+        - color: orange
+          label: BETA
   /api/operativeprocesses/{operativeProcessId}/availableactions:
     get:
       deprecated: false
       description: >-
-        This part of the API is in Alpha status. For details, see the <a
+        This part of the API is in Beta status. For details, see the <a
         href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
         target="_blank">API release lifecycle documentation</a>.<br /><br />Get
         all available actions for a specific operative process
@@ -16723,8 +16662,8 @@ paths:
       tags:
         - Operative processes
       x-badges:
-        - color: red
-          label: ALPHA
+        - color: orange
+          label: BETA
   /api/orderrecords:
     get:
       deprecated: false
@@ -17811,11 +17750,7 @@ paths:
         - Packing
   /api/packingsourcecontainers:
     get:
-      description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br
-        />Listing packingSourceContainer.
+      description: Listing packingSourceContainer.
       operationId: getPackingSourceContainers
       parameters:
         - description: >-
@@ -17891,15 +17826,8 @@ paths:
       summary: List packing source containers
       tags:
         - Packing
-      x-badges:
-        - color: orange
-          label: BETA
     post:
-      description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br
-        />Creating new packingSourceContainer.
+      description: Creating new packingSourceContainer.
       operationId: addPackingSourceContainer
       requestBody:
         content:
@@ -17940,16 +17868,9 @@ paths:
       summary: Create packing source container
       tags:
         - Packing
-      x-badges:
-        - color: orange
-          label: BETA
   /api/packingsourcecontainers/{packingSourceContainerId}:
     get:
-      description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br />Get
-        PackingSourceContainer by ID.
+      description: Get PackingSourceContainer by ID.
       operationId: getPackingSourceContainerById
       parameters:
         - description: ID of the packingSourceContainer
@@ -18003,9 +17924,6 @@ paths:
       summary: Get packing source container
       tags:
         - Packing
-      x-badges:
-        - color: orange
-          label: BETA
   /api/packjobs:
     get:
       description: ''
@@ -18524,11 +18442,7 @@ paths:
         - Packing
   /api/packjobs/{packJobId}/targetcontainers:
     get:
-      description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br
-        />Returns all packing containers on given packJob
+      description: Returns all packing containers on given packJob
       operationId: getAllTargetcontainers
       parameters:
         - description: ID of the pack job you want to get
@@ -18570,15 +18484,8 @@ paths:
       summary: List pack job target containers
       tags:
         - Packing
-      x-badges:
-        - color: orange
-          label: BETA
     post:
-      description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br
-        />Creates a new packing target container on given packJob
+      description: Creates a new packing target container on given packJob
       operationId: addTargetContainers
       parameters:
         - description: ID of the pack job you want to get
@@ -18624,9 +18531,6 @@ paths:
       summary: Create pack job target container
       tags:
         - Packing
-      x-badges:
-        - color: orange
-          label: BETA
   /api/packjobs/{packJobId}/targetcontainers/{targetcontainerId}:
     delete:
       description: >-
@@ -20066,6 +19970,7 @@ paths:
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
               - HANDOVERJOB_RELEASE
+              - HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE
               - HANDOVERJOB_LOCK
               - PICKJOB_READ
               - PICKJOB_WRITE
@@ -26967,13 +26872,6 @@ paths:
       summary: Call shipment action
       tags:
         - Shipments
-      description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br />
-      x-badges:
-        - color: orange
-          label: BETA
   /api/shipments/{shipmentId}/deliverynote:
     get:
       operationId: getShipmentDeliveryNote
@@ -36328,7 +36226,7 @@ components:
           description: >-
             Supported events for triggering external notifications:
             PICK_JOB_CREATED, UPCOMING_TIME_TRIGGERED_REROUTE,
-            INVENTORY_FACILITY_STOCK_THRESHOLD_TRANSITIONED,
+            INVENTORY_FACILITY_STOCK_THRESHOLD_TRANSITIONED, HANDOVERJOB_LOCKED,
             ROUTING_PLAN_NOT_ROUTABLE, ROUTING_PLAN_WAITING, ORDER_MODIFIED,
             ORDER_UNLOCKED, LOCKED_ORDER_CREATED, ORDER_FORCE_CANCELLED,
             ORDER_CANCELLED_BY_EXPIRY, ORDER_CANCELLED.
@@ -36337,6 +36235,7 @@ components:
               - PICK_JOB_CREATED
               - UPCOMING_TIME_TRIGGERED_REROUTE
               - INVENTORY_FACILITY_STOCK_THRESHOLD_TRANSITIONED
+              - HANDOVERJOB_LOCKED
               - ROUTING_PLAN_NOT_ROUTABLE
               - ROUTING_PLAN_WAITING
               - ORDER_MODIFIED
@@ -36371,7 +36270,7 @@ components:
           description: >-
             Supported events for triggering external notifications:
             PICK_JOB_CREATED, UPCOMING_TIME_TRIGGERED_REROUTE,
-            INVENTORY_FACILITY_STOCK_THRESHOLD_TRANSITIONED,
+            INVENTORY_FACILITY_STOCK_THRESHOLD_TRANSITIONED, HANDOVERJOB_LOCKED,
             ROUTING_PLAN_NOT_ROUTABLE, ROUTING_PLAN_WAITING, ORDER_MODIFIED,
             ORDER_UNLOCKED, LOCKED_ORDER_CREATED, ORDER_FORCE_CANCELLED,
             ORDER_CANCELLED_BY_EXPIRY, ORDER_CANCELLED.
@@ -36380,6 +36279,7 @@ components:
               - PICK_JOB_CREATED
               - UPCOMING_TIME_TRIGGERED_REROUTE
               - INVENTORY_FACILITY_STOCK_THRESHOLD_TRANSITIONED
+              - HANDOVERJOB_LOCKED
               - ROUTING_PLAN_NOT_ROUTABLE
               - ROUTING_PLAN_WAITING
               - ORDER_MODIFIED
@@ -39130,7 +39030,7 @@ components:
           description: >-
             Supported events for triggering external notifications:
             PICK_JOB_CREATED, UPCOMING_TIME_TRIGGERED_REROUTE,
-            INVENTORY_FACILITY_STOCK_THRESHOLD_TRANSITIONED,
+            INVENTORY_FACILITY_STOCK_THRESHOLD_TRANSITIONED, HANDOVERJOB_LOCKED,
             ROUTING_PLAN_NOT_ROUTABLE, ROUTING_PLAN_WAITING, ORDER_MODIFIED,
             ORDER_UNLOCKED, LOCKED_ORDER_CREATED, ORDER_FORCE_CANCELLED,
             ORDER_CANCELLED_BY_EXPIRY, ORDER_CANCELLED.
@@ -39139,6 +39039,7 @@ components:
               - PICK_JOB_CREATED
               - UPCOMING_TIME_TRIGGERED_REROUTE
               - INVENTORY_FACILITY_STOCK_THRESHOLD_TRANSITIONED
+              - HANDOVERJOB_LOCKED
               - ROUTING_PLAN_NOT_ROUTABLE
               - ROUTING_PLAN_WAITING
               - ORDER_MODIFIED
@@ -39180,7 +39081,7 @@ components:
           description: >-
             Supported events for triggering external notifications:
             PICK_JOB_CREATED, UPCOMING_TIME_TRIGGERED_REROUTE,
-            INVENTORY_FACILITY_STOCK_THRESHOLD_TRANSITIONED,
+            INVENTORY_FACILITY_STOCK_THRESHOLD_TRANSITIONED, HANDOVERJOB_LOCKED,
             ROUTING_PLAN_NOT_ROUTABLE, ROUTING_PLAN_WAITING, ORDER_MODIFIED,
             ORDER_UNLOCKED, LOCKED_ORDER_CREATED, ORDER_FORCE_CANCELLED,
             ORDER_CANCELLED_BY_EXPIRY, ORDER_CANCELLED.
@@ -39189,6 +39090,7 @@ components:
               - PICK_JOB_CREATED
               - UPCOMING_TIME_TRIGGERED_REROUTE
               - INVENTORY_FACILITY_STOCK_THRESHOLD_TRANSITIONED
+              - HANDOVERJOB_LOCKED
               - ROUTING_PLAN_NOT_ROUTABLE
               - ROUTING_PLAN_WAITING
               - ORDER_MODIFIED
@@ -39259,6 +39161,7 @@ components:
             - PROCESS
             - PICK_JOB
             - LISTING
+            - HANDOVER_JOB
           type: string
       required:
         - ref
@@ -69209,6 +69112,7 @@ components:
             - HANDOVERJOB_READ
             - HANDOVERJOB_WRITE
             - HANDOVERJOB_RELEASE
+            - HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE
             - HANDOVERJOB_LOCK
             - PICKJOB_READ
             - PICKJOB_WRITE
@@ -80137,6 +80041,7 @@ components:
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
               - HANDOVERJOB_RELEASE
+              - HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE
               - HANDOVERJOB_LOCK
               - PICKJOB_READ
               - PICKJOB_WRITE
@@ -80381,6 +80286,7 @@ components:
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
               - HANDOVERJOB_RELEASE
+              - HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE
               - HANDOVERJOB_LOCK
               - PICKJOB_READ
               - PICKJOB_WRITE
@@ -80616,6 +80522,7 @@ components:
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
               - HANDOVERJOB_RELEASE
+              - HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE
               - HANDOVERJOB_LOCK
               - PICKJOB_READ
               - PICKJOB_WRITE
@@ -80857,6 +80764,7 @@ components:
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
               - HANDOVERJOB_RELEASE
+              - HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE
               - HANDOVERJOB_LOCK
               - PICKJOB_READ
               - PICKJOB_WRITE
@@ -99060,6 +98968,7 @@ components:
               - HANDOVERJOB_READ
               - HANDOVERJOB_WRITE
               - HANDOVERJOB_RELEASE
+              - HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE
               - HANDOVERJOB_LOCK
               - PICKJOB_READ
               - PICKJOB_WRITE
