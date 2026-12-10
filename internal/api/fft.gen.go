@@ -5121,6 +5121,7 @@ const (
 	PermissionKeyFILTERENTITYREAD                      PermissionKey = "FILTER_ENTITY_READ"
 	PermissionKeyHANDOVERCONTAINERREAD                 PermissionKey = "HANDOVER_CONTAINER_READ"
 	PermissionKeyHANDOVERCONTAINERWRITE                PermissionKey = "HANDOVER_CONTAINER_WRITE"
+	PermissionKeyHANDOVERJOBADDITIONALLINEITEMWRITE    PermissionKey = "HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE"
 	PermissionKeyHANDOVERJOBLOCK                       PermissionKey = "HANDOVERJOB_LOCK"
 	PermissionKeyHANDOVERJOBREAD                       PermissionKey = "HANDOVERJOB_READ"
 	PermissionKeyHANDOVERJOBRELEASE                    PermissionKey = "HANDOVERJOB_RELEASE"
@@ -5344,6 +5345,8 @@ func (e PermissionKey) Valid() bool {
 	case PermissionKeyHANDOVERCONTAINERREAD:
 		return true
 	case PermissionKeyHANDOVERCONTAINERWRITE:
+		return true
+	case PermissionKeyHANDOVERJOBADDITIONALLINEITEMWRITE:
 		return true
 	case PermissionKeyHANDOVERJOBLOCK:
 		return true
@@ -8010,6 +8013,7 @@ const (
 	RolePermissionsFILTERENTITYREAD                      RolePermissions = "FILTER_ENTITY_READ"
 	RolePermissionsHANDOVERCONTAINERREAD                 RolePermissions = "HANDOVER_CONTAINER_READ"
 	RolePermissionsHANDOVERCONTAINERWRITE                RolePermissions = "HANDOVER_CONTAINER_WRITE"
+	RolePermissionsHANDOVERJOBADDITIONALLINEITEMWRITE    RolePermissions = "HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE"
 	RolePermissionsHANDOVERJOBLOCK                       RolePermissions = "HANDOVERJOB_LOCK"
 	RolePermissionsHANDOVERJOBREAD                       RolePermissions = "HANDOVERJOB_READ"
 	RolePermissionsHANDOVERJOBRELEASE                    RolePermissions = "HANDOVERJOB_RELEASE"
@@ -8233,6 +8237,8 @@ func (e RolePermissions) Valid() bool {
 	case RolePermissionsHANDOVERCONTAINERREAD:
 		return true
 	case RolePermissionsHANDOVERCONTAINERWRITE:
+		return true
+	case RolePermissionsHANDOVERJOBADDITIONALLINEITEMWRITE:
 		return true
 	case RolePermissionsHANDOVERJOBLOCK:
 		return true
@@ -8538,6 +8544,7 @@ const (
 	RoleForCreationPermissionsFILTERENTITYREAD                      RoleForCreationPermissions = "FILTER_ENTITY_READ"
 	RoleForCreationPermissionsHANDOVERCONTAINERREAD                 RoleForCreationPermissions = "HANDOVER_CONTAINER_READ"
 	RoleForCreationPermissionsHANDOVERCONTAINERWRITE                RoleForCreationPermissions = "HANDOVER_CONTAINER_WRITE"
+	RoleForCreationPermissionsHANDOVERJOBADDITIONALLINEITEMWRITE    RoleForCreationPermissions = "HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE"
 	RoleForCreationPermissionsHANDOVERJOBLOCK                       RoleForCreationPermissions = "HANDOVERJOB_LOCK"
 	RoleForCreationPermissionsHANDOVERJOBREAD                       RoleForCreationPermissions = "HANDOVERJOB_READ"
 	RoleForCreationPermissionsHANDOVERJOBRELEASE                    RoleForCreationPermissions = "HANDOVERJOB_RELEASE"
@@ -8761,6 +8768,8 @@ func (e RoleForCreationPermissions) Valid() bool {
 	case RoleForCreationPermissionsHANDOVERCONTAINERREAD:
 		return true
 	case RoleForCreationPermissionsHANDOVERCONTAINERWRITE:
+		return true
+	case RoleForCreationPermissionsHANDOVERJOBADDITIONALLINEITEMWRITE:
 		return true
 	case RoleForCreationPermissionsHANDOVERJOBLOCK:
 		return true
@@ -9066,6 +9075,7 @@ const (
 	RoleForPatchPermissionsFILTERENTITYREAD                      RoleForPatchPermissions = "FILTER_ENTITY_READ"
 	RoleForPatchPermissionsHANDOVERCONTAINERREAD                 RoleForPatchPermissions = "HANDOVER_CONTAINER_READ"
 	RoleForPatchPermissionsHANDOVERCONTAINERWRITE                RoleForPatchPermissions = "HANDOVER_CONTAINER_WRITE"
+	RoleForPatchPermissionsHANDOVERJOBADDITIONALLINEITEMWRITE    RoleForPatchPermissions = "HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE"
 	RoleForPatchPermissionsHANDOVERJOBLOCK                       RoleForPatchPermissions = "HANDOVERJOB_LOCK"
 	RoleForPatchPermissionsHANDOVERJOBREAD                       RoleForPatchPermissions = "HANDOVERJOB_READ"
 	RoleForPatchPermissionsHANDOVERJOBRELEASE                    RoleForPatchPermissions = "HANDOVERJOB_RELEASE"
@@ -9289,6 +9299,8 @@ func (e RoleForPatchPermissions) Valid() bool {
 	case RoleForPatchPermissionsHANDOVERCONTAINERREAD:
 		return true
 	case RoleForPatchPermissionsHANDOVERCONTAINERWRITE:
+		return true
+	case RoleForPatchPermissionsHANDOVERJOBADDITIONALLINEITEMWRITE:
 		return true
 	case RoleForPatchPermissionsHANDOVERJOBLOCK:
 		return true
@@ -9594,6 +9606,7 @@ const (
 	RoleForUpdatePermissionsFILTERENTITYREAD                      RoleForUpdatePermissions = "FILTER_ENTITY_READ"
 	RoleForUpdatePermissionsHANDOVERCONTAINERREAD                 RoleForUpdatePermissions = "HANDOVER_CONTAINER_READ"
 	RoleForUpdatePermissionsHANDOVERCONTAINERWRITE                RoleForUpdatePermissions = "HANDOVER_CONTAINER_WRITE"
+	RoleForUpdatePermissionsHANDOVERJOBADDITIONALLINEITEMWRITE    RoleForUpdatePermissions = "HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE"
 	RoleForUpdatePermissionsHANDOVERJOBLOCK                       RoleForUpdatePermissions = "HANDOVERJOB_LOCK"
 	RoleForUpdatePermissionsHANDOVERJOBREAD                       RoleForUpdatePermissions = "HANDOVERJOB_READ"
 	RoleForUpdatePermissionsHANDOVERJOBRELEASE                    RoleForUpdatePermissions = "HANDOVERJOB_RELEASE"
@@ -9817,6 +9830,8 @@ func (e RoleForUpdatePermissions) Valid() bool {
 	case RoleForUpdatePermissionsHANDOVERCONTAINERREAD:
 		return true
 	case RoleForUpdatePermissionsHANDOVERCONTAINERWRITE:
+		return true
+	case RoleForUpdatePermissionsHANDOVERJOBADDITIONALLINEITEMWRITE:
 		return true
 	case RoleForUpdatePermissionsHANDOVERJOBLOCK:
 		return true
@@ -12948,6 +12963,7 @@ const (
 	UserRoleWithPermissionsPermissionsFILTERENTITYREAD                      UserRoleWithPermissionsPermissions = "FILTER_ENTITY_READ"
 	UserRoleWithPermissionsPermissionsHANDOVERCONTAINERREAD                 UserRoleWithPermissionsPermissions = "HANDOVER_CONTAINER_READ"
 	UserRoleWithPermissionsPermissionsHANDOVERCONTAINERWRITE                UserRoleWithPermissionsPermissions = "HANDOVER_CONTAINER_WRITE"
+	UserRoleWithPermissionsPermissionsHANDOVERJOBADDITIONALLINEITEMWRITE    UserRoleWithPermissionsPermissions = "HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE"
 	UserRoleWithPermissionsPermissionsHANDOVERJOBLOCK                       UserRoleWithPermissionsPermissions = "HANDOVERJOB_LOCK"
 	UserRoleWithPermissionsPermissionsHANDOVERJOBREAD                       UserRoleWithPermissionsPermissions = "HANDOVERJOB_READ"
 	UserRoleWithPermissionsPermissionsHANDOVERJOBRELEASE                    UserRoleWithPermissionsPermissions = "HANDOVERJOB_RELEASE"
@@ -13171,6 +13187,8 @@ func (e UserRoleWithPermissionsPermissions) Valid() bool {
 	case UserRoleWithPermissionsPermissionsHANDOVERCONTAINERREAD:
 		return true
 	case UserRoleWithPermissionsPermissionsHANDOVERCONTAINERWRITE:
+		return true
+	case UserRoleWithPermissionsPermissionsHANDOVERJOBADDITIONALLINEITEMWRITE:
 		return true
 	case UserRoleWithPermissionsPermissionsHANDOVERJOBLOCK:
 		return true
@@ -13680,6 +13698,7 @@ const (
 	GetPermissionsParamsKeyFILTERENTITYREAD                      GetPermissionsParamsKey = "FILTER_ENTITY_READ"
 	GetPermissionsParamsKeyHANDOVERCONTAINERREAD                 GetPermissionsParamsKey = "HANDOVER_CONTAINER_READ"
 	GetPermissionsParamsKeyHANDOVERCONTAINERWRITE                GetPermissionsParamsKey = "HANDOVER_CONTAINER_WRITE"
+	GetPermissionsParamsKeyHANDOVERJOBADDITIONALLINEITEMWRITE    GetPermissionsParamsKey = "HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE"
 	GetPermissionsParamsKeyHANDOVERJOBLOCK                       GetPermissionsParamsKey = "HANDOVERJOB_LOCK"
 	GetPermissionsParamsKeyHANDOVERJOBREAD                       GetPermissionsParamsKey = "HANDOVERJOB_READ"
 	GetPermissionsParamsKeyHANDOVERJOBRELEASE                    GetPermissionsParamsKey = "HANDOVERJOB_RELEASE"
@@ -13903,6 +13922,8 @@ func (e GetPermissionsParamsKey) Valid() bool {
 	case GetPermissionsParamsKeyHANDOVERCONTAINERREAD:
 		return true
 	case GetPermissionsParamsKeyHANDOVERCONTAINERWRITE:
+		return true
+	case GetPermissionsParamsKeyHANDOVERJOBADDITIONALLINEITEMWRITE:
 		return true
 	case GetPermissionsParamsKeyHANDOVERJOBLOCK:
 		return true
