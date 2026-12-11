@@ -36446,6 +36446,17 @@ components:
       type: object
       title: CompanyAddress
       description: CompanyAddress
+    ComparedValues:
+      properties:
+        left:
+          description: The value of the left side of the comparison.
+          type: object
+        right:
+          description: The value of the right side of the comparison.
+          type: object
+      title: ComparedValues
+      type: object
+      description: ComparedValues
     ConditionWorkflowNode:
       properties:
         nameLocalized:
@@ -48564,6 +48575,42 @@ components:
       title: InheritedServiceJobLineItem
       type: object
       description: InheritedServiceJobLineItem
+    InitialRoutingReferenceAnalysis:
+      properties:
+        comparedValues:
+          description: >-
+            Both sides of every comparison of the rule that reads
+            INITIAL_ROUTING_FACILITY.
+          items:
+            $ref: '#/components/schemas/ComparedValues'
+          type: array
+        facilityRef:
+          description: >-
+            The ID of the INITIAL_ROUTING_FACILITY the rule was evaluated with.
+            Absent when there was none.
+          example: 0190d6e8-8c3a-7f1b-9d2e-4a6b8c0d1e2f
+          type: string
+        missingReason:
+          allOf:
+            - $ref: '#/components/schemas/InitialRoutingReferenceMissingReason'
+          description: >-
+            Why there was no INITIAL_ROUTING_FACILITY, so the comparisons on it
+            were skipped. Set only when facilityRef is absent.
+      required:
+        - comparedValues
+      title: InitialRoutingReferenceAnalysis
+      type: object
+      description: InitialRoutingReferenceAnalysis
+    InitialRoutingReferenceMissingReason:
+      description: >-
+        Why there was no INITIAL_ROUTING_FACILITY, so the comparisons on it were
+        skipped. Set only when facilityRef is absent.
+      enum:
+        - NO_INITIAL_ROUTING
+        - NO_INITIAL_ROUTE
+        - NO_INITIAL_STOP
+      title: InitialRoutingReferenceMissingReason
+      type: string
     InputRequestedDate:
       properties:
         type:
@@ -96044,7 +96091,7 @@ components:
           * `ORDERING_FACILITY` - left side only
           * `ORDERING_FACILITY_GROUPS` - left side only
           * `ROUTING_CONTEXT` - routing strategy conditions only, with optimizer routing
-          * `INITIAL_ROUTING_FACILITY` - left side only, routing strategies with optimizer routing only. The facility the units of the evaluated path were sourced from in the initial routing of the process (the stock origin, not a hub; a manual process assignment starts a new initial routing). Checked on every layer of the path. If there is no single such facility (e.g. the first routing, units that were not routable initially or units from several facilities), a fence or rating using it is skipped and passes.
+          * `INITIAL_ROUTING_FACILITY` - left side only, routing strategies with optimizer routing only. A facility on the route the units of the evaluated path took in the initial routing of the process, from the facility the stock came from through any hubs to the last facility before the customer (the first routing, a confirmed promise or a manual process assignment starts a new initial routing). Each layer of the path is compared with the initial facility at the same position: the first stop with the initial first stop, the last stop with the initial last stop and a middle stop with the initial middle stop; a layer without such an initial facility is not compared. If there is no initial facility (e.g. on the first routing, for units that were not routable initially or that took several initial routes), a predicate using it is skipped: the rule is decided by its other predicates and passes if all of them are skipped. In the condition of a conditional rule the predicate is false instead.
       enum:
         - ORDER
         - FACILITY
@@ -96278,6 +96325,12 @@ components:
         fenceName:
           description: The name of the fence.
           type: string
+        initialRoutingReference:
+          allOf:
+            - $ref: '#/components/schemas/InitialRoutingReferenceAnalysis'
+          description: >-
+            The INITIAL_ROUTING_FACILITY the fence was evaluated with. Absent
+            for a fence that does not read it.
         inputs:
           description: >-
             The entities the fence rule read, with the source and IDs of their
@@ -96411,6 +96464,7 @@ components:
         - FACILITY_CONNECTION
         - LISTING
         - STRATEGY_CONTEXT
+        - INITIAL_ROUTING_FACILITY
       title: ToolkitFenceInputEntity
       type: string
     ToolkitFencesTransporter:
