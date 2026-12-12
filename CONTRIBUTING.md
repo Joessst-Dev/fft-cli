@@ -9,6 +9,18 @@ make generate   # regenerate everything derived from the swagger
 make docs       # regenerate the documentation-site sources
 ```
 
+## Devcontainer
+
+`.devcontainer/` gives VS Code and Codespaces a container with every tool the make
+targets call: Go 1.26, Node 24 (`.nvmrc`), golangci-lint, GoReleaser, govulncheck,
+gosec, gitleaks and `gh`. The golangci-lint and GoReleaser versions in
+`.devcontainer/post-create.sh` mirror the pins in `.github/workflows/ci.yml`; bump them
+together, because a different golangci-lint can fail on the stdlib, not on our code.
+
+The container has no OS keychain, so `fft login` cannot store a credential in it.
+Nothing the make targets do needs a tenant. To log in from the container anyway,
+`export FFT_NO_KEYRING=1`, which keeps credentials in a 0600 file instead.
+
 ## Generated code must be reproducible
 
 **After a swagger update, run `make generate` and commit the result.** The upstream spec
