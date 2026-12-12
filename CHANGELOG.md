@@ -1,5 +1,16 @@
 # fft
 
+## 0.17.1
+
+### Patch Changes
+
+- 96f9d3f: Build with Go 1.26.12 and `golang.org/x/net` v0.64.0, which fix several `net/http` and `mime/multipart` vulnerabilities: GO-2026-7049, -7051 and -7052 in the HTTP client that every API command uses (including the HTTPS-proxy path), and GO-2026-7037 and -7039 in the local emulator's request parsing.
+- 48722a6: Sync the fulfillmenttools API spec: `fft user-management get-permissions` now accepts the new `HANDOVERJOB_RELEASE` permission key, and the handover-job patch action `RELEASE_HANDOVER_JOB` is available in request bodies; no commands were added or removed.
+- a08fcc8: Sync the fulfillmenttools API spec: routing strategy fences and ratings can now use the new `INITIAL_ROUTING_FACILITY` toolkit entity (left side only, optimizer routing); no commands were added or removed.
+- 1346693: Sync the fulfillmenttools API spec: handover jobs can now be locked and unlocked (`LOCK_HANDOVER_JOB` / `UNLOCK_HANDOVER_JOB` in `fft api handoverJobAction` bodies, with the new `HANDOVERJOB_LOCK` permission key), promise-confirm order actions accept `lockOrder`, the bulk process action accepts `BULK_REROUTE_UNROUTABLE`, and routing ratings accept `STOCK-RELIABILITY-BINARY`; no commands were added or removed.
+- 698ae64: Sync the fulfillmenttools API spec: `fft user-management get-permissions` now accepts the new `HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE` permission key, email and client notification channels can now subscribe to the `HANDOVERJOB_LOCKED` event, entity links can have the `HANDOVER_JOB` type, and the handover-job signature endpoints now return JSON error bodies; no commands were added or removed.
+- 96f9d3f: Sync the fulfillmenttools API spec: the `INITIAL_ROUTING_FACILITY` routing-strategy toolkit entity is now documented as a position-wise comparison against the initial route (first, middle and last stop each compared with the initial route's stop at the same position); no commands were added or removed.
+
 ## 0.17.0
 
 ### Minor Changes
