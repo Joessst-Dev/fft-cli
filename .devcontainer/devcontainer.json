@@ -1,0 +1,50 @@
+// A container with the toolchain CI gates on, so every make target (build, test, lint,
+// generate, docs, snapshot) behaves here the way it does in .github/workflows/ci.yml.
+{
+  "name": "fft-cli",
+
+  // Pinned by digest, like the release Dockerfile, so the container a contributor gets
+  // cannot drift underneath the tag. The image's Go may trail go.mod's floor by a patch;
+  // GOTOOLCHAIN is left at its default (auto), so the go command fetches the toolchain
+  // go.mod asks for instead of refusing to build.
+  "image": "mcr.microsoft.com/devcontainers/go:2.3.7-1.26-trixie@sha256:5bffe882dc558bef43dbccd10c2d02d54b2d28456c7bf7ba4641642b5ad38292",
+
+  "features": {
+    // Must match .nvmrc: changesets (root package.json) and the VitePress docs site
+    // (docs/package.json) are both run on that Node in CI.
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "24"
+    },
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+
+  // No FFT_NO_KEYRING here, on purpose. The container has no OS keychain, so `fft login`
+  // cannot store a credential in it, but nothing the make targets do needs a tenant: the
+  // specs run against a fake one and `fft emulator` needs no login. Writing credentials
+  // to a plaintext file is an opt-in fft keeps deliberate (internal/secrets/file.go); to
+  // log in from here anyway, `export FFT_NO_KEYRING=1` in the shell that needs it.
+
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+
+  "forwardPorts": [8080, 5173],
+  "portsAttributes": {
+    "8080": {
+      "label": "fft emulator (fft emulator --host 0.0.0.0)",
+      "onAutoForward": "notify"
+    },
+    "5173": {
+      "label": "docs site (npm --prefix docs run docs:dev)",
+      "onAutoForward": "notify"
+    }
+  },
+
+  "customizations": {
+    "vscode": {
+      "extensions": ["golang.go", "redhat.vscode-yaml"],
+      "settings": {
+        // The editor's lint then reads .golangci.yml, the same config `make lint` runs.
+        "go.lintTool": "golangci-lint"
+      }
+    }
+  }
+}
