@@ -45798,6 +45798,28 @@ components:
         - version
         - lineItem
       title: HandoverJobLineItemUpdateActionParameter
+    HandoverJobLockedLogPayload:
+      allOf:
+        - $ref: '#/components/schemas/OperativeEntityPayloadBase'
+      properties:
+        reasonLocalized:
+          $ref: '#/components/schemas/LocaleString'
+        handoverJobId:
+          type: string
+        reason:
+          description: Lock reason in the requested language
+          type: string
+        statusBeforeLock:
+          description: >-
+            Status of the handover job before it was locked (OPEN or
+            WAITING_FOR_INPUT)
+          type: string
+      required:
+        - handoverJobId
+        - reasonLocalized
+      type: object
+      title: HandoverJobLockedLogPayload
+      description: HandoverJobLockedLogPayload
     HandoverJobLogCancellationPayload:
       allOf:
         - $ref: '#/components/schemas/OperativeEntityPayloadBase'
@@ -46353,6 +46375,21 @@ components:
           $ref: '#/components/schemas/StickerConfiguration'
       title: HandoverJobTagConfiguration
       description: HandoverJobTagConfiguration
+    HandoverJobUnlockedLogPayload:
+      allOf:
+        - $ref: '#/components/schemas/OperativeEntityPayloadBase'
+      properties:
+        handoverJobId:
+          type: string
+        statusAfterUnlock:
+          description: Status of the handover job after it was unlocked
+          type: string
+      required:
+        - handoverJobId
+        - statusAfterUnlock
+      type: object
+      title: HandoverJobUnlockedLogPayload
+      description: HandoverJobUnlockedLogPayload
     HandoverJobUpdateAdditionalLineItemsActionEnum:
       enum:
         - UPDATE_ADDITIONAL_HANDOVER_JOB_LINE_ITEMS
@@ -46381,6 +46418,44 @@ components:
         - items
       title: HandoverJobUpdateAdditionalLineItemsActionParameter
       type: object
+    HandoverJobWaitingForInputLogPayload:
+      allOf:
+        - $ref: '#/components/schemas/OperativeEntityPayloadBase'
+      properties:
+        handoverJobId:
+          type: string
+        subStatuses:
+          description: >-
+            Sub statuses of the handover job when it changed to
+            WAITING_FOR_INPUT
+          items:
+            $ref: '#/components/schemas/HandoverJobWaitingForInputLogSubStatus'
+          type: array
+      required:
+        - handoverJobId
+        - subStatuses
+      type: object
+      title: HandoverJobWaitingForInputLogPayload
+      description: HandoverJobWaitingForInputLogPayload
+    HandoverJobWaitingForInputLogSubStatus:
+      properties:
+        reasonLocalized:
+          $ref: '#/components/schemas/LocaleString'
+        reason:
+          description: Sub status reason in the requested language
+          type: string
+        status:
+          description: Sub status of the handover job
+          enum:
+            - EXPECTED_LINE_ITEMS_PRESENT
+            - WAITING_FOR_RELEASE
+            - WAITING_FOR_UNLOCK
+          type: string
+      required:
+        - status
+      type: object
+      title: HandoverJobWaitingForInputLogSubStatus
+      description: HandoverJobWaitingForInputLogSubStatus
     HandoverJobWebHookEvent:
       allOf:
         - $ref: '#/components/schemas/WebHookEvent'
@@ -73645,6 +73720,10 @@ components:
         - HANDOVER_DONE
         - HANDOVER_DONE_WITH_REFUSED_ITEMS
         - HANDOVER_CANCELED
+        - HANDOVER_LOCKED
+        - HANDOVER_UNLOCKED
+        - HANDOVER_RELEASED
+        - HANDOVER_WAITING_FOR_INPUT
         - SERVICEJOB_CREATED
         - SERVICEJOB_IN_PROGRESS
         - SERVICEJOB_DONE
@@ -73678,6 +73757,9 @@ components:
             - $ref: '#/components/schemas/StatusReasonsPayload'
             - $ref: '#/components/schemas/OrderLineItemModifiedLogPayload'
             - $ref: '#/components/schemas/OperativeEntityPayloadBase'
+            - $ref: '#/components/schemas/HandoverJobLockedLogPayload'
+            - $ref: '#/components/schemas/HandoverJobUnlockedLogPayload'
+            - $ref: '#/components/schemas/HandoverJobWaitingForInputLogPayload'
             - $ref: '#/components/schemas/ExternalActionHistoryLogPayload'
             - $ref: '#/components/schemas/ParcelLabelCreationFailedPayload'
             - $ref: '#/components/schemas/OperativeEntityPickingDoneIncompletePayload'
