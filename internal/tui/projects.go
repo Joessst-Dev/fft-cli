@@ -103,27 +103,27 @@ type projectsScreen struct {
 	emulator *emulatorPane
 }
 
-func newProjectsScreen(s *session, st styles) *projectsScreen {
-	p := &projectsScreen{s: s, st: st, keys: newProjectKeys(), emulator: newEmulatorPane(s, st)}
+func newProjectsScreen(shared *session, theme styles) *projectsScreen {
+	projects := &projectsScreen{s: shared, st: theme, keys: newProjectKeys(), emulator: newEmulatorPane(shared, theme)}
 	// What follows the pane pointing the session, whether the user asked from the
 	// row or the emulator became ready a moment later: say so where the row is, and
 	// read the credential state again — it is the environment's now, not a
 	// configured project's.
-	p.emulator.afterUse = func() tea.Cmd {
-		p.succeed("Now using the emulator at " + p.emulator.baseURL() + ".")
-		p.syncCurrent()
-		return p.refreshStatus(false)
+	projects.emulator.afterUse = func() tea.Cmd {
+		projects.succeed("Now using the emulator at " + projects.emulator.baseURL() + ".")
+		projects.syncCurrent()
+		return projects.refreshStatus(false)
 	}
 	// The list behind the pane said the session was using the emulator; once it has
 	// stopped, only the warning above the table is still true.
-	p.emulator.afterStop = func() { p.notice = "" }
-	return p
+	projects.emulator.afterStop = func() { projects.notice = "" }
+	return projects
 }
 
 // components is where the emulator pane learns whether the emulator is installed;
 // see [componentSource].
-func (p *projectsScreen) setComponents(src componentSource) {
-	p.emulator.components = src
+func (p *projectsScreen) setComponents(source componentSource) {
+	p.emulator.components = source
 }
 
 // init loads the list and the current project's credential state.
@@ -137,12 +137,12 @@ func (p *projectsScreen) selected() (projectRow, bool) {
 	return pick(p.rows, &p.cursor)
 }
 
-func (p *projectsScreen) update(msg tea.Msg) tea.Cmd {
+func (p *projectsScreen) update(message tea.Msg) tea.Cmd {
 	if p.dialog != nil {
-		return updateDialog(&p.dialog, msg)
+		return updateDialog(&p.dialog, message)
 	}
 	if p.form != nil {
-		switch ev, cmd := p.form.update(msg); ev {
+		switch event, cmd := p.form.update(message); event {
 		case formCancelled:
 			p.form = nil
 			return nil
@@ -153,7 +153,7 @@ func (p *projectsScreen) update(msg tea.Msg) tea.Cmd {
 		}
 	}
 
-	keyMsg, isKey := msg.(tea.KeyPressMsg)
+	keyMsg, isKey := message.(tea.KeyPressMsg)
 	if !isKey {
 		return nil
 	}
@@ -161,39 +161,39 @@ func (p *projectsScreen) update(msg tea.Msg) tea.Cmd {
 }
 
 // listKey handles a key on the list, with neither a dialog nor the form open.
-func (p *projectsScreen) listKey(msg tea.KeyPressMsg) tea.Cmd {
+func (p *projectsScreen) listKey(keyMessage tea.KeyPressMsg) tea.Cmd {
 	if p.emulator.open {
 		// The pane is what is drawn, so it is what the keys act on: an a here must not
 		// open the add form over a list nobody can see.
-		return p.emulator.update(msg)
+		return p.emulator.update(keyMessage)
 	}
 	row, ok := p.selected()
 	switch {
-	case key.Matches(msg, p.keys.emulator):
+	case key.Matches(keyMessage, p.keys.emulator):
 		p.emulator.open = true
 		// Read once, so the pane can say whether the emulator is installed.
 		if p.emulator.components != nil {
 			return p.emulator.components.want()
 		}
 		return nil
-	case key.Matches(msg, p.keys.up):
+	case key.Matches(keyMessage, p.keys.up):
 		p.cursor--
 		p.selected()
-	case key.Matches(msg, p.keys.down):
+	case key.Matches(keyMessage, p.keys.down):
 		p.cursor++
 		p.selected()
-	case key.Matches(msg, p.keys.reload):
+	case key.Matches(keyMessage, p.keys.reload):
 		return tea.Batch(p.reload(), p.refreshStatus(false))
-	case key.Matches(msg, p.keys.refresh):
+	case key.Matches(keyMessage, p.keys.refresh):
 		return p.refreshToken()
-	case key.Matches(msg, p.keys.add):
+	case key.Matches(keyMessage, p.keys.add):
 		if p.refuseHeadless() {
 			return nil
 		}
 		p.form = newAddForm(p.st)
 	case !ok:
 		return nil
-	case key.Matches(msg, p.keys.use):
+	case key.Matches(keyMessage, p.keys.use):
 		switch {
 		case row.emulator:
 			return p.useEmulator()
@@ -206,12 +206,12 @@ func (p *projectsScreen) listKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		return p.use(row.Name)
-	case key.Matches(msg, p.keys.readOnly):
+	case key.Matches(keyMessage, p.keys.readOnly):
 		if p.refuseEmulator(row) || p.refuseHeadless() {
 			return nil
 		}
 		p.dialog = armed(p.readOnlyDialog(row), p.s.now, true)
-	case key.Matches(msg, p.keys.remove):
+	case key.Matches(keyMessage, p.keys.remove):
 		if p.refuseEmulator(row) || p.refuseHeadless() {
 			return nil
 		}
@@ -225,9 +225,9 @@ func (p *projectsScreen) listKey(msg tea.KeyPressMsg) tea.Cmd {
 func (p *projectsScreen) useEmulator() tea.Cmd {
 	// The pane owns the emulator's lifetime, and says what it did; the row only
 	// shows it where the user pressed the key.
-	notice, f, cmd := p.emulator.use()
-	if f != nil {
-		p.notice, p.refused, p.refusedEmulator, p.failure = "", false, false, f
+	notice, failed, cmd := p.emulator.use()
+	if failed != nil {
+		p.notice, p.refused, p.refusedEmulator, p.failure = "", false, false, failed
 		return cmd
 	}
 	if notice != "" {
@@ -272,20 +272,20 @@ func (p *projectsScreen) succeed(notice string) {
 	p.failure = nil
 }
 
-func (p *projectsScreen) fail(what string, r Result) {
+func (p *projectsScreen) fail(what string, result Result) {
 	p.notice = ""
-	p.failure = &failure{what: what, result: r}
+	p.failure = &failure{what: what, result: result}
 }
 
 func (p *projectsScreen) reload() tea.Cmd {
 	args := []string{"project", "list"}
-	return p.s.start(action{inv: Invocation{Args: args}, display: commandLine(args)}, func(r Result) tea.Cmd {
-		if r.ExitCode != exitcode.OK {
-			p.fail("listing the projects", r)
+	return p.s.start(action{inv: Invocation{Args: args}, display: commandLine(args)}, func(result Result) tea.Cmd {
+		if result.ExitCode != exitcode.OK {
+			p.fail("listing the projects", result)
 			return nil
 		}
 		var rows []projectRow
-		if err := json.Unmarshal(r.Stdout, &rows); err != nil {
+		if err := json.Unmarshal(result.Stdout, &rows); err != nil {
 			p.fail("reading the project list", errorResult(err))
 			return nil
 		}
@@ -303,11 +303,11 @@ func (p *projectsScreen) setRows(rows []projectRow) {
 	// nothing about which project fft resolves, or about whether the config file is
 	// this process's to change.
 	p.s.resolved, p.s.headless = "", p.s.startedHeadless
-	for _, r := range rows {
-		if r.Active {
-			p.s.resolved = r.Name
+	for _, row := range rows {
+		if row.Active {
+			p.s.resolved = row.Name
 		}
-		if r.Ephemeral {
+		if row.Ephemeral {
 			p.s.headless = true
 		}
 	}
@@ -333,9 +333,9 @@ func (p *projectsScreen) emulatorRow() projectRow {
 		emulator:   true,
 	}
 	// Read out of what the runs are actually given, rather than written again here.
-	for _, v := range config.EmulatorEnv(row.BaseURL) {
-		if v.Name == config.EnvEmail {
-			row.Email = v.Value
+	for _, envVar := range config.EmulatorEnv(row.BaseURL) {
+		if envVar.Name == config.EnvEmail {
+			row.Email = envVar.Value
 		}
 	}
 	return row
@@ -353,12 +353,12 @@ func (p *projectsScreen) selectProject(name string) {
 func (p *projectsScreen) syncCurrent() int {
 	current := p.s.currentProject()
 	p.s.projectReadOnly = false
-	for i, r := range p.rows {
+	for i, row := range p.rows {
 		// Never the emulator's row, whose name is the UI's label rather than one out
 		// of the config file: a configured project that happens to be called emulator
 		// is a different thing that lists under the same word.
-		if !r.emulator && r.Name == current {
-			p.s.projectReadOnly = r.ReadOnly
+		if !row.emulator && row.Name == current {
+			p.s.projectReadOnly = row.ReadOnly
 			return i
 		}
 	}
@@ -368,9 +368,9 @@ func (p *projectsScreen) syncCurrent() int {
 // refreshStatus reads the current project's credential state. At startup it also
 // signs in, if the next authenticated run would have to: see [projectsScreen.warmUp].
 func (p *projectsScreen) refreshStatus(startup bool) tea.Cmd {
-	a := p.s.scoped("auth", "status")
+	act := p.s.scoped("auth", "status")
 	asked := p.s.switches
-	return p.s.start(a, func(r Result) tea.Cmd {
+	return p.s.start(act, func(result Result) tea.Cmd {
 		// First, before anything is cleared or reported: an answer read before a
 		// switch is about the project the UI left, and the switch reads the state
 		// again. Neither its success nor its failure may touch what that read says.
@@ -378,28 +378,28 @@ func (p *projectsScreen) refreshStatus(startup bool) tea.Cmd {
 			return nil
 		}
 		p.s.status = nil
-		switch r.ExitCode {
+		switch result.ExitCode {
 		case exitcode.OK:
 		case exitcode.Config:
 			// No project to report on; the list says so better than an error would.
 			return nil
 		default:
-			p.fail("reading the credential state", r)
+			p.fail("reading the credential state", result)
 			return nil
 		}
-		var st authStatus
-		if err := json.Unmarshal(r.Stdout, &st); err != nil {
+		var status authStatus
+		if err := json.Unmarshal(result.Stdout, &status); err != nil {
 			p.fail("reading the credential state", errorResult(err))
 			return nil
 		}
-		if cur := p.s.currentProject(); cur != "" && st.Project != cur {
+		if cur := p.s.currentProject(); cur != "" && status.Project != cur {
 			// fft's own resolution moved under a read the UI did not switch for — the
 			// active project removed, say. What moved it reads the state again.
 			return nil
 		}
-		p.s.status = &st
+		p.s.status = &status
 		p.s.signIns++
-		if startup && !p.warmed && needsSignIn(&st) {
+		if startup && !p.warmed && needsSignIn(&status) {
 			return p.warmUp()
 		}
 		return nil
@@ -410,8 +410,8 @@ func (p *projectsScreen) refreshStatus(startup bool) tea.Cmd {
 // session keeps what it mints for every run after it, the environment's projects
 // included, whose store keeps nothing: a fixed id token is the only credential
 // there is nothing to mint for.
-func needsSignIn(st *authStatus) bool {
-	return st.SignIn == "password" && st.Token != "valid"
+func needsSignIn(status *authStatus) bool {
+	return status.SignIn == "password" && status.Token != "valid"
 }
 
 // warmUp signs in to the current project with one run that has the runner to
@@ -424,16 +424,16 @@ func needsSignIn(st *authStatus) bool {
 // just did.
 func (p *projectsScreen) warmUp() tea.Cmd {
 	p.warmed = true
-	a := p.s.scoped("auth", "whoami")
-	a.inv.Exclusive = true
+	act := p.s.scoped("auth", "whoami")
+	act.inv.Exclusive = true
 	// The user asked for a switch, not for this request: history leaves it out.
-	a.inv.Background = true
+	act.inv.Background = true
 	// Named now: by the time it answers, the UI may have switched on, and a failure
 	// must name the project that failed, not the one in use.
 	name := p.s.currentProject()
-	return p.s.start(a, func(r Result) tea.Cmd {
-		if r.ExitCode != exitcode.OK {
-			p.fail("signing in to "+name, r)
+	return p.s.start(act, func(result Result) tea.Cmd {
+		if result.ExitCode != exitcode.OK {
+			p.fail("signing in to "+name, result)
 		}
 		return p.refreshStatus(false)
 	})
@@ -454,10 +454,10 @@ func (p *projectsScreen) use(name string) tea.Cmd {
 	// the selection count now, and checking it below, is the same staleness guard
 	// the emulator's own arm uses against the mirror-image race.
 	asked := p.s.selections
-	return p.s.start(p.useAction(name), func(r Result) tea.Cmd {
-		if r.ExitCode != exitcode.OK {
+	return p.s.start(p.useAction(name), func(result Result) tea.Cmd {
+		if result.ExitCode != exitcode.OK {
 			// A refused switch changed nothing, so there is nothing to reload.
-			p.fail("switching to "+name, r)
+			p.fail("switching to "+name, result)
 			return nil
 		}
 		if p.s.selections != asked {
@@ -477,13 +477,13 @@ func (p *projectsScreen) readOnlyDialog(row projectRow) dialog {
 		return p.allowWritesDialog(row)
 	}
 	args := nounArgs("project", "read-only", row.Name)
-	a := action{inv: Invocation{Args: args, Exclusive: true}, display: commandLine(args)}
+	act := action{inv: Invocation{Args: args, Exclusive: true}, display: commandLine(args)}
 	return &confirmDialog{
 		question: fmt.Sprintf("Make %s read-only?", row.Name),
 		detail:   "fft will refuse every request that would change it.",
-		command:  a.display,
+		command:  act.display,
 		onYes: func() tea.Cmd {
-			return p.startReadOnly(a, row.Name, row.Name+" is read-only.")
+			return p.startReadOnly(act, row.Name, row.Name+" is read-only.")
 		},
 	}
 }
@@ -494,10 +494,10 @@ func (p *projectsScreen) allowWritesDialog(row projectRow) dialog {
 	// The command asks before re-arming writes, and a run has no terminal to ask
 	// on. This dialog is that question, so its answer is the --yes.
 	args := nounArgs("project", "read-only", row.Name, "--off", "--yes")
-	a := action{inv: Invocation{Args: args, Exclusive: true}, display: commandLine(args)}
+	act := action{inv: Invocation{Args: args, Exclusive: true}, display: commandLine(args)}
 	question := fmt.Sprintf("Allow writes to %s again?", row.Name)
 	detail := "fft will send creates, updates and deletes to it again."
-	return newTypeNameDialog(p.st, question, detail, row.Name, a.display, func() tea.Cmd {
+	return newTypeNameDialog(p.st, question, detail, row.Name, act.display, func() tea.Cmd {
 		done := row.Name + " accepts writes again."
 		if p.s.readOnlyFloor {
 			// The project's own setting is off, but the session's floor is not, and a
@@ -505,15 +505,15 @@ func (p *projectsScreen) allowWritesDialog(row projectRow) dialog {
 			done = row.Name + " accepts writes again, but this session still refuses every write " +
 				"(fft tui --read-only or FFT_READ_ONLY)."
 		}
-		return p.startReadOnly(a, row.Name, done)
+		return p.startReadOnly(act, row.Name, done)
 	})
 }
 
 // startReadOnly runs a read-only change, and reloads the list either way.
-func (p *projectsScreen) startReadOnly(a action, name, done string) tea.Cmd {
-	return p.s.start(a, func(r Result) tea.Cmd {
-		if r.ExitCode != exitcode.OK {
-			p.fail("changing "+name, r)
+func (p *projectsScreen) startReadOnly(act action, name, done string) tea.Cmd {
+	return p.s.start(act, func(result Result) tea.Cmd {
+		if result.ExitCode != exitcode.OK {
+			p.fail("changing "+name, result)
 		} else {
 			p.succeed(done)
 		}
@@ -523,12 +523,12 @@ func (p *projectsScreen) startReadOnly(a action, name, done string) tea.Cmd {
 
 func (p *projectsScreen) removeDialog(row projectRow) dialog {
 	args := nounArgs("project", "remove", row.Name, "--yes")
-	a := action{inv: Invocation{Args: args, Exclusive: true}, display: commandLine(args)}
+	act := action{inv: Invocation{Args: args, Exclusive: true}, display: commandLine(args)}
 	question := fmt.Sprintf("Remove %s and its stored credentials?", row.Name)
-	return newTypeNameDialog(p.st, question, "", row.Name, a.display, func() tea.Cmd {
-		return p.s.start(a, func(r Result) tea.Cmd {
-			if r.ExitCode != exitcode.OK {
-				p.fail("removing "+row.Name, r)
+	return newTypeNameDialog(p.st, question, "", row.Name, act.display, func() tea.Cmd {
+		return p.s.start(act, func(result Result) tea.Cmd {
+			if result.ExitCode != exitcode.OK {
+				p.fail("removing "+row.Name, result)
 				return p.reload()
 			}
 			p.succeed("Removed " + row.Name + ".")
@@ -550,12 +550,12 @@ func (p *projectsScreen) removeDialog(row projectRow) dialog {
 }
 
 func (p *projectsScreen) refreshToken() tea.Cmd {
-	a := p.s.scoped("auth", "refresh")
-	a.inv.Exclusive = true
+	act := p.s.scoped("auth", "refresh")
+	act.inv.Exclusive = true
 	p.succeed("Refreshing the token…")
-	return p.s.start(a, func(r Result) tea.Cmd {
-		if r.ExitCode != exitcode.OK {
-			p.fail("refreshing the token", r)
+	return p.s.start(act, func(result Result) tea.Cmd {
+		if result.ExitCode != exitcode.OK {
+			p.fail("refreshing the token", result)
 		} else {
 			p.succeed("Signed in again.")
 		}
@@ -565,25 +565,25 @@ func (p *projectsScreen) refreshToken() tea.Cmd {
 
 func (p *projectsScreen) submitForm() tea.Cmd {
 	form := p.form
-	a := form.action()
+	act := form.action()
 	name := form.value(rowName)
 	form.submitting = true
 	form.failure = nil
 	// See use: the add can take a while, and the emulator row is reachable while
 	// it is in flight.
 	asked := p.s.selections
-	return p.s.start(a, func(r Result) tea.Cmd {
-		return p.addFinished(form, name, asked, r)
+	return p.s.start(act, func(result Result) tea.Cmd {
+		return p.addFinished(form, name, asked, result)
 	})
 }
 
-// addFinished takes r, the result of adding name from form. asked is how many
+// addFinished takes result, the result of adding name from form. asked is how many
 // choices of a project the user had made when it was submitted: one made since
 // wins over the active project fft chose.
-func (p *projectsScreen) addFinished(form *addForm, name string, asked uint64, r Result) tea.Cmd {
+func (p *projectsScreen) addFinished(form *addForm, name string, asked uint64, result Result) tea.Cmd {
 	form.submitting = false
-	if r.ExitCode != exitcode.OK {
-		form.failure = &failure{what: "adding " + name, result: r}
+	if result.ExitCode != exitcode.OK {
+		form.failure = &failure{what: "adding " + name, result: result}
 		return nil
 	}
 	// Only the form that was submitted may be answered with a question. One the
@@ -597,7 +597,7 @@ func (p *projectsScreen) addFinished(form *addForm, name string, asked uint64, r
 	var added projectRow
 	// The table's summary is enough if the document cannot be read: the command
 	// has already succeeded, and the list is about to be reloaded.
-	_ = json.Unmarshal(r.Stdout, &added)
+	_ = json.Unmarshal(result.Stdout, &added)
 
 	if added.Active && p.s.project == "" && p.s.selections == asked && !p.s.usingEmulator() {
 		// fft made it the active project, and the UI follows fft's choice — unless
@@ -660,26 +660,26 @@ func (p *projectsScreen) bindings() []key.Binding {
 	if p.emulator.open {
 		return p.emulator.bindings()
 	}
-	k := p.keys
+	keys := p.keys
 	if p.s.headless {
 		// The changes are refused here, so the help does not offer them — but the
 		// emulator row is still selectable, and enter is what selects it.
-		return []key.Binding{k.up, k.use, k.refresh, k.reload, k.emulator}
+		return []key.Binding{keys.up, keys.use, keys.refresh, keys.reload, keys.emulator}
 	}
-	return []key.Binding{k.up, k.use, k.readOnly, k.remove, k.refresh, k.add, k.reload, k.emulator}
+	return []key.Binding{keys.up, keys.use, keys.readOnly, keys.remove, keys.refresh, keys.add, keys.reload, keys.emulator}
 }
 
 func (p *projectsScreen) legend() []legendSection {
-	k := p.keys
+	keys := p.keys
 	main := legendSection{entries: []legendEntry{
-		{of: k.up, desc: "select a project"},
-		{of: k.use, keys: "enter, u", desc: "use it (fft project use), or the emulator row to work offline"},
-		{of: k.readOnly, desc: "make it read-only, or allow writes again"},
-		{of: k.remove, desc: "remove it and its stored credentials"},
-		{of: k.refresh, desc: "sign in again now (fft auth refresh)"},
-		{of: k.add, desc: "add a project"},
-		{of: k.reload, desc: "read the list and the credentials again"},
-		{of: k.emulator, desc: "run the local offline emulator"},
+		{of: keys.up, desc: "select a project"},
+		{of: keys.use, keys: "enter, u", desc: "use it (fft project use), or the emulator row to work offline"},
+		{of: keys.readOnly, desc: "make it read-only, or allow writes again"},
+		{of: keys.remove, desc: "remove it and its stored credentials"},
+		{of: keys.refresh, desc: "sign in again now (fft auth refresh)"},
+		{of: keys.add, desc: "add a project"},
+		{of: keys.reload, desc: "read the list and the credentials again"},
+		{of: keys.emulator, desc: "run the local offline emulator"},
 	}}
 	if p.s.headless {
 		main.note = "Running from the environment: enter, u, r, d and a change nothing here, " +
@@ -687,16 +687,16 @@ func (p *projectsScreen) legend() []legendSection {
 		// The add form never opens here; the emulator pane still does.
 		return []legendSection{main, p.emulator.legend()}
 	}
-	f := newFormKeys()
+	form := newFormKeys()
 	return []legendSection{main, {
 		title:   "In the add form",
 		compact: true,
 		entries: []legendEntry{
-			{of: f.next, keys: "tab/↓/enter", desc: "next field"},
-			{of: f.prev, keys: "shift+tab/↑", desc: "previous field"},
-			{of: f.toggle, desc: "switch a toggle"},
-			{of: f.submit, desc: "add the project (so does enter on the last field)"},
-			{of: f.cancel, desc: "cancel"},
+			{of: form.next, keys: "tab/↓/enter", desc: "next field"},
+			{of: form.prev, keys: "shift+tab/↑", desc: "previous field"},
+			{of: form.toggle, desc: "switch a toggle"},
+			{of: form.submit, desc: "add the project (so does enter on the last field)"},
+			{of: form.cancel, desc: "cancel"},
 		},
 	}, p.emulator.legend()}
 }
@@ -724,11 +724,11 @@ func (p *projectsScreen) equivalent() shellCommand {
 }
 
 func (p *projectsScreen) view(width, height int) string {
-	st := p.st
+	theme := p.st
 	if p.dialog != nil {
 		// A dialog has the keyboard, over the list and over the form alike, so it is
 		// drawn in their place: first, where no height can cut it off.
-		return strings.Join([]string{st.title.Render("Projects"), "", p.dialog.view(st, width, height-2)}, "\n")
+		return strings.Join([]string{theme.title.Render("Projects"), "", p.dialog.view(theme, width, height-2)}, "\n")
 	}
 	if p.form != nil {
 		return p.form.view(width)
@@ -737,19 +737,19 @@ func (p *projectsScreen) view(width, height int) string {
 		return p.emulator.view(width, height)
 	}
 
-	lines := []string{st.title.Render("Projects")}
+	lines := []string{theme.title.Render("Projects")}
 	if p.s.headless {
-		lines = append(lines, st.warnText.Render("Running from the environment: projects are read-only here."))
+		lines = append(lines, theme.warnText.Render("Running from the environment: projects are read-only here."))
 	}
 	if p.s.usingEmulator() && !p.emulator.running() {
-		lines = append(lines, st.warnText.Render(
+		lines = append(lines, theme.warnText.Render(
 			"Using the emulator, which is not running: requests fail until it is started (e, then s)."))
 	}
 	lines = append(lines, "")
 
 	switch {
 	case !p.loaded && p.failure == nil:
-		lines = append(lines, st.dim.Render("Loading projects…"))
+		lines = append(lines, theme.dim.Render("Loading projects…"))
 	default:
 		// Said above the table rather than instead of it: once the list has been read,
 		// the emulator row is still there, and it is the one thing a first run can
@@ -764,16 +764,16 @@ func (p *projectsScreen) view(width, height int) string {
 
 	lines = append(lines, "")
 	if p.notice != "" {
-		lines = append(lines, wrap(st.okText.Render(output.SanitizeCell(p.notice)), width))
+		lines = append(lines, wrap(theme.okText.Render(output.SanitizeCell(p.notice)), width))
 	}
 	if p.refused {
-		lines = append(lines, wrap(st.warnText.Render("Nothing was sent: "+headlessExplanation), width))
+		lines = append(lines, wrap(theme.warnText.Render("Nothing was sent: "+headlessExplanation), width))
 	}
 	if p.refusedEmulator {
-		lines = append(lines, wrap(st.warnText.Render("Nothing was sent: "+emulatorExplanation), width))
+		lines = append(lines, wrap(theme.warnText.Render("Nothing was sent: "+emulatorExplanation), width))
 	}
 	if p.failure != nil {
-		lines = append(lines, p.failure.view(st, width))
+		lines = append(lines, p.failure.view(theme, width))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -787,24 +787,24 @@ func (p *projectsScreen) table(width int) []string {
 	current := p.s.currentProject()
 	cells := make([][]string, 0, len(p.rows)+1)
 	cells = append(cells, projectColumns)
-	for _, r := range p.rows {
-		name := "  " + r.Name
-		if r.emulator && p.s.usingEmulator() || !r.emulator && r.Name == current {
-			name = "* " + r.Name
+	for _, row := range p.rows {
+		name := "  " + row.Name
+		if row.emulator && p.s.usingEmulator() || !row.emulator && row.Name == current {
+			name = "* " + row.Name
 		}
 		access := "writable"
-		if r.ReadOnly || p.s.readOnlyFloor {
+		if row.ReadOnly || p.s.readOnlyFloor {
 			access = "read-only"
 		}
 		mark := ""
-		if r.emulator {
+		if row.emulator {
 			mark = "(emulator)"
 		}
 		cells = append(cells, []string{
 			output.SanitizeCell(name),
-			output.SanitizeCell(r.BaseURL),
-			output.SanitizeCell(r.Email),
-			output.SanitizeCell(r.Credential),
+			output.SanitizeCell(row.BaseURL),
+			output.SanitizeCell(row.Email),
+			output.SanitizeCell(row.Credential),
 			access,
 			mark,
 		})
@@ -812,25 +812,25 @@ func (p *projectsScreen) table(width int) []string {
 
 	widths := make([]int, len(projectColumns))
 	for _, row := range cells {
-		for i, c := range row {
-			widths[i] = max(widths[i], ansi.StringWidth(c))
+		for i, cell := range row {
+			widths[i] = max(widths[i], ansi.StringWidth(cell))
 		}
 	}
 
 	lines := make([]string, 0, len(cells))
 	for i, row := range cells {
-		var b strings.Builder
-		for j, c := range row {
-			b.WriteString(c)
+		var builder strings.Builder
+		for j, cell := range row {
+			builder.WriteString(cell)
 			if j < len(row)-1 {
-				b.WriteString(strings.Repeat(" ", widths[j]-ansi.StringWidth(c)+2))
+				builder.WriteString(strings.Repeat(" ", widths[j]-ansi.StringWidth(cell)+2))
 			}
 		}
 		marker := "  "
 		// Trimmed because the last column is empty on every row but the emulator's,
 		// and a header line padded out to a column nothing in it fills is trailing
 		// whitespace on every screen.
-		line := strings.TrimRight(b.String(), " ")
+		line := strings.TrimRight(builder.String(), " ")
 		switch {
 		case i == 0:
 			line = p.st.dim.Render(marker + line)

@@ -102,9 +102,9 @@ type derivedFor struct {
 	project string
 }
 
-func newHistoryScreen(s *session, st styles, nav navigator, cat Catalog, src History) *historyScreen {
+func newHistoryScreen(shared *session, theme styles, nav navigator, cat Catalog, source History) *historyScreen {
 	return &historyScreen{
-		s: s, st: st, nav: nav, keys: newHistoryKeys(), src: src,
+		s: shared, st: theme, nav: nav, keys: newHistoryKeys(), src: source,
 		ops:   operationsByID(cat),
 		stale: true,
 	}
@@ -124,22 +124,22 @@ func (h *historyScreen) want() tea.Cmd {
 		return nil
 	}
 	h.stale, h.reading = false, true
-	src := h.src
-	return func() (msg tea.Msg) {
+	source := h.src
+	return func() (message tea.Msg) {
 		// A read that panics must still answer: the screen waits for an answer before
 		// it reads again, and the panic would otherwise end the whole UI.
 		defer func() {
-			if r := recover(); r != nil {
-				msg = historyReadMsg{err: fmt.Errorf("reading the history panicked: %v", r)}
+			if recovered := recover(); recovered != nil {
+				message = historyReadMsg{err: fmt.Errorf("reading the history panicked: %v", recovered)}
 			}
 		}()
-		entries, off, err := src.Read()
+		entries, off, err := source.Read()
 		return historyReadMsg{entries: entries, off: off, err: err}
 	}
 }
 
-func (h *historyScreen) receive(msg tea.Msg) tea.Cmd {
-	read, ok := msg.(historyReadMsg)
+func (h *historyScreen) receive(message tea.Msg) tea.Cmd {
+	read, ok := message.(historyReadMsg)
 	if !ok {
 		return nil
 	}
@@ -167,9 +167,9 @@ func (h *historyScreen) sync() {
 	h.derived = want
 
 	h.recent = h.recent[:0]
-	for _, e := range slices.Backward(h.entries) {
-		if want.project == "" || e.Project == want.project {
-			h.recent = append(h.recent, e)
+	for _, entry := range slices.Backward(h.entries) {
+		if want.project == "" || entry.Project == want.project {
+			h.recent = append(h.recent, entry)
 		}
 	}
 	h.uses = make(map[string]int)
@@ -178,8 +178,8 @@ func (h *historyScreen) sync() {
 		// Counted per project: without one, two projects' uses of an operation would
 		// be two rows of the same id.
 		h.top = history.Top(h.entries, want.project, 0)
-		for _, u := range h.top {
-			h.uses[u.OperationID] = u.Count
+		for _, usage := range h.top {
+			h.uses[usage.OperationID] = usage.Count
 		}
 	}
 
@@ -190,8 +190,8 @@ func (h *historyScreen) sync() {
 	h.cursor = 0
 	switch {
 	case hadEntry:
-		for i, e := range h.recent {
-			if identify(e) == previousEntry {
+		for i, entry := range h.recent {
+			if identify(entry) == previousEntry {
 				h.cursor = i
 				break
 			}
@@ -218,15 +218,15 @@ type entryIdentity struct {
 	exit        int
 }
 
-func identify(e history.Entry) entryIdentity {
+func identify(entry history.Entry) entryIdentity {
 	return entryIdentity{
-		ts:          e.TS.UnixNano(),
-		project:     e.Project,
-		operationID: e.OperationID,
-		command:     e.Command,
+		ts:          entry.TS.UnixNano(),
+		project:     entry.Project,
+		operationID: entry.OperationID,
+		command:     entry.Command,
 		// A NUL cannot be part of an argument, so no two argument lists join alike.
-		args: strings.Join(e.Args, "\x00"),
-		exit: e.Exit,
+		args: strings.Join(entry.Args, "\x00"),
+		exit: entry.Exit,
 	}
 }
 
@@ -270,9 +270,9 @@ func (h *historyScreen) selectedEntry() (history.Entry, bool) {
 		return h.recent[h.cursor], true
 	}
 	id := h.top[h.cursor].OperationID
-	for _, e := range h.recent {
-		if e.OperationID == id {
-			return e, true
+	for _, entry := range h.recent {
+		if entry.OperationID == id {
+			return entry, true
 		}
 	}
 	return history.Entry{}, false
@@ -282,11 +282,11 @@ func (h *historyScreen) say(notice string) {
 	h.notice, h.failure = notice, nil
 }
 
-func (h *historyScreen) update(msg tea.Msg) tea.Cmd {
+func (h *historyScreen) update(message tea.Msg) tea.Cmd {
 	if h.dialog != nil {
-		return updateDialog(&h.dialog, msg)
+		return updateDialog(&h.dialog, message)
 	}
-	keyMsg, isKey := msg.(tea.KeyPressMsg)
+	keyMsg, isKey := message.(tea.KeyPressMsg)
 	if !isKey {
 		return nil
 	}
@@ -305,32 +305,32 @@ func (h *historyScreen) update(msg tea.Msg) tea.Cmd {
 	case key.Matches(keyMsg, h.keys.clear):
 		return h.clear()
 	case key.Matches(keyMsg, h.keys.open):
-		if e, ok := h.selectedEntry(); ok {
-			return h.reopen(e)
+		if entry, ok := h.selectedEntry(); ok {
+			return h.reopen(entry)
 		}
 	}
 	return nil
 }
 
-// reopen fills in the Request form the way e was sent. A form that holds work the
+// reopen fills in the Request form the way entry was sent. A form that holds work the
 // user has not sent is only replaced once they say so.
-func (h *historyScreen) reopen(e history.Entry) tea.Cmd {
-	op, ok := h.ops[e.OperationID]
+func (h *historyScreen) reopen(entry history.Entry) tea.Cmd {
+	operation, ok := h.ops[entry.OperationID]
 	if !ok {
-		h.say("This fft has no operation " + output.SanitizeCell(e.OperationID) +
+		h.say("This fft has no operation " + output.SanitizeCell(entry.OperationID) +
 			": the API may have changed since the request was sent.")
 		return nil
 	}
-	op, rc := recall(op, e)
+	operation, prior := recall(operation, entry)
 	form, lost := h.nav.unsentForm(nil)
 	if lost == "" {
-		return h.nav.openRecalled(op, rc)
+		return h.nav.openRecalled(operation, prior)
 	}
 	h.dialog = armed(&confirmDialog{
 		question: fmt.Sprintf("Replace the Request form for %s?", form),
 		notes:    []string{"It holds " + lost + " that you have not sent. Replacing the form loses them."},
 		detail:   "Nothing is sent: the form is filled in, and waits for you.",
-		onYes:    func() tea.Cmd { return h.nav.openRecalled(op, rc) },
+		onYes:    func() tea.Cmd { return h.nav.openRecalled(operation, prior) },
 	}, h.s.now, true)
 	return nil
 }
@@ -341,15 +341,15 @@ func (h *historyScreen) clear() tea.Cmd {
 	args := []string{"history", "clear"}
 	h.say("Clearing the history…")
 	var id RunID
-	id, cmd := h.s.launch(action{inv: Invocation{Args: args}, display: commandLine(args)}, func(r Result) tea.Cmd {
+	id, cmd := h.s.launch(action{inv: Invocation{Args: args}, display: commandLine(args)}, func(result Result) tea.Cmd {
 		switch {
-		case r.ExitCode == exitcode.OK:
-			h.say(cmp.Or(strings.Join(stderrTail(r.Stderr, 1), ""), "Cleared the history."))
+		case result.ExitCode == exitcode.OK:
+			h.say(cmp.Or(strings.Join(stderrTail(result.Stderr, 1), ""), "Cleared the history."))
 		case id != 0 && h.s.wasDeclined(id):
 			h.say("Nothing was cleared.")
 		default:
 			h.notice = ""
-			h.failure = &failure{what: "clearing the history", result: r}
+			h.failure = &failure{what: "clearing the history", result: result}
 		}
 		h.stale = true
 		return nil
@@ -361,21 +361,21 @@ func (h *historyScreen) bindings() []key.Binding {
 	if h.dialog != nil {
 		return h.dialog.bindings()
 	}
-	k := h.keys
+	keys := h.keys
 	if h.rowCount() == 0 {
-		return []key.Binding{k.toggle, k.clear, k.reload}
+		return []key.Binding{keys.toggle, keys.clear, keys.reload}
 	}
-	return []key.Binding{k.up, k.open, k.toggle, k.clear, k.reload}
+	return []key.Binding{keys.up, keys.open, keys.toggle, keys.clear, keys.reload}
 }
 
 func (h *historyScreen) legend() []legendSection {
-	k := h.keys
+	keys := h.keys
 	return []legendSection{{entries: []legendEntry{
-		{of: k.up, desc: "select a request"},
-		{of: k.open, desc: "fill in the Request form the way it was sent"},
-		{of: k.toggle, desc: "switch between recent and most used"},
-		{of: k.clear, desc: "clear the history (fft history clear)"},
-		{of: k.reload, desc: "read it again"},
+		{of: keys.up, desc: "select a request"},
+		{of: keys.open, desc: "fill in the Request form the way it was sent"},
+		{of: keys.toggle, desc: "switch between recent and most used"},
+		{of: keys.clear, desc: "clear the history (fft history clear)"},
+		{of: keys.reload, desc: "read it again"},
 	}}}
 }
 
@@ -391,24 +391,24 @@ func (h *historyScreen) equivalent() shellCommand {
 }
 
 func (h *historyScreen) view(width, height int) string {
-	st := h.st
+	theme := h.st
 	title := "History · recent requests"
 	if h.mostUsed {
 		title = "History · most used operations"
 	}
-	lines := []string{st.title.Render(title)}
+	lines := []string{theme.title.Render(title)}
 	project := h.s.currentProject()
 	switch {
 	case project != "":
-		lines[0] += st.dim.Render("  on " + output.SanitizeCell(project))
+		lines[0] += theme.dim.Render("  on " + output.SanitizeCell(project))
 	case !h.mostUsed:
-		lines[0] += st.dim.Render("  on every project")
+		lines[0] += theme.dim.Render("  on every project")
 	}
 	if h.dialog != nil {
-		return strings.Join(append(lines, "", h.dialog.view(st, width, height-2)), "\n")
+		return strings.Join(append(lines, "", h.dialog.view(theme, width, height-2)), "\n")
 	}
 	if h.off != "" {
-		lines = append(lines, wrap(st.warnText.Render(output.SanitizeCell(
+		lines = append(lines, wrap(theme.warnText.Render(output.SanitizeCell(
 			"Requests are not being recorded: "+h.off+".")), width))
 	}
 	lines = append(lines, "")
@@ -417,9 +417,9 @@ func (h *historyScreen) view(width, height int) string {
 	case h.src == nil:
 		lines = append(lines, "The request history is not available here.")
 	case h.err != nil:
-		lines = append(lines, (&failure{what: "reading the history", result: errorResult(h.err)}).view(st, width))
+		lines = append(lines, (&failure{what: "reading the history", result: errorResult(h.err)}).view(theme, width))
 	case !h.read:
-		lines = append(lines, st.dim.Render("Reading the history…"))
+		lines = append(lines, theme.dim.Render("Reading the history…"))
 	case h.rowCount() == 0 && h.off != "":
 		lines = append(lines, wrap("Nothing to show, and nothing is added while history is off: "+
 			"this is not a sign that nothing was sent.", width))
@@ -456,28 +456,28 @@ func (h *historyScreen) table(width, room int) []string {
 	var cells [][]string
 	if h.mostUsed {
 		cells = append(cells, []string{"USES", "LAST USED", "OPERATION", "COMMAND"})
-		for _, u := range h.top {
+		for _, usage := range h.top {
 			cells = append(cells, []string{
-				strconv.Itoa(u.Count),
-				u.LastUsed.Local().Format(time.DateTime),
-				output.SanitizeCell(u.OperationID),
-				output.SanitizeCell(u.Command),
+				strconv.Itoa(usage.Count),
+				usage.LastUsed.Local().Format(time.DateTime),
+				output.SanitizeCell(usage.OperationID),
+				output.SanitizeCell(usage.Command),
 			})
 		}
 	} else {
 		cells = append(cells, []string{"WHEN", "OPERATION", "STATUS", "EXIT", "TOOK", "COMMAND"})
-		for _, e := range h.recent {
+		for _, entry := range h.recent {
 			status := "-"
-			if e.Status != 0 {
-				status = strconv.Itoa(e.Status)
+			if entry.Status != 0 {
+				status = strconv.Itoa(entry.Status)
 			}
 			cells = append(cells, []string{
-				e.TS.Local().Format(time.DateTime),
-				output.SanitizeCell(e.OperationID),
+				entry.TS.Local().Format(time.DateTime),
+				output.SanitizeCell(entry.OperationID),
 				status,
-				strconv.Itoa(e.Exit),
-				(time.Duration(e.DurationMS) * time.Millisecond).String(),
-				output.SanitizeCell(strings.Join(append([]string{e.Command}, e.Args...), " ")),
+				strconv.Itoa(entry.Exit),
+				(time.Duration(entry.DurationMS) * time.Millisecond).String(),
+				output.SanitizeCell(strings.Join(append([]string{entry.Command}, entry.Args...), " ")),
 			})
 		}
 	}
@@ -525,22 +525,22 @@ type recalled struct {
 	sent time.Time
 }
 
-// recall reads what e gave each field of the form of the command e was sent
-// through, and returns op with that form. When op has no command at e's path, op
-// is returned as it is, and nothing is filled in.
-func recall(op Operation, e history.Entry) (Operation, recalled) {
-	rc := recalled{
+// recall reads what entry gave each field of the form of the command entry was
+// sent through, and returns operation with that form. When operation has no
+// command at entry's path, operation is returned as it is, and nothing is filled in.
+func recall(operation Operation, entry history.Entry) (Operation, recalled) {
+	prior := recalled{
 		values:   make(map[string]string),
 		switches: make(map[string]switchState),
-		sent:     e.TS,
-		via:      e.Command,
+		sent:     entry.TS,
+		via:      entry.Command,
 	}
 
-	path := strings.Fields(e.Command)
+	path := strings.Fields(entry.Command)
 	if len(path) > 0 && path[0] == "fft" {
 		path = path[1:]
 	}
-	positional, flagArgs := history.SplitArgs(e.Args)
+	positional, flagArgs := history.SplitArgs(entry.Args)
 	// `fft api <operationId>` names its operation as its first argument, which is
 	// part of the command the form stands for. fft api trims that id before looking
 	// it up, so a record keeps it as it was typed, spaces and all.
@@ -548,59 +548,59 @@ func recall(op Operation, e history.Entry) (Operation, recalled) {
 		path = append(path, strings.TrimSpace(positional[0]))
 		positional = positional[1:]
 	}
-	op, rc.kept = op.sentThrough(path)
-	if !rc.kept {
-		return op, rc
+	operation, prior.kept = operation.sentThrough(path)
+	if !prior.kept {
+		return operation, prior
 	}
 
-	flags := make(map[string]Flag, len(op.Command.Flags))
-	for _, f := range op.Command.Flags {
-		flags[f.Name] = f
+	flags := make(map[string]Flag, len(operation.Command.Flags))
+	for _, flag := range operation.Command.Flags {
+		flags[flag.Name] = flag
 	}
 
 	for _, value := range positional {
 		if value == history.Redacted {
 			value = ""
-			if len(rc.args) < len(op.Command.Args) {
-				rc.withheld = appendOnce(rc.withheld, "<"+op.Command.Args[len(rc.args)].Name+">")
+			if len(prior.args) < len(operation.Command.Args) {
+				prior.withheld = appendOnce(prior.withheld, "<"+operation.Command.Args[len(prior.args)].Name+">")
 			}
 		}
-		rc.args = append(rc.args, value)
+		prior.args = append(prior.args, value)
 	}
 
 	lists := make(map[string][]string)
 	for _, arg := range flagArgs {
 		name, value, hasValue := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
-		f, known := flags[name]
+		flag, known := flags[name]
 		switch {
 		case name == "file" || name == "data":
-			rc.body = true
+			prior.body = true
 		case !known:
-			rc.dropped = appendOnce(rc.dropped, "--"+name)
-		case strings.Contains(value, history.Redacted) && (f.Kind == FlagList || f.Kind == FlagPairs):
+			prior.dropped = appendOnce(prior.dropped, "--"+name)
+		case strings.Contains(value, history.Redacted) && (flag.Kind == FlagList || flag.Kind == FlagPairs):
 			// One value of several: the others are kept, and this one is named, so
 			// that the user knows what to add rather than guess what went missing.
-			rc.withheld = appendOnce(rc.withheld, withheldValue(name, value))
+			prior.withheld = appendOnce(prior.withheld, withheldValue(name, value))
 		case strings.Contains(value, history.Redacted):
 			// A redaction marker is not a value, and never goes into a field as one.
-			rc.withheld = appendOnce(rc.withheld, "--"+name)
-		case f.Kind == FlagBool:
-			rc.switches[name] = switchOn
+			prior.withheld = appendOnce(prior.withheld, "--"+name)
+		case flag.Kind == FlagBool:
+			prior.switches[name] = switchOn
 			if hasValue {
 				if on, err := strconv.ParseBool(value); err == nil && !on {
-					rc.switches[name] = switchOff
+					prior.switches[name] = switchOff
 				}
 			}
-		case f.Kind == FlagList, f.Kind == FlagPairs:
+		case flag.Kind == FlagList, flag.Kind == FlagPairs:
 			lists[name] = append(lists[name], value)
 		default:
-			rc.values[name] = value
+			prior.values[name] = value
 		}
 	}
 	for name, values := range lists {
-		rc.values[name] = strings.Join(values, ",")
+		prior.values[name] = strings.Join(values, ",")
 	}
-	return op, rc
+	return operation, prior
 }
 
 // withheldValue names a value of list flag that history did not keep: by the name
@@ -614,11 +614,11 @@ func withheldValue(flag, value string) string {
 	return "a value of --" + flag
 }
 
-func appendOnce(list []string, s string) []string {
-	if slices.Contains(list, s) {
+func appendOnce(list []string, value string) []string {
+	if slices.Contains(list, value) {
 		return list
 	}
-	return append(list, s)
+	return append(list, value)
 }
 
 // inProse joins items the way a sentence lists them: "a, b and c".

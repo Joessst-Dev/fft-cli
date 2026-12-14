@@ -41,37 +41,37 @@ type roleGrant struct {
 }
 
 func newGrants(project string, roles []roleGrant) *grants {
-	g := &grants{project: project, held: make(map[string]bool)}
-	for _, r := range roles {
-		for _, p := range r.Permissions {
-			g.held[p] = true
+	held := &grants{project: project, held: make(map[string]bool)}
+	for _, role := range roles {
+		for _, permission := range role.Permissions {
+			held.held[permission] = true
 		}
 	}
-	return g
+	return held
 }
 
-// check says whether the user may call op. The API lists the permissions an
+// check says whether the user may call operation. The API lists the permissions an
 // operation accepts, and any one of them is enough; whoami names permissions in
 // the same words.
-func (g *grants) check(op Operation) access {
-	if g == nil || len(op.Permissions) == 0 {
+func (g *grants) check(operation Operation) access {
+	if g == nil || len(operation.Permissions) == 0 {
 		return accessUnknown
 	}
-	for _, p := range op.Permissions {
-		if g.held[p] {
+	for _, permission := range operation.Permissions {
+		if g.held[permission] {
 			return accessGranted
 		}
 	}
 	return accessLacking
 }
 
-// lacking is the permissions op wants that the user appears to hold none of, nil
+// lacking is the permissions operation wants that the user appears to hold none of, nil
 // unless check says [accessLacking].
-func (g *grants) lacking(op Operation) []string {
-	if g.check(op) != accessLacking {
+func (g *grants) lacking(operation Operation) []string {
+	if g.check(operation) != accessLacking {
 		return nil
 	}
-	return op.Permissions
+	return operation.Permissions
 }
 
 // lackingNote is what a question about sending op says when the user appears to

@@ -68,15 +68,15 @@ func Run(ctx context.Context, opts Options) error {
 	if opts.Catalog == nil {
 		return errors.New("tui: no catalog of operations to offer")
 	}
-	m := newApp(opts)
+	model := newApp(opts)
 	// A body the user was still editing when the UI ended is theirs, and it is not
 	// left behind in a temporary directory.
-	defer m.s.cleanup()
-	p := tea.NewProgram(m,
+	defer model.s.cleanup()
+	program := tea.NewProgram(model,
 		tea.WithContext(ctx),
 		tea.WithInput(opts.In),
 		tea.WithOutput(opts.Out),
 	)
-	_, err := p.Run()
+	_, err := program.Run()
 	return err
 }

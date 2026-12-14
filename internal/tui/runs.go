@@ -52,36 +52,36 @@ func newRunList() *runList {
 }
 
 func (l *runList) add(id RunID, display shellCommand, at time.Time) {
-	e := &runEntry{id: id, display: display, state: RunQueued, queued: at}
-	l.entries = append(l.entries, e)
-	l.byID[id] = e
+	entry := &runEntry{id: id, display: display, state: RunQueued, queued: at}
+	l.entries = append(l.entries, entry)
+	l.byID[id] = entry
 	l.trim()
 }
 
-func (l *runList) update(ev RunEvent) {
-	e, ok := l.byID[ev.ID]
+func (l *runList) update(event RunEvent) {
+	entry, ok := l.byID[event.ID]
 	if !ok {
 		return
 	}
-	e.state = ev.State
-	switch ev.State {
+	entry.state = event.State
+	switch event.State {
 	case RunQueued:
-		e.queued = ev.At
+		entry.queued = event.At
 	case RunRunning:
-		if ev.Chunk != nil {
+		if event.Chunk != nil {
 			// Output while it runs: it started when it said so first, and how long it
 			// has been going is not reset by having something to say.
 			return
 		}
-		if ev.Question != nil {
+		if event.Question != nil {
 			// Asked while it runs: it started when it said so first.
-			e.asking = true
+			entry.asking = true
 			return
 		}
-		e.started = ev.At
+		entry.started = event.At
 	case RunDone:
-		e.asking = false
-		e.result = ev.Result
+		entry.asking = false
+		entry.result = event.Result
 		l.shed(keptOutputBytes)
 	}
 }
@@ -91,8 +91,8 @@ func (l *runList) update(ev RunEvent) {
 func (l *runList) shed(budget int) {
 	kept := 0
 	for i := len(l.entries) - 1; i >= 0; i-- {
-		e := l.entries[i]
-		size := len(e.result.Stdout) + len(e.result.Stderr)
+		entry := l.entries[i]
+		size := len(entry.result.Stdout) + len(entry.result.Stderr)
 		if size == 0 {
 			continue
 		}
@@ -100,8 +100,8 @@ func (l *runList) shed(budget int) {
 			kept += size
 			continue
 		}
-		e.result.Stdout, e.result.Stderr = nil, nil
-		e.dropped = true
+		entry.result.Stdout, entry.result.Stderr = nil, nil
+		entry.dropped = true
 	}
 }
 
@@ -113,25 +113,25 @@ func (l *runList) trim() {
 		return
 	}
 	kept := l.entries[:0]
-	for _, e := range l.entries {
-		if excess > 0 && e.state == RunDone {
-			delete(l.byID, e.id)
+	for _, entry := range l.entries {
+		if excess > 0 && entry.state == RunDone {
+			delete(l.byID, entry.id)
 			excess--
 			continue
 		}
-		kept = append(kept, e)
+		kept = append(kept, entry)
 	}
 	l.entries = kept
 }
 
 func (l *runList) inFlight() int {
-	n := 0
-	for _, e := range l.entries {
-		if e.state != RunDone {
-			n++
+	count := 0
+	for _, entry := range l.entries {
+		if entry.state != RunDone {
+			count++
 		}
 	}
-	return n
+	return count
 }
 
 // runsPanel is the drawer listing the session's runs, newest first.
@@ -149,9 +149,9 @@ type runsKeys struct {
 	close  key.Binding
 }
 
-func newRunsPanel(s *session) *runsPanel {
+func newRunsPanel(shared *session) *runsPanel {
 	return &runsPanel{
-		s: s,
+		s: shared,
 		keys: runsKeys{
 			up:     key.NewBinding(key.WithKeys("up", "k"), key.WithHelp("↑/↓", "select")),
 			down:   key.NewBinding(key.WithKeys("down", "j")),
@@ -171,8 +171,8 @@ func (p *runsPanel) newestFirst() []*runEntry {
 }
 
 func (p *runsPanel) selected() *runEntry {
-	e, _ := pick(p.newestFirst(), &p.cursor)
-	return e
+	entry, _ := pick(p.newestFirst(), &p.cursor)
+	return entry
 }
 
 // panelAction is what a key on the panel asks of the UI around it.
@@ -186,21 +186,21 @@ const (
 )
 
 // update handles a key, and says what the UI should do next.
-func (p *runsPanel) update(msg tea.KeyPressMsg) panelAction {
+func (p *runsPanel) update(keyMessage tea.KeyPressMsg) panelAction {
 	switch {
-	case key.Matches(msg, p.keys.up):
+	case key.Matches(keyMessage, p.keys.up):
 		p.cursor--
-	case key.Matches(msg, p.keys.down):
+	case key.Matches(keyMessage, p.keys.down):
 		p.cursor++
-	case key.Matches(msg, p.keys.open):
-		if e := p.selected(); e != nil {
+	case key.Matches(keyMessage, p.keys.open):
+		if entry := p.selected(); entry != nil {
 			return panelOpen
 		}
-	case key.Matches(msg, p.keys.cancel):
-		if e := p.selected(); e != nil && e.state != RunDone {
-			p.s.runner.Cancel(e.id)
+	case key.Matches(keyMessage, p.keys.cancel):
+		if entry := p.selected(); entry != nil && entry.state != RunDone {
+			p.s.runner.Cancel(entry.id)
 		}
-	case key.Matches(msg, p.keys.close):
+	case key.Matches(keyMessage, p.keys.close):
 		return panelClose
 	}
 	p.selected()
@@ -212,32 +212,32 @@ func (p *runsPanel) bindings() []key.Binding {
 }
 
 func (p *runsPanel) legend() legendSection {
-	k := p.keys
+	keys := p.keys
 	return legendSection{
 		title:   "In the running commands panel (i)",
 		compact: true,
 		entries: []legendEntry{
-			{of: k.up, desc: "select"},
-			{of: k.open, desc: "open its response"},
-			{of: k.cancel, desc: "cancel it"},
-			{of: k.close, keys: "esc/i", desc: "close"},
+			{of: keys.up, desc: "select"},
+			{of: keys.open, desc: "open its response"},
+			{of: keys.cancel, desc: "cancel it"},
+			{of: keys.close, keys: "esc/i", desc: "close"},
 		},
 	}
 }
 
 func (p *runsPanel) equivalent() shellCommand {
-	if e := p.selected(); e != nil {
-		return e.display
+	if entry := p.selected(); entry != nil {
+		return entry.display
 	}
 	return shellCommand{}
 }
 
-func (p *runsPanel) view(st styles, spin string, width, height int) string {
+func (p *runsPanel) view(theme styles, spin string, width, height int) string {
 	runs := p.newestFirst()
 	title := fmt.Sprintf("Commands — %d running", p.s.runs.inFlight())
-	lines := []string{st.title.Render(title)}
+	lines := []string{theme.title.Render(title)}
 	if len(runs) == 0 {
-		lines = append(lines, st.dim.Render("Nothing has run yet."))
+		lines = append(lines, theme.dim.Render("Nothing has run yet."))
 	}
 
 	// The panel's border and padding take four columns and two rows.
@@ -246,28 +246,28 @@ func (p *runsPanel) view(st styles, spin string, width, height int) string {
 	p.selected()
 	first := max(0, p.cursor-rows+1)
 	for i := first; i < len(runs) && i < first+rows; i++ {
-		lines = append(lines, p.row(st, runs[i], spin, i == p.cursor, inner))
+		lines = append(lines, p.row(theme, runs[i], spin, i == p.cursor, inner))
 	}
-	return st.panel.Render(strings.Join(lines, "\n"))
+	return theme.panel.Render(strings.Join(lines, "\n"))
 }
 
-func (p *runsPanel) row(st styles, e *runEntry, spin string, selected bool, width int) string {
+func (p *runsPanel) row(theme styles, entry *runEntry, spin string, selected bool, width int) string {
 	now := p.s.now()
 	var state string
 	switch {
-	case e.state == RunQueued:
-		state = st.dim.Render("queued " + elapsed(now.Sub(e.queued)))
-	case e.state == RunRunning && e.asking:
-		state = st.warnText.Render("waiting for your answer")
-	case e.state == RunRunning:
-		state = spin + " running " + elapsed(now.Sub(e.started))
-	case e.state == RunDone:
-		took := elapsed(e.result.Duration)
-		if e.result.ExitCode == exitcode.OK {
-			state = st.okText.Render("ok") + " " + took
+	case entry.state == RunQueued:
+		state = theme.dim.Render("queued " + elapsed(now.Sub(entry.queued)))
+	case entry.state == RunRunning && entry.asking:
+		state = theme.warnText.Render("waiting for your answer")
+	case entry.state == RunRunning:
+		state = spin + " running " + elapsed(now.Sub(entry.started))
+	case entry.state == RunDone:
+		took := elapsed(entry.result.Duration)
+		if entry.result.ExitCode == exitcode.OK {
+			state = theme.okText.Render("ok") + " " + took
 		} else {
-			state = st.errorText.Render(fmt.Sprintf("exit %d %s", e.result.ExitCode,
-				exitcode.Meaning(e.result.ExitCode))) + " " + took
+			state = theme.errorText.Render(fmt.Sprintf("exit %d %s", entry.result.ExitCode,
+				exitcode.Meaning(entry.result.ExitCode))) + " " + took
 		}
 	}
 
@@ -275,23 +275,23 @@ func (p *runsPanel) row(st styles, e *runEntry, spin string, selected bool, widt
 	if selected {
 		marker = "> "
 	}
-	line := fmt.Sprintf("%s#%-3d %s  %s", marker, e.id, output.SanitizeCell(e.display.String()), state)
+	line := fmt.Sprintf("%s#%-3d %s  %s", marker, entry.id, output.SanitizeCell(entry.display.String()), state)
 	if selected {
-		line = st.selected.Render(line)
+		line = theme.selected.Render(line)
 	}
 	return clip(line, width)
 }
 
 // elapsed renders a duration as briefly as its size allows.
-func elapsed(d time.Duration) string {
+func elapsed(duration time.Duration) string {
 	switch {
-	case d < time.Millisecond:
+	case duration < time.Millisecond:
 		return "<1ms"
-	case d < time.Second:
-		return d.Round(time.Millisecond).String()
-	case d < time.Minute:
-		return d.Round(100 * time.Millisecond).String()
+	case duration < time.Second:
+		return duration.Round(time.Millisecond).String()
+	case duration < time.Minute:
+		return duration.Round(100 * time.Millisecond).String()
 	default:
-		return d.Round(time.Second).String()
+		return duration.Round(time.Second).String()
 	}
 }

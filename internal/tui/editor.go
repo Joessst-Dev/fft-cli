@@ -55,41 +55,41 @@ func editorCommand(getenv func(string) string) ([]string, error) {
 // or a backslash with nothing after it.
 var errUnclosed = errors.New("a quote or a backslash is not closed")
 
-// splitCommand splits s into words the way a POSIX shell splits a simple command,
+// splitCommand splits line into words the way a POSIX shell splits a simple command,
 // and does nothing else a shell does: no variables, no globs, no operators.
 // Single quotes keep everything literally; double quotes keep everything but a
 // backslash before " or \. Outside quotes, a backslash keeps the next character —
 // unless backslashes is false, as on Windows, where they separate a path.
-func splitCommand(s string, backslashes bool) ([]string, error) {
+func splitCommand(line string, backslashes bool) ([]string, error) {
 	var (
 		words  []string
 		word   strings.Builder
 		inWord bool
 		quote  rune
 	)
-	runes := []rune(s)
+	runes := []rune(line)
 	for i := 0; i < len(runes); i++ {
-		r := runes[i]
-		escapes := backslashes && r == '\\'
+		char := runes[i]
+		escapes := backslashes && char == '\\'
 		switch {
 		case quote == '\'':
-			if r == '\'' {
+			if char == '\'' {
 				quote = 0
 			} else {
-				word.WriteRune(r)
+				word.WriteRune(char)
 			}
 		case quote == '"':
 			switch {
-			case r == '"':
+			case char == '"':
 				quote = 0
 			case escapes && i+1 < len(runes) && (runes[i+1] == '"' || runes[i+1] == '\\'):
 				i++
 				word.WriteRune(runes[i])
 			default:
-				word.WriteRune(r)
+				word.WriteRune(char)
 			}
-		case r == '\'' || r == '"':
-			quote = r
+		case char == '\'' || char == '"':
+			quote = char
 			inWord = true
 		case escapes:
 			if i+1 == len(runes) {
@@ -98,14 +98,14 @@ func splitCommand(s string, backslashes bool) ([]string, error) {
 			i++
 			word.WriteRune(runes[i])
 			inWord = true
-		case r == ' ' || r == '\t' || r == '\n':
+		case char == ' ' || char == '\t' || char == '\n':
 			if inWord {
 				words = append(words, word.String())
 				word.Reset()
 				inWord = false
 			}
 		default:
-			word.WriteRune(r)
+			word.WriteRune(char)
 			inWord = true
 		}
 	}
@@ -159,30 +159,30 @@ func (s *session) openEditor(body []byte, gen uint64) (tea.Cmd, error) {
 	}
 	s.tempDirs[filepath.Dir(path)] = true
 
-	c := exec.Command(argv[0], append(argv[1:], path)...)
+	command := exec.Command(argv[0], append(argv[1:], path)...)
 	// The editor is the user's program, not fft's, and a plugin or a shell escape in
 	// it has no business with the credentials a headless session exported.
-	c.Env = component.WithoutFFT(s.environ())
-	return s.execProcess(c, func(err error) tea.Msg {
+	command.Env = component.WithoutFFT(s.environ())
+	return s.execProcess(command, func(err error) tea.Msg {
 		return editorDoneMsg{path: path, gen: gen, err: err}
 	}), nil
 }
 
-// finishEditing reads back what the editor left in msg's file, and removes the
+// finishEditing reads back what the editor left in edited's file, and removes the
 // file's directory with everything in it.
-func (s *session) finishEditing(msg editorDoneMsg) ([]byte, error) {
+func (s *session) finishEditing(edited editorDoneMsg) ([]byte, error) {
 	defer func() {
 		// Nothing more can be done about a directory that will not go: the UI ends by
 		// trying once more.
-		dir := filepath.Dir(msg.path)
+		dir := filepath.Dir(edited.path)
 		if err := os.RemoveAll(dir); err == nil {
 			delete(s.tempDirs, dir)
 		}
 	}()
-	if msg.err != nil {
-		return nil, fmt.Errorf("the editor did not finish: %w", msg.err)
+	if edited.err != nil {
+		return nil, fmt.Errorf("the editor did not finish: %w", edited.err)
 	}
-	body, err := readEditedBody(msg.path)
+	body, err := readEditedBody(edited.path)
 	if err != nil {
 		return nil, fmt.Errorf("read what the editor saved: %w", err)
 	}
@@ -195,12 +195,12 @@ func (s *session) finishEditing(msg editorDoneMsg) ([]byte, error) {
 const maxEditedBody = 8 << 20
 
 func readEditedBody(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	body, err := io.ReadAll(io.LimitReader(f, maxEditedBody+1))
-	if err := errors.Join(err, f.Close()); err != nil {
+	body, err := io.ReadAll(io.LimitReader(file, maxEditedBody+1))
+	if err := errors.Join(err, file.Close()); err != nil {
 		return nil, err
 	}
 	if len(body) > maxEditedBody {

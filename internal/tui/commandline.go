@@ -50,26 +50,26 @@ func nounArgs(noun, verb, name string, flags ...string) []string {
 
 // commandLine renders args as the fft command a user would type.
 func commandLine(args []string) shellCommand {
-	var b strings.Builder
-	b.WriteString("fft")
+	var builder strings.Builder
+	builder.WriteString("fft")
 	cmd := shellCommand{}
-	for _, a := range args {
-		quoted, portable := shellQuote(a)
-		b.WriteByte(' ')
-		b.WriteString(quoted)
+	for _, arg := range args {
+		quoted, portable := shellQuote(arg)
+		builder.WriteByte(' ')
+		builder.WriteString(quoted)
 		cmd.unportable = cmd.unportable || !portable
 	}
-	cmd.line = b.String()
+	cmd.line = builder.String()
 	return cmd
 }
 
-// ShellQuote is s spelled for a command line that fft prints for a user to paste:
+// ShellQuote is text spelled for a command line that fft prints for a user to paste:
 // [shellquote.Quote]'s spelling, without the verdict on whether it is portable.
-func ShellQuote(s string) string {
-	quoted, _ := shellQuote(s)
+func ShellQuote(text string) string {
+	quoted, _ := shellQuote(text)
 	return quoted
 }
 
 // shellQuote is [shellquote.Quote]; the quoting lives in its own package so the
 // network report, which has no business importing a terminal UI, shares it.
-func shellQuote(s string) (quoted string, portable bool) { return shellquote.Quote(s) }
+func shellQuote(text string) (quoted string, portable bool) { return shellquote.Quote(text) }

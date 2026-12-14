@@ -186,8 +186,8 @@ type networkScreen struct {
 	dialog dialog
 }
 
-func newNetworkScreen(s *session, st styles) *networkScreen {
-	return &networkScreen{s: s, st: st, keys: newNetworkKeys(),
+func newNetworkScreen(shared *session, theme styles) *networkScreen {
+	return &networkScreen{s: shared, st: theme, keys: newNetworkKeys(),
 		crawlLog: newLineLog(crawlLogLines, crawlPartialLimit)}
 }
 
@@ -233,69 +233,69 @@ func (n *networkScreen) readStatus() tea.Cmd {
 	gen, at := n.statusGen, n.statusAt
 
 	args := []string{"network", "status"}
-	a := action{inv: Invocation{Args: args, Background: true}, display: n.s.displayFor(args, n.s.project)}
-	return n.s.start(a, func(r Result) tea.Cmd {
+	act := action{inv: Invocation{Args: args, Background: true}, display: n.s.displayFor(args, n.s.project)}
+	return n.s.start(act, func(result Result) tea.Cmd {
 		if gen != n.statusGen || at != n.s.switches {
 			return nil
 		}
-		if r.ExitCode != exitcode.OK {
+		if result.ExitCode != exitcode.OK {
 			n.statusFailed = true
-			n.fail("reading where the network's files are", r)
+			n.fail("reading where the network's files are", result)
 			return nil
 		}
-		var st networkStatus
-		if err := json.Unmarshal(r.Stdout, &st); err != nil {
+		var status networkStatus
+		if err := json.Unmarshal(result.Stdout, &status); err != nil {
 			n.statusFailed = true
 			n.fail("reading where the network's files are", errorResult(err))
 			return nil
 		}
-		n.status = &st
+		n.status = &status
 		return nil
 	})
 }
 
 func (n *networkScreen) succeed(notice string) { n.notice, n.failure = notice, nil }
 
-func (n *networkScreen) fail(what string, r Result) {
+func (n *networkScreen) fail(what string, result Result) {
 	n.notice = ""
-	n.failure = &failure{what: what, result: r}
+	n.failure = &failure{what: what, result: result}
 }
 
-func (n *networkScreen) update(msg tea.Msg) tea.Cmd {
+func (n *networkScreen) update(message tea.Msg) tea.Cmd {
 	if n.dialog != nil {
-		return updateDialog(&n.dialog, msg)
+		return updateDialog(&n.dialog, message)
 	}
-	keyMsg, isKey := msg.(tea.KeyPressMsg)
+	keyMsg, isKey := message.(tea.KeyPressMsg)
 	if !isKey {
 		return nil
 	}
-	k := n.keys
+	keys := n.keys
 	switch {
-	case key.Matches(keyMsg, k.snapshot):
+	case key.Matches(keyMsg, keys.snapshot):
 		return n.snapshot()
-	case key.Matches(keyMsg, k.resume):
+	case key.Matches(keyMsg, keys.resume):
 		return n.resume()
-	case key.Matches(keyMsg, k.stop):
+	case key.Matches(keyMsg, keys.stop):
 		n.stop()
-	case key.Matches(keyMsg, k.check):
+	case key.Matches(keyMsg, keys.check):
 		return n.check()
-	case key.Matches(keyMsg, k.reach):
+	case key.Matches(keyMsg, keys.reach):
 		n.askReach()
-	case key.Matches(keyMsg, k.report):
+	case key.Matches(keyMsg, keys.report):
 		return n.report()
-	case key.Matches(keyMsg, k.infer):
+	case key.Matches(keyMsg, keys.infer):
 		return n.infer()
-	case key.Matches(keyMsg, k.validate):
+	case key.Matches(keyMsg, keys.validate):
 		return n.validate()
-	case key.Matches(keyMsg, k.reload):
+	case key.Matches(keyMsg, keys.reload):
 		return n.readStatus()
-	case key.Matches(keyMsg, k.up):
+	case key.Matches(keyMsg, keys.up):
 		n.cursor = max(n.cursor-1, 0)
-	case key.Matches(keyMsg, k.down):
+	case key.Matches(keyMsg, keys.down):
 		n.cursor = min(n.cursor+1, max(n.rows()-1, 0))
-	case key.Matches(keyMsg, k.details):
+	case key.Matches(keyMsg, keys.details):
 		n.detail = n.shown == shownFindings && len(n.findings) > 0 && !n.detail
-	case key.Matches(keyMsg, k.back):
+	case key.Matches(keyMsg, keys.back):
 		n.detail = false
 	}
 	return nil
@@ -378,24 +378,24 @@ func (n *networkScreen) stop() {
 }
 
 func (n *networkScreen) startCrawl(args []string) tea.Cmd {
-	a := action{inv: Invocation{Args: args, Stream: true}, display: n.display(args)}
+	act := action{inv: Invocation{Args: args, Stream: true}, display: n.display(args)}
 	n.crawlLog.reset()
 	n.summary = nil
-	n.shown, n.ran, n.detail = shownCrawl, a.display, false
+	n.shown, n.ran, n.detail = shownCrawl, act.display, false
 	n.succeed("Reading the network. A large one takes an hour or more; x stops, and r resumes later.")
 
 	var id RunID
-	id, cmd := n.s.launch(a, func(r Result) tea.Cmd {
+	id, cmd := n.s.launch(act, func(result Result) tea.Cmd {
 		if n.crawl != id {
 			return nil
 		}
 		n.crawl = 0
 		// Nothing observes this run again after it is done.
 		n.crawlLog.flush()
-		switch r.ExitCode {
+		switch result.ExitCode {
 		case exitcode.OK:
 			var sum snapshotSummary
-			if err := json.Unmarshal(r.Stdout, &sum); err != nil {
+			if err := json.Unmarshal(result.Stdout, &sum); err != nil {
 				n.fail("reading the snapshot's summary", errorResult(err))
 				break
 			}
@@ -404,14 +404,14 @@ func (n *networkScreen) startCrawl(args []string) tea.Cmd {
 		case exitcode.Interrupted:
 			n.succeed("Stopped. Press r to resume the crawl where it stopped.")
 		default:
-			n.fail("taking the snapshot", r)
+			n.fail("taking the snapshot", result)
 		}
 		// Whatever happened, the files have: a snapshot, a journal, or neither.
 		return n.readStatus()
 	})
 	n.crawl = id
-	n.s.watch(id, func(c *Chunk) tea.Cmd {
-		n.crawlLog.write(c)
+	n.s.watch(id, func(chunk *Chunk) tea.Cmd {
+		n.crawlLog.write(chunk)
 		return nil
 	})
 	return cmd
@@ -433,23 +433,23 @@ func (n *networkScreen) needsSnapshot() bool {
 func (n *networkScreen) run(args []string, doing string, done func(Result)) tea.Cmd {
 	n.gen++
 	gen := n.gen
-	a := action{inv: Invocation{Args: args}, display: n.display(args)}
+	act := action{inv: Invocation{Args: args}, display: n.display(args)}
 	n.succeed(doing + "…")
-	return n.s.start(a, func(r Result) tea.Cmd {
+	return n.s.start(act, func(result Result) tea.Cmd {
 		if gen != n.gen {
 			return nil
 		}
 		n.notice = ""
-		done(r)
+		done(result)
 		return n.readStatus()
 	})
 }
 
 // show replaces the body with the answer of the command ran.
-func (n *networkScreen) show(what networkShown, ran shellCommand, r Result) {
+func (n *networkScreen) show(what networkShown, ran shellCommand, result Result) {
 	n.shown, n.ran = what, ran
 	n.cursor, n.detail = 0, false
-	n.notes = stderrLines(r.Stderr)
+	n.notes = stderrLines(result.Stderr)
 	n.failure = nil
 }
 
@@ -458,19 +458,19 @@ func (n *networkScreen) check() tea.Cmd {
 		return nil
 	}
 	args := []string{"network", "check"}
-	return n.run(args, "Checking the network", func(r Result) {
+	return n.run(args, "Checking the network", func(result Result) {
 		// 11 is a check that worked and found problems: its answer, not a failure.
-		if r.ExitCode != exitcode.OK && r.ExitCode != exitcode.ProblemsFound {
-			n.fail("checking the network", r)
+		if result.ExitCode != exitcode.OK && result.ExitCode != exitcode.ProblemsFound {
+			n.fail("checking the network", result)
 			return
 		}
 		var findings []networkFinding
-		if err := json.Unmarshal(r.Stdout, &findings); err != nil {
+		if err := json.Unmarshal(result.Stdout, &findings); err != nil {
 			n.fail("reading the findings", errorResult(err))
 			return
 		}
 		n.findings = findings
-		n.show(shownFindings, n.display(args), r)
+		n.show(shownFindings, n.display(args), result)
 		n.notes = answered(n.notes)
 	})
 }
@@ -485,10 +485,10 @@ func (n *networkScreen) askReach() {
 	// Only the findings table's cursor is the findings'; pick clamps it, which
 	// would move the cursor of the reach or problems table on display.
 	if n.shown == shownFindings {
-		if f, ok := pick(n.findings, &n.cursor); ok {
-			suggested = f.Subject
-			if len(f.Facilities) > 0 {
-				suggested = f.Facilities[0]
+		if finding, ok := pick(n.findings, &n.cursor); ok {
+			suggested = finding.Subject
+			if len(finding.Facilities) > 0 {
+				suggested = finding.Facilities[0]
 			}
 		}
 	}
@@ -504,18 +504,18 @@ func (n *networkScreen) askReach() {
 
 func (n *networkScreen) reachFacility(to string) tea.Cmd {
 	args := []string{"network", "reach", "--to", to}
-	return n.run(args, "Finding the connections to "+to, func(r Result) {
-		if r.ExitCode != exitcode.OK {
-			n.fail("finding the connections to "+to, r)
+	return n.run(args, "Finding the connections to "+to, func(result Result) {
+		if result.ExitCode != exitcode.OK {
+			n.fail("finding the connections to "+to, result)
 			return
 		}
 		var rows []reachRow
-		if err := json.Unmarshal(r.Stdout, &rows); err != nil {
+		if err := json.Unmarshal(result.Stdout, &rows); err != nil {
 			n.fail("reading the connections", errorResult(err))
 			return
 		}
 		n.reach, n.reachTo = rows, to
-		n.show(shownReach, n.display(args), r)
+		n.show(shownReach, n.display(args), result)
 	})
 }
 
@@ -526,12 +526,12 @@ func (n *networkScreen) report() tea.Cmd {
 		return nil
 	}
 	args := []string{"network", "report"}
-	return n.run(args, "Drawing the report", func(r Result) {
-		if r.ExitCode != exitcode.OK {
-			n.fail("drawing the report", r)
+	return n.run(args, "Drawing the report", func(result Result) {
+		if result.ExitCode != exitcode.OK {
+			n.fail("drawing the report", result)
 			return
 		}
-		n.show(shownReport, n.display(args), r)
+		n.show(shownReport, n.display(args), result)
 		n.notes = without(n.notes, "Report written to ")
 	})
 }
@@ -552,32 +552,32 @@ func (n *networkScreen) infer() tea.Cmd {
 }
 
 func (n *networkScreen) runInfer(args []string) tea.Cmd {
-	return n.run(args, "Writing a starter config", func(r Result) {
-		if r.ExitCode != exitcode.OK {
-			n.fail("writing the config", r)
+	return n.run(args, "Writing a starter config", func(result Result) {
+		if result.ExitCode != exitcode.OK {
+			n.fail("writing the config", result)
 			return
 		}
-		n.show(shownInfer, n.display(args), r)
+		n.show(shownInfer, n.display(args), result)
 		n.notes = without(n.notes, "Wrote ")
 	})
 }
 
 func (n *networkScreen) validate() tea.Cmd {
 	args := []string{"network", "config", "validate"}
-	return n.run(args, "Validating the config", func(r Result) {
+	return n.run(args, "Validating the config", func(result Result) {
 		var problems []configProblem
-		parsed := json.Unmarshal(r.Stdout, &problems) == nil
+		parsed := json.Unmarshal(result.Stdout, &problems) == nil
 		switch {
-		case r.ExitCode == exitcode.OK && parsed:
+		case result.ExitCode == exitcode.OK && parsed:
 		// 3 with problems on stdout is the answer: the file has them. A 3 without
 		// is the command failing to look.
-		case r.ExitCode == exitcode.Config && parsed && len(problems) > 0:
+		case result.ExitCode == exitcode.Config && parsed && len(problems) > 0:
 		default:
-			n.fail("validating the config", r)
+			n.fail("validating the config", result)
 			return
 		}
 		n.problems = problems
-		n.show(shownProblems, n.display(args), r)
+		n.show(shownProblems, n.display(args), result)
 		n.notes = answered(n.notes)
 	})
 }
@@ -606,42 +606,42 @@ func (n *networkScreen) bindings() []key.Binding {
 	if n.dialog != nil {
 		return n.dialog.bindings()
 	}
-	k := n.keys
+	keys := n.keys
 	if n.detail {
-		return []key.Binding{k.back, k.reach}
+		return []key.Binding{keys.back, keys.reach}
 	}
-	b := []key.Binding{k.snapshot}
+	bindings := []key.Binding{keys.snapshot}
 	switch {
 	case n.crawl != 0:
-		b = append(b, k.stop)
+		bindings = append(bindings, keys.stop)
 	case n.status != nil && n.status.Journal.Exists:
-		b = append(b, k.resume)
+		bindings = append(bindings, keys.resume)
 	}
-	b = append(b, k.check, k.reach, k.report, k.infer, k.validate)
+	bindings = append(bindings, keys.check, keys.reach, keys.report, keys.infer, keys.validate)
 	if n.rows() > 0 {
-		b = append(b, k.up)
+		bindings = append(bindings, keys.up)
 	}
 	if n.shown == shownFindings && len(n.findings) > 0 {
-		b = append(b, k.details)
+		bindings = append(bindings, keys.details)
 	}
-	return b
+	return bindings
 }
 
 func (n *networkScreen) legend() []legendSection {
-	k := n.keys
+	keys := n.keys
 	return []legendSection{{entries: []legendEntry{
-		{of: k.snapshot, desc: "read the network into a snapshot (fft network snapshot), or show the crawl running"},
-		{of: k.resume, desc: "resume an interrupted crawl (fft network snapshot --resume)"},
-		{of: k.stop, desc: "stop the crawl; r resumes it later"},
-		{of: k.check, desc: "find the routing gaps in the snapshot (fft network check)"},
-		{of: k.reach, desc: "which connections lead to one facility, and why not (fft network reach)"},
-		{of: k.report, desc: "draw the coverage as an HTML page (fft network report); y copies its path"},
-		{of: k.infer, desc: "write a starter fft-network.yaml (fft network infer)"},
-		{of: k.validate, desc: "list the problems in fft-network.yaml (fft network config validate)"},
-		{of: k.up, desc: "select a row"},
-		{of: k.details, desc: "show everything about the selected finding"},
-		{of: k.back, desc: "close the details"},
-		{of: k.reload, desc: "look at the files again"},
+		{of: keys.snapshot, desc: "read the network into a snapshot (fft network snapshot), or show the crawl running"},
+		{of: keys.resume, desc: "resume an interrupted crawl (fft network snapshot --resume)"},
+		{of: keys.stop, desc: "stop the crawl; r resumes it later"},
+		{of: keys.check, desc: "find the routing gaps in the snapshot (fft network check)"},
+		{of: keys.reach, desc: "which connections lead to one facility, and why not (fft network reach)"},
+		{of: keys.report, desc: "draw the coverage as an HTML page (fft network report); y copies its path"},
+		{of: keys.infer, desc: "write a starter fft-network.yaml (fft network infer)"},
+		{of: keys.validate, desc: "list the problems in fft-network.yaml (fft network config validate)"},
+		{of: keys.up, desc: "select a row"},
+		{of: keys.details, desc: "show everything about the selected finding"},
+		{of: keys.back, desc: "close the details"},
+		{of: keys.reload, desc: "look at the files again"},
 	}}}
 }
 
@@ -658,21 +658,21 @@ func (n *networkScreen) equivalent() shellCommand {
 }
 
 func (n *networkScreen) view(width, height int) string {
-	st := n.st
+	theme := n.st
 	if n.dialog != nil {
-		return n.dialog.view(st, width, height)
+		return n.dialog.view(theme, width, height)
 	}
 
-	lines := []string{st.title.Render("Network"), ""}
+	lines := []string{theme.title.Render("Network"), ""}
 	lines = append(lines, n.statusLines(width)...)
 	lines = append(lines, "")
 
 	var foot []string
 	if n.notice != "" {
-		foot = append(foot, wrap(st.okText.Render(output.SanitizeCell(n.notice)), width))
+		foot = append(foot, wrap(theme.okText.Render(output.SanitizeCell(n.notice)), width))
 	}
 	if n.failure != nil {
-		foot = append(foot, n.failure.view(st, width))
+		foot = append(foot, n.failure.view(theme, width))
 	}
 	room := max(height-len(lines)-len(foot)-1, 0)
 
@@ -686,69 +686,69 @@ func (n *networkScreen) view(width, height int) string {
 
 // statusLines say where the files are, from the last `network status`.
 func (n *networkScreen) statusLines(width int) []string {
-	st := n.st
+	theme := n.st
 	if n.status == nil {
-		return []string{st.dim.Render("Looking at the files…")}
+		return []string{theme.dim.Render("Looking at the files…")}
 	}
 	var lines []string
-	s := n.status.Snapshot
-	if s.Exists {
+	snapshot := n.status.Snapshot
+	if snapshot.Exists {
 		// The age first: a path in the cache directory is long, and how old the
 		// snapshot is is what the line is for.
-		lines = append(lines, clip(st.dim.Render("Snapshot"+n.taken(s)+": ")+output.SanitizeCell(s.Path), width))
+		lines = append(lines, clip(theme.dim.Render("Snapshot"+n.taken(snapshot)+": ")+output.SanitizeCell(snapshot.Path), width))
 	} else {
-		lines = append(lines, st.warnText.Render("Snapshot: none yet. Press s to read the network into one."))
+		lines = append(lines, theme.warnText.Render("Snapshot: none yet. Press s to read the network into one."))
 	}
 	switch {
 	case n.crawl != 0:
-		lines = append(lines, st.okText.Render("Crawl: running. s shows it, x stops it."))
+		lines = append(lines, theme.okText.Render("Crawl: running. s shows it, x stops it."))
 	case n.status.Journal.Exists:
-		lines = append(lines, st.warnText.Render("Crawl: an interrupted one can be resumed. Press r."))
+		lines = append(lines, theme.warnText.Render("Crawl: an interrupted one can be resumed. Press r."))
 	}
-	c := n.status.Config
-	if c.Exists {
-		lines = append(lines, clip(st.dim.Render("Config: ")+output.SanitizeCell(c.Path), width))
+	config := n.status.Config
+	if config.Exists {
+		lines = append(lines, clip(theme.dim.Render("Config: ")+output.SanitizeCell(config.Path), width))
 	} else {
-		lines = append(lines, clip(st.dim.Render("Config: none at "+output.SanitizeCell(c.Path)+", so the check infers everything."), width))
+		lines = append(lines, clip(theme.dim.Render("Config: none at "+output.SanitizeCell(config.Path)+", so the check infers everything."), width))
 	}
 	return lines
 }
 
 // taken is when the file was written, and how long ago.
-func (n *networkScreen) taken(f networkFile) string {
-	if f.ModifiedAt == nil {
+func (n *networkScreen) taken(file networkFile) string {
+	if file.ModifiedAt == nil {
 		return ""
 	}
-	return fmt.Sprintf(" (taken %s, %s)", f.ModifiedAt.Local().Format("2006-01-02 15:04"), ago(n.s.now().Sub(*f.ModifiedAt)))
+	return fmt.Sprintf(" (taken %s, %s)", file.ModifiedAt.Local().Format("2006-01-02 15:04"), ago(n.s.now().Sub(*file.ModifiedAt)))
 }
 
-// ago is d as a person says it of a file: roughly, and in the past.
-func ago(d time.Duration) string {
+// ago is duration as a person says it of a file: roughly, and in the past.
+func ago(duration time.Duration) string {
 	switch {
-	case d < time.Minute:
+	case duration < time.Minute:
 		return "just now"
-	case d < time.Hour:
-		return strconv.Itoa(int(d/time.Minute)) + "m ago"
-	case d < 48*time.Hour:
-		return strconv.Itoa(int(d/time.Hour)) + "h ago"
+	case duration < time.Hour:
+		return strconv.Itoa(int(duration/time.Minute)) + "m ago"
+	case duration < 48*time.Hour:
+		return strconv.Itoa(int(duration/time.Hour)) + "h ago"
 	default:
-		return strconv.Itoa(int(d/(24*time.Hour))) + "d ago"
+		return strconv.Itoa(int(duration/(24*time.Hour))) + "d ago"
 	}
 }
 
 func (n *networkScreen) body(width, room int) []string {
-	st := n.st
+	theme := n.st
 	switch n.shown {
 	case shownCrawl:
 		return n.crawlView(width, room)
 	case shownFindings:
 		if n.detail {
-			if f, ok := pick(n.findings, &n.cursor); ok {
-				return n.findingView(f, width)
+			if finding, ok := pick(n.findings, &n.cursor); ok {
+				return n.findingView(finding, width)
 			}
 		}
 		if len(n.findings) == 0 {
-			return append([]string{st.okText.Render("The check found no problems.")}, n.notesView(width)...)
+			return append([]string{theme.okText.Render("The check found no problems.")}, n.notesView(width)...)
 		}
 		return n.tableView(n.findingCells(), width, room)
 	case shownReach:
@@ -759,7 +759,7 @@ func (n *networkScreen) body(width, room int) []string {
 		return n.tableView(n.reachCells(), width, room)
 	case shownProblems:
 		if len(n.problems) == 0 {
-			return append([]string{st.okText.Render("The config is valid.")}, n.notesView(width)...)
+			return append([]string{theme.okText.Render("The config is valid.")}, n.notesView(width)...)
 		}
 		return n.tableView(n.problemCells(), width, room)
 	case shownReport, shownInfer:
@@ -767,13 +767,13 @@ func (n *networkScreen) body(width, room int) []string {
 	}
 	return []string{
 		"Press s to read the tenant's network into a snapshot, then c to find its routing gaps.",
-		st.dim.Render("t shows the connections to one facility, p draws the coverage as a page for a browser,"),
-		st.dim.Render("n writes a starter fft-network.yaml and v validates it. Only s reaches the tenant, and it only reads."),
+		theme.dim.Render("t shows the connections to one facility, p draws the coverage as a page for a browser,"),
+		theme.dim.Render("n writes a starter fft-network.yaml and v validates it. Only s reaches the tenant, and it only reads."),
 	}
 }
 
 func (n *networkScreen) crawlView(width, room int) []string {
-	st := n.st
+	theme := n.st
 	if n.summary != nil {
 		sum := n.summary
 		cells := [][]string{
@@ -782,15 +782,15 @@ func (n *networkScreen) crawlView(width, room int) []string {
 				strconv.Itoa(sum.Groups), strconv.Itoa(sum.Strategies), strconv.Itoa(sum.DecisionLogs),
 				strconv.Itoa(sum.OrderProfiles)},
 		}
-		lines := tableRows(st, cells, -1, width)
-		lines = append(lines, st.dim.Render(fmt.Sprintf("Read in %s, %d pause(s) for a throttled gateway. y copies the path.",
+		lines := tableRows(theme, cells, -1, width)
+		lines = append(lines, theme.dim.Render(fmt.Sprintf("Read in %s, %d pause(s) for a throttled gateway. y copies the path.",
 			output.SanitizeCell(sum.Duration), sum.Pauses)))
 		return lines
 	}
-	lines := []string{st.dim.Render("Progress")}
+	lines := []string{theme.dim.Render("Progress")}
 	log := n.crawlLog.tail(max(room-1, 0))
 	if len(log) == 0 {
-		log = []string{st.dim.Render("(nothing yet)")}
+		log = []string{theme.dim.Render("(nothing yet)")}
 	}
 	for _, line := range log {
 		lines = append(lines, clip(line, width))
@@ -825,18 +825,18 @@ func (n *networkScreen) notesView(width int) []string {
 
 func (n *networkScreen) findingCells() [][]string {
 	cells := [][]string{{"RULE", "SUBJECT", "PROFILES", "DETAIL"}}
-	for _, f := range n.findings {
+	for _, finding := range n.findings {
 		profiles := "-"
-		switch len(f.Profiles) {
+		switch len(finding.Profiles) {
 		case 0:
 		case 1:
-			profiles = f.Profiles[0]
+			profiles = finding.Profiles[0]
 		default:
-			profiles = fmt.Sprintf("%s +%d", f.Profiles[0], len(f.Profiles)-1)
+			profiles = fmt.Sprintf("%s +%d", finding.Profiles[0], len(finding.Profiles)-1)
 		}
 		cells = append(cells, []string{
-			output.SanitizeCell(f.Rule), output.SanitizeCell(f.Subject),
-			output.SanitizeCell(profiles), output.SanitizeCell(f.Detail),
+			output.SanitizeCell(finding.Rule), output.SanitizeCell(finding.Subject),
+			output.SanitizeCell(profiles), output.SanitizeCell(finding.Detail),
 		})
 	}
 	return cells
@@ -844,14 +844,14 @@ func (n *networkScreen) findingCells() [][]string {
 
 func (n *networkScreen) reachCells() [][]string {
 	cells := [][]string{{"CONNECTION", "SOURCE", "KIND", "RESULT", "TRANSIT", "REASON"}}
-	for _, r := range n.reach {
+	for _, reach := range n.reach {
 		transit := "-"
-		if r.Transit != nil {
-			transit = fmt.Sprintf("%g-%gd", r.Transit.Min, r.Transit.Max)
+		if reach.Transit != nil {
+			transit = fmt.Sprintf("%g-%gd", reach.Transit.Min, reach.Transit.Max)
 		}
 		cells = append(cells, []string{
-			output.SanitizeCell(r.Connection), output.SanitizeCell(r.Source), output.SanitizeCell(r.Kind),
-			output.SanitizeCell(r.Result), transit, output.SanitizeCell(r.Reason),
+			output.SanitizeCell(reach.Connection), output.SanitizeCell(reach.Source), output.SanitizeCell(reach.Kind),
+			output.SanitizeCell(reach.Result), transit, output.SanitizeCell(reach.Reason),
 		})
 	}
 	return cells
@@ -859,46 +859,46 @@ func (n *networkScreen) reachCells() [][]string {
 
 func (n *networkScreen) problemCells() [][]string {
 	cells := [][]string{{"LINE", "PATH", "PROBLEM"}}
-	for _, p := range n.problems {
+	for _, problem := range n.problems {
 		line := "-"
-		if p.Line > 0 {
-			line = strconv.Itoa(p.Line)
+		if problem.Line > 0 {
+			line = strconv.Itoa(problem.Line)
 		}
-		cells = append(cells, []string{line, output.SanitizeCell(p.Path), output.SanitizeCell(p.Message)})
+		cells = append(cells, []string{line, output.SanitizeCell(problem.Path), output.SanitizeCell(problem.Message)})
 	}
 	return cells
 }
 
-// findingView is everything the check said about f: the document -o json gives
+// findingView is everything the check said about finding: the document -o json gives
 // one finding, drawn.
-func (n *networkScreen) findingView(f networkFinding, width int) []string {
-	st := n.st
-	lines := []string{st.title.Render(output.SanitizeCell(f.Rule + ": " + f.Subject)), ""}
-	lines = append(lines, wrap(output.SanitizeCell(f.Detail), width))
+func (n *networkScreen) findingView(finding networkFinding, width int) []string {
+	theme := n.st
+	lines := []string{theme.title.Render(output.SanitizeCell(finding.Rule + ": " + finding.Subject)), ""}
+	lines = append(lines, wrap(output.SanitizeCell(finding.Detail), width))
 	field := func(label string, values []string) {
 		if len(values) > 0 {
-			lines = append(lines, wrap(st.dim.Render(label+": ")+output.SanitizeCell(strings.Join(values, ", ")), width))
+			lines = append(lines, wrap(theme.dim.Render(label+": ")+output.SanitizeCell(strings.Join(values, ", ")), width))
 		}
 	}
 	lines = append(lines, "")
-	field("Facilities", f.Facilities)
-	field("Profiles", f.Profiles)
-	if f.Next != "" {
-		lines = append(lines, "", wrap(st.okText.Render("Next: ")+output.SanitizeCell(f.Next), width))
+	field("Facilities", finding.Facilities)
+	field("Profiles", finding.Profiles)
+	if finding.Next != "" {
+		lines = append(lines, "", wrap(theme.okText.Render("Next: ")+output.SanitizeCell(finding.Next), width))
 	}
-	if len(f.Evidence) > 0 {
-		lines = append(lines, "", st.dim.Render("Evidence"))
-		keys := make([]string, 0, len(f.Evidence))
-		for k := range f.Evidence {
-			keys = append(keys, k)
+	if len(finding.Evidence) > 0 {
+		lines = append(lines, "", theme.dim.Render("Evidence"))
+		keys := make([]string, 0, len(finding.Evidence))
+		for name := range finding.Evidence {
+			keys = append(keys, name)
 		}
 		slices.Sort(keys)
-		for _, k := range keys {
-			v, err := json.Marshal(f.Evidence[k])
+		for _, name := range keys {
+			encoded, err := json.Marshal(finding.Evidence[name])
 			if err != nil {
 				continue
 			}
-			lines = append(lines, clip("  "+output.SanitizeCell(k+": "+string(v)), width))
+			lines = append(lines, clip("  "+output.SanitizeCell(name+": "+string(encoded)), width))
 		}
 	}
 	return lines
@@ -906,7 +906,7 @@ func (n *networkScreen) findingView(f networkFinding, width int) []string {
 
 // fileView is where the report or the config went, which is the whole answer.
 func (n *networkScreen) fileView(width int) []string {
-	st := n.st
+	theme := n.st
 	path, what := "", ""
 	if n.status != nil {
 		path = n.status.Report.Path
@@ -918,12 +918,12 @@ func (n *networkScreen) fileView(width int) []string {
 	}
 	var lines []string
 	if path != "" {
-		lines = append(lines, clip(st.okText.Render(what)+output.SanitizeCell(path), width))
+		lines = append(lines, clip(theme.okText.Render(what)+output.SanitizeCell(path), width))
 		hint := "Open it in a browser. y copies the path."
 		if n.shown == shownInfer {
 			hint = "Review it, keep what you mean, and commit it. y copies the path."
 		}
-		lines = append(lines, st.dim.Render(hint))
+		lines = append(lines, theme.dim.Render(hint))
 	}
 	if notes := n.notesView(width); len(notes) > 0 {
 		lines = append(append(lines, ""), notes...)
