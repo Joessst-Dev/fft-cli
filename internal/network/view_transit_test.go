@@ -215,9 +215,10 @@ var _ = Describe("a view's transit filter", func() {
 	})
 
 	It("drops none of a cell's stores at a count above what it reaches at all", func() {
-		// when / then
+		// given
 		cell := network.Cell{Have: 2, Beyond: []network.BeyondStore{{Store: "VIE-02", Days: 5}}}
 
+		// when / then
 		Expect(cell.BeyondAt(0)).To(HaveLen(1))
 		Expect(cell.BeyondAt(3)).To(BeEmpty())
 	})

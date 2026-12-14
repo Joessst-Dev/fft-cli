@@ -258,10 +258,10 @@ func ruleEntries() []TableEntry {
 
 // scopeSpecSkipsRule reports whether a check says it skipped the rule, or for
 // expect the specs' from-suppliers expectation.
-func scopeSpecSkipsRule(skips []network.Skipped, id string) bool {
+func scopeSpecSkipsRule(skips []network.Skipped, rule string) bool {
 	named := false
 	for _, skipped := range skips {
-		named = named || strings.HasPrefix(skipped.Rule, id) || (id == network.RuleExpect && skipped.Rule == "from-suppliers")
+		named = named || strings.HasPrefix(skipped.Rule, rule) || (rule == network.RuleExpect && skipped.Rule == "from-suppliers")
 	}
 	return named
 }

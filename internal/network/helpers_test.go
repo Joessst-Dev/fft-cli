@@ -59,16 +59,7 @@ func snapshot(specs ...spec) *network.Snapshot {
 	for i, edgeSpec := range specs {
 		edge := network.Edge{ID: string(rune('a' + i)), Source: hubID, Target: edgeSpec.target}
 		for _, contextEntry := range edgeSpec.context {
-			setIndex := slices.IndexFunc(captured.ValueSets, func(set []string) bool { return slices.Equal(set, contextEntry.values) })
-			if setIndex < 0 {
-				setIndex = len(captured.ValueSets)
-				captured.ValueSets = append(captured.ValueSets, contextEntry.values)
-			}
-			operator := ""
-			if contextEntry.not {
-				operator = network.OperatorNot
-			}
-			edge.Context = append(edge.Context, network.ContextEntry{Type: contextEntry.typ, Operator: operator, Values: setIndex})
+			edge.Context = append(edge.Context, helpersSpecInterned(captured, contextEntry))
 		}
 		captured.Edges = append(captured.Edges, edge)
 	}
@@ -88,4 +79,19 @@ func labels(graph *network.Network, set network.Bitset) []string {
 	out := []string{}
 	set.Each(func(i int) { out = append(out, graph.Facility(i).Label()) })
 	return out
+}
+
+// helpersSpecInterned is a context entry as the snapshot holds it, its values
+// interned into the snapshot's value sets.
+func helpersSpecInterned(captured *network.Snapshot, contextEntry entry) network.ContextEntry {
+	setIndex := slices.IndexFunc(captured.ValueSets, func(set []string) bool { return slices.Equal(set, contextEntry.values) })
+	if setIndex < 0 {
+		setIndex = len(captured.ValueSets)
+		captured.ValueSets = append(captured.ValueSets, contextEntry.values)
+	}
+	operator := ""
+	if contextEntry.not {
+		operator = network.OperatorNot
+	}
+	return network.ContextEntry{Type: contextEntry.typ, Operator: operator, Values: setIndex}
 }
