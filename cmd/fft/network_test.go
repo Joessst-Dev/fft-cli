@@ -68,10 +68,14 @@ var _ = Describe("fft network snapshot", func() {
 	}
 
 	It("writes the network to the project's file in the cache directory, readable by its owner only", func() {
+		// given
 		harness.fakeTenant(networkTenant)
 
-		Expect(harness.run("network", "snapshot")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "snapshot")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		snapshot, err := network.Load(defaultPath())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(snapshot.Facilities).To(HaveLen(2))
@@ -82,10 +86,13 @@ var _ = Describe("fft network snapshot", func() {
 
 	DescribeTable("naming the default file after the tenant",
 		func(first, second network.Source) {
-			firstPath, err := defaultSnapshotPath(&Deps{}, first)
-			Expect(err).NotTo(HaveOccurred())
-			secondPath, err := defaultSnapshotPath(&Deps{}, second)
-			Expect(err).NotTo(HaveOccurred())
+			// when
+			firstPath, firstErr := defaultSnapshotPath(&Deps{}, first)
+			secondPath, secondErr := defaultSnapshotPath(&Deps{}, second)
+
+			// then
+			Expect(firstErr).NotTo(HaveOccurred())
+			Expect(secondErr).NotTo(HaveOccurred())
 
 			// One file for two tenants means the second crawl truncates the
 			// first's journal and overwrites its snapshot.
@@ -103,20 +110,28 @@ var _ = Describe("fft network snapshot", func() {
 	)
 
 	It("keeps the same default file for the same tenant, so --resume finds its journal", func() {
+		// given
 		source := network.Source{Project: "acme", BaseURL: "https://a.example"}
-		first, err := defaultSnapshotPath(&Deps{}, source)
-		Expect(err).NotTo(HaveOccurred())
-		second, err := defaultSnapshotPath(&Deps{}, source)
-		Expect(err).NotTo(HaveOccurred())
 
+		// when
+		first, firstErr := defaultSnapshotPath(&Deps{}, source)
+		second, secondErr := defaultSnapshotPath(&Deps{}, source)
+
+		// then
+		Expect(firstErr).NotTo(HaveOccurred())
+		Expect(secondErr).NotTo(HaveOccurred())
 		Expect(second).To(Equal(first))
 	})
 
 	It("prints a summary on stdout and its progress on stderr", func() {
+		// given
 		harness.fakeTenant(networkTenant)
 
-		Expect(harness.run("network", "snapshot")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "snapshot")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		lines := strings.Split(strings.TrimSpace(harness.out()), "\n")
 		Expect(lines).To(HaveLen(2))
 		Expect(strings.Fields(lines[0])).To(Equal(strings.Fields(
@@ -127,11 +142,15 @@ var _ = Describe("fft network snapshot", func() {
 	})
 
 	It("names the snapshot's path in the -o json summary, so a script can find it", func() {
+		// given
 		harness.fakeTenant(networkTenant)
 		out := filepath.Join(GinkgoT().TempDir(), "n.json.gz")
 
-		Expect(harness.run("network", "snapshot", "--out", out, "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "snapshot", "--out", out, "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var sum map[string]any
 		Expect(json.Unmarshal([]byte(harness.out()), &sum)).To(Succeed())
 		Expect(sum).To(HaveKeyWithValue("path", out))
@@ -140,18 +159,26 @@ var _ = Describe("fft network snapshot", func() {
 	})
 
 	It("warns that a token it cannot renew may expire mid-crawl", func() {
+		// given
 		harness.fakeTenant(networkTenant)
 
-		Expect(harness.run("network", "snapshot")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "snapshot")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.errOut()).To(ContainSubstring("cannot be renewed"))
 	})
 
 	It("runs under --read-only, since every request it sends is a read", func() {
+		// given
 		api := harness.fakeTenant(networkTenant)
 
-		Expect(harness.run("--read-only", "network", "snapshot")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("--read-only", "network", "snapshot")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		for _, call := range api.recorded() {
 			if call.Method == http.MethodPost {
 				Expect(call.Path).To(HaveSuffix("/search"))
@@ -162,10 +189,14 @@ var _ = Describe("fft network snapshot", func() {
 	})
 
 	It("skips the decision logs and orders with --decision-logs 0", func() {
+		// given
 		api := harness.fakeTenant(networkTenant)
 
-		Expect(harness.run("network", "snapshot", "--decision-logs", "0")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "snapshot", "--decision-logs", "0")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		for _, call := range api.recorded() {
 			Expect(call.Path).NotTo(HavePrefix("/api/routing/decisionlogs"))
 			Expect(call.Path).NotTo(HavePrefix("/api/orders"))
@@ -173,6 +204,7 @@ var _ = Describe("fft network snapshot", func() {
 	})
 
 	It("carries on after a gateway throttles", func() {
+		// given
 		throttled := 0
 		harness.fakeTenant(func(w http.ResponseWriter, r *http.Request, body []byte) {
 			if r.URL.Path == "/api/facilities/fra-uuid/connections" && throttled < 3 {
@@ -183,13 +215,17 @@ var _ = Describe("fft network snapshot", func() {
 			networkTenant(w, r, body)
 		})
 
-		Expect(harness.run("network", "snapshot")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "snapshot")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.errOut()).To(ContainSubstring("pausing 1m0s"))
 	})
 
 	When("the API refuses the facility search as 'Query too complex'", func() {
 		It("stops at once with the explanation and the 400's exit code, without pausing", func() {
+			// given
 			harness.fakeTenant(func(w http.ResponseWriter, r *http.Request, body []byte) {
 				if r.URL.Path == "/api/facilities/search" {
 					writeJSON(w, http.StatusBadRequest, queryTooComplex)
@@ -198,8 +234,11 @@ var _ = Describe("fft network snapshot", func() {
 				networkTenant(w, r, body)
 			})
 
-			Expect(harness.run("network", "snapshot")).To(Equal(exitcode.General))
+			// when
+			exit := harness.run("network", "snapshot")
 
+			// then
+			Expect(exit).To(Equal(exitcode.General))
 			Expect(harness.errOut()).To(ContainSubstring("Query too complex"))
 			Expect(harness.errOut()).To(ContainSubstring(`A smaller page size (--size, or the body's "size") will not help`))
 			Expect(harness.errOut()).NotTo(ContainSubstring("pausing"))
@@ -218,16 +257,21 @@ var _ = Describe("fft network snapshot", func() {
 		}
 
 		It("exits with the cause's code and says how to resume", func() {
+			// given
 			harness.fakeTenant(refuseFRA)
 
-			Expect(harness.run("network", "snapshot", "--concurrency", "1")).To(Equal(exitcode.Forbidden))
+			// when
+			exit := harness.run("network", "snapshot", "--concurrency", "1")
 
+			// then
+			Expect(exit).To(Equal(exitcode.Forbidden))
 			Expect(harness.errOut()).To(ContainSubstring("--resume"))
 			Expect(defaultPath() + network.JournalSuffix).To(BeAnExistingFile())
 			Expect(defaultPath()).NotTo(BeAnExistingFile())
 		})
 
 		It("continues with --resume without reading again what it already has", func() {
+			// given
 			refusing := true
 			api := harness.fakeTenant(func(w http.ResponseWriter, r *http.Request, body []byte) {
 				if refusing {
@@ -240,8 +284,12 @@ var _ = Describe("fft network snapshot", func() {
 			before := len(api.recorded())
 
 			refusing = false
-			Expect(harness.run("network", "snapshot", "--resume")).To(Equal(exitcode.OK))
 
+			// when
+			exit := harness.run("network", "snapshot", "--resume")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			for _, call := range api.recorded()[before:] {
 				Expect(call.Path).NotTo(Equal("/api/facilities/ber-uuid/connections"))
 			}
@@ -254,10 +302,14 @@ var _ = Describe("fft network snapshot", func() {
 
 	DescribeTable("refuses a flag out of range before sending anything",
 		func(args ...string) {
+			// given
 			api := harness.fakeTenant(networkTenant)
 
-			Expect(harness.run(append([]string{"network", "snapshot"}, args...)...)).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run(append([]string{"network", "snapshot"}, args...)...)
 
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(api.recorded()).To(BeEmpty())
 		},
 		Entry("no concurrency", "--concurrency", "0"),
@@ -277,26 +329,36 @@ var _ = Describe("the read-only gate on a command that sends several operations"
 	}
 
 	It("lets it run when every operation is a read", func() {
+		// given
 		harness.headless()
 		harness.setenv(config.EnvReadOnly, "1")
 		Expect(harness.deps.complete(newRootCmd(harness.deps))).To(Succeed())
 
-		Expect(harness.deps.guard(gated("searchFacility,getFacilityConnections"), nil)).To(Succeed())
+		// when
+		err := harness.deps.guard(gated("searchFacility,getFacilityConnections"), nil)
+
+		// then
+		Expect(err).To(Succeed())
 	})
 
 	It("refuses it when any one of them writes", func() {
+		// given
 		harness.headless()
 		harness.setenv(config.EnvReadOnly, "1")
 		Expect(harness.deps.complete(newRootCmd(harness.deps))).To(Succeed())
 
+		// when
 		err := harness.deps.guard(gated("searchFacility,addFacility"), nil)
 
+		// then
 		Expect(exitcode.FromError(err)).To(Equal(exitcode.ReadOnly))
 	})
 
 	It("refuses it when an operation is not in the spec, whatever the project", func() {
+		// when
 		err := harness.deps.guard(gated("searchFacility,noSuchOperation"), nil)
 
+		// then
 		Expect(err).To(MatchError(ContainSubstring(`"noSuchOperation"`)))
 	})
 })
@@ -371,28 +433,36 @@ var _ = Describe("fft network status", func() {
 	}
 
 	It("reports no snapshot and no journal before the first crawl", func() {
+		// when
 		networkState := status("--snapshot", path)
 
+		// then
 		Expect(networkState.Snapshot).To(Equal(networkFile{Path: path}))
 		Expect(networkState.Journal).To(Equal(networkFile{Path: path + network.JournalSuffix}))
 	})
 
 	It("names the journal an interrupted crawl left", func() {
+		// given
 		Expect(os.WriteFile(path+network.JournalSuffix, []byte("{}\n"), 0o600)).To(Succeed())
 
+		// when
 		networkState := status("--snapshot", path)
 
+		// then
 		Expect(networkState.Journal.Exists).To(BeTrue())
 		Expect(networkState.Snapshot.Exists).To(BeFalse())
 	})
 
 	It("reports an existing empty file as size 0, not as a file with no size", func() {
+		// given
 		// A journal truncated by a crash: exists with no size would be the
 		// ambiguity the missing-file case avoids.
 		Expect(os.WriteFile(path+network.JournalSuffix, nil, 0o600)).To(Succeed())
 
+		// when
 		networkState := status("--snapshot", path)
 
+		// then
 		Expect(networkState.Journal.Exists).To(BeTrue())
 		Expect(networkState.Journal.Size).NotTo(BeNil())
 		Expect(*networkState.Journal.Size).To(BeZero())
@@ -400,13 +470,16 @@ var _ = Describe("fft network status", func() {
 	})
 
 	It("puts the report beside the snapshot, where fft network report writes it", func() {
+		// given
 		Expect(network.Save(path, gappySnapshot())).To(Succeed())
 		Expect(harness.run("network", "report", "--snapshot", path)).To(Equal(exitcode.OK))
 		written := strings.TrimSpace(harness.out())
 		harness = newCLI()
 
+		// when
 		networkState := status("--snapshot", path)
 
+		// then
 		Expect(networkState.Snapshot.Exists).To(BeTrue())
 		Expect(networkState.Snapshot.ModifiedAt).NotTo(BeNil())
 		Expect(networkState.Report.Path).To(Equal(written))
@@ -414,26 +487,36 @@ var _ = Describe("fft network status", func() {
 	})
 
 	It("reports on the project's snapshot in the cache directory when none is named", func() {
+		// given
 		harness.fakeTenant(networkTenant)
 		want, err := defaultSnapshotPath(&Deps{}, network.Source{
 			Project: config.EphemeralName, BaseURL: os.Getenv(config.EnvBaseURL)})
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(status().Snapshot.Path).To(Equal(want))
+		// when
+		networkState := status()
+
+		// then
+		Expect(networkState.Snapshot.Path).To(Equal(want))
 	})
 
 	It("names the config by its absolute path", func() {
+		// when
 		networkState := status("--snapshot", path, "--config", "fft-network.yaml")
 
+		// then
 		Expect(filepath.IsAbs(networkState.Config.Path)).To(BeTrue())
 		Expect(networkState.Config.Path).To(HaveSuffix(string(filepath.Separator) + "fft-network.yaml"))
 	})
 
 	It("sends no request", func() {
+		// given
 		api := harness.fakeTenant(networkTenant)
 
+		// when
 		harness.run("network", "status", "--snapshot", path)
 
+		// then
 		Expect(api.recorded()).To(BeEmpty())
 	})
 })
@@ -455,10 +538,14 @@ var _ = Describe("fft network check", func() {
 	}
 
 	It("prints the findings on stdout and exits 11", func() {
+		// given
 		save(gappySnapshot())
 
-		Expect(harness.run("network", "check", "--snapshot", path)).To(Equal(exitcode.ProblemsFound))
+		// when
+		exit := harness.run("network", "check", "--snapshot", path)
 
+		// then
+		Expect(exit).To(Equal(exitcode.ProblemsFound))
 		lines := strings.Split(strings.TrimSpace(harness.out()), "\n")
 		Expect(strings.Fields(lines[0])).To(Equal([]string{"RULE", "SUBJECT", "PROFILES", "DETAIL"}))
 		Expect(lines).To(HaveLen(3))
@@ -468,10 +555,13 @@ var _ = Describe("fft network check", func() {
 	})
 
 	It("says on stderr what it assumed about the network", func() {
+		// given
 		save(gappySnapshot())
 
+		// when
 		harness.run("network", "check", "--snapshot", path)
 
+		// then
 		Expect(harness.errOut()).To(ContainSubstring("14 facilities, 3 connections"))
 		Expect(harness.errOut()).To(ContainSubstring("Hubs: 1, the facilities reaching 10 or more others"))
 		Expect(harness.errOut()).To(ContainSubstring("Peer groups, by country: DE 11"))
@@ -479,10 +569,13 @@ var _ = Describe("fft network check", func() {
 	})
 
 	It("names on stderr the facilities it set aside as hubs, and why", func() {
+		// given
 		save(catchAllSnapshot())
 
+		// when
 		harness.run("network", "check", "--snapshot", path, "--rule", "offline-ref")
 
+		// then
 		Expect(harness.errOut()).To(ContainSubstring("Hubs: 1, the facilities reaching 13 or more others"))
 		Expect(harness.errOut()).To(ContainSubstring("Set aside as hubs: 2, reaching as far through one slow connection each: " +
 			"SHIP-07 (one connection to any MANAGED_FACILITY, 9-12 days, over 2× the hubs' median of 2 days); " +
@@ -491,18 +584,25 @@ var _ = Describe("fft network check", func() {
 	})
 
 	It("says nothing of facilities set aside when there are none", func() {
+		// given
 		save(gappySnapshot())
 
+		// when
 		harness.run("network", "check", "--snapshot", path)
 
+		// then
 		Expect(harness.errOut()).NotTo(ContainSubstring("Set aside"))
 	})
 
 	It("gives each finding's evidence and next step under -o json", func() {
+		// given
 		save(gappySnapshot())
 
-		Expect(harness.run("network", "check", "--snapshot", path, "-o", "json")).To(Equal(exitcode.ProblemsFound))
+		// when
+		exit := harness.run("network", "check", "--snapshot", path, "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.ProblemsFound))
 		var findings []map[string]any
 		Expect(json.Unmarshal([]byte(harness.out()), &findings)).To(Succeed())
 		Expect(findings).To(HaveLen(2))
@@ -513,63 +613,89 @@ var _ = Describe("fft network check", func() {
 	})
 
 	It("exits 0 with nothing on stdout when the network is clean", func() {
+		// given
 		save(cleanSnapshot())
 
-		Expect(harness.run("network", "check", "--snapshot", path)).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "check", "--snapshot", path)
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.out()).To(BeEmpty())
 		Expect(harness.errOut()).To(ContainSubstring("No problems found."))
 	})
 
 	It("prints an empty array for a clean network under -o json", func() {
+		// given
 		save(cleanSnapshot())
 
-		Expect(harness.run("network", "check", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "check", "--snapshot", path, "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(strings.TrimSpace(harness.out())).To(Equal("[]"))
 	})
 
 	It("runs only the rules named with --rule", func() {
+		// given
 		save(gappySnapshot())
 
-		Expect(harness.run("network", "check", "--snapshot", path, "--rule", "offline-ref")).To(Equal(exitcode.ProblemsFound))
+		// when
+		exit := harness.run("network", "check", "--snapshot", path, "--rule", "offline-ref")
 
+		// then
+		Expect(exit).To(Equal(exitcode.ProblemsFound))
 		Expect(harness.out()).NotTo(ContainSubstring("peer-coverage"))
 		Expect(harness.out()).To(ContainSubstring("offline-ref"))
 	})
 
 	It("refuses a rule it does not have, naming the ones it does", func() {
+		// given
 		save(gappySnapshot())
 
-		Expect(harness.run("network", "check", "--snapshot", path, "--rule", "no-sources")).To(Equal(exitcode.Usage))
+		// when
+		exit := harness.run("network", "check", "--snapshot", path, "--rule", "no-sources")
 
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
 		Expect(harness.errOut()).To(ContainSubstring(`unknown --rule "no-sources"`))
 		Expect(harness.errOut()).To(ContainSubstring("no-source, peer-coverage"))
 	})
 
 	It("reads the snapshot fft network snapshot wrote for the project when --snapshot is not given", func() {
+		// given
 		harness.fakeTenant(networkTenant)
 		Expect(harness.run("network", "snapshot", "-o", "json")).To(Equal(exitcode.OK))
 		var sum map[string]any
 		Expect(json.Unmarshal([]byte(harness.out()), &sum)).To(Succeed())
 
-		Expect(harness.run("network", "check")).To(BeElementOf(exitcode.OK, exitcode.ProblemsFound))
+		// when
+		exit := harness.run("network", "check")
 
+		// then
+		Expect(exit).To(BeElementOf(exitcode.OK, exitcode.ProblemsFound))
 		Expect(harness.errOut()).To(ContainSubstring("Snapshot " + sum["path"].(string)))
 	})
 
 	It("exits 3 and says how to take one when there is no snapshot", func() {
-		Expect(harness.run("network", "check", "--snapshot", path)).To(Equal(exitcode.Config))
+		// when
+		exit := harness.run("network", "check", "--snapshot", path)
 
+		// then
+		Expect(exit).To(Equal(exitcode.Config))
 		Expect(harness.errOut()).To(ContainSubstring("fft network snapshot"))
 	})
 
 	It("sends no request", func() {
+		// given
 		save(gappySnapshot())
 		api := harness.fakeTenant(networkTenant)
 
+		// when
 		harness.run("network", "check", "--snapshot", path)
 
+		// then
 		Expect(api.recorded()).To(BeEmpty())
 	})
 
@@ -595,21 +721,29 @@ var _ = Describe("fft network check", func() {
 		}
 
 		It("reports 0 new and 0 resolved and exits 0 for the same snapshot and config", func() {
+			// given
 			baseline := keep(gappySnapshot())
 
-			Expect(harness.run("network", "check", "--snapshot", path, "--baseline", baseline)).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "check", "--snapshot", path, "--baseline", baseline)
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(BeEmpty())
 			Expect(harness.errOut()).To(ContainSubstring("0 new, 0 resolved, 2 unchanged."))
 			Expect(harness.errOut()).To(ContainSubstring("No changes since the baseline."))
 		})
 
 		It("lists exactly the new findings, and exits 11, when a connection that closed a gap is removed", func() {
+			// given
 			baseline := keep(gappySnapshot())
 			save(without("s1"))
 
-			Expect(harness.run("network", "check", "--snapshot", path, "--baseline", baseline)).To(Equal(exitcode.ProblemsFound))
+			// when
+			exit := harness.run("network", "check", "--snapshot", path, "--baseline", baseline)
 
+			// then
+			Expect(exit).To(Equal(exitcode.ProblemsFound))
 			lines := strings.Split(strings.TrimSpace(harness.out()), "\n")
 			Expect(strings.Fields(lines[0])).To(Equal([]string{"BASELINE", "RULE", "SUBJECT", "PROFILES", "DETAIL"}))
 			Expect(lines).To(HaveLen(2), "the two findings the baseline held are not repeated")
@@ -619,11 +753,15 @@ var _ = Describe("fft network check", func() {
 		})
 
 		It("lists a finding that disappeared as resolved, and exits 0", func() {
+			// given
 			baseline := keep(gappySnapshot())
 			save(without("o1"))
 
-			Expect(harness.run("network", "check", "--snapshot", path, "--baseline", baseline)).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "check", "--snapshot", path, "--baseline", baseline)
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			lines := strings.Split(strings.TrimSpace(harness.out()), "\n")
 			Expect(lines).To(HaveLen(2))
 			Expect(lines[1]).To(MatchRegexp(`^resolved\s+offline-ref\s+OLD-01\s+-\s+it is offline`))
@@ -631,12 +769,15 @@ var _ = Describe("fft network check", func() {
 		})
 
 		It("marks each finding new or unchanged under -o json, and lists the resolved ones separately", func() {
+			// given
 			baseline := keep(without("o1"))
 			save(gappySnapshot())
 
-			Expect(harness.run("network", "check", "--snapshot", path, "--baseline", baseline, "-o", "json")).
-				To(Equal(exitcode.ProblemsFound))
+			// when
+			exit := harness.run("network", "check", "--snapshot", path, "--baseline", baseline, "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.ProblemsFound))
 			var doc struct {
 				Format   int `json:"baselineFormat"`
 				Findings []struct {
@@ -661,11 +802,15 @@ var _ = Describe("fft network check", func() {
 		})
 
 		It("prints the resolved findings as the baseline had them under -o json", func() {
+			// given
 			baseline := keep(gappySnapshot())
 			save(without("o1"))
 
-			Expect(harness.run("network", "check", "--snapshot", path, "--baseline", baseline, "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "check", "--snapshot", path, "--baseline", baseline, "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			var doc struct{ Resolved []map[string]any }
 			Expect(json.Unmarshal([]byte(harness.out()), &doc)).To(Succeed())
 			Expect(doc.Resolved).To(HaveLen(1))
@@ -674,21 +819,29 @@ var _ = Describe("fft network check", func() {
 		})
 
 		It("prints the comparison as YAML with the same fields", func() {
+			// given
 			baseline := keep(gappySnapshot())
 
-			Expect(harness.run("network", "check", "--snapshot", path, "--baseline", baseline, "-o", "yaml")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "check", "--snapshot", path, "--baseline", baseline, "-o", "yaml")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring("baselineFormat: 1"))
 			Expect(harness.out()).To(ContainSubstring("baseline: unchanged"))
 			Expect(harness.out()).To(MatchRegexp(`(?m)^  - rule: peer-coverage$`), "the finding's fields sit beside baseline, not under a key of their own")
 		})
 
 		It("lists the unchanged findings too with --baseline-show unchanged", func() {
+			// given
 			baseline := keep(gappySnapshot())
 
-			Expect(harness.run("network", "check", "--snapshot", path, "--baseline", baseline,
-				"--baseline-show", "unchanged")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "check", "--snapshot", path, "--baseline", baseline,
+				"--baseline-show", "unchanged")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			lines := strings.Split(strings.TrimSpace(harness.out()), "\n")
 			Expect(lines).To(HaveLen(3))
 			Expect(lines[1]).To(MatchRegexp(`^unchanged\s+peer-coverage\s+BER-11`))
@@ -696,16 +849,21 @@ var _ = Describe("fft network check", func() {
 		})
 
 		It("exits 11 for unchanged findings with --fail-on any", func() {
+			// given
 			baseline := keep(gappySnapshot())
 
-			Expect(harness.run("network", "check", "--snapshot", path, "--baseline", baseline,
-				"--fail-on", "any")).To(Equal(exitcode.ProblemsFound))
+			// when
+			exit := harness.run("network", "check", "--snapshot", path, "--baseline", baseline,
+				"--fail-on", "any")
 
+			// then
+			Expect(exit).To(Equal(exitcode.ProblemsFound))
 			Expect(harness.out()).To(BeEmpty(), "nothing changed, so nothing is listed; the exit code is today's")
 			Expect(harness.errOut()).To(ContainSubstring("Error: the check found 2 problems"))
 		})
 
 		It("takes its own -o json comparison as the next baseline", func() {
+			// given
 			first := keep(gappySnapshot())
 			save(without("s1"))
 			Expect(harness.run("network", "check", "--snapshot", path, "--baseline", first, "-o", "json")).
@@ -714,17 +872,24 @@ var _ = Describe("fft network check", func() {
 			Expect(os.WriteFile(second, []byte(harness.out()), 0o600)).To(Succeed())
 			harness = newCLI()
 
-			Expect(harness.run("network", "check", "--snapshot", path, "--baseline", second)).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "check", "--snapshot", path, "--baseline", second)
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.errOut()).To(ContainSubstring("0 new, 0 resolved, 3 unchanged."))
 		})
 
 		DescribeTable("refuses what is not a choice, with exit 2 and before reading anything",
 			func(args ...string) {
+				// given
 				save(gappySnapshot())
 
-				Expect(harness.run(append([]string{"network", "check", "--snapshot", path}, args...)...)).To(Equal(exitcode.Usage))
+				// when
+				exit := harness.run(append([]string{"network", "check", "--snapshot", path}, args...)...)
 
+				// then
+				Expect(exit).To(Equal(exitcode.Usage))
 				Expect(harness.out()).To(BeEmpty())
 			},
 			Entry("--fail-on without --baseline", "--fail-on", "any"),
@@ -734,48 +899,67 @@ var _ = Describe("fft network check", func() {
 		)
 
 		It("exits 3 for a baseline it cannot match, saying to run the check again", func() {
+			// given
 			save(gappySnapshot())
 			bad := tempFile(`[{"rule":"from-the-future","subject":"BER-01"}]`)
 
-			Expect(harness.run("network", "check", "--snapshot", path, "--baseline", bad)).To(Equal(exitcode.Config))
+			// when
+			exit := harness.run("network", "check", "--snapshot", path, "--baseline", bad)
 
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
 			Expect(harness.out()).To(BeEmpty())
 			Expect(harness.errOut()).To(ContainSubstring("from-the-future"))
 			Expect(harness.errOut()).To(ContainSubstring("fft network check -o json"))
 		})
 
 		It("exits 3 for a baseline that is not there", func() {
+			// given
 			save(gappySnapshot())
 
-			Expect(harness.run("network", "check", "--snapshot", path, "--baseline",
-				filepath.Join(GinkgoT().TempDir(), "none.json"))).To(Equal(exitcode.Config))
+			// when
+			exit := harness.run("network", "check", "--snapshot", path, "--baseline",
+				filepath.Join(GinkgoT().TempDir(), "none.json"))
+
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
 		})
 
 		It("does not call findings of rules left out with --rule resolved", func() {
+			// given
 			baseline := keep(gappySnapshot())
 
-			Expect(harness.run("network", "check", "--snapshot", path, "--baseline", baseline,
-				"--rule", "offline-ref")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "check", "--snapshot", path, "--baseline", baseline,
+				"--rule", "offline-ref")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(BeEmpty(), "peer-coverage did not run: its finding is not fixed")
 			Expect(harness.errOut()).To(ContainSubstring("0 new, 0 resolved, 1 unchanged."))
 			Expect(harness.errOut()).To(ContainSubstring("Not compared: 1 finding of the baseline whose rule did not run in full."))
 		})
 
 		It("sends no request", func() {
+			// given
 			baseline := keep(gappySnapshot())
 			api := harness.fakeTenant(networkTenant)
 
+			// when
 			harness.run("network", "check", "--snapshot", path, "--baseline", baseline)
 
+			// then
 			Expect(api.recorded()).To(BeEmpty())
 		})
 
 		It("leaves plain -o json a bare array of findings", func() {
+			// given
 			save(gappySnapshot())
 
+			// when
 			harness.run("network", "check", "--snapshot", path, "-o", "json")
 
+			// then
 			Expect(strings.TrimSpace(harness.out())).To(HavePrefix("["))
 		})
 	})
@@ -804,43 +988,52 @@ var _ = Describe("fft network infer and config", func() {
 
 	Describe("infer", func() {
 		It("writes a config the check then follows, finding the same gap as an expectation", func() {
+			// given
 			Expect(harness.run("network", "infer", "--snapshot", snapshot, "--out", config)).To(Equal(exitcode.OK))
 			Expect(harness.errOut()).To(ContainSubstring("Wrote " + config))
 
-			Expect(harness.run("network", "check", "--snapshot", snapshot, "--config", config)).To(Equal(exitcode.ProblemsFound))
+			// when
+			exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config)
 
+			// then
+			Expect(exit).To(Equal(exitcode.ProblemsFound))
 			Expect(harness.out()).To(MatchRegexp(`(?m)^expect\s+BER-11\s+.*hub-coverage-de: 0 hubs reach it, and at least 1 should$`))
 			Expect(harness.errOut()).To(ContainSubstring("Hubs: 1, as the config pins them."))
 			Expect(harness.errOut()).To(ContainSubstring("Config " + config + ": 1 expectation, 0 suppressions in force."))
 		})
 
 		It("will not replace a file without --force", func() {
+			// given
 			write("version: 1\n")
 
+			// when / then
 			Expect(harness.run("network", "infer", "--snapshot", snapshot, "--out", config)).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("pass --force"))
-
 			Expect(harness.run("network", "infer", "--snapshot", snapshot, "--out", config, "--force")).To(Equal(exitcode.OK))
 		})
 
 		It("prints the proposal on stdout with --out -", func() {
-			Expect(harness.run("network", "infer", "--snapshot", snapshot, "--out", "-")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "infer", "--snapshot", snapshot, "--out", "-")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(HavePrefix("# fft-network.yaml"))
 			_, err := network.ParseConfig([]byte(harness.out()), "stdout")
 			Expect(err).NotTo(HaveOccurred())
 		})
 
 		It("lists the facilities it set aside as hubs under notHubs, and the check then agrees", func() {
+			// given
 			Expect(network.Save(snapshot, catchAllSnapshot())).To(Succeed())
 
+			// when / then
 			Expect(harness.run("network", "infer", "--snapshot", snapshot, "--out", "-")).To(Equal(exitcode.OK))
 
 			Expect(harness.out()).To(ContainSubstring("    facilities:\n      - HUB-01\n"))
 			Expect(harness.out()).To(ContainSubstring("    notHubs:\n      # one connection to any MANAGED_FACILITY, 9-12 days, over 2× the hubs' median of 2 days\n" +
 				"      - SHIP-07\n"))
 			write(harness.out())
-
 			Expect(harness.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "config-drift")).
 				To(Equal(exitcode.OK))
 			Expect(harness.errOut()).To(ContainSubstring("Hubs: 1, as the config pins them."))
@@ -850,33 +1043,44 @@ var _ = Describe("fft network infer and config", func() {
 
 	Describe("check with a config", func() {
 		It("does not report a finding the config suppresses, and counts it on stderr", func() {
+			// given
 			write("version: 1\nsuppress:\n" +
 				"  - {rule: offline-ref, facility: OLD-01, reason: reopens in spring, until: 2099-03-01}\n" +
 				"  - {rule: peer-coverage, facility: BER-11, reason: new store, until: 2099-03-01}\n")
 
-			Expect(harness.run("network", "check", "--snapshot", snapshot, "--config", config)).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config)
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(BeEmpty())
 			Expect(harness.errOut()).To(ContainSubstring("Suppressed by the config: 2 findings."))
 		})
 
 		It("warns about an expired suppression, which suppresses nothing", func() {
+			// given
 			write("version: 1\nsuppress:\n" +
 				"  - {rule: offline-ref, facility: OLD-01, reason: reopens in spring, until: 2020-03-01}\n")
 
-			Expect(harness.run("network", "check", "--snapshot", snapshot, "--config", config)).To(Equal(exitcode.ProblemsFound))
+			// when
+			exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config)
 
+			// then
+			Expect(exit).To(Equal(exitcode.ProblemsFound))
 			Expect(harness.errOut()).To(ContainSubstring("expired on 2020-03-01"))
 			Expect(harness.out()).To(ContainSubstring("offline-ref"))
 		})
 
 		It("names the facility of a reachableFrom set that misses the store", func() {
+			// given
 			write("version: 1\nexpect:\n  - name: both\n    for: {role: store}\n" +
 				"    reachableFrom: {facilities: [HUB-01, SUP-01], atLeast: 2}\n")
 
-			Expect(harness.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect", "-o", "json")).
-				To(Equal(exitcode.ProblemsFound))
+			// when
+			exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect", "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.ProblemsFound))
 			var got []network.Finding
 			Expect(json.Unmarshal([]byte(harness.out()), &got)).To(Succeed())
 			Expect(got).To(HaveLen(1))
@@ -886,11 +1090,15 @@ var _ = Describe("fft network infer and config", func() {
 		})
 
 		It("reports a store a source reaches although the config says none may, with the connection as evidence", func() {
+			// given
 			write("version: 1\nexpect:\n  - name: supplier-stays-out\n    for: {role: store}\n" +
 				"    reachableFrom: {role: supplier, atMost: 0}\n")
 
-			Expect(harness.run("network", "check", "--snapshot", snapshot, "--config", config, "-o", "json")).To(Equal(exitcode.ProblemsFound))
+			// when
+			exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config, "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.ProblemsFound))
 			var findings []struct {
 				Rule, Subject, Detail string
 				Evidence              map[string]any
@@ -920,65 +1128,88 @@ var _ = Describe("fft network infer and config", func() {
 			})
 
 			It("is reported as a hub the config does not pin", func() {
+				// given
 				write("version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n")
 
-				Expect(harness.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "config-drift")).
-					To(Equal(exitcode.ProblemsFound))
+				// when
+				exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "config-drift")
 
+				// then
+				Expect(exit).To(Equal(exitcode.ProblemsFound))
 				Expect(harness.out()).To(MatchRegexp(`(?m)^config-drift\s+SHIP-07\s+.*roles\.hub does not pin it`))
 			})
 
 			It("is silent once the config lists it under notHubs", func() {
+				// given
 				write("version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n    notHubs: [SHIP-07]\n")
 
-				Expect(harness.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "config-drift")).
-					To(Equal(exitcode.OK))
+				// when
+				exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "config-drift")
 
+				// then
+				Expect(exit).To(Equal(exitcode.OK))
 				Expect(harness.out()).To(BeEmpty())
 			})
 
 			It("makes validate refuse a facility that is both pinned and a notHub", func() {
+				// given
 				write("version: 1\nroles:\n  hub:\n    facilities: [HUB-01, SHIP-07]\n    notHubs: [SHIP-07]\n")
 
-				Expect(harness.run("network", "config", "validate", "--config", config, "--snapshot", snapshot)).
-					To(Equal(exitcode.Config))
+				// when
+				exit := harness.run("network", "config", "validate", "--config", config, "--snapshot", snapshot)
 
+				// then
+				Expect(exit).To(Equal(exitcode.Config))
 				Expect(harness.out()).To(ContainSubstring("SHIP-07 is also pinned in roles.hub.facilities[1]"))
 			})
 		})
 
 		It("exits 3 for a config it cannot use, naming the line", func() {
+			// given
 			write("version: 1\nexpect:\n  - name: x\n    for: {role: shop}\n    reachableFrom: {role: hub, atLeast: 1}\n")
 
-			Expect(harness.run("network", "check", "--snapshot", snapshot, "--config", config)).To(Equal(exitcode.Config))
+			// when
+			exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config)
 
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
 			Expect(harness.errOut()).To(ContainSubstring(`line 4: expect[0].for.role: must be one of hub, store, supplier, not "shop"`))
 		})
 
 		It("exits 3 when the config it was pointed at is not there", func() {
-			Expect(harness.run("network", "check", "--snapshot", snapshot, "--config", config)).To(Equal(exitcode.Config))
+			// when
+			exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config)
 
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
 			Expect(harness.errOut()).To(ContainSubstring("there is no config file there"))
 		})
 	})
 
 	Describe("config validate", func() {
 		It("exits 0 and prints nothing for a valid file", func() {
+			// given
 			write("version: 1\n")
 
-			Expect(harness.run("network", "config", "validate", "--config", config, "--snapshot", snapshot)).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "config", "validate", "--config", config, "--snapshot", snapshot)
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(BeEmpty())
 			Expect(harness.errOut()).To(ContainSubstring("is valid"))
 		})
 
 		It("lists every problem with its line, and exits 3", func() {
+			// given
 			write("version: 1\nroles:\n  hub:\n    facilities: [HUB-01, HUB-09]\nsuppress:\n" +
 				"  - {rule: offline-ref, facility: OLD-01, reason: r, until: 2020-03-01}\n")
 
-			Expect(harness.run("network", "config", "validate", "--config", config, "--snapshot", snapshot, "-o", "json")).
-				To(Equal(exitcode.Config))
+			// when
+			exit := harness.run("network", "config", "validate", "--config", config, "--snapshot", snapshot, "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
 			var got []map[string]any
 			Expect(json.Unmarshal([]byte(harness.out()), &got)).To(Succeed())
 			Expect(got).To(ConsistOf(
@@ -989,12 +1220,15 @@ var _ = Describe("fft network infer and config", func() {
 		})
 
 		It("rejects a role together with facilities, naming the line", func() {
+			// given
 			write("version: 1\nexpect:\n  - name: a\n    for: {role: store}\n" +
 				"    reachableFrom: {role: hub, facilities: [HUB-01], atLeast: 1}\n")
 
-			Expect(harness.run("network", "config", "validate", "--config", config, "--snapshot", snapshot, "-o", "json")).
-				To(Equal(exitcode.Config))
+			// when
+			exit := harness.run("network", "config", "validate", "--config", config, "--snapshot", snapshot, "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
 			var got []map[string]any
 			Expect(json.Unmarshal([]byte(harness.out()), &got)).To(Succeed())
 			Expect(got).To(ConsistOf(And(
@@ -1003,12 +1237,15 @@ var _ = Describe("fft network infer and config", func() {
 		})
 
 		It("reports a reachableFrom facility the snapshot lacks, naming the line", func() {
+			// given
 			write("version: 1\nexpect:\n  - name: b\n    for: {role: store}\n    reachableFrom:\n" +
 				"      facilities: [HUB-01, HUB-09]\n      atLeast: 1\n")
 
-			Expect(harness.run("network", "config", "validate", "--config", config, "--snapshot", snapshot, "-o", "json")).
-				To(Equal(exitcode.Config))
+			// when
+			exit := harness.run("network", "config", "validate", "--config", config, "--snapshot", snapshot, "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
 			var got []map[string]any
 			Expect(json.Unmarshal([]byte(harness.out()), &got)).To(Succeed())
 			Expect(got).To(ConsistOf(And(
@@ -1017,17 +1254,24 @@ var _ = Describe("fft network infer and config", func() {
 		})
 
 		It("still checks the file itself when there is no snapshot", func() {
+			// given
 			write("version: 3\n")
 
-			Expect(harness.run("network", "config", "validate", "--config", config)).To(Equal(exitcode.Config))
+			// when
+			exit := harness.run("network", "config", "validate", "--config", config)
 
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
 			Expect(harness.out()).To(MatchRegexp(`(?m)^1\s+version\s+must be 1`))
 		})
 	})
 
 	It("prints the JSON Schema", func() {
-		Expect(harness.run("network", "config", "schema")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "config", "schema")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var schema map[string]any
 		Expect(json.Unmarshal([]byte(harness.out()), &schema)).To(Succeed())
 		Expect(schema).To(HaveKeyWithValue("title", "fft-network.yaml"))
@@ -1047,8 +1291,11 @@ var _ = Describe("fft network reach", func() {
 	})
 
 	It("lists the connections that could lead to a facility, and why each does not", func() {
-		Expect(harness.run("network", "reach", "--snapshot", path, "--to", "BER-11")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "reach", "--snapshot", path, "--to", "BER-11")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		lines := strings.Split(strings.TrimSpace(harness.out()), "\n")
 		Expect(strings.Fields(lines[0])).To(Equal([]string{"CONNECTION", "SOURCE", "KIND", "RESULT", "TRANSIT", "REASON"}))
 		Expect(lines[1]).To(MatchRegexp(`^s1\s+SUP-01\s+supplier\s+applies\s+-\s+every context entry passes$`))
@@ -1058,9 +1305,11 @@ var _ = Describe("fft network reach", func() {
 	})
 
 	It("keeps only the connections with the --result asked for", func() {
-		Expect(harness.run("network", "reach", "--snapshot", path, "--to", "BER-11", "--result", "excluded", "-o", "json")).
-			To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "reach", "--snapshot", path, "--to", "BER-11", "--result", "excluded", "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var rows []map[string]any
 		Expect(json.Unmarshal([]byte(harness.out()), &rows)).To(Succeed())
 		Expect(rows).To(HaveLen(1))
@@ -1069,7 +1318,11 @@ var _ = Describe("fft network reach", func() {
 
 	DescribeTable("refuses what it cannot use",
 		func(args ...string) {
-			Expect(harness.run(append([]string{"network", "reach", "--snapshot", path}, args...)...)).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run(append([]string{"network", "reach", "--snapshot", path}, args...)...)
+
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 		},
 		Entry("no facility", "--tag", "a=b"),
 		Entry("a facility the snapshot does not have", "--to", "GONE-01"),
@@ -1077,6 +1330,46 @@ var _ = Describe("fft network reach", func() {
 		Entry("an unknown result", "--to", "BER-11", "--result", "maybe"),
 	)
 })
+
+// networkSpecLastProfileIndex is the index of the last profile called name, or
+// -1.
+func networkSpecLastProfileIndex(profiles []network.ViewProfile, name string) int {
+	index := -1
+	for i, profile := range profiles {
+		if profile.Name == name {
+			index = i
+		}
+	}
+	return index
+}
+
+// networkSpecLastPeerIndex is the index of the last peer group keyed key, or -1.
+func networkSpecLastPeerIndex(peers []network.ViewPeer, key string) int {
+	index := -1
+	for i, peer := range peers {
+		if peer.Key == key {
+			index = i
+		}
+	}
+	return index
+}
+
+// networkSpecFailingByExpectation sets, per expectation, the subjects of its
+// findings among those of the check.
+func networkSpecFailingByExpectation(findings []network.Finding) map[string]map[string]bool {
+	failing := map[string]map[string]bool{}
+	for _, finding := range findings {
+		name, ok := finding.Evidence["expectation"].(string)
+		if !ok || finding.Rule != network.RuleExpect {
+			continue
+		}
+		if failing[name] == nil {
+			failing[name] = map[string]bool{}
+		}
+		failing[name][finding.Subject] = true
+	}
+	return failing
+}
 
 var _ = Describe("fft network report", func() {
 	var (
@@ -1093,8 +1386,11 @@ var _ = Describe("fft network report", func() {
 	})
 
 	It("writes the page beside the snapshot, readable by its owner only, and prints its path", func() {
-		Expect(harness.run("network", "report", "--snapshot", path)).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path)
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		report := filepath.Join(dir, "s.report.html")
 		Expect(harness.out()).To(Equal(report + "\n"))
 		testsupport.ExpectOwnerOnlyFile(report)
@@ -1105,14 +1401,20 @@ var _ = Describe("fft network report", func() {
 	})
 
 	It("exits 0 although the check finds problems, and points at the check", func() {
-		Expect(harness.run("network", "report", "--snapshot", path)).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path)
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.errOut()).To(ContainSubstring("11 stores in 1 peer group, 1 kind of order; 2 findings (fft network check lists them)."))
 	})
 
 	It("prints the data the page draws under -o json", func() {
-		Expect(harness.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path, "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var networkView network.View
 		Expect(json.Unmarshal([]byte(harness.out()), &networkView)).To(Succeed())
 		Expect(networkView.Peers).To(Equal([]network.ViewPeer{{Key: "DE", Size: 11}}))
@@ -1122,8 +1424,11 @@ var _ = Describe("fft network report", func() {
 	})
 
 	It("prints each neighbourhood's sets in full under -o json, although the page stores them once", func() {
-		Expect(harness.run("network", "report", "--snapshot", path, "--explain", "role:hub", "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path, "--explain", "role:hub", "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var doc map[string]json.RawMessage
 		Expect(json.Unmarshal([]byte(harness.out()), &doc)).To(Succeed())
 		Expect(doc).NotTo(HaveKey("bundleSets"))
@@ -1137,8 +1442,11 @@ var _ = Describe("fft network report", func() {
 	})
 
 	It("indexes under -o json every facility of the snapshot, not only the ones the view names", func() {
-		Expect(harness.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path, "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var networkView struct {
 			Index network.ViewIndex `json:"index"`
 		}
@@ -1149,6 +1457,7 @@ var _ = Describe("fft network report", func() {
 	})
 
 	It("lists under -o json exactly the findings 'fft network check -o json' prints, naming their facilities", func() {
+		// given
 		snapshot := gappySnapshot()
 		// A second copy of the supplier's connection adds a duplicate-edge finding,
 		// so the list spans three rules.
@@ -1166,7 +1475,12 @@ var _ = Describe("fft network report", func() {
 		Expect(json.Unmarshal([]byte(harness.out()), &checked)).To(Succeed())
 
 		harness = newCLI()
-		Expect(harness.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
+
+		// when
+		exit := harness.run("network", "report", "--snapshot", path, "-o", "json")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var networkView struct {
 			FindingList []key                           `json:"findingList"`
 			Facilities  map[string]network.ViewFacility `json:"facilities"`
@@ -1179,6 +1493,7 @@ var _ = Describe("fft network report", func() {
 	})
 
 	It("counts under -o json each expectation's fails as 'fft network check -o json' reports its findings", func() {
+		// given
 		config := filepath.Join(dir, "fft-network.yaml")
 		Expect(os.WriteFile(config, []byte(`version: 1
 expect:
@@ -1198,18 +1513,15 @@ suppress:
 		Expect(harness.run("network", "check", "--snapshot", path, "--config", config, "-o", "json")).To(Equal(exitcode.ProblemsFound))
 		var checked []network.Finding
 		Expect(json.Unmarshal([]byte(harness.out()), &checked)).To(Succeed())
-		failing := map[string]map[string]bool{}
-		for _, finding := range checked {
-			if name, ok := finding.Evidence["expectation"].(string); ok && finding.Rule == network.RuleExpect {
-				if failing[name] == nil {
-					failing[name] = map[string]bool{}
-				}
-				failing[name][finding.Subject] = true
-			}
-		}
+		failing := networkSpecFailingByExpectation(checked)
 
 		harness = newCLI()
-		Expect(harness.run("network", "report", "--snapshot", path, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
+
+		// when
+		exit := harness.run("network", "report", "--snapshot", path, "--config", config, "-o", "json")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var networkView network.View
 		Expect(json.Unmarshal([]byte(harness.out()), &networkView)).To(Succeed())
 
@@ -1227,48 +1539,67 @@ suppress:
 	})
 
 	It("says where the page went on stderr under -o json, so an agent can hand it over", func() {
-		Expect(harness.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path, "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.errOut()).To(ContainSubstring("Report written to " + filepath.Join(dir, "s.report.html")))
 		// stdout stays the data and nothing else.
 		Expect(json.Valid([]byte(harness.out()))).To(BeTrue())
 	})
 
 	It("refuses --out - with -o json, which ask for different things on one stdout, and writes nothing", func() {
-		Expect(harness.run("network", "report", "--snapshot", path, "--out", "-", "-o", "json")).To(Equal(exitcode.Usage))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path, "--out", "-", "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
 		Expect(harness.out()).To(BeEmpty())
 		Expect(harness.errOut()).To(ContainSubstring("--out -"))
 		Expect(filepath.Join(dir, "s.report.html")).NotTo(BeAnExistingFile())
 	})
 
 	It("prints the page itself with --out -, and writes no file", func() {
-		Expect(harness.run("network", "report", "--snapshot", path, "--out", "-")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path, "--out", "-")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.out()).To(HavePrefix("<!DOCTYPE html>"))
 		Expect(filepath.Join(dir, "s.report.html")).NotTo(BeAnExistingFile())
 	})
 
 	It("warns when it writes into a git working tree", func() {
+		// given
 		repo := filepath.Join(dir, "repo")
 		Expect(os.MkdirAll(filepath.Join(repo, ".git"), 0o700)).To(Succeed())
 		out := filepath.Join(repo, "docs", "gaps.html")
 
-		Expect(harness.run("network", "report", "--snapshot", path, "--out", out)).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path, "--out", out)
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.errOut()).To(ContainSubstring("inside the repository at " + repo))
 		Expect(out).To(BeAnExistingFile())
 	})
 
 	It("exits 3 and says how to take one when there is no snapshot", func() {
-		Expect(harness.run("network", "report", "--snapshot", filepath.Join(dir, "none.json.gz"))).To(Equal(exitcode.Config))
+		// when
+		exit := harness.run("network", "report", "--snapshot", filepath.Join(dir, "none.json.gz"))
 
+		// then
+		Expect(exit).To(Equal(exitcode.Config))
 		Expect(harness.errOut()).To(ContainSubstring("fft network snapshot"))
 	})
 
 	It("explains the connections of the facilities the findings name, and of those asked for", func() {
-		Expect(harness.run("network", "report", "--snapshot", path, "--facility", "BER-03", "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path, "--facility", "BER-03", "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var networkView network.View
 		Expect(json.Unmarshal([]byte(harness.out()), &networkView)).To(Succeed())
 		Expect(networkView.Neighbourhoods).To(HaveKey("BER-11"))
@@ -1277,6 +1608,7 @@ suppress:
 	})
 
 	It("carries a matrix per hub, per role and per expectation's sources under -o json, the kinds' still marked by kind", func() {
+		// given
 		// A second hub, which reaches every store: "some hub" then misses none,
 		// and only HUB-01's own matrix shows BER-11.
 		snapshot := gappySnapshot()
@@ -1294,8 +1626,11 @@ expect:
     reachableFrom: {facilities: [HUB-01], atLeast: 1}
 `), 0o600)).To(Succeed())
 
-		Expect(harness.run("network", "report", "--snapshot", path, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path, "--config", config, "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var networkView network.View
 		Expect(json.Unmarshal([]byte(harness.out()), &networkView)).To(Succeed())
 		sources := map[string]network.CoverageMatrix{}
@@ -1337,6 +1672,7 @@ expect:
 	// reads: the label of a role is a bare name that --from takes for a facility
 	// id, and answers with an empty table and exit 0, not an error.
 	It("gives each per-source matrix the --from argument that measures it, and it counts the same", func() {
+		// given
 		snapshot := gappySnapshot()
 		snapshot.Facilities = append(snapshot.Facilities, network.Facility{ID: "id-HUB-02", TenantFacilityID: "HUB-02",
 			Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE"})
@@ -1355,6 +1691,8 @@ expect:
     for: {role: store}
     reachableFrom: {type: SUPPLIER, atLeast: 1}
 `), 0o600)).To(Succeed())
+
+		// when / then
 		Expect(harness.run("network", "report", "--snapshot", path, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
 		var networkView network.View
 		Expect(json.Unmarshal([]byte(harness.out()), &networkView)).To(Succeed())
@@ -1382,17 +1720,8 @@ expect:
 			Expect(json.Unmarshal([]byte(harness.out()), &rows)).To(Succeed(), matrix.Source)
 			Expect(rows).NotTo(BeEmpty(), matrix.Source)
 			for _, row := range rows {
-				profileIndex, groupIndex := -1, -1
-				for i, profile := range networkView.Profiles {
-					if profile.Name == row.Profile {
-						profileIndex = i
-					}
-				}
-				for i, peer := range networkView.Peers {
-					if peer.Key == row.Group {
-						groupIndex = i
-					}
-				}
+				profileIndex := networkSpecLastProfileIndex(networkView.Profiles, row.Profile)
+				groupIndex := networkSpecLastPeerIndex(networkView.Peers, row.Group)
 				Expect(profileIndex).To(BeNumerically(">=", 0), matrix.Source)
 				Expect(groupIndex).To(BeNumerically(">=", 0), matrix.Source)
 				Expect(matrix.Cells[groupIndex][profileIndex].Have).To(Equal(row.Reached), matrix.Source+" / "+row.Group+" / "+row.Profile)
@@ -1401,6 +1730,7 @@ expect:
 	})
 
 	It("counts each per-source matrix within a transit limit as 'fft network coverage --max-transit-days' does", func() {
+		// given
 		snapshot := gappySnapshot()
 		snapshot.Facilities = append(snapshot.Facilities, network.Facility{ID: "id-HUB-02", TenantFacilityID: "HUB-02",
 			Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE"})
@@ -1413,6 +1743,8 @@ expect:
 			network.Edge{ID: "h2-slow", Source: "id-HUB-02", Target: network.Target{Type: network.TypeManaged},
 				Transit: &network.Transit{Min: 3, Max: 4}})
 		Expect(network.Save(path, snapshot)).To(Succeed())
+
+		// when / then
 		Expect(harness.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
 		var networkView network.View
 		Expect(json.Unmarshal([]byte(harness.out()), &networkView)).To(Succeed())
@@ -1448,6 +1780,7 @@ expect:
 	})
 
 	It("says on stderr which sources the heatmap has no matrix of, when there are too many to carry", func() {
+		// given
 		snapshot := gappySnapshot()
 		for i := 1; i <= network.MaxSourceMatrices+1; i++ {
 			hub := fmt.Sprintf("HUB-X%02d", i)
@@ -1457,8 +1790,11 @@ expect:
 		}
 		Expect(network.Save(path, snapshot)).To(Succeed())
 
-		Expect(harness.run("network", "report", "--snapshot", path)).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path)
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.errOut()).To(ContainSubstring(fmt.Sprintf(
 			"The heatmap shows %d sources on their own; 2 more are left out, and "+
 				"fft network coverage --from <source> measures any of them: --from HUB-X50; --from HUB-X51.",
@@ -1466,13 +1802,17 @@ expect:
 	})
 
 	It("lists the suppressions in force with their counts under -o json, and the expired ones apart", func() {
+		// given
 		config := filepath.Join(dir, "fft-network.yaml")
 		Expect(os.WriteFile(config, []byte("version: 1\nsuppress:\n"+
 			"  - {rule: peer-coverage, facility: BER-11, reason: new store, until: 2099-03-01}\n"+
 			"  - {rule: offline-ref, facility: OLD-01, reason: reopened, until: 2020-03-01}\n"), 0o600)).To(Succeed())
 
-		Expect(harness.run("network", "report", "--snapshot", path, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path, "--config", config, "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var networkView network.View
 		Expect(json.Unmarshal([]byte(harness.out()), &networkView)).To(Succeed())
 		Expect(networkView.Suppressed).To(Equal(1))
@@ -1486,8 +1826,11 @@ expect:
 	})
 
 	It("says on stderr how many facilities --max-facilities left out", func() {
-		Expect(harness.run("network", "report", "--snapshot", path, "--max-facilities", "1")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path, "--max-facilities", "1")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.errOut()).To(ContainSubstring("1 more are left out (--max-facilities)"))
 	})
 
@@ -1501,15 +1844,19 @@ expect:
 		}
 
 		It("explains every facility a role holds, and counts them as asked for", func() {
+			// when
 			networkView := view("--explain", "role:hub")
 
+			// then
 			Expect(networkView.Neighbourhoods).To(HaveKey("HUB-01"))
 			Expect(networkView.Explained).To(Equal(network.ViewExplained{Asked: 1, Findings: 2}))
 		})
 
 		It("adds to --facility, and is repeated for any of its selectors", func() {
+			// when
 			networkView := view("--facility", "BER-03", "--explain", "type:SUPPLIER", "--explain", "role:hub")
 
+			// then
 			Expect(networkView.Neighbourhoods).To(HaveKey("BER-03"))
 			Expect(networkView.Neighbourhoods).To(HaveKey("SUP-01"))
 			Expect(networkView.Neighbourhoods).To(HaveKey("HUB-01"))
@@ -1517,15 +1864,19 @@ expect:
 		})
 
 		It("reads a selector's items as all to match, as coverage's --from does", func() {
+			// when
 			networkView := view("--explain", "type:MANAGED_FACILITY,address.country=DE,BER-04")
 
+			// then
 			Expect(networkView.Neighbourhoods).To(HaveKey("BER-04"))
 			Expect(networkView.Explained.Asked).To(Equal(1))
 		})
 
 		It("puts what it picks first under --max-facilities, and says what the cap left out", func() {
+			// when
 			networkView := view("--explain", "role:store", "--max-facilities", "3")
 
+			// then
 			Expect(networkView.Neighbourhoods).To(HaveLen(3))
 			Expect(networkView.Explained).To(Equal(network.ViewExplained{Asked: 3}))
 			Expect(networkView.Omitted).To(Equal(9), "the other eight stores and OLD-01, which a finding names")
@@ -1533,23 +1884,30 @@ expect:
 		})
 
 		It("says on stderr what the page explains, by why, and how large it is", func() {
+			// when
 			view("--explain", "role:hub")
 
+			// then
 			Expect(harness.errOut()).To(MatchRegexp(`The page explains the connections of 3 facilities: 1 asked for, ` +
 				`2 a finding names, 0 a coverage cell lists\. It is [0-9.]+ kB\.`))
 		})
 
 		It("says so when a selector picks nothing, and still writes the page", func() {
+			// when
 			view("--explain", "address.country=FR")
 
+			// then
 			Expect(harness.errOut()).To(ContainSubstring("--explain address.country=FR picks no facility."))
 			Expect(filepath.Join(dir, "s.report.html")).To(BeAnExistingFile())
 		})
 
 		DescribeTable("refuses a selector in the words coverage's --from does, and writes nothing",
 			func(selector, says string) {
-				Expect(harness.run("network", "report", "--snapshot", path, "--explain", selector)).To(Equal(exitcode.Usage))
+				// when
+				exit := harness.run("network", "report", "--snapshot", path, "--explain", selector)
 
+				// then
+				Expect(exit).To(Equal(exitcode.Usage))
 				Expect(harness.errOut()).To(ContainSubstring("--explain"))
 				Expect(harness.errOut()).To(ContainSubstring(says))
 				Expect(harness.out()).To(BeEmpty())
@@ -1566,8 +1924,11 @@ expect:
 
 	DescribeTable("refuses what it cannot use, before writing anything",
 		func(args ...string) {
-			Expect(harness.run(append([]string{"network", "report", "--snapshot", path}, args...)...)).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run(append([]string{"network", "report", "--snapshot", path}, args...)...)
 
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(filepath.Join(dir, "s.report.html")).NotTo(BeAnExistingFile())
 		},
 		Entry("a facility the snapshot does not have", "--facility", "NOPE-01"),
@@ -1575,10 +1936,13 @@ expect:
 	)
 
 	It("sends no request", func() {
+		// given
 		api := harness.fakeTenant(networkTenant)
 
+		// when
 		harness.run("network", "report", "--snapshot", path)
 
+		// then
 		Expect(api.recorded()).To(BeEmpty())
 	})
 
@@ -1608,63 +1972,79 @@ expect:
 		})
 
 		It("is the file --config named, not the default", func() {
+			// given
 			write("other.yaml", "version: 1\n")
 
+			// when
 			decision := decided("--config", "other.yaml")
 
+			// then
 			Expect(decision).To(HaveKeyWithValue("fromFile", true))
 			Expect(decision).To(HaveKeyWithValue("configFile", "other.yaml"))
 			Expect(decision).NotTo(HaveKey("configBase"))
 		})
 
 		It("is the default file when --config is not given and it exists", func() {
+			// given
 			write(network.DefaultConfigFile, "version: 1\n")
 
-			Expect(decided()).To(HaveKeyWithValue("configFile", network.DefaultConfigFile))
+			// when
+			decision := decided()
+
+			// then
+			Expect(decision).To(HaveKeyWithValue("configFile", network.DefaultConfigFile))
 		})
 
 		It("names the base the config extends, as its extends: wrote it", func() {
+			// given
 			write("base.yaml", "version: 1\n")
 			write(filepath.Join("tenants", "test.yaml"), "version: 1\nextends: ../base.yaml\n")
 
+			// when
 			decision := decided("--config", filepath.Join("tenants", "test.yaml"))
 
+			// then
 			Expect(decision).To(HaveKeyWithValue("configFile", filepath.Join("tenants", "test.yaml")))
 			Expect(decision).To(HaveKeyWithValue("configBase", "../base.yaml"))
 		})
 
 		It("names an absolute --config by its file name, so a shared page carries no home directory", func() {
+			// given
 			write("base.yaml", "version: 1\n")
 			write("other.yaml", "version: 1\nextends: base.yaml\n")
 
+			// when
 			decision := decided("--config", filepath.Join(dir, "other.yaml"))
 
+			// then
 			Expect(decision).To(HaveKeyWithValue("configFile", "other.yaml"))
 			Expect(decision).To(HaveKeyWithValue("configBase", "base.yaml"))
 			Expect(harness.out()).NotTo(ContainSubstring(dir))
 		})
 
 		It("names none without a config file, and says nothing came from one", func() {
+			// when
 			decision := decided()
 
+			// then
 			Expect(decision).To(HaveKeyWithValue("fromFile", false))
 			Expect(decision).NotTo(HaveKey("configFile"))
 			Expect(decision).NotTo(HaveKey("configBase"))
 		})
 
 		It("counts the expectations and the suppressions in force as check does on stderr", func() {
+			// given
 			write("base.yaml", "version: 1\nsuppress:\n"+
 				"  - {rule: offline-ref, facility: OLD-01, reason: reopens in spring, until: 2099-03-01}\n"+
 				"  - {rule: peer-coverage, facility: BER-11, reason: expired, until: 2020-03-01}\n")
 			write("other.yaml", "version: 1\nextends: base.yaml\nexpect:\n"+
 				"  - name: both\n    for: {role: store}\n    reachableFrom: {facilities: [HUB-01, SUP-01], atLeast: 2}\n")
 
+			// when / then
 			harness.run("network", "check", "--snapshot", path, "--config", "other.yaml")
 			Expect(harness.errOut()).To(ContainSubstring("1 expectation, 1 suppression in force."))
 			harness = newCLI()
-
 			decision := decided("--config", "other.yaml")
-
 			Expect(decision).To(HaveKeyWithValue("expectations", BeNumerically("==", 1)))
 			Expect(decision).To(HaveKeyWithValue("suppressions", BeNumerically("==", 1)))
 		})
@@ -1708,6 +2088,7 @@ expect:
 			})
 
 			It("counts under -o json what 'fft network check --baseline' counts, and exits 0", func() {
+				// given
 				Expect(harness.run("network", "check", "--snapshot", path, "--baseline", baseline, "-o", "json")).
 					To(Equal(exitcode.ProblemsFound))
 				var checked struct{ Counts network.BaselineCounts }
@@ -1715,9 +2096,11 @@ expect:
 				Expect(checked.Counts).To(Equal(network.BaselineCounts{New: 1, Unchanged: 1, Resolved: 1}), "the spec's premise")
 				harness = newCLI()
 
-				Expect(harness.run("network", "report", "--snapshot", path, "--baseline", baseline, "-o", "json")).
-					To(Equal(exitcode.OK), "the report draws; the check is the gate")
+				// when
+				exit := harness.run("network", "report", "--snapshot", path, "--baseline", baseline, "-o", "json")
 
+				// then
+				Expect(exit).To(Equal(exitcode.OK), "the report draws; the check is the gate")
 				var parsed report
 				Expect(json.Unmarshal([]byte(harness.out()), &parsed)).To(Succeed())
 				Expect(parsed.Baseline).NotTo(BeNil())
@@ -1738,30 +2121,40 @@ expect:
 			})
 
 			It("counts on stderr in the words of 'fft network check --baseline'", func() {
-				Expect(harness.run("network", "report", "--snapshot", path, "--baseline", baseline)).To(Equal(exitcode.OK))
+				// when
+				exit := harness.run("network", "report", "--snapshot", path, "--baseline", baseline)
 
+				// then
+				Expect(exit).To(Equal(exitcode.OK))
 				Expect(harness.errOut()).To(ContainSubstring("Baseline " + baseline + ": 1 new, 1 resolved, 1 unchanged."))
 				Expect(harness.out()).To(Equal(filepath.Join(dir, "s.report.html")+"\n"), "stdout is still the page's path")
 			})
 		})
 
 		It("exits as 'fft network check' does, with its message, for a baseline it cannot match", func() {
+			// given
 			bad := tempFile(`[{"rule":"from-the-future","subject":"BER-01"}]`)
 			checkCode := harness.run("network", "check", "--snapshot", path, "--baseline", bad)
 			checkErr := harness.errOut()
 			Expect(checkCode).To(Equal(exitcode.Config), "the spec's premise")
 			harness = newCLI()
 
-			Expect(harness.run("network", "report", "--snapshot", path, "--baseline", bad)).To(Equal(checkCode))
+			// when
+			exit := harness.run("network", "report", "--snapshot", path, "--baseline", bad)
 
+			// then
+			Expect(exit).To(Equal(checkCode))
 			Expect(harness.errOut()).To(Equal(checkErr))
 			Expect(harness.out()).To(BeEmpty())
 			Expect(filepath.Join(dir, "s.report.html")).NotTo(BeAnExistingFile(), "it refuses before drawing anything")
 		})
 
 		It("leaves the report as it was without the flag", func() {
-			Expect(harness.run("network", "report", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "report", "--snapshot", path, "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			var document map[string]any
 			Expect(json.Unmarshal([]byte(harness.out()), &document)).To(Succeed())
 			Expect(document).NotTo(HaveKey("baseline"))

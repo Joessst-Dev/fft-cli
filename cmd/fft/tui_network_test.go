@@ -33,10 +33,12 @@ var _ = Describe("the TUI's network commands, through the runner", func() {
 	}
 
 	It("takes a snapshot with its progress streamed, then checks and draws it without a request", func() {
+		// given
 		api := harness.fakeTenant(networkTenant)
 		runner := harness.newRunner()
 		Expect(status(runner).Snapshot.Exists).To(BeFalse())
 
+		// when / then
 		crawl := start(runner, tui.Invocation{Args: []string{"network", "snapshot"}, Stream: true})
 		var progress strings.Builder
 		var result tui.Result
@@ -73,18 +75,20 @@ var _ = Describe("the TUI's network commands, through the runner", func() {
 		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 		_, err := os.Stat(networkState.Report.Path)
 		Expect(err).NotTo(HaveOccurred(), "the report is where the status said it would be")
-
 		Expect(api.recorded()).To(HaveLen(crawled), "only the crawl reached the tenant")
 	})
 
 	It("takes a snapshot in a session started read-only, since every request it sends is a read", func() {
+		// given
 		api := harness.fakeTenant(networkTenant)
 		runner := newCLIRunner(context.Background(), harness.deps, uiRun{readOnly: true})
 		DeferCleanup(runner.Close)
 
+		// when
 		id := start(runner, tui.Invocation{Args: []string{"network", "snapshot"}, Stream: true})
 		result := awaitDone(runner, id)[id]
 
+		// then
 		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 		for _, sent := range api.recorded() {
 			Expect(sent.Method).To(BeElementOf(http.MethodGet, http.MethodPost))
