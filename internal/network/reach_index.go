@@ -446,7 +446,10 @@ func (fb *facilityBundles) bundleSources(profileIndex int) (bundles []Bundle, so
 	}
 
 	byKey := map[bundleKey]*bundleAcc{}
-	var out []*bundleAcc
+	// Room for the usual few bundles, on the stack: acc reaches mergeKinds as a
+	// func value and cannot be inlined there, so an append that starts from nil
+	// would put the first backing array on the heap on every call.
+	out := make([]*bundleAcc, 0, 4)
 	// acc is the bundle for a kind of source and a verdict, started on first use.
 	acc := func(kind int, outcome verdict) *bundleAcc {
 		accKey := bundleKey{bundleKinds[kind], outcome}

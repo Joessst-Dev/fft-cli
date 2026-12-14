@@ -546,8 +546,13 @@ func (n *Network) noteDanglingValues(edge *Edge, entry ContextEntry, allowed map
 // later, or has no date to tell by.
 func (n *Network) offlineRefs(config Config) []Finding {
 	refs := map[int][]string{}
+	// One set for every connection, cleared between them: a set that
+	// namedFacilities returned would escape, and allocate once per connection.
+	named := map[int]bool{}
 	for i := range n.snap.Edges {
-		n.noteOffline(refs, &n.snap.Edges[i])
+		clear(named)
+		n.namedFacilities(&n.snap.Edges[i], named)
+		n.noteOffline(refs, named, &n.snap.Edges[i])
 	}
 
 	var out []Finding
@@ -571,19 +576,19 @@ func (n *Network) offlineRefs(config Config) []Finding {
 	return out
 }
 
-// noteOffline adds edge to refs under each offline facility it names.
-func (n *Network) noteOffline(refs map[int][]string, edge *Edge) {
-	for j := range n.namedFacilities(edge) {
+// noteOffline adds edge to refs under each offline facility of named, the
+// facilities it names.
+func (n *Network) noteOffline(refs map[int][]string, named map[int]bool, edge *Edge) {
+	for j := range named {
 		if !n.Facility(j).Online() {
 			refs[j] = append(refs[j], edge.ID)
 		}
 	}
 }
 
-// namedFacilities is the facilities edge leads to by name: its explicit target
-// and its positive FACILITY context values.
-func (n *Network) namedFacilities(edge *Edge) map[int]bool {
-	named := map[int]bool{}
+// namedFacilities adds to named the facilities edge leads to by name: its
+// explicit target and its positive FACILITY context values.
+func (n *Network) namedFacilities(edge *Edge, named map[int]bool) {
 	if j, ok := n.refs[edge.Target.FacilityRef]; ok && edge.Target.FacilityRef != "" {
 		named[j] = true
 	}
@@ -595,7 +600,6 @@ func (n *Network) namedFacilities(edge *Edge) map[int]bool {
 			n.addKnown(named, value)
 		}
 	}
-	return named
 }
 
 // addKnown adds the facility ref names to set, when the snapshot has it.
@@ -1260,9 +1264,13 @@ func (n *Network) eachSourceReach(sources, targets Bitset, profiles []ProfileCou
 		bySource[source] = append(bySource[source], edgeIndex)
 	}
 
+	// One map for every source, cleared between them: a map that
+	// contextSignatures returned would escape, and allocate once per source.
+	signatures := map[string]*contextSignature{}
 	reachedSet := n.empty()
 	for _, source := range sortedKeys(bySource) {
-		signatures := n.contextSignatures(bySource[source])
+		clear(signatures)
+		n.contextSignatures(bySource[source], signatures)
 		for profileIndex, profileCount := range profiles {
 			clear(reachedSet)
 			n.orApplying(signatures, profileCount.Profile, reachedSet)
@@ -1280,10 +1288,9 @@ type contextSignature struct {
 	mask Bitset
 }
 
-// contextSignatures groups the connections at edgeIndices, one source's, by
-// their order-dependent entries.
-func (n *Network) contextSignatures(edgeIndices []int) map[string]*contextSignature {
-	signatures := map[string]*contextSignature{}
+// contextSignatures groups the connections at edgeIndices, one source's, into
+// signatures, by their order-dependent entries.
+func (n *Network) contextSignatures(edgeIndices []int, signatures map[string]*contextSignature) {
 	for _, edgeIndex := range edgeIndices {
 		edge := &n.snap.Edges[edgeIndex]
 		var key strings.Builder
@@ -1295,7 +1302,6 @@ func (n *Network) contextSignatures(edgeIndices []int) map[string]*contextSignat
 		}
 		signature.mask.Or(n.StaticTargets(edge))
 	}
-	return signatures
 }
 
 // orApplying adds to reached the targets of every signature that applies to
