@@ -56,7 +56,7 @@ func newRootCmd() *cobra.Command {
 		SilenceErrors: true,
 
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			srv, err := emulator.New(emulator.Config{
+			server, err := emulator.New(emulator.Config{
 				Host:    host,
 				Port:    port,
 				Seed:    seed,
@@ -87,8 +87,8 @@ func newRootCmd() *cobra.Command {
 			// contract even for a command that never prints data. It prints only once
 			// the port is actually bound, so a taken-port failure doesn't follow a
 			// recipe that looks like it worked.
-			ready := func() { printEmulatorRecipe(cmd.ErrOrStderr(), port, srv.Eventing()) }
-			return srv.Listen(cmd.Context(), ready)
+			ready := func() { printEmulatorRecipe(cmd.ErrOrStderr(), port, server.Eventing()) }
+			return server.Listen(cmd.Context(), ready)
 		},
 	}
 
@@ -128,18 +128,18 @@ func openComponents() *component.Registry {
 // the headless FFT_ID_TOKEN path (config.FromEnv), which hands fft a static token and
 // never contacts Firebase — the only way in, since the emulator cannot stand in for
 // Google's sign-in.
-func printEmulatorRecipe(w io.Writer, port int, eventing []emulator.TargetStatus) {
+func printEmulatorRecipe(out io.Writer, port int, eventing []emulator.TargetStatus) {
 	base := config.EmulatorBaseURL(port)
 
-	fmt.Fprintf(w, "fft emulator listening on %s\n\n", base)
-	fmt.Fprintln(w, "Point fft at it from another shell:")
-	for _, v := range config.EmulatorEnv(base) {
-		fmt.Fprintf(w, "  export %s=%s\n", v.Name, v.Value)
+	fmt.Fprintf(out, "fft emulator listening on %s\n\n", base)
+	fmt.Fprintln(out, "Point fft at it from another shell:")
+	for _, variable := range config.EmulatorEnv(base) {
+		fmt.Fprintf(out, "  export %s=%s\n", variable.Name, variable.Value)
 	}
-	fmt.Fprintln(w, "\nThen: fft facility create --file facility.json && fft facility list")
+	fmt.Fprintln(out, "\nThen: fft facility create --file facility.json && fft facility list")
 
-	printEmulatorEventing(w, eventing)
-	fmt.Fprintln(w, "\nPress Ctrl-C to stop.")
+	printEmulatorEventing(out, eventing)
+	fmt.Fprintln(out, "\nPress Ctrl-C to stop.")
 }
 
 // printEmulatorEventing reports each subscription target type separately, because they
@@ -149,18 +149,18 @@ func printEmulatorRecipe(w io.Writer, port int, eventing []emulator.TargetStatus
 // what lets this notice say where a broker actually is without the emulator knowing
 // anything about brokers, and what will keep it honest about a transport nobody here
 // has heard of.
-func printEmulatorEventing(w io.Writer, eventing []emulator.TargetStatus) {
-	fmt.Fprintln(w, "\nEventing, by subscription target:")
+func printEmulatorEventing(out io.Writer, eventing []emulator.TargetStatus) {
+	fmt.Fprintln(out, "\nEventing, by subscription target:")
 
-	for _, t := range eventing {
-		fmt.Fprintf(w, "  %-28s %s\n", t.Target, t.Status)
+	for _, target := range eventing {
+		fmt.Fprintf(out, "  %-28s %s\n", target.Target, target.Status)
 	}
 
-	fmt.Fprintln(w, "\nRegister a subscription, then mutations deliver to its target:")
-	fmt.Fprintln(w, `  fft api addSubscription --data '{"name":"orders","event":"ORDER_CREATED",`+
+	fmt.Fprintln(out, "\nRegister a subscription, then mutations deliver to its target:")
+	fmt.Fprintln(out, `  fft api addSubscription --data '{"name":"orders","event":"ORDER_CREATED",`+
 		`"target":{"type":"WEBHOOK","callbackUrl":"http://localhost:3000/hook"}}'`)
-	fmt.Fprintln(w, "Emit an event that no CRUD triggers:")
-	fmt.Fprintln(w, "  fft emulator emit PICK_JOB_PICKING_COMMENCED --payload-file pickjob.json")
+	fmt.Fprintln(out, "Emit an event that no CRUD triggers:")
+	fmt.Fprintln(out, "  fft emulator emit PICK_JOB_PICKING_COMMENCED --payload-file pickjob.json")
 }
 
 const emulatorEmitLong = `Publish a fulfillmenttools event to a running emulator.
@@ -219,26 +219,26 @@ func newEmulatorEmitCmd() *cobra.Command {
 // count has two causes with different fixes: eventing off entirely, or on but nothing
 // matched, so it names the one that applies rather than always pointing at a
 // subscription.
-func emitEvent(ctx context.Context, w io.Writer, base string, body []byte) error {
+func emitEvent(ctx context.Context, out io.Writer, base string, body []byte) error {
 	endpoint := strings.TrimRight(base, "/") + "/_emulator/emit"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		return fmt.Errorf("reach the emulator at %s: %w", base, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() { _ = response.Body.Close() }()
 
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(response.Body)
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("emulator returned %s: %s", resp.Status, strings.TrimSpace(string(raw)))
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("emulator returned %s: %s", response.Status, strings.TrimSpace(string(raw)))
 	}
 
 	var result struct {
@@ -259,12 +259,12 @@ func emitEvent(ctx context.Context, w io.Writer, base string, body []byte) error
 
 	switch {
 	case !result.Enabled:
-		fmt.Fprintln(w, "published 0 — the emulator has no delivery transport configured")
+		fmt.Fprintln(out, "published 0 — the emulator has no delivery transport configured")
 	case result.Published == 0:
-		fmt.Fprintln(w, "published 0 — nothing matched and could be delivered "+
+		fmt.Fprintln(out, "published 0 — nothing matched and could be delivered "+
 			"(register a subscription with 'fft api addSubscription'; the emulator's log says why one was skipped)")
 	default:
-		fmt.Fprintf(w, "published %d to %s\n", result.Published, strings.Join(targets, ", "))
+		fmt.Fprintf(out, "published %d to %s\n", result.Published, strings.Join(targets, ", "))
 	}
 	return nil
 }
@@ -272,8 +272,8 @@ func emitEvent(ctx context.Context, w io.Writer, base string, body []byte) error
 // emulatorURL is where the emit command looks for a running emulator: the base URL
 // the startup recipe exports, falling back to the default listen address.
 func emulatorURL() string {
-	if v := os.Getenv(config.EnvBaseURL); v != "" {
-		return v
+	if baseURL := os.Getenv(config.EnvBaseURL); baseURL != "" {
+		return baseURL
 	}
 	return "http://localhost:8080"
 }
