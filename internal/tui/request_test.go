@@ -15,9 +15,9 @@ import (
 )
 
 // request opens the Request screen on op, as enter on the Operations screen does.
-func (h *harness) request(op Operation) {
+func (h *harness) request(operation Operation) {
 	GinkgoHelper()
-	h.send(h.m.openRequest(op))
+	h.send(h.m.openRequest(operation))
 	Expect(h.m.current).To(Equal(tabRequest))
 }
 
@@ -39,25 +39,31 @@ func (h *harness) last() Invocation {
 }
 
 var _ = Describe("the Request screen", func() {
-	var h *harness
+	var driver *harness
 
 	BeforeEach(func() {
-		h = newHarness(Options{})
-		h.loaded(twoProjects, validToken)
+		driver = newHarness(Options{})
+		driver.loaded(twoProjects, validToken)
 	})
 
 	It("asks for an operation before there is one", func() {
-		h.press("3")
-		Expect(h.view()).To(ContainSubstring("Choose an operation on the Operations screen"))
+		// when
+		driver.press("3")
+
+		// then
+		Expect(driver.view()).To(ContainSubstring("Choose an operation on the Operations screen"))
 	})
 
 	Describe("the form", func() {
 		BeforeEach(func() {
-			h.request(opListFacilities)
+			driver.request(opListFacilities)
 		})
 
 		It("has a row per flag, with what each takes", func() {
-			view := h.view()
+			// when
+			view := driver.view()
+
+			// then
 			Expect(view).To(ContainSubstring("Search facilities"))
 			Expect(view).To(ContainSubstring("POST /api/facilities/search · searchFacility"))
 			Expect(view).To(MatchRegexp(`> --status\s+ONLINE \| OFFLINE`))
@@ -68,338 +74,437 @@ var _ = Describe("the Request screen", func() {
 		})
 
 		It("marks what is required, arguments first", func() {
-			h.request(opDeleteFacility)
-			Expect(h.view()).To(MatchRegexp(`> <id> \(required\)`))
+			// when / then
+			driver.request(opDeleteFacility)
+			Expect(driver.view()).To(MatchRegexp(`> <id> \(required\)`))
 
-			h.request(opGetPickJob)
-			Expect(h.view()).To(ContainSubstring("--pick-job-id (required)"))
+			driver.request(opGetPickJob)
+			Expect(driver.view()).To(ContainSubstring("--pick-job-id (required)"))
 		})
 
 		It("shows the command it stands for as it is filled in", func() {
-			Expect(h.view()).To(ContainSubstring("$ fft facility list"))
+			// when / then
+			Expect(driver.view()).To(ContainSubstring("$ fft facility list"))
 
-			h.fill(0, "ONLINE, OFFLINE")
-			h.fill(1, "50")
-			h.m.request.cursor = 2
-			h.press("space")
+			driver.fill(0, "ONLINE, OFFLINE")
+			driver.fill(1, "50")
+			driver.m.request.cursor = 2
+			driver.press("space")
 
-			Expect(h.view()).To(ContainSubstring("$ fft facility list --status ONLINE --status OFFLINE --size 50 --all"))
+			Expect(driver.view()).To(ContainSubstring("$ fft facility list --status ONLINE --status OFFLINE --size 50 --all"))
 		})
 
 		It("cycles an on/off field through on, an explicit off, and unset", func() {
-			h.m.request.cursor = 2
-			Expect(h.view()).To(MatchRegexp(`--all\s+\[ \] unset`))
+			// when / then
+			driver.m.request.cursor = 2
+			Expect(driver.view()).To(MatchRegexp(`--all\s+\[ \] unset`))
 
-			h.press("space")
-			Expect(h.view()).To(MatchRegexp(`--all\s+\[x\] on`))
-			Expect(h.view()).To(ContainSubstring("$ fft facility list --all --project staging"))
+			driver.press("space")
+			Expect(driver.view()).To(MatchRegexp(`--all\s+\[x\] on`))
+			Expect(driver.view()).To(ContainSubstring("$ fft facility list --all --project staging"))
 
-			h.press("space")
-			Expect(h.view()).To(MatchRegexp(`--all\s+\[-\] off`))
-			Expect(h.view()).To(ContainSubstring("$ fft facility list --all=false --project staging"))
-			h.press("s")
-			Expect(h.last().Args).To(Equal([]string{"facility", "list", "--all=false"}))
+			driver.press("space")
+			Expect(driver.view()).To(MatchRegexp(`--all\s+\[-\] off`))
+			Expect(driver.view()).To(ContainSubstring("$ fft facility list --all=false --project staging"))
+			driver.press("s")
+			Expect(driver.last().Args).To(Equal([]string{"facility", "list", "--all=false"}))
 
-			h.press("3")
-			h.press("space")
-			Expect(h.view()).To(ContainSubstring("$ fft facility list --project staging"))
+			driver.press("3")
+			driver.press("space")
+			Expect(driver.view()).To(ContainSubstring("$ fft facility list --project staging"))
 		})
 
 		It("leaves a default on to the command until the field is set", func() {
-			op := opListFacilities
-			op.Command.Flags = []Flag{{Name: "wait", Kind: FlagBool, Default: "true"}}
-			h.request(op)
-			Expect(h.view()).To(MatchRegexp(`--wait\s+\[ \] unset, default true`))
-			Expect(h.view()).To(ContainSubstring("$ fft facility list --project staging"))
+			// given
+			operation := opListFacilities
+			operation.Command.Flags = []Flag{{Name: "wait", Kind: FlagBool, Default: "true"}}
 
-			h.press("space", "space")
-			Expect(h.view()).To(ContainSubstring("$ fft facility list --wait=false --project staging"))
-			h.press("x")
-			Expect(h.view()).To(ContainSubstring("$ fft facility list --project staging"))
+			// when / then
+			driver.request(operation)
+			Expect(driver.view()).To(MatchRegexp(`--wait\s+\[ \] unset, default true`))
+			Expect(driver.view()).To(ContainSubstring("$ fft facility list --project staging"))
+
+			driver.press("space", "space")
+			Expect(driver.view()).To(ContainSubstring("$ fft facility list --wait=false --project staging"))
+			driver.press("x")
+			Expect(driver.view()).To(ContainSubstring("$ fft facility list --project staging"))
 		})
 
 		It("takes every key as text while a field is being edited", func() {
-			h.m.request.cursor = 1
-			h.press("enter")
-			h.typeText("q2iy")
+			// given
+			driver.m.request.cursor = 1
+			driver.press("enter")
 
-			Expect(h.m.owner()).To(Equal(ownerFocused))
-			Expect(h.view()).To(ContainSubstring("[3 Request]"))
-			Expect(h.m.confirmQuit).To(BeFalse())
-			Expect(h.view()).To(ContainSubstring("enter done"))
-			Expect(h.view()).NotTo(ContainSubstring("$ fft"), "a field being edited offers no command to copy")
+			// when
+			driver.typeText("q2iy")
+
+			// then
+			Expect(driver.m.owner()).To(Equal(ownerFocused))
+			Expect(driver.view()).To(ContainSubstring("[3 Request]"))
+			Expect(driver.m.confirmQuit).To(BeFalse())
+			Expect(driver.view()).To(ContainSubstring("enter done"))
+			Expect(driver.view()).NotTo(ContainSubstring("$ fft"), "a field being edited offers no command to copy")
 		})
 
 		It("puts back what the field held when esc leaves it", func() {
-			h.fill(1, "50")
-			h.press("enter")
-			h.typeText("0")
-			h.press("esc")
+			// given
+			driver.fill(1, "50")
+			driver.press("enter")
+			driver.typeText("0")
 
-			Expect(h.m.request.fields[1].value()).To(Equal("50"))
+			// when
+			driver.press("esc")
+
+			// then
+			Expect(driver.m.request.fields[1].value()).To(Equal("50"))
 		})
 
 		It("moves between fields with tab while editing, and stops at an on/off row", func() {
-			h.press("enter")
-			h.typeText("ONLINE")
-			h.press("tab")
-			Expect(h.m.request.editing).To(BeTrue())
-			h.typeText("5")
-			h.press("tab")
+			// given
+			driver.press("enter")
+			driver.typeText("ONLINE")
 
-			Expect(h.m.request.editing).To(BeFalse())
-			Expect(h.m.request.cursor).To(Equal(2))
-			Expect(h.view()).To(ContainSubstring("--status ONLINE --size 5"))
+			// when / then
+			driver.press("tab")
+			Expect(driver.m.request.editing).To(BeTrue())
+			driver.typeText("5")
+			driver.press("tab")
+
+			Expect(driver.m.request.editing).To(BeFalse())
+			Expect(driver.m.request.cursor).To(Equal(2))
+			Expect(driver.view()).To(ContainSubstring("--status ONLINE --size 5"))
 		})
 
 		It("drops the line break a pasted value brings along", func() {
-			h.press("enter")
-			h.send(tea.PasteMsg{Content: "ONLINE\n"})
-			h.press("enter")
+			// given
+			driver.press("enter")
+			driver.send(tea.PasteMsg{Content: "ONLINE\n"})
 
-			Expect(h.m.request.fields[0].value()).To(Equal("ONLINE"))
+			// when
+			driver.press("enter")
+
+			// then
+			Expect(driver.m.request.fields[0].value()).To(Equal("ONLINE"))
 		})
 
 		It("clears a field with x", func() {
-			h.fill(1, "50")
-			h.press("x")
-			Expect(h.m.request.fields[1].value()).To(BeEmpty())
-			Expect(h.view()).NotTo(ContainSubstring("--size 50"))
+			// given
+			driver.fill(1, "50")
+
+			// when
+			driver.press("x")
+
+			// then
+			Expect(driver.m.request.fields[1].value()).To(BeEmpty())
+			Expect(driver.view()).NotTo(ContainSubstring("--size 50"))
 		})
 
 		It("goes back to the operations with esc", func() {
-			h.press("esc")
-			Expect(h.m.current).To(Equal(tabOperations))
+			// when
+			driver.press("esc")
+
+			// then
+			Expect(driver.m.current).To(Equal(tabOperations))
 		})
 	})
 
 	Describe("sending a read", func() {
 		BeforeEach(func() {
-			h.request(opListFacilities)
+			driver.request(opListFacilities)
 		})
 
 		It("runs the command line the form describes, without asking, and shows its response", func() {
-			h.fill(1, "50")
-			h.press("s")
+			// given
+			driver.fill(1, "50")
 
-			inv := h.last()
+			// when
+			driver.press("s")
+			inv := driver.last()
+
+			// then
 			Expect(inv.Args).To(Equal([]string{"facility", "list", "--size", "50"}))
 			Expect(inv.Stdin).To(BeNil())
 			Expect(inv.Exclusive).To(BeFalse())
 
-			Expect(h.m.current).To(Equal(tabResponse))
-			Expect(h.view()).To(ContainSubstring("Press c to cancel it."))
+			Expect(driver.m.current).To(Equal(tabResponse))
+			Expect(driver.view()).To(ContainSubstring("Press c to cancel it."))
 		})
 
 		It("refuses what the command would refuse, and sends nothing", func() {
-			h.fill(1, "fifty")
-			n := len(h.r.started)
-			h.press("s")
+			// given
+			driver.fill(1, "fifty")
+			startedBefore := len(driver.r.started)
 
-			Expect(h.r.started).To(HaveLen(n))
-			Expect(h.view()).To(ContainSubstring(`--size wants integer, not "fifty"`))
+			// when
+			driver.press("s")
+
+			// then
+			Expect(driver.r.started).To(HaveLen(startedBefore))
+			Expect(driver.view()).To(ContainSubstring(`--size wants integer, not "fifty"`))
 		})
 
 		It("refuses a request without a required value", func() {
-			h.request(opGetPickJob)
-			n := len(h.r.started)
-			h.press("s")
+			// given
+			driver.request(opGetPickJob)
+			startedBefore := len(driver.r.started)
 
-			Expect(h.r.started).To(HaveLen(n))
-			Expect(h.view()).To(ContainSubstring("--pick-job-id is required"))
+			// when
+			driver.press("s")
+
+			// then
+			Expect(driver.r.started).To(HaveLen(startedBefore))
+			Expect(driver.view()).To(ContainSubstring("--pick-job-id is required"))
 		})
 
 		Context("with two optional arguments", func() {
-			op := Operation{
+			operation := Operation{
 				ID: "evaluateNode", Summary: "Evaluate a node", Method: "GET", Path: "/api/nodes/{from}/{to}",
 				Command: Command{Path: []string{"node", "evaluate"}, Args: []Arg{{Name: "from"}, {Name: "to"}}},
 			}
 
 			It("refuses the second without the first, rather than send it as the first", func() {
-				h.request(op)
-				h.fill(1, "n-2")
-				n := len(h.r.started)
-				h.press("s")
+				// given
+				driver.request(operation)
+				driver.fill(1, "n-2")
+				startedBefore := len(driver.r.started)
 
-				Expect(h.r.started).To(HaveLen(n))
-				Expect(h.view()).To(ContainSubstring("<to> needs <from> filled in before it"))
+				// when
+				driver.press("s")
+
+				// then
+				Expect(driver.r.started).To(HaveLen(startedBefore))
+				Expect(driver.view()).To(ContainSubstring("<to> needs <from> filled in before it"))
 			})
 
 			It("sends the first alone", func() {
-				h.request(op)
-				h.fill(0, "n-1")
-				h.press("s")
+				// given
+				driver.request(operation)
+				driver.fill(0, "n-1")
 
-				Expect(h.last().Args).To(Equal([]string{"node", "evaluate", "n-1"}))
+				// when
+				driver.press("s")
+
+				// then
+				Expect(driver.last().Args).To(Equal([]string{"node", "evaluate", "n-1"}))
 			})
 		})
 
 		It("sends from a field being edited with ctrl+s", func() {
-			h.request(opGetPickJob)
-			h.press("enter")
-			h.typeText("pj-1")
-			h.press("ctrl+s")
+			// given
+			driver.request(opGetPickJob)
+			driver.press("enter")
+			driver.typeText("pj-1")
 
-			Expect(h.last().Args).To(Equal([]string{"picking", "get-pick-job", "--pick-job-id", "pj-1"}))
+			// when
+			driver.press("ctrl+s")
+
+			// then
+			Expect(driver.last().Args).To(Equal([]string{"picking", "get-pick-job", "--pick-job-id", "pj-1"}))
 		})
 
 		It("keeps a name=value pair whole, commas and all, and starts a new one at the next name=", func() {
-			h.request(opAPIGetPickJobs)
-			Expect(h.view()).To(MatchRegexp(`--query\s+name=value, comma-separated`))
-			h.fill(2, "status=OPEN,CLOSED, orderRef=a,b=")
+			// when / then
+			driver.request(opAPIGetPickJobs)
+			Expect(driver.view()).To(MatchRegexp(`--query\s+name=value, comma-separated`))
+			driver.fill(2, "status=OPEN,CLOSED, orderRef=a,b=")
 
-			h.press("s")
-			Expect(h.last().Args).To(Equal([]string{
+			driver.press("s")
+			Expect(driver.last().Args).To(Equal([]string{
 				"api", "getPickJobs", "--query", "status=OPEN,CLOSED", "--query", "orderRef=a", "--query", "b=",
 			}))
 		})
 
 		It("joins a value that starts with a dash to its flag", func() {
-			h.request(opGetPickJob)
-			h.fill(0, "-1")
-			h.press("s")
+			// given
+			driver.request(opGetPickJob)
+			driver.fill(0, "-1")
 
-			Expect(h.last().Args).To(Equal([]string{"picking", "get-pick-job", "--pick-job-id=-1"}))
+			// when
+			driver.press("s")
+
+			// then
+			Expect(driver.last().Args).To(Equal([]string{"picking", "get-pick-job", "--pick-job-id=-1"}))
 		})
 
 		It("pins it to the project the UI selected, and shows that project", func() {
-			h = newHarness(Options{Project: "staging"})
-			h.loaded(twoProjects, validToken)
-			h.request(opGetPickJob)
-			h.fill(0, "pj-1")
-			h.press("s")
+			// given
+			driver = newHarness(Options{Project: "staging"})
+			driver.loaded(twoProjects, validToken)
+			driver.request(opGetPickJob)
+			driver.fill(0, "pj-1")
 
-			Expect(h.last().Project).To(Equal("staging"))
-			Expect(h.last().Args).NotTo(ContainElement("--project"), "the project travels beside the command line")
-			Expect(h.view()).To(ContainSubstring("fft picking get-pick-job --pick-job-id pj-1 --project staging"))
+			// when
+			driver.press("s")
+
+			// then
+			Expect(driver.last().Project).To(Equal("staging"))
+			Expect(driver.last().Args).NotTo(ContainElement("--project"), "the project travels beside the command line")
+			Expect(driver.view()).To(ContainSubstring("fft picking get-pick-job --pick-job-id pj-1 --project staging"))
 		})
 
 		It("pins it to the active project when the UI has selected none", func() {
-			h.request(opGetPickJob)
-			h.fill(0, "pj-1")
-			Expect(h.view()).To(ContainSubstring("$ fft picking get-pick-job --pick-job-id pj-1 --project staging"))
-			h.press("s")
+			// given
+			driver.request(opGetPickJob)
 
-			Expect(h.last().Project).To(Equal("staging"))
+			// when / then
+			driver.fill(0, "pj-1")
+			Expect(driver.view()).To(ContainSubstring("$ fft picking get-pick-job --pick-job-id pj-1 --project staging"))
+			driver.press("s")
+
+			Expect(driver.last().Project).To(Equal("staging"))
 		})
 
 		It("leaves the project to the environment when fft runs headless", func() {
-			h = newHarness(Options{Headless: true})
-			h.loaded(`[{"name":"env","active":true,"baseUrl":"https://env.example.com","credential":"env"}]`, validToken)
-			h.request(opGetPickJob)
-			h.fill(0, "pj-1")
-			h.press("s")
+			// given
+			driver = newHarness(Options{Headless: true})
+			driver.loaded(`[{"name":"env","active":true,"baseUrl":"https://env.example.com","credential":"env"}]`, validToken)
+			driver.request(opGetPickJob)
+			driver.fill(0, "pj-1")
 
-			Expect(h.last().Project).To(BeEmpty())
-			Expect(h.view()).To(ContainSubstring("$ fft picking get-pick-job --pick-job-id pj-1"))
-			Expect(h.view()).NotTo(ContainSubstring("--project"))
+			// when
+			driver.press("s")
+
+			// then
+			Expect(driver.last().Project).To(BeEmpty())
+			Expect(driver.view()).To(ContainSubstring("$ fft picking get-pick-job --pick-job-id pj-1"))
+			Expect(driver.view()).NotTo(ContainSubstring("--project"))
 		})
 	})
 
 	Describe("sending a write", func() {
 		BeforeEach(func() {
-			h.request(opUnlockOrder)
-			h.fill(0, "ORD-1")
+			driver.request(opUnlockOrder)
+			driver.fill(0, "ORD-1")
 		})
 
 		It("asks first, showing the command a yes runs, and sends nothing yet", func() {
-			n := len(h.r.started)
-			h.press("s")
+			// given
+			startedBefore := len(driver.r.started)
 
-			Expect(h.r.started).To(HaveLen(n))
-			view := h.view()
+			// when / then
+			driver.press("s")
+
+			Expect(driver.r.started).To(HaveLen(startedBefore))
+			view := driver.view()
 			Expect(view).To(ContainSubstring("Send Unlock an order to staging?"))
 			Expect(view).To(ContainSubstring("POST /api/orders/{orderId}/actions changes data on the tenant."))
 			Expect(view).To(ContainSubstring("runs: fft order unlock ORD-1 --project staging"))
-			Expect(h.m.owner()).To(Equal(ownerFocused))
+			Expect(driver.m.owner()).To(Equal(ownerFocused))
 		})
 
 		It("sends it to the project the question named, whatever is selected by the time it goes", func() {
-			h.press("s")
-			Expect(h.view()).To(ContainSubstring("Send Unlock an order to staging?"))
+			// when / then
+			driver.press("s")
+			Expect(driver.view()).To(ContainSubstring("Send Unlock an order to staging?"))
 			// A switch the user asked for before, finishing while the question is open.
-			h.m.s.selectProject("prod")
-			h.wait()
-			h.press("y")
+			driver.m.s.selectProject("prod")
+			driver.wait()
+			driver.press("y")
 
-			Expect(h.last().Project).To(Equal("staging"))
-			Expect(h.m.response.entry().display.String()).To(ContainSubstring("--project staging"))
+			Expect(driver.last().Project).To(Equal("staging"))
+			Expect(driver.m.response.entry().display.String()).To(ContainSubstring("--project staging"))
 		})
 
 		It("sends nothing on no", func() {
-			n := len(h.r.started)
-			h.press("s")
-			h.wait()
-			h.press("n")
+			// given
+			startedBefore := len(driver.r.started)
+			driver.press("s")
+			driver.wait()
 
-			Expect(h.r.started).To(HaveLen(n))
-			Expect(h.m.current).To(Equal(tabRequest))
+			// when
+			driver.press("n")
+
+			// then
+			Expect(driver.r.started).To(HaveLen(startedBefore))
+			Expect(driver.m.current).To(Equal(tabRequest))
 		})
 
 		It("sends nothing on a pasted yes", func() {
-			n := len(h.r.started)
-			h.press("s")
-			h.wait()
-			h.send(tea.PasteMsg{Content: "y"})
+			// given
+			startedBefore := len(driver.r.started)
+			driver.press("s")
+			driver.wait()
 
-			Expect(h.r.started).To(HaveLen(n))
+			// when
+			driver.send(tea.PasteMsg{Content: "y"})
+
+			// then
+			Expect(driver.r.started).To(HaveLen(startedBefore))
 		})
 
 		It("sends it once confirmed, with no --yes", func() {
-			h.press("s")
-			h.wait()
-			h.press("y")
+			// given
+			driver.press("s")
+			driver.wait()
 
-			Expect(h.last().Args).To(Equal([]string{"order", "unlock", "ORD-1"}))
-			Expect(h.m.current).To(Equal(tabResponse))
+			// when
+			driver.press("y")
+
+			// then
+			Expect(driver.last().Args).To(Equal([]string{"order", "unlock", "ORD-1"}))
+			Expect(driver.m.current).To(Equal(tabResponse))
 		})
 
 		It("takes no key until the question has been in front of the user for a moment", func() {
-			n := len(h.r.started)
-			h.press("s", "y")
-			Expect(h.r.started).To(HaveLen(n), "a y pressed straight after s answered a question nobody had read")
-			Expect(h.m.owner()).To(Equal(ownerFocused))
+			// given
+			startedBefore := len(driver.r.started)
 
-			h.wait()
-			h.press("y")
-			Expect(h.r.started).To(HaveLen(n + 1))
+			// when / then
+			driver.press("s", "y")
+			Expect(driver.r.started).To(HaveLen(startedBefore), "a y pressed straight after s answered a question nobody had read")
+			Expect(driver.m.owner()).To(Equal(ownerFocused))
+
+			driver.wait()
+			driver.press("y")
+			Expect(driver.r.started).To(HaveLen(startedBefore + 1))
 		})
 
 		It("does not take a y typed straight after ctrl+s sent the field being edited", func() {
-			n := len(h.r.started)
-			h.press("x", "enter")
-			h.typeText("ORD-2")
-			h.press("ctrl+s")
-			h.typeText("y")
+			// given
+			startedBefore := len(driver.r.started)
+			driver.press("x", "enter")
+			driver.typeText("ORD-2")
+			driver.press("ctrl+s")
 
-			Expect(h.r.started).To(HaveLen(n))
-			Expect(h.view()).To(ContainSubstring("Send Unlock an order to staging?"))
+			// when
+			driver.typeText("y")
+
+			// then
+			Expect(driver.r.started).To(HaveLen(startedBefore))
+			Expect(driver.view()).To(ContainSubstring("Send Unlock an order to staging?"))
 		})
 
 		It("says a read-only project will refuse it, and still leaves the refusal to fft", func() {
-			h = newHarness(Options{ReadOnly: true})
-			h.loaded(twoProjects, validToken)
-			h.request(opUnlockOrder)
-			h.fill(0, "ORD-1")
-			Expect(h.view()).To(ContainSubstring("This project or session is read-only"))
+			// given
+			driver = newHarness(Options{ReadOnly: true})
+			driver.loaded(twoProjects, validToken)
+			driver.request(opUnlockOrder)
 
-			h.press("s")
-			Expect(h.view()).To(ContainSubstring("fft will refuse it and send"))
-			h.wait()
-			h.press("y")
-			Expect(h.last().Args).To(Equal([]string{"order", "unlock", "ORD-1"}))
+			// when / then
+			driver.fill(0, "ORD-1")
+			Expect(driver.view()).To(ContainSubstring("This project or session is read-only"))
+
+			driver.press("s")
+			Expect(driver.view()).To(ContainSubstring("fft will refuse it and send"))
+			driver.wait()
+			driver.press("y")
+			Expect(driver.last().Args).To(Equal([]string{"order", "unlock", "ORD-1"}))
 		})
 
 		It("puts an argument that starts with a dash after every flag", func() {
-			h.request(opAddPickJob)
-			h.m.request.body = []byte(`{}`)
-			h.request(opUnlockOrder)
-			h.fill(0, "-odd")
-			h.press("s")
-			h.wait()
-			h.press("y")
+			// given
+			driver.request(opAddPickJob)
+			driver.m.request.body = []byte(`{}`)
+			driver.request(opUnlockOrder)
+			driver.fill(0, "-odd")
+			driver.press("s")
+			driver.wait()
 
-			Expect(h.last().Args).To(Equal([]string{"order", "unlock", "--", "-odd"}))
+			// when
+			driver.press("y")
+
+			// then
+			Expect(driver.last().Args).To(Equal([]string{"order", "unlock", "--", "-odd"}))
 		})
 	})
 
@@ -407,30 +512,37 @@ var _ = Describe("the Request screen", func() {
 		var run RunID
 
 		BeforeEach(func() {
-			h.request(opDeleteFacility)
-			h.fill(0, "BER-01")
-			h.press("s")
-			run = RunID(len(h.r.started))
+			driver.request(opDeleteFacility)
+			driver.fill(0, "BER-01")
+			driver.press("s")
+			run = RunID(len(driver.r.started))
 		})
 
 		It("is sent at once, without --yes, for the command to ask", func() {
-			Expect(h.last().Args).To(Equal([]string{"facility", "delete", "BER-01"}))
-			Expect(h.last().Project).To(Equal("staging"))
-			Expect(h.m.current).To(Equal(tabResponse))
-			Expect(h.m.owner()).To(Equal(ownerScreen))
+			// when / then
+			Expect(driver.last().Args).To(Equal([]string{"facility", "delete", "BER-01"}))
+			Expect(driver.last().Project).To(Equal("staging"))
+			Expect(driver.m.current).To(Equal(tabResponse))
+			Expect(driver.m.owner()).To(Equal(ownerScreen))
 		})
 
 		It("says on the form that the command asks", func() {
-			h.request(opDeleteFacility)
-			Expect(h.view()).To(ContainSubstring("the command asks first, once it has looked up what it changes"))
+			// when
+			driver.request(opDeleteFacility)
+
+			// then
+			Expect(driver.view()).To(ContainSubstring("the command asks first, once it has looked up what it changes"))
 		})
 
 		It("shows the command's question, whatever screen is in front", func() {
-			h.press("2")
-			h.ask(run, "Delete facility Berlin Mitte (BER-01)? This cannot be undone.", "delete")
+			// given
+			driver.press("2")
 
-			Expect(h.m.owner()).To(Equal(ownerQuestion))
-			view := h.view()
+			// when / then
+			driver.ask(run, "Delete facility Berlin Mitte (BER-01)? This cannot be undone.", "delete")
+
+			Expect(driver.m.owner()).To(Equal(ownerQuestion))
+			view := driver.view()
 			Expect(view).To(ContainSubstring("Delete facility Berlin Mitte (BER-01)? This cannot be undone."))
 			Expect(view).To(ContainSubstring("Command #%d is waiting for your answer, on project staging.", run))
 			Expect(view).To(ContainSubstring("Type delete to confirm."))
@@ -440,169 +552,215 @@ var _ = Describe("the Request screen", func() {
 		})
 
 		It("answers yes only once the word is typed back", func() {
-			q := h.ask(run, "Delete facility BER-01? This cannot be undone.", "delete")
-			h.wait()
-			h.typeText("y")
-			h.press("enter")
-			Expect(h.r.answers).To(BeEmpty())
-			Expect(h.view()).To(ContainSubstring("That is not the word; nothing was sent."))
+			// given
+			questionID := driver.ask(run, "Delete facility BER-01? This cannot be undone.", "delete")
+			driver.wait()
+			driver.typeText("y")
 
-			h.press("x")
-			h.m.s.asking().dialog.dialog.(*typeNameDialog).input.SetValue("")
-			h.typeText("delete")
-			h.press("enter")
-			Expect(h.r.answers).To(Equal([]answer{{run: run, question: q, yes: true}}))
-			Expect(h.m.owner()).To(Equal(ownerScreen))
-			Expect(h.m.s.runs.byID[run].asking).To(BeFalse())
+			// when / then
+			driver.press("enter")
+			Expect(driver.r.answers).To(BeEmpty())
+			Expect(driver.view()).To(ContainSubstring("That is not the word; nothing was sent."))
+
+			driver.press("x")
+			driver.m.s.asking().dialog.dialog.(*typeNameDialog).input.SetValue("")
+			driver.typeText("delete")
+			driver.press("enter")
+			Expect(driver.r.answers).To(Equal([]answer{{run: run, question: questionID, yes: true}}))
+			Expect(driver.m.owner()).To(Equal(ownerScreen))
+			Expect(driver.m.s.runs.byID[run].asking).To(BeFalse())
 		})
 
 		It("answers no on esc", func() {
-			q := h.ask(run, "Delete facility BER-01?", "delete")
-			h.wait()
-			h.press("esc")
+			// given
+			questionID := driver.ask(run, "Delete facility BER-01?", "delete")
+			driver.wait()
 
-			Expect(h.r.answers).To(Equal([]answer{{run: run, question: q, yes: false}}))
+			// when
+			driver.press("esc")
+
+			// then
+			Expect(driver.r.answers).To(Equal([]answer{{run: run, question: questionID, yes: false}}))
 		})
 
 		It("takes no key before it has been in front of the user for a moment", func() {
-			h.ask(run, "Delete facility BER-01?", "delete")
-			h.typeText("delete")
-			h.press("enter")
+			// given
+			driver.ask(run, "Delete facility BER-01?", "delete")
+			driver.typeText("delete")
 
-			Expect(h.r.answers).To(BeEmpty())
-			Expect(h.m.s.asking().dialog.dialog.(*typeNameDialog).input.Value()).To(BeEmpty())
+			// when
+			driver.press("enter")
+
+			// then
+			Expect(driver.r.answers).To(BeEmpty())
+			Expect(driver.m.s.asking().dialog.dialog.(*typeNameDialog).input.Value()).To(BeEmpty())
 		})
 
 		It("takes a y for a question that does not ask for a word, and not a pasted one", func() {
-			q := h.ask(run, "Replace the template?", "")
-			h.wait()
-			h.send(tea.PasteMsg{Content: "y"})
-			Expect(h.r.answers).To(BeEmpty())
+			// given
+			questionID := driver.ask(run, "Replace the template?", "")
+			driver.wait()
 
-			h.press("y")
-			Expect(h.r.answers).To(Equal([]answer{{run: run, question: q, yes: true}}))
+			// when / then
+			driver.send(tea.PasteMsg{Content: "y"})
+			Expect(driver.r.answers).To(BeEmpty())
+
+			driver.press("y")
+			Expect(driver.r.answers).To(Equal([]answer{{run: run, question: questionID, yes: true}}))
 		})
 
 		It("waits behind a field being typed into, says so, and is armed only once it shows", func() {
-			h.request(opGetPickJob)
-			h.press("enter")
-			h.ask(run, "Delete facility BER-01?", "")
+			// given
+			driver.request(opGetPickJob)
+			driver.press("enter")
 
-			Expect(h.m.owner()).To(Equal(ownerFocused))
-			Expect(h.view()).To(ContainSubstring("1 waiting for your answer"))
-			h.typeText("pj-y")
-			Expect(h.r.answers).To(BeEmpty())
-			Expect(h.m.request.fields[0].value()).To(Equal("pj-y"))
+			// when / then
+			driver.ask(run, "Delete facility BER-01?", "")
 
-			h.wait()
-			h.press("enter")
-			Expect(h.m.owner()).To(Equal(ownerQuestion))
-			h.press("y")
-			Expect(h.r.answers).To(BeEmpty(), "a y pressed as the question appeared answered it")
+			Expect(driver.m.owner()).To(Equal(ownerFocused))
+			Expect(driver.view()).To(ContainSubstring("1 waiting for your answer"))
+			driver.typeText("pj-y")
+			Expect(driver.r.answers).To(BeEmpty())
+			Expect(driver.m.request.fields[0].value()).To(Equal("pj-y"))
+
+			driver.wait()
+			driver.press("enter")
+			Expect(driver.m.owner()).To(Equal(ownerQuestion))
+			driver.press("y")
+			Expect(driver.r.answers).To(BeEmpty(), "a y pressed as the question appeared answered it")
 		})
 
 		It("waits behind the command panel, which shows the run waiting", func() {
-			h.press("i")
-			h.ask(run, "Delete facility BER-01?", "delete")
+			// given
+			driver.press("i")
 
-			Expect(h.m.owner()).To(Equal(ownerPanel))
-			Expect(h.view()).To(MatchRegexp(`#%d\s+fft facility delete BER-01 --project staging\s+waiting for your answer`, run))
-			Expect(h.view()).To(ContainSubstring("It is waiting for your answer to its question."))
+			// when / then
+			driver.ask(run, "Delete facility BER-01?", "delete")
 
-			h.press("esc")
-			Expect(h.m.owner()).To(Equal(ownerQuestion))
+			Expect(driver.m.owner()).To(Equal(ownerPanel))
+			Expect(driver.view()).To(MatchRegexp(`#%d\s+fft facility delete BER-01 --project staging\s+waiting for your answer`, run))
+			Expect(driver.view()).To(ContainSubstring("It is waiting for your answer to its question."))
+
+			driver.press("esc")
+			Expect(driver.m.owner()).To(Equal(ownerQuestion))
 		})
 
 		It("lets the panel cancel a run that is waiting", func() {
-			h.press("i")
-			h.ask(run, "Delete facility BER-01?", "delete")
-			h.press("c")
+			// given
+			driver.press("i")
+			driver.ask(run, "Delete facility BER-01?", "delete")
 
-			Expect(h.r.cancelled).To(Equal([]RunID{run}))
-			h.finishID(run, Result{ExitCode: exitcode.Interrupted})
-			h.press("esc")
-			Expect(h.m.owner()).To(Equal(ownerScreen))
-			Expect(h.r.answers).To(BeEmpty(), "the runner answers a cancelled question itself")
+			// when / then
+			driver.press("c")
+
+			Expect(driver.r.cancelled).To(Equal([]RunID{run}))
+			driver.finishID(run, Result{ExitCode: exitcode.Interrupted})
+			driver.press("esc")
+			Expect(driver.m.owner()).To(Equal(ownerScreen))
+			Expect(driver.r.answers).To(BeEmpty(), "the runner answers a cancelled question itself")
 		})
 
 		It("asks one question at a time, in the order they came, and answers each for its own run", func() {
-			h.request(opDeleteFacility)
-			h.fill(0, "HAM-02")
-			h.press("s")
-			second := RunID(len(h.r.started))
+			// given
+			driver.request(opDeleteFacility)
+			driver.fill(0, "HAM-02")
 
-			q1 := h.ask(run, "Delete facility BER-01?", "")
-			q2 := h.ask(second, "Delete facility HAM-02?", "")
-			Expect(h.view()).To(ContainSubstring("Delete facility BER-01?"))
-			Expect(h.view()).To(ContainSubstring("2 waiting for your answer"))
+			// when / then
+			driver.press("s")
+			second := RunID(len(driver.r.started))
 
-			h.wait()
-			h.press("n")
-			Expect(h.view()).To(ContainSubstring("Delete facility HAM-02?"))
-			h.press("y")
-			Expect(h.r.answers).To(HaveLen(1), "a y pressed as the second question appeared answered it")
-			h.wait()
-			h.press("y")
+			firstQuestion := driver.ask(run, "Delete facility BER-01?", "")
+			secondQuestion := driver.ask(second, "Delete facility HAM-02?", "")
+			Expect(driver.view()).To(ContainSubstring("Delete facility BER-01?"))
+			Expect(driver.view()).To(ContainSubstring("2 waiting for your answer"))
 
-			Expect(h.r.answers).To(Equal([]answer{
-				{run: run, question: q1, yes: false},
-				{run: second, question: q2, yes: true},
+			driver.wait()
+			driver.press("n")
+			Expect(driver.view()).To(ContainSubstring("Delete facility HAM-02?"))
+			driver.press("y")
+			Expect(driver.r.answers).To(HaveLen(1), "a y pressed as the second question appeared answered it")
+			driver.wait()
+			driver.press("y")
+
+			Expect(driver.r.answers).To(Equal([]answer{
+				{run: run, question: firstQuestion, yes: false},
+				{run: second, question: secondQuestion, yes: true},
 			}))
 		})
 
 		It("drops the question of a run that has ended", func() {
-			h.ask(run, "Delete facility BER-01?", "delete")
-			h.finishID(run, Result{ExitCode: exitcode.Interrupted})
+			// given
+			driver.ask(run, "Delete facility BER-01?", "delete")
 
-			Expect(h.m.owner()).To(Equal(ownerScreen))
-			Expect(h.m.s.questions).To(BeEmpty())
-			Expect(h.r.answers).To(BeEmpty())
+			// when
+			driver.finishID(run, Result{ExitCode: exitcode.Interrupted})
+
+			// then
+			Expect(driver.m.owner()).To(Equal(ownerScreen))
+			Expect(driver.m.s.questions).To(BeEmpty())
+			Expect(driver.r.answers).To(BeEmpty())
 		})
 
 		It("answers no for a run it did not start", func() {
-			q := h.ask(99, "Delete everything?", "")
+			// when
+			questionID := driver.ask(99, "Delete everything?", "")
 
-			Expect(h.m.owner()).To(Equal(ownerScreen))
-			Expect(h.r.answers).To(Equal([]answer{{run: 99, question: q, yes: false}}))
+			// then
+			Expect(driver.m.owner()).To(Equal(ownerScreen))
+			Expect(driver.r.answers).To(Equal([]answer{{run: 99, question: questionID, yes: false}}))
 		})
 
 		It("draws nothing of the question a terminal would act on", func() {
-			h.ask(run, "Delete \x1b]0;owned\x07facility \x1b[2Jnow?", "delete")
+			// given
+			driver.ask(run, "Delete \x1b]0;owned\x07facility \x1b[2Jnow?", "delete")
 
-			content := h.m.View().Content
+			// when
+			content := driver.m.View().Content
+
+			// then
 			Expect(content).NotTo(ContainSubstring("\x1b]0;"))
 			Expect(content).NotTo(ContainSubstring("\x1b[2J"))
-			Expect(h.view()).To(ContainSubstring("facility"))
+			Expect(driver.view()).To(ContainSubstring("facility"))
 		})
 
 		It("quits on ctrl+c, as every dialog does", func() {
-			h.ask(run, "Delete facility BER-01?", "delete")
-			h.press("ctrl+c")
-			Expect(h.m.confirmQuit).To(BeTrue())
+			// given
+			driver.ask(run, "Delete facility BER-01?", "delete")
+
+			// when
+			driver.press("ctrl+c")
+
+			// then
+			Expect(driver.m.confirmQuit).To(BeTrue())
 		})
 	})
 
 	Describe("the body", func() {
 		BeforeEach(func() {
-			h.request(opAddPickJob)
+			driver.request(opAddPickJob)
 		})
 
 		It("is required before the request goes", func() {
-			n := len(h.r.started)
-			h.press("s")
+			// given
+			startedBefore := len(driver.r.started)
 
-			Expect(h.r.started).To(HaveLen(n))
-			Expect(h.view()).To(ContainSubstring("the body is required: press e to write it"))
+			// when
+			driver.press("s")
+
+			// then
+			Expect(driver.r.started).To(HaveLen(startedBefore))
+			Expect(driver.view()).To(ContainSubstring("the body is required: press e to write it"))
 		})
 
 		It("is edited in the user's editor, on a private file seeded with the sample", func() {
-			h.press("e")
+			// when / then
+			driver.press("e")
 
-			cmd := h.editor.cmds[0]
+			cmd := driver.editor.cmds[0]
 			Expect(cmd.Args[:2]).To(Equal([]string{"fake-editor", "--wait"}))
-			path := h.editor.path()
+			path := driver.editor.path()
 			dir := filepath.Dir(path)
-			Expect(filepath.Dir(dir)).To(Equal(h.tmp))
+			Expect(filepath.Dir(dir)).To(Equal(driver.tmp))
 			Expect(filepath.Base(path)).To(Equal("body.json"))
 			Expect(os.ReadFile(path)).To(BeEquivalentTo(opAddPickJob.SampleBody))
 
@@ -618,12 +776,16 @@ var _ = Describe("the Request screen", func() {
 		})
 
 		It("gives the editor none of fft's credentials", func() {
-			h.env["FFT_PASSWORD"] = "hunter2"
-			h.env["fft_api_key"] = "AIzaSyExample"
-			h.env["PATH"] = "/usr/bin"
-			h.press("e")
+			// given
+			driver.env["FFT_PASSWORD"] = "hunter2"
+			driver.env["fft_api_key"] = "AIzaSyExample"
+			driver.env["PATH"] = "/usr/bin"
+			driver.press("e")
 
-			env := h.editor.cmds[0].Env
+			// when
+			env := driver.editor.cmds[0].Env
+
+			// then
 			Expect(env).NotTo(BeNil(), "a nil Env inherits everything")
 			Expect(env).To(ContainElements("PATH=/usr/bin", "EDITOR=fake-editor --wait"))
 			Expect(env).NotTo(ContainElement(ContainSubstring("hunter2")))
@@ -631,184 +793,246 @@ var _ = Describe("the Request screen", func() {
 		})
 
 		It("is shown, from its start, in the question asked before a write sends it", func() {
+			// given
 			const edited = `{"pickLineItems":[{"article":"A-1"}]}`
-			h.press("e")
-			h.editorExits([]byte(edited), nil)
-			h.press("s")
+			driver.press("e")
+			driver.editorExits([]byte(edited), nil)
 
-			Expect(h.view()).To(ContainSubstring("The body, 37 bytes:"))
-			Expect(h.view()).To(ContainSubstring(`"article": "A-1"`))
+			// when
+			driver.press("s")
+
+			// then
+			Expect(driver.view()).To(ContainSubstring("The body, 37 bytes:"))
+			Expect(driver.view()).To(ContainSubstring(`"article": "A-1"`))
 		})
 
 		It("travels on stdin, never on the command line, and the file is removed", func() {
+			// given
 			const edited = `{"pickLineItems":[{"article":"stdin-only"}]}`
-			h.press("e")
-			h.editorExits([]byte(edited), nil)
+			driver.press("e")
 
-			Expect(h.files()).To(BeEmpty())
-			Expect(h.view()).To(ContainSubstring("Body: 44 bytes, sent on stdin"))
-			Expect(h.view()).To(ContainSubstring("The body is ready to send."))
+			// when / then
+			driver.editorExits([]byte(edited), nil)
 
-			h.press("s")
-			h.wait()
-			h.press("y")
-			inv := h.last()
+			Expect(driver.files()).To(BeEmpty())
+			Expect(driver.view()).To(ContainSubstring("Body: 44 bytes, sent on stdin"))
+			Expect(driver.view()).To(ContainSubstring("The body is ready to send."))
+
+			driver.press("s")
+			driver.wait()
+			driver.press("y")
+			inv := driver.last()
 			Expect(inv.Args).To(Equal([]string{"picking", "add-pick-job", "--file", "-"}))
 			Expect(string(inv.Stdin)).To(Equal(edited))
 			Expect(strings.Join(inv.Args, " ")).NotTo(ContainSubstring("stdin-only"))
-			Expect(h.view()).NotTo(ContainSubstring("stdin-only"))
+			Expect(driver.view()).NotTo(ContainSubstring("stdin-only"))
 		})
 
 		It("removes what the editor left beside the body, with the body", func() {
-			h.press("e")
-			dir := filepath.Dir(h.editor.path())
+			// given
+			driver.press("e")
+			dir := filepath.Dir(driver.editor.path())
 			Expect(os.WriteFile(filepath.Join(dir, ".body.json.swp"), []byte(`{"secret":1}`), 0o600)).To(Succeed())
 			Expect(os.WriteFile(filepath.Join(dir, "body.json~"), []byte(`{"secret":1}`), 0o600)).To(Succeed())
-			h.editorExits([]byte(`{"a":1}`), nil)
 
-			Expect(h.files()).To(BeEmpty())
+			// when
+			driver.editorExits([]byte(`{"a":1}`), nil)
+
+			// then
+			Expect(driver.files()).To(BeEmpty())
 			Expect(dir).NotTo(BeADirectory())
 		})
 
 		It("reopens the body as it was left", func() {
-			h.press("e")
-			h.editorExits([]byte(`{"a":1}`), nil)
-			h.press("e")
+			// given
+			driver.press("e")
+			driver.editorExits([]byte(`{"a":1}`), nil)
 
-			Expect(os.ReadFile(h.editor.path())).To(BeEquivalentTo(`{"a":1}`))
+			// when
+			driver.press("e")
+
+			// then
+			Expect(os.ReadFile(driver.editor.path())).To(BeEquivalentTo(`{"a":1}`))
 		})
 
 		It("keeps the body, and removes the file, when the editor fails", func() {
-			h.press("e")
-			h.editorExits([]byte(`{"a":1}`), nil)
-			h.press("e")
-			h.editorExits([]byte(`{"lost":true}`), errors.New("exit status 1"))
+			// given
+			driver.press("e")
+			driver.editorExits([]byte(`{"a":1}`), nil)
+			driver.press("e")
 
-			Expect(h.files()).To(BeEmpty())
-			Expect(string(h.m.request.body)).To(Equal(`{"a":1}`))
-			Expect(h.view()).To(ContainSubstring("editing the body failed"))
-			Expect(h.view()).To(ContainSubstring("exit status 1"))
+			// when
+			driver.editorExits([]byte(`{"lost":true}`), errors.New("exit status 1"))
+
+			// then
+			Expect(driver.files()).To(BeEmpty())
+			Expect(string(driver.m.request.body)).To(Equal(`{"a":1}`))
+			Expect(driver.view()).To(ContainSubstring("editing the body failed"))
+			Expect(driver.view()).To(ContainSubstring("exit status 1"))
 		})
 
 		It("keeps the body, and says why, when the editor left one too large to load", func() {
-			h.press("e")
-			h.editorExits([]byte(`{"a":1}`), nil)
-			h.press("e")
-			h.editorExits([]byte(strings.Repeat(" ", maxEditedBody+1)), nil)
+			// given
+			driver.press("e")
+			driver.editorExits([]byte(`{"a":1}`), nil)
+			driver.press("e")
 
-			Expect(h.files()).To(BeEmpty())
-			Expect(string(h.m.request.body)).To(Equal(`{"a":1}`))
-			Expect(h.view()).To(ContainSubstring("editing the body failed"))
-			Expect(h.view()).To(ContainSubstring("too large to load back"))
+			// when
+			driver.editorExits([]byte(strings.Repeat(" ", maxEditedBody+1)), nil)
+
+			// then
+			Expect(driver.files()).To(BeEmpty())
+			Expect(string(driver.m.request.body)).To(Equal(`{"a":1}`))
+			Expect(driver.view()).To(ContainSubstring("editing the body failed"))
+			Expect(driver.view()).To(ContainSubstring("too large to load back"))
 		})
 
 		It("keeps a body that is not JSON for fixing, and refuses to send it", func() {
-			h.press("e")
-			h.editorExits([]byte(`{"a":`), nil)
+			// given
+			driver.press("e")
+			driver.editorExits([]byte(`{"a":`), nil)
 
-			n := len(h.r.started)
-			h.press("s")
-			Expect(h.r.started).To(HaveLen(n))
-			Expect(h.view()).To(ContainSubstring("the body is not valid JSON"))
+			startedBefore := len(driver.r.started)
+
+			// when
+			driver.press("s")
+
+			// then
+			Expect(driver.r.started).To(HaveLen(startedBefore))
+			Expect(driver.view()).To(ContainSubstring("the body is not valid JSON"))
 		})
 
 		It("sends none when the editor leaves the file empty", func() {
-			h.press("e")
-			h.editorExits([]byte("  \n"), nil)
+			// given
+			driver.press("e")
 
-			Expect(h.m.request.body).To(BeNil())
-			Expect(h.view()).To(ContainSubstring("The body is empty, so none will be sent."))
+			// when
+			driver.editorExits([]byte("  \n"), nil)
+
+			// then
+			Expect(driver.m.request.body).To(BeNil())
+			Expect(driver.view()).To(ContainSubstring("The body is empty, so none will be sent."))
 		})
 
 		It("opens nothing a second time while the editor is open", func() {
-			h.press("e")
-			h.press("e")
-			Expect(h.editor.cmds).To(HaveLen(1))
+			// given
+			driver.press("e")
+
+			// when
+			driver.press("e")
+
+			// then
+			Expect(driver.editor.cmds).To(HaveLen(1))
 		})
 
 		It("says a command without a body has none to edit", func() {
-			h.request(opGetPickJob)
-			h.press("e")
+			// given
+			driver.request(opGetPickJob)
 
-			Expect(h.editor.cmds).To(BeEmpty())
-			Expect(h.view()).To(ContainSubstring("takes no request body"))
+			// when
+			driver.press("e")
+
+			// then
+			Expect(driver.editor.cmds).To(BeEmpty())
+			Expect(driver.view()).To(ContainSubstring("takes no request body"))
 		})
 
 		It("leaves no file behind when the editor cannot be named", func() {
-			h.env["EDITOR"] = `vim "unclosed`
-			h.press("e")
+			// given
+			driver.env["EDITOR"] = `vim "unclosed`
 
-			Expect(h.editor.cmds).To(BeEmpty())
-			Expect(h.files()).To(BeEmpty())
-			Expect(h.view()).To(ContainSubstring("$EDITOR: a quote or a backslash is not closed"))
+			// when
+			driver.press("e")
+
+			// then
+			Expect(driver.editor.cmds).To(BeEmpty())
+			Expect(driver.files()).To(BeEmpty())
+			Expect(driver.view()).To(ContainSubstring("$EDITOR: a quote or a backslash is not closed"))
 		})
 
 		It("removes the directory of an editor still open when the UI ends", func() {
-			h.press("e")
-			Expect(h.files()).To(HaveLen(1))
-			swap := filepath.Join(filepath.Dir(h.editor.path()), ".body.json.swp")
+			// when / then
+			driver.press("e")
+			Expect(driver.files()).To(HaveLen(1))
+			swap := filepath.Join(filepath.Dir(driver.editor.path()), ".body.json.swp")
 			Expect(os.WriteFile(swap, []byte(`{}`), 0o600)).To(Succeed())
 
-			h.m.s.cleanup()
-			Expect(h.files()).To(BeEmpty())
+			driver.m.s.cleanup()
+			Expect(driver.files()).To(BeEmpty())
 		})
 	})
 
 	Describe("a command that prints an example body of its own", func() {
 		BeforeEach(func() {
-			h.request(opReplaceFacility)
-			h.fill(0, "BER-01")
-			h.fill(1, "MANAGED")
-			h.fill(2, "3")
-			h.press("e")
+			driver.request(opReplaceFacility)
+			driver.fill(0, "BER-01")
+			driver.fill(1, "MANAGED")
+			driver.fill(2, "3")
+			driver.press("e")
 		})
 
 		It("asks the command for it, with the flags that shape it", func() {
-			Expect(h.editor.cmds).To(BeEmpty())
-			id := h.lookup("facility", "update", "--kind", "MANAGED", "--example")
-			Expect(h.r.invocation(id).Stdin).To(BeNil())
-			Expect(h.view()).To(ContainSubstring("Fetching the example body"))
+			// when / then
+			Expect(driver.editor.cmds).To(BeEmpty())
+			id := driver.lookup("facility", "update", "--kind", "MANAGED", "--example")
+			Expect(driver.r.invocation(id).Stdin).To(BeNil())
+			Expect(driver.view()).To(ContainSubstring("Fetching the example body"))
 		})
 
 		It("opens the editor on what the command printed", func() {
-			h.finish(ok(`{"name":"from the command"}`), "facility", "update", "--kind", "MANAGED", "--example")
+			// when
+			driver.finish(ok(`{"name":"from the command"}`), "facility", "update", "--kind", "MANAGED", "--example")
 
-			Expect(os.ReadFile(h.editor.path())).To(BeEquivalentTo(`{"name":"from the command"}`))
+			// then
+			Expect(os.ReadFile(driver.editor.path())).To(BeEquivalentTo(`{"name":"from the command"}`))
 		})
 
 		It("falls back to the operation's sample when the command prints none", func() {
-			h.finish(failed(exitcode.Usage, "no example"), "facility", "update", "--kind", "MANAGED", "--example")
+			// when
+			driver.finish(failed(exitcode.Usage, "no example"), "facility", "update", "--kind", "MANAGED", "--example")
 
-			Expect(os.ReadFile(h.editor.path())).To(BeEquivalentTo(opReplaceFacility.SampleBody))
-			Expect(h.view()).To(ContainSubstring("this is the operation's sample body"))
+			// then
+			Expect(os.ReadFile(driver.editor.path())).To(BeEquivalentTo(opReplaceFacility.SampleBody))
+			Expect(driver.view()).To(ContainSubstring("this is the operation's sample body"))
 		})
 
 		It("does not open the editor over a screen the user has since gone to", func() {
-			h.press("1")
-			h.finish(ok(`{"name":"x"}`), "facility", "update", "--kind", "MANAGED", "--example")
+			// given
+			driver.press("1")
 
-			Expect(h.editor.cmds).To(BeEmpty())
-			h.press("3")
-			Expect(h.view()).To(ContainSubstring("The example body is ready: press e to edit it."))
+			// when / then
+			driver.finish(ok(`{"name":"x"}`), "facility", "update", "--kind", "MANAGED", "--example")
 
-			h.press("e")
-			Expect(os.ReadFile(h.editor.path())).To(BeEquivalentTo(`{"name":"x"}`))
-			Expect(strings.Count(strings.Join(h.r.commandLines(), "\n"), "--example")).To(Equal(1),
+			Expect(driver.editor.cmds).To(BeEmpty())
+			driver.press("3")
+			Expect(driver.view()).To(ContainSubstring("The example body is ready: press e to edit it."))
+
+			driver.press("e")
+			Expect(os.ReadFile(driver.editor.path())).To(BeEquivalentTo(`{"name":"x"}`))
+			Expect(strings.Count(strings.Join(driver.r.commandLines(), "\n"), "--example")).To(Equal(1),
 				"the example was asked for more than once")
 		})
 
 		It("ignores the answer once another form has been opened", func() {
-			h.request(opAddPickJob)
-			h.finish(ok(`{"name":"x"}`), "facility", "update", "--kind", "MANAGED", "--example")
+			// given
+			driver.request(opAddPickJob)
 
-			Expect(h.editor.cmds).To(BeEmpty())
+			// when
+			driver.finish(ok(`{"name":"x"}`), "facility", "update", "--kind", "MANAGED", "--example")
+
+			// then
+			Expect(driver.editor.cmds).To(BeEmpty())
 		})
 	})
 })
 
 var _ = DescribeTable("splitting name=value pairs",
 	func(value string, want []string) {
-		Expect(splitPairs(value)).To(Equal(want))
+		// when
+		pairs := splitPairs(value)
+
+		// then
+		Expect(pairs).To(Equal(want))
 	},
 	Entry("one pair", "status=OPEN", []string{"status=OPEN"}),
 	Entry("a list value", "status=OPEN,CLOSED", []string{"status=OPEN,CLOSED"}),
@@ -824,6 +1048,7 @@ var _ = DescribeTable("splitting name=value pairs",
 
 var _ = DescribeTable("splitting an editor setting into words",
 	func(value string, backslashes bool, want []string) {
+		// when / then
 		Expect(splitCommand(value, backslashes)).To(Equal(want))
 	},
 	Entry("a program", "vim", true, []string{"vim"}),
@@ -841,7 +1066,10 @@ var _ = DescribeTable("splitting an editor setting into words",
 
 var _ = DescribeTable("refusing an editor setting that does not end",
 	func(value string) {
+		// when
 		_, err := splitCommand(value, true)
+
+		// then
 		Expect(err).To(MatchError(errUnclosed))
 	},
 	Entry("an open double quote", `vim "file`),
@@ -855,14 +1083,26 @@ var _ = Describe("choosing the editor", func() {
 	}
 
 	It("takes $VISUAL first", func() {
-		Expect(editorCommand(env(map[string]string{"EDITOR": "nano", "VISUAL": "code -w"}))).To(Equal([]string{"code", "-w"}))
+		// when
+		command, err := editorCommand(env(map[string]string{"EDITOR": "nano", "VISUAL": "code -w"}))
+
+		// then
+		Expect(command, err).To(Equal([]string{"code", "-w"}))
 	})
 
 	It("takes $EDITOR when $VISUAL is not set", func() {
-		Expect(editorCommand(env(map[string]string{"EDITOR": "nano", "VISUAL": "  "}))).To(Equal([]string{"nano"}))
+		// when
+		command, err := editorCommand(env(map[string]string{"EDITOR": "nano", "VISUAL": "  "}))
+
+		// then
+		Expect(command, err).To(Equal([]string{"nano"}))
 	})
 
 	It("falls back to one the system has", func() {
-		Expect(editorCommand(env(nil))).To(HaveLen(1))
+		// when
+		command, err := editorCommand(env(nil))
+
+		// then
+		Expect(command, err).To(HaveLen(1))
 	})
 })

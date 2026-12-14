@@ -13,7 +13,10 @@ import (
 
 var _ = DescribeTable("commandLine quotes what a shell would misread",
 	func(args []string, want string) {
+		// when
 		cmd := commandLine(args)
+
+		// then
 		Expect(cmd.line).To(Equal(want))
 		Expect(cmd.unportable).To(BeFalse())
 		Expect(cmd.String()).To(Equal(want))
@@ -34,7 +37,10 @@ var _ = DescribeTable("commandLine quotes what a shell would misread",
 
 var _ = DescribeTable("commandLine marks what no quoting keeps intact in every shell",
 	func(value, shown string) {
+		// when
 		cmd := commandLine([]string{"project", "use", value})
+
+		// then
 		Expect(cmd.unportable).To(BeTrue())
 		Expect(cmd.String()).To(Equal("fft project use " + shown + "  (cannot be copied safely)"))
 		Expect(cmd.String()).NotTo(ContainSubstring("\x1b"))
@@ -52,10 +58,10 @@ var _ = DescribeTable("commandLine marks what no quoting keeps intact in every s
 func roundTrip(shell []string, printer string, values []string) []string {
 	GinkgoHelper()
 	quoted := make([]string, len(values))
-	for i, v := range values {
-		q, portable := shellQuote(v)
-		Expect(portable).To(BeTrue(), "value %q", v)
-		quoted[i] = q
+	for i, value := range values {
+		spelled, portable := shellQuote(value)
+		Expect(portable).To(BeTrue(), "value %q", value)
+		quoted[i] = spelled
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -79,23 +85,37 @@ var _ = Describe("a quoted command line pasted into a shell", func() {
 	const posixPrinter = `printf '%s\0'`
 
 	It("reads back every value in a POSIX shell", func() {
-		Expect(roundTrip([]string{"sh", "-c"}, posixPrinter, values)).To(Equal(values))
+		// when
+		readBack := roundTrip([]string{"sh", "-c"}, posixPrinter, values)
+
+		// then
+		Expect(readBack).To(Equal(values))
 	})
 
 	It("reads back every value in fish", func() {
+		// given
 		fish, err := exec.LookPath("fish")
+
+		// when
 		if err != nil {
 			Skip("fish is not installed")
 		}
+
+		// then
 		Expect(roundTrip([]string{fish, "--no-config", "-c"}, posixPrinter, values)).To(Equal(values))
 	})
 
 	It("reads back every value in PowerShell", func() {
+		// given
 		pwsh, err := exec.LookPath("pwsh")
 		if err != nil {
 			Skip("PowerShell is not installed")
 		}
+
+		// when
 		printer := `& { foreach ($a in $args) { [Console]::Out.Write([string]$a + [char]0) } }`
+
+		// then
 		Expect(roundTrip([]string{pwsh, "-NoProfile", "-NonInteractive", "-Command"}, printer, values)).
 			To(Equal(values))
 	})

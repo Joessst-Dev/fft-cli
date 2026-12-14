@@ -35,10 +35,10 @@ type answer struct {
 }
 
 func newFakeRunner() *fakeRunner {
-	r := &fakeRunner{events: make(chan RunEvent)}
+	runner := &fakeRunner{events: make(chan RunEvent)}
 	// Anything still waiting on an event gives up once the spec is over.
-	DeferCleanup(func() { close(r.events) })
-	return r
+	DeferCleanup(func() { close(runner.events) })
+	return runner
 }
 
 func (r *fakeRunner) Start(inv Invocation) (RunID, error) {
@@ -51,8 +51,8 @@ func (r *fakeRunner) Start(inv Invocation) (RunID, error) {
 
 func (r *fakeRunner) Cancel(id RunID)         { r.cancelled = append(r.cancelled, id) }
 func (r *fakeRunner) Events() <-chan RunEvent { return r.events }
-func (r *fakeRunner) Answer(id RunID, q uint64, yes bool) {
-	r.answers = append(r.answers, answer{run: id, question: q, yes: yes})
+func (r *fakeRunner) Answer(id RunID, questionID uint64, yes bool) {
+	r.answers = append(r.answers, answer{run: id, question: questionID, yes: yes})
 }
 func (r *fakeRunner) SetProject(name string)         { r.projects = append(r.projects, name) }
 func (r *fakeRunner) SetEmulator(base string)        { r.emulators = append(r.emulators, base) }
@@ -85,7 +85,7 @@ type harness struct {
 }
 
 func newHarness(opts Options) *harness {
-	h := &harness{
+	driver := &harness{
 		r:      newFakeRunner(),
 		now:    time.Date(2026, 7, 12, 12, 0, 0, 0, time.UTC),
 		done:   map[RunID]bool{},
@@ -93,50 +93,50 @@ func newHarness(opts Options) *harness {
 		env:    map[string]string{"EDITOR": "fake-editor --wait"},
 		tmp:    GinkgoT().TempDir(),
 	}
-	opts.Runner = h.r
-	opts.Now = func() time.Time { return h.now }
+	opts.Runner = driver.r
+	opts.Now = func() time.Time { return driver.now }
 	if opts.Catalog == nil {
 		opts.Catalog = fakeCatalog{}
 	}
-	opts.execProcess = h.editor.exec
-	opts.getenv = func(name string) string { return h.env[name] }
+	opts.execProcess = driver.editor.exec
+	opts.getenv = func(name string) string { return driver.env[name] }
 	opts.environ = func() []string {
-		environ := make([]string, 0, len(h.env))
-		for name, value := range h.env {
+		environ := make([]string, 0, len(driver.env))
+		for name, value := range driver.env {
 			environ = append(environ, name+"="+value)
 		}
 		return environ
 	}
-	opts.tempDir = h.tmp
-	h.m = newApp(opts)
-	h.send(tea.WindowSizeMsg{Width: 140, Height: 40})
+	opts.tempDir = driver.tmp
+	driver.m = newApp(opts)
+	driver.send(tea.WindowSizeMsg{Width: 140, Height: 40})
 	// Init's own command waits on the runner; only its side effects matter here.
-	_ = h.m.Init()
-	return h
+	_ = driver.m.Init()
+	return driver
 }
 
-func (h *harness) send(msg tea.Msg) tea.Cmd {
-	_, cmd := h.m.Update(msg)
+func (h *harness) send(message tea.Msg) tea.Cmd {
+	_, cmd := h.m.Update(message)
 	return cmd
 }
 
 // press sends each key in turn, and returns what the last one asked for.
 func (h *harness) press(keys ...string) tea.Cmd {
 	var cmd tea.Cmd
-	for _, k := range keys {
-		cmd = h.send(keyPress(k))
+	for _, name := range keys {
+		cmd = h.send(keyPress(name))
 	}
 	return cmd
 }
 
 // typeText types s one character at a time.
-func (h *harness) typeText(s string) {
-	for _, r := range s {
-		h.send(tea.KeyPressMsg{Code: r, Text: string(r)})
+func (h *harness) typeText(text string) {
+	for _, char := range text {
+		h.send(tea.KeyPressMsg{Code: char, Text: string(char)})
 	}
 }
 
-func keyPress(k string) tea.KeyPressMsg {
+func keyPress(name string) tea.KeyPressMsg {
 	special := map[string]tea.KeyPressMsg{
 		"enter":     {Code: tea.KeyEnter},
 		"esc":       {Code: tea.KeyEscape},
@@ -152,12 +152,12 @@ func keyPress(k string) tea.KeyPressMsg {
 		"left":      {Code: tea.KeyLeft},
 		"right":     {Code: tea.KeyRight},
 	}
-	if msg, ok := special[k]; ok {
-		return msg
+	if pressed, ok := special[name]; ok {
+		return pressed
 	}
-	r := []rune(k)
-	Expect(r).To(HaveLen(1), "not a key the harness knows: %q", k)
-	return tea.KeyPressMsg{Code: r[0], Text: k}
+	runes := []rune(name)
+	Expect(runes).To(HaveLen(1), "not a key the harness knows: %q", name)
+	return tea.KeyPressMsg{Code: runes[0], Text: name}
 }
 
 // lookup is the most recent run started with exactly args.
@@ -174,14 +174,14 @@ func (h *harness) lookup(args ...string) RunID {
 }
 
 // finish ends the run started with args, as the runner would report it.
-func (h *harness) finish(res Result, args ...string) tea.Cmd {
+func (h *harness) finish(result Result, args ...string) tea.Cmd {
 	GinkgoHelper()
-	return h.finishID(h.lookup(args...), res)
+	return h.finishID(h.lookup(args...), result)
 }
 
-func (h *harness) finishID(id RunID, res Result) tea.Cmd {
+func (h *harness) finishID(id RunID, result Result) tea.Cmd {
 	h.done[id] = true
-	return h.send(runEventMsg{ID: id, State: RunDone, Invocation: h.r.invocation(id), At: h.now, Result: res})
+	return h.send(runEventMsg{ID: id, State: RunDone, Invocation: h.r.invocation(id), At: h.now, Result: result})
 }
 
 // wait lets the clock run past the moment a dialog starts taking keys.
@@ -228,23 +228,27 @@ func msgsOf(cmd tea.Cmd) []tea.Msg {
 	got := make(chan tea.Msg, 1)
 	go func() { got <- cmd() }()
 	select {
-	case msg := <-got:
-		if batch, isBatch := msg.(tea.BatchMsg); isBatch {
-			var all []tea.Msg
-			for _, c := range batch {
-				all = append(all, msgsOf(c)...)
-			}
-			return all
+	case message := <-got:
+		if batch, isBatch := message.(tea.BatchMsg); isBatch {
+			return msgsOfBatch(batch)
 		}
-		return []tea.Msg{msg}
+		return []tea.Msg{message}
 	case <-time.After(50 * time.Millisecond):
 		return nil
 	}
 }
 
+func msgsOfBatch(batch tea.BatchMsg) []tea.Msg {
+	var all []tea.Msg
+	for _, batched := range batch {
+		all = append(all, msgsOf(batched)...)
+	}
+	return all
+}
+
 func quits(cmd tea.Cmd) bool {
-	return slices.ContainsFunc(msgsOf(cmd), func(m tea.Msg) bool {
-		_, isQuit := m.(tea.QuitMsg)
+	return slices.ContainsFunc(msgsOf(cmd), func(message tea.Msg) bool {
+		_, isQuit := message.(tea.QuitMsg)
 		return isQuit
 	})
 }
@@ -252,10 +256,10 @@ func quits(cmd tea.Cmd) bool {
 // clipboard is what cmd put on the clipboard, "" if nothing. Bubble Tea's message
 // for it is unexported, and is a string underneath.
 func clipboard(cmd tea.Cmd) string {
-	for _, m := range msgsOf(cmd) {
-		v := reflect.ValueOf(m)
-		if v.Kind() == reflect.String && strings.Contains(v.Type().String(), "setClipboard") {
-			return v.String()
+	for _, message := range msgsOf(cmd) {
+		value := reflect.ValueOf(message)
+		if value.Kind() == reflect.String && strings.Contains(value.Type().String(), "setClipboard") {
+			return value.String()
 		}
 	}
 	return ""
@@ -289,8 +293,8 @@ func (h *harness) pump(cmd tea.Cmd) {
 			return
 		}
 		var next []tea.Cmd
-		for _, msg := range msgs {
-			next = append(next, h.send(msg))
+		for _, message := range msgs {
+			next = append(next, h.send(message))
 		}
 		cmd = tea.Batch(next...)
 	}
@@ -300,8 +304,8 @@ func (h *harness) pump(cmd tea.Cmd) {
 func (h *harness) search(query string) {
 	GinkgoHelper()
 	h.pump(h.press("/"))
-	for _, r := range query {
-		h.pump(h.send(tea.KeyPressMsg{Code: r, Text: string(r)}))
+	for _, char := range query {
+		h.pump(h.send(tea.KeyPressMsg{Code: char, Text: string(char)}))
 	}
 }
 
@@ -311,8 +315,8 @@ func (h *harness) files() []string {
 	entries, err := os.ReadDir(h.tmp)
 	Expect(err).NotTo(HaveOccurred())
 	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		names = append(names, e.Name())
+	for _, entry := range entries {
+		names = append(names, entry.Name())
 	}
 	return names
 }
@@ -328,9 +332,9 @@ type fakeEditor struct {
 // terminal over instead.
 type editorOpened struct{}
 
-func (e *fakeEditor) exec(c *exec.Cmd, fn tea.ExecCallback) tea.Cmd {
-	e.cmds = append(e.cmds, c)
-	e.callbacks = append(e.callbacks, fn)
+func (e *fakeEditor) exec(command *exec.Cmd, callback tea.ExecCallback) tea.Cmd {
+	e.cmds = append(e.cmds, command)
+	e.callbacks = append(e.callbacks, callback)
 	return func() tea.Msg { return editorOpened{} }
 }
 
@@ -349,8 +353,8 @@ func (h *harness) editorExits(content []byte, err error) tea.Cmd {
 	if content != nil {
 		Expect(os.WriteFile(path, content, 0o600)).To(Succeed())
 	}
-	fn := h.editor.callbacks[len(h.editor.callbacks)-1]
-	return h.send(fn(err))
+	callback := h.editor.callbacks[len(h.editor.callbacks)-1]
+	return h.send(callback(err))
 }
 
 // The operations the fake catalog lists.
