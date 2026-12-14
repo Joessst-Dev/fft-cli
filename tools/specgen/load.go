@@ -70,61 +70,72 @@ func load(path string) ([]operation, error) {
 	seen := make(map[string]string)
 
 	for _, tmpl := range sortedKeys(doc.Paths.Map()) {
-		item := doc.Paths.Value(tmpl)
-
-		for _, method := range sortedKeys(item.Operations()) {
-			src := item.Operations()[method]
-			if src.OperationID == "" {
-				return nil, fmt.Errorf("%s %s has no operationId", method, tmpl)
-			}
-			// An operationId is the name `fft api <id>` takes, so a duplicate would
-			// make one of the two unreachable. Fail the build rather than pick.
-			if before, dup := seen[src.OperationID]; dup {
-				return nil, fmt.Errorf("operationId %q is used by both %s and %s %s",
-					src.OperationID, before, method, tmpl)
-			}
-			seen[src.OperationID] = method + " " + tmpl
-
-			// A path-level parameter applies to every operation on the path, and the
-			// operation may override it by name+in (OpenAPI 3.0 §4.7.9.1).
-			params, err := loadParams(merge(item.Parameters, src.Parameters))
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", src.OperationID, err)
-			}
-
-			sample, err := syn.body(src.RequestBody)
-			if err != nil {
-				return nil, fmt.Errorf("%s: synthesize the request body: %w", src.OperationID, err)
-			}
-
-			response, err := syn.response(src.Responses)
-			if err != nil {
-				return nil, fmt.Errorf("%s: synthesize the response body: %w", src.OperationID, err)
-			}
-
-			paged, itemsKey := pagedList(method, params, src.Responses)
-
-			ops = append(ops, operation{
-				ID:             src.OperationID,
-				Method:         method,
-				Path:           tmpl,
-				Tags:           append([]string(nil), src.Tags...),
-				Summary:        prose(src.Summary),
-				Description:    prose(src.Description),
-				Permissions:    permissions(src.Extensions),
-				Params:         params,
-				HasBody:        src.RequestBody != nil,
-				BodyRequired:   src.RequestBody != nil && src.RequestBody.Value != nil && src.RequestBody.Value.Required,
-				SampleBody:     sample,
-				SampleResponse: response,
-				Deprecated:     src.Deprecated,
-				Paged:          paged,
-				ItemsKey:       itemsKey,
-			})
+		pathOps, err := loadPath(syn, tmpl, doc.Paths.Value(tmpl), seen)
+		if err != nil {
+			return nil, err
 		}
+		ops = append(ops, pathOps...)
 	}
 
-	slices.SortFunc(ops, func(a, b operation) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(ops, func(left, right operation) int { return cmp.Compare(left.ID, right.ID) })
+	return ops, nil
+}
+
+// loadPath flattens the operations on the path tmpl, in method order. seen maps
+// every operationId loaded so far to the method and path that declared it.
+func loadPath(syn *synthesizer, tmpl string, item *openapi3.PathItem, seen map[string]string) ([]operation, error) {
+	var ops []operation
+
+	for _, method := range sortedKeys(item.Operations()) {
+		definition := item.Operations()[method]
+		if definition.OperationID == "" {
+			return nil, fmt.Errorf("%s %s has no operationId", method, tmpl)
+		}
+		// An operationId is the name `fft api <id>` takes, so a duplicate would
+		// make one of the two unreachable. Fail the build rather than pick.
+		if before, dup := seen[definition.OperationID]; dup {
+			return nil, fmt.Errorf("operationId %q is used by both %s and %s %s",
+				definition.OperationID, before, method, tmpl)
+		}
+		seen[definition.OperationID] = method + " " + tmpl
+
+		// A path-level parameter applies to every operation on the path, and the
+		// operation may override it by name+in (OpenAPI 3.0 §4.7.9.1).
+		params, err := loadParams(merge(item.Parameters, definition.Parameters))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", definition.OperationID, err)
+		}
+
+		sample, err := syn.body(definition.RequestBody)
+		if err != nil {
+			return nil, fmt.Errorf("%s: synthesize the request body: %w", definition.OperationID, err)
+		}
+
+		response, err := syn.response(definition.Responses)
+		if err != nil {
+			return nil, fmt.Errorf("%s: synthesize the response body: %w", definition.OperationID, err)
+		}
+
+		paged, itemsKey := pagedList(method, params, definition.Responses)
+
+		ops = append(ops, operation{
+			ID:             definition.OperationID,
+			Method:         method,
+			Path:           tmpl,
+			Tags:           append([]string(nil), definition.Tags...),
+			Summary:        prose(definition.Summary),
+			Description:    prose(definition.Description),
+			Permissions:    permissions(definition.Extensions),
+			Params:         params,
+			HasBody:        definition.RequestBody != nil,
+			BodyRequired:   definition.RequestBody != nil && definition.RequestBody.Value != nil && definition.RequestBody.Value.Required,
+			SampleBody:     sample,
+			SampleResponse: response,
+			Deprecated:     definition.Deprecated,
+			Paged:          paged,
+			ItemsKey:       itemsKey,
+		})
+	}
 	return ops, nil
 }
 
@@ -134,9 +145,9 @@ func load(path string) ([]operation, error) {
 func merge(pathLevel, opLevel openapi3.Parameters) openapi3.Parameters {
 	out := make(openapi3.Parameters, 0, len(pathLevel)+len(opLevel))
 
-	overridden := func(p *openapi3.Parameter) bool {
-		for _, o := range opLevel {
-			if o.Value != nil && o.Value.Name == p.Name && o.Value.In == p.In {
+	overridden := func(parameter *openapi3.Parameter) bool {
+		for _, override := range opLevel {
+			if override.Value != nil && override.Value.Name == parameter.Name && override.Value.In == parameter.In {
 				return true
 			}
 		}
@@ -158,12 +169,12 @@ func loadParams(refs openapi3.Parameters) ([]param, error) {
 	var out []param
 
 	for _, ref := range refs {
-		src := ref.Value
-		if src == nil {
+		definition := ref.Value
+		if definition == nil {
 			return nil, fmt.Errorf("parameter %q has no definition", ref.Ref)
 		}
 
-		switch src.In {
+		switch definition.In {
 		case openapi3.ParameterInPath, openapi3.ParameterInQuery, openapi3.ParameterInHeader:
 		default:
 			// A cookie parameter is not something fft sends. Dropping it silently would
@@ -171,29 +182,20 @@ func loadParams(refs openapi3.Parameters) ([]param, error) {
 			continue
 		}
 
-		p := param{
-			Name:        src.Name,
-			In:          src.In,
-			Required:    src.Required || src.In == openapi3.ParameterInPath,
+		flattened := param{
+			Name:        definition.Name,
+			In:          definition.In,
+			Required:    definition.Required || definition.In == openapi3.ParameterInPath,
 			Type:        "string",
-			Description: prose(src.Description),
+			Description: prose(definition.Description),
 		}
 
-		if s := src.Schema; s != nil && s.Value != nil {
-			p.Type = jsonType(s.Value)
-			p.Enum = enumStrings(s.Value.Enum)
-			p.Min, p.Max = bounds(s.Value)
-
-			if p.Type == "array" && s.Value.Items != nil && s.Value.Items.Value != nil {
-				p.Item = jsonType(s.Value.Items.Value)
-				if len(p.Enum) == 0 {
-					p.Enum = enumStrings(s.Value.Items.Value.Enum)
-				}
-			}
+		if schema := definition.Schema; schema != nil && schema.Value != nil {
+			applySchema(&flattened, schema.Value)
 		}
-		p.Explode = explode(src)
+		flattened.Explode = explode(definition)
 
-		out = append(out, p)
+		out = append(out, flattened)
 	}
 
 	rank := map[string]int{
@@ -210,6 +212,22 @@ func loadParams(refs openapi3.Parameters) ([]param, error) {
 	return out, nil
 }
 
+// applySchema fills in what a parameter's schema says about its type, its enum
+// and its bounds.
+func applySchema(flattened *param, schema *openapi3.Schema) {
+	flattened.Type = jsonType(schema)
+	flattened.Enum = enumStrings(schema.Enum)
+	flattened.Min, flattened.Max = bounds(schema)
+
+	if flattened.Type != "array" || schema.Items == nil || schema.Items.Value == nil {
+		return
+	}
+	flattened.Item = jsonType(schema.Items.Value)
+	if len(flattened.Enum) == 0 {
+		flattened.Enum = enumStrings(schema.Items.Value.Enum)
+	}
+}
+
 // explode is the parameter's effective explode: what it says, or what its style
 // implies when it says nothing.
 //
@@ -220,16 +238,16 @@ func loadParams(refs openapi3.Parameters) ([]param, error) {
 // `status` wants status=A,B and facility `status` wants status=A&status=B, and the
 // server does not complain about being given the other one, it just filters on
 // something else.
-func explode(p *openapi3.Parameter) bool {
-	if p.Explode != nil {
-		return *p.Explode
+func explode(parameter *openapi3.Parameter) bool {
+	if parameter.Explode != nil {
+		return *parameter.Explode
 	}
 
-	switch p.Style {
+	switch parameter.Style {
 	case "", "form":
 		// form (query) and simple (path/header) are the defaults for their locations;
 		// only form defaults to exploding.
-		return p.In == openapi3.ParameterInQuery
+		return parameter.In == openapi3.ParameterInQuery
 	case "spaceDelimited", "pipeDelimited", "deepObject":
 		return false
 	default:
@@ -239,13 +257,13 @@ func explode(p *openapi3.Parameter) bool {
 
 // jsonType names a schema's type the way [api.ParamType] spells it, defaulting to
 // string — a parameter the spec gave no type is one fft passes through untouched.
-func jsonType(s *openapi3.Schema) string {
-	if s.Type == nil {
+func jsonType(schema *openapi3.Schema) string {
+	if schema.Type == nil {
 		return "string"
 	}
-	for _, t := range []string{"array", "boolean", "integer", "number", "string"} {
-		if s.Type.Is(t) {
-			return t
+	for _, typeName := range []string{"array", "boolean", "integer", "number", "string"} {
+		if schema.Type.Is(typeName) {
+			return typeName
 		}
 	}
 	return "string"
@@ -255,12 +273,12 @@ func jsonType(s *openapi3.Schema) string {
 // not a scalar is not something a user can type, so it is dropped.
 func enumStrings(values []any) []string {
 	out := make([]string, 0, len(values))
-	for _, v := range values {
-		switch v := v.(type) {
+	for _, value := range values {
+		switch typed := value.(type) {
 		case string:
-			out = append(out, v)
+			out = append(out, typed)
 		case bool, float64, int, int64, json.Number:
-			out = append(out, fmt.Sprint(v))
+			out = append(out, fmt.Sprint(typed))
 		}
 	}
 	if len(out) == 0 {
@@ -298,32 +316,32 @@ func permissions(ext map[string]any) []string {
 // sortedKeys is the guard on codegen determinism: every walk over a map in this
 // program goes through it, because Go randomises map order and CI fails the build
 // on a diff.
-func sortedKeys[V any](m map[string]V) []string {
-	return slices.Sorted(maps.Keys(m))
+func sortedKeys[V any](table map[string]V) []string {
+	return slices.Sorted(maps.Keys(table))
 }
 
 // prose turns the spec's HTML into something a terminal can print: the descriptions
 // carry <a href> links and <br /> tags, which are noise in --help.
-func prose(s string) string {
-	s = breaks.ReplaceAllString(s, " ")
-	s = tags.ReplaceAllString(s, "")
-	s = strings.NewReplacer(
+func prose(text string) string {
+	text = breaks.ReplaceAllString(text, " ")
+	text = tags.ReplaceAllString(text, "")
+	text = strings.NewReplacer(
 		"&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#39;", "'", "&nbsp;", " ",
-	).Replace(s)
-	return strings.TrimSpace(space.ReplaceAllString(s, " "))
+	).Replace(text)
+	return strings.TrimSpace(space.ReplaceAllString(text, " "))
 }
 
 // bounds reads a numeric schema's minimum and maximum as the whole numbers a flag
 // can be checked against. A bound that is not a whole number is dropped rather than
 // rounded: a check fft cannot state exactly would refuse a value the API accepts.
-func bounds(s *openapi3.Schema) (lo, hi int) {
-	whole := func(f *float64) int {
-		if f == nil || *f != float64(int(*f)) {
+func bounds(schema *openapi3.Schema) (minimum, maximum int) {
+	whole := func(bound *float64) int {
+		if bound == nil || *bound != float64(int(*bound)) {
 			return 0
 		}
-		return int(*f)
+		return int(*bound)
 	}
-	return whole(s.Min), whole(s.Max)
+	return whole(schema.Min), whole(schema.Max)
 }
 
 // pagedList recognises the GET lists fft can page with startAfterId, and names the
@@ -340,27 +358,15 @@ func pagedList(method string, params []param, responses *openapi3.Responses) (bo
 		return false, ""
 	}
 
-	var after, size bool
-	for _, p := range params {
-		if p.In != openapi3.ParameterInQuery {
-			continue
-		}
-		switch {
-		case p.Name == "startAfterId" && p.Type == "string":
-			after = true
-		case p.Name == "size" && (p.Type == "integer" || p.Type == "number"):
-			size = true
-		}
-	}
-	if !after || !size {
+	if !pagesByStartAfterID(params) {
 		return false, ""
 	}
 
-	ok := responses.Value("200")
-	if ok == nil || ok.Value == nil {
+	success := responses.Value("200")
+	if success == nil || success.Value == nil {
 		return false, ""
 	}
-	media := ok.Value.Content.Get(contentTypeJSON)
+	media := success.Value.Content.Get(contentTypeJSON)
 	if media == nil || media.Schema == nil || media.Schema.Value == nil {
 		return false, ""
 	}
@@ -370,18 +376,46 @@ func pagedList(method string, params []param, responses *openapi3.Responses) (bo
 		return true, ""
 	}
 
+	key, ok := envelopeKey(schema)
+	if !ok {
+		return false, ""
+	}
+	return true, key
+}
+
+// pagesByStartAfterID reports whether params hold both of the query parameters
+// the GET lists page with: a string startAfterId and a numeric size.
+func pagesByStartAfterID(params []param) bool {
+	var after, size bool
+	for _, parameter := range params {
+		if parameter.In != openapi3.ParameterInQuery {
+			continue
+		}
+		switch {
+		case parameter.Name == "startAfterId" && parameter.Type == "string":
+			after = true
+		case parameter.Name == "size" && (parameter.Type == "integer" || parameter.Type == "number"):
+			size = true
+		}
+	}
+	return after && size
+}
+
+// envelopeKey names the one array property of a {"<key>": [...], "total": n}
+// envelope. The second result is false for any other shape.
+func envelopeKey(schema *openapi3.Schema) (string, bool) {
 	var key string
 	for name, prop := range schema.Properties {
 		if prop.Value == nil || prop.Value.Type == nil || !prop.Value.Type.Is("array") {
 			continue
 		}
 		if key != "" {
-			return false, ""
+			return "", false
 		}
 		key = name
 	}
 	if key == "" || schema.Properties["total"] == nil {
-		return false, ""
+		return "", false
 	}
-	return true, key
+	return key, true
 }

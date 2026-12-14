@@ -31,18 +31,18 @@ func main() {
 }
 
 func run(args []string) error {
-	fs := flag.NewFlagSet("specgen", flag.ContinueOnError)
+	flags := flag.NewFlagSet("specgen", flag.ContinueOnError)
 
 	var (
-		spec = fs.String("spec", "", "path to the OpenAPI spec (required)")
-		out  = fs.String("out", "", "path to the Go file to write (required)")
-		pkg  = fs.String("package", "api", "package name of the generated file")
+		spec = flags.String("spec", "", "path to the OpenAPI spec (required)")
+		out  = flags.String("out", "", "path to the Go file to write (required)")
+		pkg  = flags.String("package", "api", "package name of the generated file")
 	)
-	if err := fs.Parse(args); err != nil {
+	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *spec == "" || *out == "" {
-		fs.Usage()
+		flags.Usage()
 		return fmt.Errorf("-spec and -out are both required")
 	}
 
@@ -51,13 +51,13 @@ func run(args []string) error {
 		return fmt.Errorf("read %s: %w", *spec, err)
 	}
 
-	src, err := render(*pkg, *spec, ops)
+	source, err := render(*pkg, *spec, ops)
 	if err != nil {
 		return fmt.Errorf("render %s: %w", *out, err)
 	}
 
 	// 0644: this is source code, checked in and read by everyone who builds.
-	if err := os.WriteFile(*out, src, 0o644); err != nil {
+	if err := os.WriteFile(*out, source, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", *out, err)
 	}
 
