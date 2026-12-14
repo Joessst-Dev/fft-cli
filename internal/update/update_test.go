@@ -32,24 +32,24 @@ type github struct {
 // fakeGitHub answers every request with handler, and counts them — the only way
 // to prove that a fresh cache made no request *at all*.
 func fakeGitHub(handler http.HandlerFunc) *github {
-	g := &github{}
+	fake := &github{}
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		g.requests = append(g.requests, r.Clone(r.Context()))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fake.requests = append(fake.requests, r.Clone(r.Context()))
 		handler(w, r)
 	}))
-	DeferCleanup(srv.Close)
+	DeferCleanup(server.Close)
 
-	g.url = srv.URL
-	return g
+	fake.url = server.URL
+	return fake
 }
 
 // deadURL is a URL nothing is listening on: a server started and then stopped,
 // so its port is real and its refusal is the one a laptop on a plane gets.
 func deadURL() string {
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	srv.Close()
-	return srv.URL
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.Close()
+	return server.URL
 }
 
 // releaseJSON is GitHub's answer for a repository whose latest release is tag.
@@ -108,10 +108,10 @@ var _ = Describe("update.Checker", func() {
 	}
 
 	// writeCache puts a cache file in place, as a previous run would have left it.
-	writeCache := func(s update.State) {
+	writeCache := func(state update.State) {
 		GinkgoHelper()
 		Expect(os.MkdirAll(filepath.Dir(cachePath), 0o700)).To(Succeed())
-		data, err := json.Marshal(s)
+		data, err := json.Marshal(state)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.WriteFile(cachePath, data, 0o600)).To(Succeed())
 	}
@@ -122,18 +122,21 @@ var _ = Describe("update.Checker", func() {
 		data, err := os.ReadFile(cachePath)
 		Expect(err).NotTo(HaveOccurred(), "no cache file was written")
 
-		var s update.State
-		Expect(json.Unmarshal(data, &s)).To(Succeed())
-		return s
+		var state update.State
+		Expect(json.Unmarshal(data, &state)).To(Succeed())
+		return state
 	}
 
 	Describe("Cached", func() {
 		When("the cache was written less than 24 hours ago", func() {
 			It("is fresh, so that no request is ever made", func() {
+				// given
 				writeCache(update.State{CheckedAt: now.Add(-23 * time.Hour), LatestVersion: "v1.3.0"})
 
+				// when
 				state, fresh := checker("v1.2.1", "http://127.0.0.1:1").Cached()
 
+				// then
 				Expect(fresh).To(BeTrue())
 				Expect(state.LatestVersion).To(Equal("v1.3.0"))
 			})
@@ -141,18 +144,23 @@ var _ = Describe("update.Checker", func() {
 
 		When("the cache is older than 24 hours", func() {
 			It("is stale", func() {
+				// given
 				writeCache(update.State{CheckedAt: now.Add(-25 * time.Hour), LatestVersion: "v1.3.0"})
 
+				// when
 				_, fresh := checker("v1.2.1", "http://127.0.0.1:1").Cached()
 
+				// then
 				Expect(fresh).To(BeFalse())
 			})
 		})
 
 		When("there is no cache file", func() {
 			It("is not fresh, and reports no version", func() {
+				// when
 				state, fresh := checker("v1.2.1", "http://127.0.0.1:1").Cached()
 
+				// then
 				Expect(fresh).To(BeFalse())
 				Expect(state).To(Equal(update.State{}))
 			})
@@ -160,21 +168,27 @@ var _ = Describe("update.Checker", func() {
 
 		When("the cache file is corrupt", func() {
 			It("is not fresh: a cache we cannot read is one we do not have", func() {
+				// given
 				Expect(os.MkdirAll(filepath.Dir(cachePath), 0o700)).To(Succeed())
 				Expect(os.WriteFile(cachePath, []byte("{not json"), 0o600)).To(Succeed())
 
+				// when
 				_, fresh := checker("v1.2.1", "http://127.0.0.1:1").Cached()
 
+				// then
 				Expect(fresh).To(BeFalse())
 			})
 		})
 
 		When("the cache was stamped in the future", func() {
 			It("is not fresh: a clock that jumped must not silence the check forever", func() {
+				// given
 				writeCache(update.State{CheckedAt: now.Add(72 * time.Hour), LatestVersion: "v1.3.0"})
 
+				// when
 				_, fresh := checker("v1.2.1", "http://127.0.0.1:1").Cached()
 
+				// then
 				Expect(fresh).To(BeFalse())
 			})
 		})
@@ -182,15 +196,17 @@ var _ = Describe("update.Checker", func() {
 
 	Describe("Refresh", func() {
 		When("GitHub answers with a release", func() {
-			var gh *github
+			var fake *github
 
 			BeforeEach(func() {
-				gh = fakeGitHub(releaseJSON("v1.3.0"))
+				fake = fakeGitHub(releaseJSON("v1.3.0"))
 			})
 
 			It("reports the release it was told about", func() {
-				state, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				state, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				Expect(err).NotTo(HaveOccurred())
 				Expect(state.LatestVersion).To(Equal("v1.3.0"))
 				Expect(state.URL).To(ContainSubstring("releases/tag/v1.3.0"))
@@ -198,27 +214,34 @@ var _ = Describe("update.Checker", func() {
 			})
 
 			It("rewrites the cache, so that the next run needs no request", func() {
+				// given
 				writeCache(update.State{CheckedAt: now.Add(-25 * time.Hour), LatestVersion: "v1.2.0"})
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
-				Expect(err).NotTo(HaveOccurred())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
+				Expect(err).NotTo(HaveOccurred())
 				Expect(readCache().LatestVersion).To(Equal("v1.3.0"))
 				Expect(readCache().CheckedAt).To(Equal(now))
 			})
 
 			It("writes the cache 0600, in a 0700 directory", func() {
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
-				Expect(err).NotTo(HaveOccurred())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
+				Expect(err).NotTo(HaveOccurred())
 				testsupport.ExpectOwnerOnlyFile(cachePath)
 				testsupport.ExpectOwnerOnlyDir(filepath.Dir(cachePath))
 			})
 
 			It("leaves no temporary file behind: the write is a rename, not a truncate", func() {
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
-				Expect(err).NotTo(HaveOccurred())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
+				Expect(err).NotTo(HaveOccurred())
 				entries, err := os.ReadDir(filepath.Dir(cachePath))
 				Expect(err).NotTo(HaveOccurred())
 				Expect(entries).To(HaveLen(1))
@@ -226,43 +249,53 @@ var _ = Describe("update.Checker", func() {
 			})
 
 			It("identifies itself to GitHub, which asks callers to", func() {
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
-				Expect(err).NotTo(HaveOccurred())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
-				Expect(gh.requests).To(HaveLen(1))
-				Expect(gh.requests[0].Method).To(Equal(http.MethodGet))
-				Expect(gh.requests[0].Header.Get("User-Agent")).To(Equal("fft/v1.2.1"))
-				Expect(gh.requests[0].Header.Get("Accept")).To(Equal("application/vnd.github+json"))
+				// then
+				Expect(err).NotTo(HaveOccurred())
+				Expect(fake.requests).To(HaveLen(1))
+				Expect(fake.requests[0].Method).To(Equal(http.MethodGet))
+				Expect(fake.requests[0].Header.Get("User-Agent")).To(Equal("fft/v1.2.1"))
+				Expect(fake.requests[0].Header.Get("Accept")).To(Equal("application/vnd.github+json"))
 			})
 
 			It("sends no credentials: the check is unauthenticated", func() {
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
-				Expect(err).NotTo(HaveOccurred())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
-				Expect(gh.requests[0].Header).NotTo(HaveKey("Authorization"))
+				// then
+				Expect(err).NotTo(HaveOccurred())
+				Expect(fake.requests[0].Header).NotTo(HaveKey("Authorization"))
 			})
 
 			It("ignores a fresh cache — that is what makes it the forced check", func() {
+				// given
 				writeCache(update.State{CheckedAt: now, LatestVersion: "v1.2.1"})
 
-				state, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				state, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				Expect(err).NotTo(HaveOccurred())
 				Expect(state.LatestVersion).To(Equal("v1.3.0"))
-				Expect(gh.requests).To(HaveLen(1))
+				Expect(fake.requests).To(HaveLen(1))
 			})
 		})
 
 		DescribeTable("when GitHub says no",
 			func(status int, body string) {
-				gh := fakeGitHub(func(w http.ResponseWriter, _ *http.Request) {
+				// given
+				fake := fakeGitHub(func(w http.ResponseWriter, _ *http.Request) {
 					w.WriteHeader(status)
 					_, err := w.Write([]byte(body))
 					Expect(err).NotTo(HaveOccurred())
 				})
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				Expect(err).To(HaveOccurred())
 
 				// The stamp is the whole point: without it, a repository with no
@@ -282,10 +315,13 @@ var _ = Describe("update.Checker", func() {
 			// needs and does not have. It is nothing of the kind — the budget belongs
 			// to the IP address, not to fft, and it refills on its own.
 			It("names the limit and when it lifts, instead of 'Forbidden'", func() {
-				gh := fakeGitHub(refusal(http.StatusForbidden, exhausted()))
+				// given
+				fake := fakeGitHub(refusal(http.StatusForbidden, exhausted()))
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				Expect(err).To(MatchError(ContainSubstring("rate limiting this IP address")))
 				Expect(err).To(MatchError(ContainSubstring("60 unauthenticated requests an hour")))
 				Expect(err).To(MatchError(ContainSubstring("resets in 43m")))
@@ -293,10 +329,13 @@ var _ = Describe("update.Checker", func() {
 			})
 
 			It("carries the hint that names whose budget it actually is", func() {
-				gh := fakeGitHub(refusal(http.StatusForbidden, exhausted()))
+				// given
+				fake := fakeGitHub(refusal(http.StatusForbidden, exhausted()))
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				var updateErr *update.Error
 				Expect(errors.As(err, &updateErr)).To(BeTrue())
 				Expect(updateErr.RateLimited()).To(BeTrue())
@@ -306,38 +345,47 @@ var _ = Describe("update.Checker", func() {
 			})
 
 			It("reads a 429 the same way: it is the same limit, one status over", func() {
-				gh := fakeGitHub(refusal(http.StatusTooManyRequests, exhausted()))
+				// given
+				fake := fakeGitHub(refusal(http.StatusTooManyRequests, exhausted()))
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				Expect(err).To(MatchError(ContainSubstring("rate limiting this IP address")))
 			})
 
 			It("takes a 429 at its word, counter or no counter", func() {
+				// given
 				// The secondary limit — the one that watches the pace of requests
 				// rather than their count — answers 429 with the hourly counter
 				// untouched. Requiring a spent counter here would report it as a bare
 				// "429 Too Many Requests": #157's failure mode, one status over.
-				gh := fakeGitHub(refusal(http.StatusTooManyRequests, map[string]string{
+				fake := fakeGitHub(refusal(http.StatusTooManyRequests, map[string]string{
 					"X-RateLimit-Limit":     "60",
 					"X-RateLimit-Remaining": "57",
 					"Retry-After":           "90",
 				}))
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				Expect(err).To(MatchError(ContainSubstring("rate limiting this IP address")))
 				Expect(err).To(MatchError(ContainSubstring("resets in 2m")))
 			})
 
 			It("falls back to Retry-After when GitHub named no reset", func() {
+				// given
 				headers := exhausted()
 				delete(headers, "X-RateLimit-Reset")
 				headers["Retry-After"] = "120"
-				gh := fakeGitHub(refusal(http.StatusForbidden, headers))
+				fake := fakeGitHub(refusal(http.StatusForbidden, headers))
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				Expect(err).To(MatchError(ContainSubstring("resets in 2m")))
 			})
 
@@ -345,13 +393,16 @@ var _ = Describe("update.Checker", func() {
 				// The mistake in the other direction: GitHub really can say no for a
 				// reason of its own, and calling that a rate limit would send the user
 				// away to wait for a reset that is not coming.
-				gh := fakeGitHub(refusal(http.StatusForbidden, map[string]string{
+				// given
+				fake := fakeGitHub(refusal(http.StatusForbidden, map[string]string{
 					"X-RateLimit-Limit":     "60",
 					"X-RateLimit-Remaining": "57",
 				}))
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				Expect(err).To(MatchError(ContainSubstring("403 Forbidden")))
 				Expect(err).NotTo(MatchError(ContainSubstring("rate limit")))
 
@@ -362,57 +413,72 @@ var _ = Describe("update.Checker", func() {
 			})
 
 			It("invents no reset time when GitHub named none", func() {
-				gh := fakeGitHub(refusal(http.StatusForbidden, map[string]string{
+				// given
+				fake := fakeGitHub(refusal(http.StatusForbidden, map[string]string{
 					"X-RateLimit-Remaining": "0",
 				}))
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				Expect(err).To(MatchError(ContainSubstring("rate limiting this IP address")))
 				Expect(err).NotTo(MatchError(ContainSubstring("resets")))
 				Expect(err).NotTo(MatchError(ContainSubstring("unauthenticated requests an hour")))
 			})
 
 			It("drops the countdown when the reset header is not a time", func() {
+				// given
 				headers := exhausted()
 				headers["X-RateLimit-Reset"] = "soon"
-				gh := fakeGitHub(refusal(http.StatusForbidden, headers))
+				fake := fakeGitHub(refusal(http.StatusForbidden, headers))
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				Expect(err).To(MatchError(ContainSubstring("60 unauthenticated requests an hour")))
 				Expect(err).NotTo(MatchError(ContainSubstring("resets")))
 			})
 
 			It("says 'under a minute' rather than counting seconds", func() {
+				// given
 				headers := exhausted()
 				headers["X-RateLimit-Reset"] = strconv.FormatInt(now.Add(20*time.Second).Unix(), 10)
-				gh := fakeGitHub(refusal(http.StatusForbidden, headers))
+				fake := fakeGitHub(refusal(http.StatusForbidden, headers))
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				Expect(err).To(MatchError(ContainSubstring("resets in under a minute")))
 			})
 
 			It("reports a reset further out than the window itself, rather than hiding it", func() {
+				// given
 				// Only a local clock that disagrees with GitHub's puts the reset more
 				// than an hour away, since the window *is* an hour. Saying what the
 				// header said beats inventing a number fft finds more plausible.
 				headers := exhausted()
 				headers["X-RateLimit-Reset"] = strconv.FormatInt(now.Add(65*time.Minute).Unix(), 10)
-				gh := fakeGitHub(refusal(http.StatusForbidden, headers))
+				fake := fakeGitHub(refusal(http.StatusForbidden, headers))
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				Expect(err).To(MatchError(ContainSubstring("resets in 1h5m")))
 			})
 
 			It("stamps the cache, like every other answer that is not one", func() {
-				gh := fakeGitHub(refusal(http.StatusForbidden, exhausted()))
+				// given
+				fake := fakeGitHub(refusal(http.StatusForbidden, exhausted()))
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
+
+				// then
 				Expect(err).To(HaveOccurred())
-
 				Expect(readCache().CheckedAt).To(Equal(now))
 			})
 		})
@@ -422,27 +488,35 @@ var _ = Describe("update.Checker", func() {
 			// to whatever is reading it: fft is fine, GitHub had no answer, ask later.
 			// Exit 1 told a script nothing at all.
 			It("is Unavailable for a status GitHub refused with", func() {
-				gh := fakeGitHub(refusal(http.StatusForbidden, exhausted()))
+				// given
+				fake := fakeGitHub(refusal(http.StatusForbidden, exhausted()))
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				Expect(exitcode.FromError(err)).To(Equal(exitcode.Unavailable))
 			})
 
 			It("is Unavailable when there is no network at all", func() {
+				// when
 				_, err := checker("v1.2.1", deadURL()).Refresh(context.Background())
 
+				// then
 				Expect(exitcode.FromError(err)).To(Equal(exitcode.Unavailable))
 			})
 
 			It("is Unavailable when the answer is not a release", func() {
-				gh := fakeGitHub(func(w http.ResponseWriter, _ *http.Request) {
+				// given
+				fake := fakeGitHub(func(w http.ResponseWriter, _ *http.Request) {
 					_, err := w.Write([]byte(`<html>`))
 					Expect(err).NotTo(HaveOccurred())
 				})
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
 				Expect(exitcode.FromError(err)).To(Equal(exitcode.Unavailable))
 			})
 
@@ -450,21 +524,26 @@ var _ = Describe("update.Checker", func() {
 				// The regression guard on Unwrap: exitcode.FromError asks about
 				// context.Canceled before it asks the error for its own code, and a
 				// wrapper that hid the cause would turn every Ctrl-C into an exit 9.
-				gh := fakeGitHub(releaseJSON("v1.3.0"))
+				// given
+				fake := fakeGitHub(releaseJSON("v1.3.0"))
 
 				ctx, cancel := context.WithCancel(context.Background())
 				cancel()
 
-				_, err := checker("v1.2.1", gh.url).Refresh(ctx)
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(ctx)
 
+				// then
 				Expect(exitcode.FromError(err)).To(Equal(exitcode.Interrupted))
 			})
 		})
 
 		When("the network is not there", func() {
 			It("fails, and still stamps the cache so that we do not ask again today", func() {
+				// when
 				_, err := checker("v1.2.1", deadURL()).Refresh(context.Background())
 
+				// then
 				Expect(err).To(HaveOccurred())
 				Expect(readCache().CheckedAt).To(Equal(now))
 			})
@@ -472,19 +551,22 @@ var _ = Describe("update.Checker", func() {
 
 		When("a previous check knew of a release and this one fails", func() {
 			It("keeps the release it knew about: old information is not wrong information", func() {
+				// given
 				writeCache(update.State{
 					CheckedAt:     now.Add(-25 * time.Hour),
 					LatestVersion: "v1.3.0",
 					URL:           "https://example.com/v1.3.0",
 				})
 
-				gh := fakeGitHub(func(w http.ResponseWriter, _ *http.Request) {
+				fake := fakeGitHub(func(w http.ResponseWriter, _ *http.Request) {
 					w.WriteHeader(http.StatusForbidden)
 				})
 
-				_, err := checker("v1.2.1", gh.url).Refresh(context.Background())
-				Expect(err).To(HaveOccurred())
+				// when
+				_, err := checker("v1.2.1", fake.url).Refresh(context.Background())
 
+				// then
+				Expect(err).To(HaveOccurred())
 				Expect(readCache().LatestVersion).To(Equal("v1.3.0"))
 				Expect(readCache().URL).To(Equal("https://example.com/v1.3.0"))
 				Expect(readCache().CheckedAt).To(Equal(now))
@@ -493,7 +575,8 @@ var _ = Describe("update.Checker", func() {
 
 		When("GitHub is slower than the caller allows", func() {
 			It("gives up when the context does", func() {
-				gh := fakeGitHub(func(w http.ResponseWriter, r *http.Request) {
+				// given
+				fake := fakeGitHub(func(w http.ResponseWriter, r *http.Request) {
 					<-r.Context().Done()
 				})
 
@@ -501,11 +584,14 @@ var _ = Describe("update.Checker", func() {
 				DeferCleanup(cancel)
 
 				done := make(chan error, 1)
+
+				// when
 				go func() {
-					_, err := checker("v1.2.1", gh.url).Refresh(ctx)
+					_, err := checker("v1.2.1", fake.url).Refresh(ctx)
 					done <- err
 				}()
 
+				// then
 				Eventually(done, time.Second).Should(Receive(HaveOccurred()))
 			})
 		})
@@ -514,9 +600,14 @@ var _ = Describe("update.Checker", func() {
 	Describe("Notice", func() {
 		DescribeTable("what it tells the user",
 			func(current, latest, expected string) {
-				c := checker(current, "http://127.0.0.1:1")
+				// given
+				versionChecker := checker(current, "http://127.0.0.1:1")
 
-				Expect(c.Notice(update.State{LatestVersion: latest})).To(Equal(expected))
+				// when
+				notice := versionChecker.Notice(update.State{LatestVersion: latest})
+
+				// then
+				Expect(notice).To(Equal(expected))
 			},
 			Entry("a newer release is out",
 				"v1.2.1", "v1.3.0",
@@ -532,7 +623,11 @@ var _ = Describe("update.Checker", func() {
 
 		DescribeTable("the upgrade it names goes by where fft lives",
 			func(exe, expected string) {
-				Expect(update.UpgradeHint(exe)).To(Equal(expected))
+				// when
+				hint := update.UpgradeHint(exe)
+
+				// then
+				Expect(hint).To(Equal(expected))
 			},
 			Entry("a Homebrew cask on Apple silicon",
 				"/opt/homebrew/Caskroom/fft/1.2.1/fft", "brew upgrade fft"),
@@ -556,27 +651,38 @@ var _ = Describe("update.Checker", func() {
 		)
 
 		It("names the upgrade command it was given", func() {
-			c := update.New("v1.2.1", cachePath, update.WithUpgradeHint("scoop update fft"))
+			// given
+			versionChecker := update.New("v1.2.1", cachePath, update.WithUpgradeHint("scoop update fft"))
 
-			Expect(c.Notice(update.State{LatestVersion: "v1.3.0"})).To(Equal(
+			// when
+			notice := versionChecker.Notice(update.State{LatestVersion: "v1.3.0"})
+
+			// then
+			Expect(notice).To(Equal(
 				"⚡ fft v1.3.0 is available (you have v1.2.1) — scoop update fft"))
 		})
 	})
 
 	Describe("Newer", func() {
 		It("compares versions numerically: v1.10.0 is newer than v1.9.0", func() {
+			// given
 			// The bug this exists to prevent: "v1.10.0" < "v1.9.0" as *strings*,
 			// because '1' sorts before '9'. A string comparison would tell a user on
 			// v1.10.0 to downgrade, and would never tell a user on v1.9.0 to upgrade.
 			Expect("v1.10.0" < "v1.9.0").To(BeTrue(), "the premise of this spec")
 
+			// when / then
 			Expect(update.Newer("v1.9.0", "v1.10.0")).To(BeTrue())
 			Expect(update.Newer("v1.10.0", "v1.9.0")).To(BeFalse())
 		})
 
 		DescribeTable("whether latest is newer than current",
 			func(current, latest string, expected bool) {
-				Expect(update.Newer(current, latest)).To(Equal(expected))
+				// when
+				newer := update.Newer(current, latest)
+
+				// then
+				Expect(newer).To(Equal(expected))
 			},
 			Entry("a newer patch", "v1.2.1", "v1.2.2", true),
 			Entry("a newer minor", "v1.2.1", "v1.3.0", true),
@@ -593,18 +699,29 @@ var _ = Describe("update.Checker", func() {
 
 	Describe("DefaultCachePath", func() {
 		It("honours XDG_CACHE_HOME", func() {
+			// given
 			GinkgoT().Setenv("XDG_CACHE_HOME", "/tmp/xdg")
 
-			Expect(update.DefaultCachePath()).To(Equal(filepath.Join("/tmp/xdg", "fft", "update.json")))
+			// when
+			path, err := update.DefaultCachePath()
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(path).To(Equal(filepath.Join("/tmp/xdg", "fft", "update.json")))
 		})
 
 		It("falls back to ~/.cache/fft/update.json", func() {
+			// given
 			GinkgoT().Setenv("XDG_CACHE_HOME", "")
-
 			home, err := os.UserHomeDir()
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(update.DefaultCachePath()).To(Equal(filepath.Join(home, ".cache", "fft", "update.json")))
+			// when
+			path, err := update.DefaultCachePath()
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(path).To(Equal(filepath.Join(home, ".cache", "fft", "update.json")))
 		})
 	})
 })

@@ -74,20 +74,20 @@ type Option func(*Checker)
 // WithURL replaces the release endpoint. Specs point it at an httptest server;
 // production leaves it at [DefaultURL].
 func WithURL(url string) Option {
-	return func(c *Checker) { c.url = url }
+	return func(checker *Checker) { checker.url = url }
 }
 
 // WithClock replaces time.Now, so that a spec can age the cache without
 // sleeping.
 func WithClock(now func() time.Time) Option {
-	return func(c *Checker) { c.now = now }
+	return func(checker *Checker) { checker.now = now }
 }
 
 // WithUpgradeHint replaces the upgrade advice the notice ends with. Production
 // derives it from where the running binary lives; specs pin it so the notice
 // they assert on does not depend on where the test binary was built.
 func WithUpgradeHint(hint string) Option {
-	return func(c *Checker) { c.upgrade = hint }
+	return func(checker *Checker) { checker.upgrade = hint }
 }
 
 // New returns a Checker for the running fft version, caching its answer in the
@@ -96,7 +96,7 @@ func WithUpgradeHint(hint string) Option {
 // version is the fft build's own version, used both as the User-Agent GitHub
 // asks callers to send and as the left-hand side of the version comparison.
 func New(version, cachePath string, opts ...Option) *Checker {
-	c := &Checker{
+	checker := &Checker{
 		version:   version,
 		cachePath: cachePath,
 		url:       DefaultURL,
@@ -113,9 +113,9 @@ func New(version, cachePath string, opts ...Option) *Checker {
 		upgrade: upgradeHint(executable()),
 	}
 	for _, opt := range opts {
-		opt(c)
+		opt(checker)
 	}
-	return c
+	return checker
 }
 
 // Current is the fft version this Checker compares releases against.
@@ -134,13 +134,13 @@ func (c *Checker) Cached() (State, bool) {
 		return State{}, false
 	}
 
-	var s State
-	if err := json.Unmarshal(data, &s); err != nil {
+	var state State
+	if err := json.Unmarshal(data, &state); err != nil {
 		return State{}, false
 	}
 
-	age := c.now().Sub(s.CheckedAt)
-	return s, !s.CheckedAt.IsZero() && age >= 0 && age < Interval
+	age := c.now().Sub(state.CheckedAt)
+	return state, !state.CheckedAt.IsZero() && age >= 0 && age < Interval
 }
 
 // Claim records that a check is being made, before it is made.
@@ -263,25 +263,25 @@ type release struct {
 }
 
 func (c *Checker) fetch(ctx context.Context) (State, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url, nil)
 	if err != nil {
 		return State{}, wrap(err, "build the release request: %s", err)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "fft/"+c.version)
+	request.Header.Set("Accept", "application/vnd.github+json")
+	request.Header.Set("User-Agent", "fft/"+c.version)
 
-	res, err := c.client.Do(req)
+	response, err := c.client.Do(request)
 	if err != nil {
 		return State{}, wrap(err, "%s: %s", askOp, err)
 	}
-	defer func() { _ = res.Body.Close() }()
+	defer func() { _ = response.Body.Close() }()
 
-	if res.StatusCode != http.StatusOK {
-		return State{}, c.statusError(res)
+	if response.StatusCode != http.StatusOK {
+		return State{}, c.statusError(response)
 	}
 
 	var rel release
-	if err := json.NewDecoder(io.LimitReader(res.Body, maxBody)).Decode(&rel); err != nil {
+	if err := json.NewDecoder(io.LimitReader(response.Body, maxBody)).Decode(&rel); err != nil {
 		return State{}, wrap(err, "decode GitHub's release: %s", err)
 	}
 	if rel.TagName == "" {
@@ -299,44 +299,44 @@ func (c *Checker) fetch(ctx context.Context) (State, error) {
 // or a busy office NAT can spend the hour before fft asks once — and reported as
 // nothing but its status, that reads "403 Forbidden", which sends the user looking
 // for a permission they never needed.
-func (c *Checker) statusError(res *http.Response) error {
-	e := &Error{Status: res.StatusCode}
+func (c *Checker) statusError(response *http.Response) error {
+	failure := &Error{Status: response.StatusCode}
 
-	if !rateLimited(res) {
+	if !rateLimited(response) {
 		// A 404 is the ordinary answer for a repository that has never been
 		// released, and a 403 with requests still in hand really is a refusal. There
 		// the status is the news.
-		e.msg = fmt.Sprintf("%s: %s", askOp, res.Status)
-		return e
+		failure.msg = fmt.Sprintf("%s: %s", askOp, response.Status)
+		return failure
 	}
 
-	e.rateLimited = true
-	e.Limit = headerInt(res, "X-RateLimit-Limit")
-	switch secs := headerInt(res, "X-RateLimit-Reset"); {
+	failure.rateLimited = true
+	failure.Limit = headerInt(response, "X-RateLimit-Limit")
+	switch secs := headerInt(response, "X-RateLimit-Reset"); {
 	case secs > 0:
-		e.Reset = time.Unix(int64(secs), 0)
+		failure.Reset = time.Unix(int64(secs), 0)
 	default:
 		// The secondary limit names no reset — it carries Retry-After instead, as a
 		// number of seconds to wait rather than a moment to wait for.
-		if after := headerInt(res, "Retry-After"); after > 0 {
-			e.Reset = c.now().Add(time.Duration(after) * time.Second)
+		if after := headerInt(response, "Retry-After"); after > 0 {
+			failure.Reset = c.now().Add(time.Duration(after) * time.Second)
 		}
 	}
-	e.msg = fmt.Sprintf("%s: %s", askOp, c.rateLimitReason(e))
-	return e
+	failure.msg = fmt.Sprintf("%s: %s", askOp, c.rateLimitReason(failure))
+	return failure
 }
 
 // rateLimitReason is the sentence that replaces "403 Forbidden", with whatever of
 // GitHub's account of the limit actually arrived. A header that is missing or
 // unparseable costs its clause and nothing else: an invented reset time is worse
 // than none, because the user would wait for it.
-func (c *Checker) rateLimitReason(e *Error) string {
+func (c *Checker) rateLimitReason(failure *Error) string {
 	var details []string
-	if e.Limit > 0 {
-		details = append(details, fmt.Sprintf("%d unauthenticated requests an hour", e.Limit))
+	if failure.Limit > 0 {
+		details = append(details, fmt.Sprintf("%d unauthenticated requests an hour", failure.Limit))
 	}
-	if !e.Reset.IsZero() {
-		if in := e.Reset.Sub(c.now()); in > 0 {
+	if !failure.Reset.IsZero() {
+		if in := failure.Reset.Sub(c.now()); in > 0 {
 			details = append(details, "resets in "+retryPhrase(in))
 		}
 	}
@@ -352,20 +352,20 @@ func (c *Checker) rateLimitReason(e *Error) string {
 
 // retryPhrase is how long until the limit lifts, at the precision the user can
 // act on: a countdown to the second would be stale by the time it is read.
-func retryPhrase(d time.Duration) string {
-	if d < time.Minute {
+func retryPhrase(wait time.Duration) string {
+	if wait < time.Minute {
 		return "under a minute"
 	}
 	// Rounded once, up front, so the branch below and the number it prints always
 	// agree — a reset at 59m31s must not choose the "%dm" branch on the unrounded
 	// duration and then print a rounded-up "60m".
-	d = d.Round(time.Minute)
-	if d < time.Hour {
-		return fmt.Sprintf("%dm", int(d.Minutes()))
+	wait = wait.Round(time.Minute)
+	if wait < time.Hour {
+		return fmt.Sprintf("%dm", int(wait.Minutes()))
 	}
 	// The window is an hour, so this is a clock that disagrees with GitHub's
 	// rather than a real wait. Say what the header said anyway.
-	return fmt.Sprintf("%dh%dm", int(d.Hours()), int(d.Minutes())%60)
+	return fmt.Sprintf("%dh%dm", int(wait.Hours()), int(wait.Minutes())%60)
 }
 
 // rateLimited reports whether GitHub is holding fft off rather than refusing it.
@@ -377,12 +377,12 @@ func retryPhrase(d time.Duration) string {
 // primary limit's status and GitHub's plain refusal, and only the spent counter
 // tells those apart. Calling a 403 with requests still in hand a rate limit would
 // be #157's mistake in the other direction.
-func rateLimited(res *http.Response) bool {
-	switch res.StatusCode {
+func rateLimited(response *http.Response) bool {
+	switch response.StatusCode {
 	case http.StatusTooManyRequests:
 		return true
 	case http.StatusForbidden:
-		return strings.TrimSpace(res.Header.Get("X-RateLimit-Remaining")) == "0"
+		return strings.TrimSpace(response.Header.Get("X-RateLimit-Remaining")) == "0"
 	default:
 		return false
 	}
@@ -394,19 +394,19 @@ func rateLimited(res *http.Response) bool {
 // "-1 requests an hour", or a reset before the epoch, is a header fft has no
 // business repeating at the user, and dropping the clause says less but says only
 // true things.
-func headerInt(res *http.Response, name string) int {
-	n, err := strconv.Atoi(strings.TrimSpace(res.Header.Get(name)))
-	if err != nil || n < 0 {
+func headerInt(response *http.Response, name string) int {
+	value, err := strconv.Atoi(strings.TrimSpace(response.Header.Get(name)))
+	if err != nil || value < 0 {
 		return 0
 	}
-	return n
+	return value
 }
 
 // save writes the cache file, 0600 in a 0700 directory, atomically — a command
 // killed mid-write leaves the previous cache intact rather than a half-written
 // one that the next run would throw away.
-func (c *Checker) save(s State) error {
-	data, err := json.Marshal(s)
+func (c *Checker) save(state State) error {
+	data, err := json.Marshal(state)
 	if err != nil {
 		return fmt.Errorf("encode the update cache: %w", err)
 	}
@@ -419,12 +419,12 @@ func (c *Checker) save(s State) error {
 // Notice is the line to show the user, or "" when there is nothing to say —
 // fft is current, the release is older, or either version is not a version we
 // can compare.
-func (c *Checker) Notice(s State) string {
-	if !Newer(c.version, s.LatestVersion) {
+func (c *Checker) Notice(state State) string {
+	if !Newer(c.version, state.LatestVersion) {
 		return ""
 	}
 	return fmt.Sprintf("⚡ fft %s is available (you have %s) — %s",
-		canonical(s.LatestVersion), canonical(c.version), c.upgrade)
+		canonical(state.LatestVersion), canonical(c.version), c.upgrade)
 }
 
 // upgradeGuide is the advice for an install no package manager owns. Only a
@@ -476,13 +476,13 @@ func executable() string {
 	return exe
 }
 
-// Comparable reports whether v has a place in the version ordering at all — that
+// Comparable reports whether version has a place in the version ordering at all — that
 // is, whether it is a real semver version rather than "dev", "", or a branch
 // name.
 //
 // A build that is not comparable is never told to upgrade, and must never be
 // told it is up to date either: the honest answer about it is "unknown".
-func Comparable(v string) bool { return semver.IsValid(canonical(v)) }
+func Comparable(version string) bool { return semver.IsValid(canonical(version)) }
 
 // Newer reports whether latest is a later release than current.
 //
@@ -500,12 +500,12 @@ func Newer(current, latest string) bool {
 // canonical gives a version the leading "v" that x/mod/semver requires. GitHub
 // tags carry it by convention but nothing enforces that, and a ldflags-stamped
 // version may or may not.
-func canonical(v string) string {
-	v = strings.TrimSpace(v)
-	if v == "" || strings.HasPrefix(v, "v") {
-		return v
+func canonical(version string) string {
+	version = strings.TrimSpace(version)
+	if version == "" || strings.HasPrefix(version, "v") {
+		return version
 	}
-	return "v" + v
+	return "v" + version
 }
 
 // DefaultCachePath is $XDG_CACHE_HOME/fft/update.json, falling back to
