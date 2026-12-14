@@ -57,12 +57,12 @@ type opInput struct {
 // the user is told on stderr that fft did not recognise it. That is the difference
 // between "your filter had a typo" (which they will now see) and a filter that
 // quietly matched nothing.
-func buildRequest(op api.Operation, in opInput, warn func(format string, args ...any)) (client.RawRequest, error) {
+func buildRequest(operation api.Operation, in opInput, warn func(format string, args ...any)) (client.RawRequest, error) {
 	var missing []string
 
-	req := client.RawRequest{
-		Method:     op.Method,
-		Path:       op.Path,
+	request := client.RawRequest{
+		Method:     operation.Method,
+		Path:       operation.Path,
 		PathParams: make(map[string]string, len(in.Path)),
 		Header:     make(map[string]string, len(in.Header)),
 		Body:       in.Body,
@@ -71,78 +71,78 @@ func buildRequest(op api.Operation, in opInput, warn func(format string, args ..
 	// Path and header parameters, from the spec's side: a required one with no value
 	// is the error, and a value for a parameter the spec has never heard of cannot be
 	// placed anywhere at all.
-	for _, p := range op.Params {
-		switch p.In {
+	for _, param := range operation.Params {
+		switch param.In {
 		case api.InPath:
 			// Trimmed before it is stored, not only before it is checked: a stray space
 			// from a shell variable would otherwise be escaped into the path as %20 and
 			// address an id that does not exist.
-			value := strings.TrimSpace(in.Path[p.Name])
+			value := strings.TrimSpace(in.Path[param.Name])
 			if value == "" {
-				missing = append(missing, describeParam(p))
+				missing = append(missing, describeParam(param))
 				continue
 			}
 
-			value, err := checkEnum(p, value)
+			value, err := checkEnum(param, value)
 			if err != nil {
 				return client.RawRequest{}, err
 			}
-			req.PathParams[p.Name] = value
+			request.PathParams[param.Name] = value
 
 		case api.InHeader:
-			value := strings.TrimSpace(in.Header[p.Name])
+			value := strings.TrimSpace(in.Header[param.Name])
 			if value == "" {
-				if p.Required {
-					missing = append(missing, describeParam(p))
+				if param.Required {
+					missing = append(missing, describeParam(param))
 				}
 				continue
 			}
 
-			value, err := checkEnum(p, value)
+			value, err := checkEnum(param, value)
 			if err != nil {
 				return client.RawRequest{}, err
 			}
-			req.Header[p.Name] = value
+			request.Header[param.Name] = value
 
 		case api.InQuery:
-			if p.Required && len(in.Query[p.Name]) == 0 {
-				missing = append(missing, describeParam(p))
+			if param.Required && len(in.Query[param.Name]) == 0 {
+				missing = append(missing, describeParam(param))
 			}
 		}
 	}
 
 	for name := range in.Path {
-		if _, ok := specParam(op, api.InPath, name); !ok {
+		if _, ok := specParam(operation, api.InPath, name); !ok {
 			return client.RawRequest{}, exitcode.UsageError{Err: fmt.Errorf(
 				"%s has no path parameter %q: it takes %s",
-				op.ID, name, nameList(op, api.InPath))}
+				operation.ID, name, nameList(operation, api.InPath))}
 		}
 	}
 
 	// A header the spec does not declare is still a header: it goes where it was
 	// told, because that is what a header is for.
 	for name, value := range in.Header {
-		if _, ok := specParam(op, api.InHeader, name); !ok {
-			req.Header[name] = value
+		if _, ok := specParam(operation, api.InHeader, name); !ok {
+			request.Header[name] = value
 		}
 	}
 
 	if len(missing) > 0 {
 		sort.Strings(missing)
 		return client.RawRequest{}, exitcode.UsageError{Err: fmt.Errorf(
-			"%s needs %s", op.ID, strings.Join(missing, ", "))}
+			"%s needs %s", operation.ID, strings.Join(missing, ", "))}
 	}
 
-	query, err := buildQuery(op, in.Query, warn)
+	query, err := buildQuery(operation, in.Query, warn)
 	if err != nil {
 		return client.RawRequest{}, err
 	}
-	req.Query = query
+	request.Query = query
 
-	if err := checkBody(op, in.Body); err != nil {
+	if err := checkBody(operation, in.Body); err != nil {
 		return client.RawRequest{}, err
 	}
-	return req, nil
+	return request, nil
 }
 
 // buildQuery encodes the query string, taking each parameter's `explode` from its
@@ -152,7 +152,7 @@ func buildRequest(op api.Operation, in opInput, warn func(format string, args ..
 // array on a pickjob and a repeated one on a handover — the same name, two
 // encodings — and the API answers 200 to either. Get it wrong and the user is told
 // their filter matched nothing, which is a sentence they will believe.
-func buildQuery(op api.Operation, values map[string][]string, warn func(string, ...any)) ([]client.QueryParam, error) {
+func buildQuery(operation api.Operation, values map[string][]string, warn func(string, ...any)) ([]client.QueryParam, error) {
 	// Sorted so that --debug's dump and a spec's assertion see a stable request.
 	names := slices.Sorted(maps.Keys(values))
 
@@ -164,10 +164,10 @@ func buildQuery(op api.Operation, values map[string][]string, warn func(string, 
 			continue
 		}
 
-		p, known := specParam(op, api.InQuery, name)
+		param, known := specParam(operation, api.InQuery, name)
 		if !known {
 			if warn != nil {
-				warn("%s has no query parameter %q. Sending it anyway; the API may ignore it.", op.ID, name)
+				warn("%s has no query parameter %q. Sending it anyway; the API may ignore it.", operation.ID, name)
 			}
 			// An undeclared parameter has no `explode` to read, and repeating the name is
 			// the OpenAPI default for a query parameter.
@@ -176,7 +176,7 @@ func buildQuery(op api.Operation, values map[string][]string, warn func(string, 
 		}
 
 		vals := given
-		if p.Type == api.TypeArray {
+		if param.Type == api.TypeArray {
 			// --status OPEN,CLOSED and --status OPEN --status CLOSED are the same two
 			// values. Splitting here — rather than letting a comma reach the wire as part
 			// of one value — is what makes them behave identically under *both* encodings.
@@ -194,40 +194,40 @@ func buildQuery(op api.Operation, values map[string][]string, warn func(string, 
 			}
 		} else if len(given) > 1 {
 			return nil, exitcode.UsageError{Err: fmt.Errorf(
-				"%s takes one --%s, not %d: it is not a list", op.ID, name, len(given))}
+				"%s takes one --%s, not %d: it is not a list", operation.ID, name, len(given))}
 		}
 
 		checked := make([]string, 0, len(vals))
-		for _, v := range vals {
-			value, err := checkEnum(p, v)
+		for _, raw := range vals {
+			value, err := checkEnum(param, raw)
 			if err != nil {
 				return nil, err
 			}
-			if err := checkBounds(p, value); err != nil {
+			if err := checkBounds(param, value); err != nil {
 				return nil, err
 			}
 			checked = append(checked, value)
 		}
 
-		out = append(out, client.QueryParam{Name: name, Values: checked, Explode: p.Explode})
+		out = append(out, client.QueryParam{Name: name, Values: checked, Explode: param.Explode})
 	}
 	return out, nil
 }
 
 // checkBody refuses the two body mistakes the API would answer with a vague 400.
-func checkBody(op api.Operation, body []byte) error {
+func checkBody(operation api.Operation, body []byte) error {
 	switch {
-	case body != nil && !op.HasBody:
+	case body != nil && !operation.HasBody:
 		return exitcode.UsageError{Err: fmt.Errorf(
-			"%s %s takes no request body", op.Method, op.Path)}
+			"%s %s takes no request body", operation.Method, operation.Path)}
 
-	case body == nil && op.BodyRequired:
+	case body == nil && operation.BodyRequired:
 		hint := ""
-		if op.SampleBody != "" {
-			hint = fmt.Sprintf(": run 'fft api %s --example' for a body to start from", op.ID)
+		if operation.SampleBody != "" {
+			hint = fmt.Sprintf(": run 'fft api %s --example' for a body to start from", operation.ID)
 		}
 		return exitcode.UsageError{Err: fmt.Errorf(
-			"%s needs a request body, given with --file or --data%s", op.ID, hint)}
+			"%s needs a request body, given with --file or --data%s", operation.ID, hint)}
 
 	case body != nil && !json.Valid(body):
 		return exitcode.UsageError{Err: fmt.Errorf("the request body is not valid JSON")}
@@ -240,56 +240,56 @@ func checkBody(op api.Operation, body []byte) error {
 // Case is forgiven — `--status open` is what a human types — but a value that is
 // not in the enum at all is refused rather than sent. The API would take it, answer
 // 200, and match nothing.
-func checkEnum(p api.Param, value string) (string, error) {
-	if len(p.Enum) == 0 {
+func checkEnum(param api.Param, value string) (string, error) {
+	if len(param.Enum) == 0 {
 		return value, nil
 	}
 
-	for _, allowed := range p.Enum {
+	for _, allowed := range param.Enum {
 		if strings.EqualFold(strings.TrimSpace(value), allowed) {
 			return allowed, nil
 		}
 	}
 	return "", exitcode.UsageError{Err: fmt.Errorf(
-		"unknown %s %q: want one of %s", p.Name, value, strings.Join(p.Enum, ", "))}
+		"unknown %s %q: want one of %s", param.Name, value, strings.Join(param.Enum, ", "))}
 }
 
 // checkBounds refuses a number outside the range the spec declares for it. The API
 // would answer 400 ("request.query.size should be <= 100") for exactly the same
 // value; saying so here costs no request and names the flag. A value that is not a
 // number is left to the API, which is the authority on what it parses.
-func checkBounds(p api.Param, value string) error {
-	if p.Min == 0 && p.Max == 0 {
+func checkBounds(param api.Param, value string) error {
+	if param.Min == 0 && param.Max == 0 {
 		return nil
 	}
-	n, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	number, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
 	if err != nil {
 		return nil
 	}
 
 	switch {
-	case p.Max != 0 && n > float64(p.Max), p.Min != 0 && n < float64(p.Min):
-		return exitcode.UsageError{Err: fmt.Errorf("%s must be %s, not %s", p.Name, boundsText(p), value)}
+	case param.Max != 0 && number > float64(param.Max), param.Min != 0 && number < float64(param.Min):
+		return exitcode.UsageError{Err: fmt.Errorf("%s must be %s, not %s", param.Name, boundsText(param), value)}
 	}
 	return nil
 }
 
-func boundsText(p api.Param) string {
+func boundsText(param api.Param) string {
 	switch {
-	case p.Min != 0 && p.Max != 0:
-		return fmt.Sprintf("between %d and %d", p.Min, p.Max)
-	case p.Max != 0:
-		return fmt.Sprintf("at most %d", p.Max)
+	case param.Min != 0 && param.Max != 0:
+		return fmt.Sprintf("between %d and %d", param.Min, param.Max)
+	case param.Max != 0:
+		return fmt.Sprintf("at most %d", param.Max)
 	default:
-		return fmt.Sprintf("at least %d", p.Min)
+		return fmt.Sprintf("at least %d", param.Min)
 	}
 }
 
 // splitList flattens comma-separated values into the list they stand for.
 func splitList(values []string) []string {
 	out := make([]string, 0, len(values))
-	for _, v := range values {
-		for _, part := range strings.Split(v, ",") {
+	for _, value := range values {
+		for _, part := range strings.Split(value, ",") {
 			if part = strings.TrimSpace(part); part != "" {
 				out = append(out, part)
 			}
@@ -301,10 +301,10 @@ func splitList(values []string) []string {
 // specParam finds a parameter by name and location. Name alone is not enough: a
 // name can appear both in the path and in the query, and they are two parameters
 // with two encodings.
-func specParam(op api.Operation, in api.ParamIn, name string) (api.Param, bool) {
-	for _, p := range op.Params {
-		if p.In == in && p.Name == name {
-			return p, true
+func specParam(operation api.Operation, in api.ParamIn, name string) (api.Param, bool) {
+	for _, param := range operation.Params {
+		if param.In == in && param.Name == name {
+			return param, true
 		}
 	}
 	return api.Param{}, false
@@ -312,28 +312,28 @@ func specParam(op api.Operation, in api.ParamIn, name string) (api.Param, bool) 
 
 // nameList names the parameters of one location, for an error that has to say what
 // would have been accepted.
-func nameList(op api.Operation, in api.ParamIn) string {
-	params := op.ParamsIn(in)
+func nameList(operation api.Operation, in api.ParamIn) string {
+	params := operation.ParamsIn(in)
 	if len(params) == 0 {
 		return "none"
 	}
 
 	names := make([]string, 0, len(params))
-	for _, p := range params {
-		names = append(names, p.Name)
+	for _, param := range params {
+		names = append(names, param.Name)
 	}
 	return strings.Join(names, ", ")
 }
 
 // describeParam names a missing parameter the way the user would have supplied it.
-func describeParam(p api.Param) string {
-	return fmt.Sprintf("%s (%s)", p.Name, p.In)
+func describeParam(param api.Param) string {
+	return fmt.Sprintf("%s (%s)", param.Name, param.In)
 }
 
 // runOperation sends a built request and renders the answer. It is the last three
 // lines of every Tier-2 and Tier-3 command.
-func runOperation(cmd *cobra.Command, deps *Deps, op api.Operation, req client.RawRequest) error {
-	c, err := tenantClient(deps)
+func runOperation(cmd *cobra.Command, deps *Deps, operation api.Operation, request client.RawRequest) error {
+	apiClient, err := tenantClient(deps)
 	if err != nil {
 		return err
 	}
@@ -341,32 +341,32 @@ func runOperation(cmd *cobra.Command, deps *Deps, op api.Operation, req client.R
 	ctx, cancel := deps.Context(cmd)
 	defer cancel()
 
-	res, err := c.DoRaw(ctx, operationName(op), req)
+	result, err := apiClient.DoRaw(ctx, operationName(operation), request)
 	if err != nil {
-		return explainSearchError(op, err)
+		return explainSearchError(operation, err)
 	}
-	return renderResult(deps, res)
+	return renderResult(deps, result)
 }
 
 // explainSearchError gives the cursor searches' "Query too complex" 400 the same
 // explanation the curated commands get. DoRaw does not know the operationId, so the
 // decision is made here, where both uncurated tiers pass: a POST search that the
 // read-only gate classifies as a read. Any other operation's 400 is untouched.
-func explainSearchError(op api.Operation, err error) error {
-	if op.Method != http.MethodPost || !strings.HasPrefix(op.ID, "search") || op.Mutates() {
+func explainSearchError(operation api.Operation, err error) error {
+	if operation.Method != http.MethodPost || !strings.HasPrefix(operation.ID, "search") || operation.Mutates() {
 		return err
 	}
-	return client.ExplainQueryTooComplex(operationName(op), err)
+	return client.ExplainQueryTooComplex(operationName(operation), err)
 }
 
 // operationName is how an operation is named in an error: its summary if it has
 // one, else its id. "get the pick job: the API returned HTTP 404" reads better than
 // an operationId nobody typed.
-func operationName(op api.Operation) string {
-	if op.Summary != "" {
-		return strings.ToLower(op.Summary)
+func operationName(operation api.Operation) string {
+	if operation.Summary != "" {
+		return strings.ToLower(operation.Summary)
 	}
-	return op.ID
+	return operation.ID
 }
 
 // renderResult prints an operation's answer.
@@ -377,19 +377,19 @@ func operationName(op api.Operation) string {
 // a word. And a body that is not JSON at all — the label and document endpoints
 // return PDFs — is written to stdout untouched, so `fft api getPickJobTransferLabel
 // ... > label.pdf` produces a PDF and not a mangled one.
-func renderResult(deps *Deps, res *client.Result) error {
-	if len(res.Body) == 0 {
-		deps.Printer.Notef("The API answered HTTP %d with no content.", res.Status)
+func renderResult(deps *Deps, result *client.Result) error {
+	if len(result.Body) == 0 {
+		deps.Printer.Notef("The API answered HTTP %d with no content.", result.Status)
 		return nil
 	}
 
-	if !json.Valid(res.Body) {
-		if _, err := deps.Printer.Out().Write(res.Body); err != nil {
+	if !json.Valid(result.Body) {
+		if _, err := deps.Printer.Out().Write(result.Body); err != nil {
 			return fmt.Errorf("write the API's answer: %w", err)
 		}
 		return nil
 	}
-	return deps.Printer.RenderDocument(res.Body)
+	return deps.Printer.RenderDocument(result.Body)
 }
 
 // printCommandExample is --example on a *curated* command: it prints the sample body
@@ -402,26 +402,26 @@ func renderResult(deps *Deps, res *client.Result) error {
 // the facility selector optional and the API does not, so nothing derived from the
 // schema can produce a body that works.
 func printCommandExample(cmd *cobra.Command) error {
-	op, ok := operationOf(cmd)
+	operation, ok := operationOf(cmd)
 	if !ok {
 		return fmt.Errorf("%s declares no operation, so there is no example body for it", cmd.CommandPath())
 	}
-	return printExample(cmd, op)
+	return printExample(cmd, operation)
 }
 
 // printExample writes an operation's synthesized sample body to stdout.
 //
 // It goes to stdout, and it is the command's whole output, because the point of it
 // is `fft api addPickJob --example > body.json`.
-func printExample(cmd *cobra.Command, op api.Operation) error {
-	if op.SampleBody == "" {
+func printExample(cmd *cobra.Command, operation api.Operation) error {
+	if operation.SampleBody == "" {
 		// Asking a GET for its request body is a usage mistake (exit 2), not a
 		// failure — `fft api getPickJob --example` reaches this, and every one of the
 		// 285 operations that does take a body has one to show.
 		return exitcode.UsageError{Err: fmt.Errorf(
-			"%s %s takes no request body, so there is no example of one", op.Method, op.Path)}
+			"%s %s takes no request body, so there is no example of one", operation.Method, operation.Path)}
 	}
-	_, err := fmt.Fprint(cmd.OutOrStdout(), op.SampleBody)
+	_, err := fmt.Fprint(cmd.OutOrStdout(), operation.SampleBody)
 	return err
 }
 
@@ -430,32 +430,32 @@ func printExample(cmd *cobra.Command, op api.Operation) error {
 //
 // A run of capitals is one word, so the boundary is only taken where a capital
 // follows a lower-case letter or precedes one.
-func kebab(s string) string {
-	var b strings.Builder
-	b.Grow(len(s) + 4)
+func kebab(text string) string {
+	var builder strings.Builder
+	builder.Grow(len(text) + 4)
 
-	runes := []rune(s)
-	for i, r := range runes {
+	runes := []rune(text)
+	for i, char := range runes {
 		switch {
-		case r == '_' || r == ' ' || r == '.' || r == '/':
+		case char == '_' || char == ' ' || char == '.' || char == '/':
 			// A separator the spec already used; do not double it.
-			if b.Len() > 0 && !strings.HasSuffix(b.String(), "-") {
-				b.WriteByte('-')
+			if builder.Len() > 0 && !strings.HasSuffix(builder.String(), "-") {
+				builder.WriteByte('-')
 			}
 			continue
 
-		case unicode.IsUpper(r):
+		case unicode.IsUpper(char):
 			lowerBefore := i > 0 && (unicode.IsLower(runes[i-1]) || unicode.IsDigit(runes[i-1]))
 			lowerAfter := i > 0 && i+1 < len(runes) && unicode.IsLower(runes[i+1])
 
-			if (lowerBefore || lowerAfter) && b.Len() > 0 && !strings.HasSuffix(b.String(), "-") {
-				b.WriteByte('-')
+			if (lowerBefore || lowerAfter) && builder.Len() > 0 && !strings.HasSuffix(builder.String(), "-") {
+				builder.WriteByte('-')
 			}
-			b.WriteRune(unicode.ToLower(r))
+			builder.WriteRune(unicode.ToLower(char))
 
 		default:
-			b.WriteRune(unicode.ToLower(r))
+			builder.WriteRune(unicode.ToLower(char))
 		}
 	}
-	return strings.Trim(b.String(), "-")
+	return strings.Trim(builder.String(), "-")
 }

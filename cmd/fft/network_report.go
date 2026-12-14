@@ -125,7 +125,7 @@ check' is the gate.`
 
 func newNetworkReportCmd(deps *Deps) *cobra.Command {
 	var (
-		snapshot      string
+		snapshotFlag  string
 		configPath    string
 		out           string
 		facilities    []string
@@ -169,39 +169,39 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 					return err
 				}
 			}
-			path, err := snapshotPath(deps, snapshot)
+			path, err := snapshotPath(deps, snapshotFlag)
 			if err != nil {
 				return err
 			}
-			s, err := network.Load(path)
+			snapshot, err := network.Load(path)
 			if err != nil {
 				return err
 			}
-			n := network.New(s)
+			graph := network.New(snapshot)
 
-			cfg := network.DefaultConfig()
+			networkConfig := network.DefaultConfig()
 			opts := network.ViewOptions{FFTVersion: buildinfo.Version, MaxFacilities: maxFacilities}
-			lf, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"), n)
+			loaded, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"), graph)
 			if err != nil {
 				return err
 			}
-			if lf != nil {
+			if loaded != nil {
 				// One clock for both halves, so a suppression is in force or
 				// expired, never both or neither.
 				now := time.Now()
-				cfg = lf.Settings(now)
-				opts.ExpiredSuppressions = lf.ExpiredSuppressions(now)
-				opts.ConfigFile, opts.ConfigBase = reportConfigNames(lf)
+				networkConfig = loaded.Settings(now)
+				opts.ExpiredSuppressions = loaded.ExpiredSuppressions(now)
+				opts.ConfigFile, opts.ConfigBase = reportConfigNames(loaded)
 			}
 
 			for _, ref := range facilities {
-				i, ok := n.Locate(ref)
+				i, ok := graph.Locate(ref)
 				if !ok {
 					return exitcode.UsageError{Err: fmt.Errorf("%s is not a facility in the snapshot %s", ref, path)}
 				}
 				opts.Facilities = append(opts.Facilities, i)
 			}
-			picked, err := selectExplained(deps, n, cfg, path, explain, ends)
+			picked, err := selectExplained(deps, graph, networkConfig, path, explain, ends)
 			if err != nil {
 				return err
 			}
@@ -210,17 +210,17 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 				opts.Baseline, opts.BaselineSource = base, pageName(base.Path)
 			}
 
-			v := n.View(cfg, opts)
-			page, err := network.RenderReport(v)
+			view := graph.View(networkConfig, opts)
+			page, err := network.RenderReport(view)
 			if err != nil {
 				return err
 			}
-			describeReport(deps, v)
-			if b := v.Baseline; b != nil {
-				describeBaseline(deps, base.Path, b.Counts, b.NotCompared, b.NowSuppressed)
+			describeReport(deps, view)
+			if viewBaseline := view.Baseline; viewBaseline != nil {
+				describeBaseline(deps, base.Path, viewBaseline.Counts, viewBaseline.NotCompared, viewBaseline.NowSuppressed)
 			}
-			describeExplained(deps, v, len(page), len(explain) > 0)
-			describeSkipped(deps, v.Skipped)
+			describeExplained(deps, view, len(page), len(explain) > 0)
+			describeSkipped(deps, view.Skipped)
 
 			if out == "-" {
 				_, err := deps.Printer.Out().Write(page)
@@ -245,7 +245,7 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 				_, err := fmt.Fprintln(deps.Printer.Out(), out)
 				return err
 			}
-			raw, err := json.Marshal(v)
+			raw, err := json.Marshal(view)
 			if err != nil {
 				return err
 			}
@@ -254,18 +254,18 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 	}
 
 	cpuProfile = cpuProfileFlag(cmd)
-	f := cmd.Flags()
-	f.StringVar(&out, "out", "", "Write the page here instead of next to the snapshot; '-' prints it on stdout")
-	f.StringArrayVar(&facilities, "facility", nil,
+	flags := cmd.Flags()
+	flags.StringVar(&out, "out", "", "Write the page here instead of next to the snapshot; '-' prints it on stdout")
+	flags.StringArrayVar(&facilities, "facility", nil,
 		"Explain this facility's connections too, by tenant id or platform id (repeatable)")
-	f.StringArrayVar(&explain, "explain", nil,
+	flags.StringArrayVar(&explain, "explain", nil,
 		"Explain the connections of every facility this selector picks too: role:<name>, or type:<TYPE>, "+
 			"<field>=<value> and facility ids, comma-separated, which all must match (repeat for any of them)")
-	f.IntVar(&maxFacilities, "max-facilities", network.DefaultMaxFacilities,
+	flags.IntVar(&maxFacilities, "max-facilities", network.DefaultMaxFacilities,
 		"Explain at most this many facilities' connections")
-	f.StringVar(&snapshot, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
-	f.StringVar(&configPath, "config", network.DefaultConfigFile, "The config file to follow, when it exists")
-	f.StringVar(&baseline, "baseline", "",
+	flags.StringVar(&snapshotFlag, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
+	flags.StringVar(&configPath, "config", network.DefaultConfigFile, "The config file to follow, when it exists")
+	flags.StringVar(&baseline, "baseline", "",
 		"Compare with the output of an earlier check, and mark what changed")
 
 	return cmd
@@ -288,16 +288,16 @@ func reportPathFor(path string) string {
 // The page is a file people pass around, so neither is made absolute, which
 // would carry the user's home directory along; an absolute --config is named
 // by its file name for the same reason.
-func reportConfigNames(lf *network.LoadedFile) (file, base string) {
-	file = pageName(lf.Path)
-	if lf.Base == "" {
+func reportConfigNames(loaded *network.LoadedFile) (file, base string) {
+	file = pageName(loaded.Path)
+	if loaded.Base == "" {
 		return file, ""
 	}
 	// Base is the config's directory joined with what extends: says, so this
 	// takes the join back off.
-	rel, err := filepath.Rel(filepath.Dir(lf.Path), lf.Base)
+	rel, err := filepath.Rel(filepath.Dir(loaded.Path), loaded.Base)
 	if err != nil {
-		return file, filepath.Base(lf.Base)
+		return file, filepath.Base(loaded.Base)
 	}
 	return file, filepath.ToSlash(rel)
 }
@@ -336,20 +336,20 @@ func enclosingRepo(path string) string {
 
 // describeReport says on stderr what the page will show, and that the check,
 // not the report, is what decides.
-func describeReport(deps *Deps, v network.View) {
+func describeReport(deps *Deps, view network.View) {
 	findings := 0
-	for _, c := range v.Findings {
-		findings += c
+	for _, count := range view.Findings {
+		findings += count
 	}
 	deps.Printer.Notef("%s in %s, %s of order; %s (fft network check lists them).",
-		countOf(v.Counts.Stores, "store"), countOf(len(v.Peers), "peer group"),
-		countOf(len(v.Profiles), "kind"), countOf(findings, "finding"))
-	if v.Omitted > 0 {
+		countOf(view.Counts.Stores, "store"), countOf(len(view.Peers), "peer group"),
+		countOf(len(view.Profiles), "kind"), countOf(findings, "finding"))
+	if view.Omitted > 0 {
 		deps.Printer.Notef("It explains the connections of %d facilities; %d more are left out "+
 			"(--max-facilities), and fft network reach --to <facility> explains any of them.",
-			len(v.Neighbourhoods), v.Omitted)
+			len(view.Neighbourhoods), view.Omitted)
 	}
-	describeSourcesLeftOut(deps, v)
+	describeSourcesLeftOut(deps, view)
 }
 
 // maxSourcesNamed is how many left-out heatmap sources stderr names; the page
@@ -362,19 +362,19 @@ const maxSourcesNamed = 10
 // A source is named by the --from argument that measures it, not by its label: a
 // role's label is a bare name that --from reads as a facility id, and
 // 'coverage --from xd' answers an empty table with exit 0 instead of an error.
-func describeSourcesLeftOut(deps *Deps, v network.View) {
-	if len(v.SourcesOmitted) > 0 {
-		names := leftOutNames(v.SourcesOmitted, true)
+func describeSourcesLeftOut(deps *Deps, view network.View) {
+	if len(view.SourcesOmitted) > 0 {
+		names := leftOutNames(view.SourcesOmitted, true)
 		if len(names) > maxSourcesNamed {
 			names = append(names[:maxSourcesNamed:maxSourcesNamed], "…")
 		}
 		deps.Printer.Notef("The heatmap shows %d sources on their own; %d more are left out, and "+
 			"fft network coverage --from <source> measures any of them: %s.",
-			network.MaxSourceMatrices, len(v.SourcesOmitted), strings.Join(names, "; "))
+			network.MaxSourceMatrices, len(view.SourcesOmitted), strings.Join(names, "; "))
 	}
-	if len(v.SourcesUnread) > 0 {
+	if len(view.SourcesUnread) > 0 {
 		deps.Printer.Notef("The heatmap has no view of %s: the snapshot's scope did not read their connections.",
-			strings.Join(leftOutNames(v.SourcesUnread, false), "; "))
+			strings.Join(leftOutNames(view.SourcesUnread, false), "; "))
 	}
 }
 
@@ -383,16 +383,16 @@ func describeSourcesLeftOut(deps *Deps, v network.View) {
 // by hand.
 func leftOutNames(sources []network.LeftOutSource, flag bool) []string {
 	out := make([]string, len(sources))
-	for i, s := range sources {
+	for i, source := range sources {
 		switch {
-		case s.From != "" && flag:
-			out[i] = "--from " + s.From
-		case s.From != "":
-			out[i] = s.From
-		case s.Group == network.SourceGroupExpectations:
-			out[i] = s.Label + " (the sources its reachableFrom names)"
+		case source.From != "" && flag:
+			out[i] = "--from " + source.From
+		case source.From != "":
+			out[i] = source.From
+		case source.Group == network.SourceGroupExpectations:
+			out[i] = source.Label + " (the sources its reachableFrom names)"
 		default:
-			out[i] = s.Label + " (no --from spelling: name its facilities)"
+			out[i] = source.Label + " (no --from spelling: name its facilities)"
 		}
 	}
 	return out
@@ -403,11 +403,11 @@ func leftOutNames(sources []network.LeftOutSource, flag bool) []string {
 // same in every command that takes one.
 func parseExplain(values []string) ([]network.ConnectionEnd, error) {
 	ends := make([]network.ConnectionEnd, 0, len(values))
-	for _, v := range values {
+	for _, value := range values {
 		// The same CSV reading pflag gives --from, so a quoted item may hold a comma.
-		items, err := csv.NewReader(strings.NewReader(v)).Read()
+		items, err := csv.NewReader(strings.NewReader(value)).Read()
 		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, exitcode.UsageError{Err: fmt.Errorf("--explain %q: %w", v, err)}
+			return nil, exitcode.UsageError{Err: fmt.Errorf("--explain %q: %w", value, err)}
 		}
 		end, err := parseEndFlag("--explain", items)
 		if err != nil {
@@ -422,25 +422,25 @@ func parseExplain(values []string) ([]network.ConnectionEnd, error) {
 // given. A selector is refused the way 'fft network coverage --from' refuses it,
 // and one that picks nothing is said on stderr: it is no mistake, but a page
 // that explains nothing more looks like one.
-func selectExplained(deps *Deps, n *network.Network, cfg network.Config, path string,
+func selectExplained(deps *Deps, graph *network.Network, networkConfig network.Config, path string,
 	values []string, ends []network.ConnectionEnd) ([]int, error) {
 	var picked []int
-	for k, end := range ends {
+	for i, end := range ends {
 		for _, id := range end.Facilities {
-			if _, ok := n.Locate(id); !ok {
+			if _, ok := graph.Locate(id); !ok {
 				return nil, exitcode.UsageError{Err: fmt.Errorf("--explain %q: %s is not a facility in the snapshot %s",
-					values[k], id, path)}
+					values[i], id, path)}
 			}
 		}
-		sel, err := n.Selected(cfg, end)
+		sel, err := graph.Selected(networkConfig, end)
 		if errors.Is(err, network.ErrBadQuery) {
-			return nil, exitcode.UsageError{Err: fmt.Errorf("--explain %q: %w", values[k], err)}
+			return nil, exitcode.UsageError{Err: fmt.Errorf("--explain %q: %w", values[i], err)}
 		}
 		if err != nil {
 			return nil, err
 		}
 		if len(sel) == 0 {
-			deps.Printer.Notef("--explain %s picks no facility.", values[k])
+			deps.Printer.Notef("--explain %s picks no facility.", values[i])
 		}
 		picked = append(picked, sel...)
 	}
@@ -456,27 +456,27 @@ const largePage = 10 * 1000 * 1000
 // describeExplained says on stderr which facilities the page explains, by why,
 // and how large the page is: a selector such as --explain role:store can make a
 // page a browser struggles to open.
-func describeExplained(deps *Deps, v network.View, size int, explain bool) {
-	e := v.Explained
+func describeExplained(deps *Deps, view network.View, size int, explain bool) {
+	explainedCounts := view.Explained
 	explained := "1 facility"
-	if len(v.Neighbourhoods) != 1 {
-		explained = fmt.Sprintf("%d facilities", len(v.Neighbourhoods))
+	if len(view.Neighbourhoods) != 1 {
+		explained = fmt.Sprintf("%d facilities", len(view.Neighbourhoods))
 	}
 	deps.Printer.Notef("The page explains the connections of %s: %d asked for, %d a finding names, "+
-		"%d a coverage cell lists. It is %s.", explained, e.Asked, e.Findings, e.Cells, byteSize(size))
+		"%d a coverage cell lists. It is %s.", explained, explainedCounts.Asked, explainedCounts.Findings, explainedCounts.Cells, byteSize(size))
 	if explain && size > largePage {
 		deps.Printer.Notef("A page this large is slow to open; a narrower --explain or a lower --max-facilities makes it smaller.")
 	}
 }
 
 // byteSize spells a size in bytes the way a file manager does, in powers of 1000.
-func byteSize(n int) string {
+func byteSize(size int) string {
 	switch {
-	case n < 1000:
-		return fmt.Sprintf("%d bytes", n)
-	case n < 1000*1000:
-		return fmt.Sprintf("%.1f kB", float64(n)/1000)
+	case size < 1000:
+		return fmt.Sprintf("%d bytes", size)
+	case size < 1000*1000:
+		return fmt.Sprintf("%.1f kB", float64(size)/1000)
 	default:
-		return fmt.Sprintf("%.1f MB", float64(n)/1000/1000)
+		return fmt.Sprintf("%.1f MB", float64(size)/1000/1000)
 	}
 }

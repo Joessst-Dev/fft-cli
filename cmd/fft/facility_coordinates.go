@@ -94,10 +94,10 @@ before sending, because the API's complaint about a swapped pair is not obvious.
 		},
 	}
 
-	f := cmd.Flags()
-	f.Float64Var(&lat, "lat", 0, "Latitude, -90 to 90")
-	f.Float64Var(&lon, "lon", 0, "Longitude, -180 to 180")
-	version.register(f)
+	flags := cmd.Flags()
+	flags.Float64Var(&lat, "lat", 0, "Latitude, -90 to 90")
+	flags.Float64Var(&lon, "lon", 0, "Longitude, -180 to 180")
+	version.register(flags)
 
 	return cmd
 }
@@ -138,7 +138,7 @@ func runFacilityAction(cmd *cobra.Command, deps *Deps, id string, body entityDoc
 		return err
 	}
 
-	c, err := tenantClient(deps)
+	apiClient, err := tenantClient(deps)
 	if err != nil {
 		return err
 	}
@@ -151,16 +151,16 @@ func runFacilityAction(cmd *cobra.Command, deps *Deps, id string, body entityDoc
 	// Only the version is wanted from the facility; the action body replaces it
 	// entirely, so an empty document is the honest thing to carry forward.
 	get := func(ctx context.Context) (entityDoc, int, error) {
-		_, v, err := getFacilityDoc(ctx, c, ref)
+		_, currentVersion, err := getFacilityDoc(ctx, apiClient, ref)
 		if err != nil {
 			return nil, 0, err
 		}
-		return entityDoc{}, v, nil
+		return entityDoc{}, currentVersion, nil
 	}
 
-	raw, err := putVersioned(ctx, c, "run the action on facility "+ref, get, replaceWith(body), version.value(),
+	raw, err := putVersioned(ctx, apiClient, "run the action on facility "+ref, get, replaceWith(body), version.value(),
 		func(ctx context.Context, body io.Reader) (*http.Response, error) {
-			return c.API().FacilityActionWithBody(ctx, ref, contentTypeJSON, body)
+			return apiClient.API().FacilityActionWithBody(ctx, ref, contentTypeJSON, body)
 		})
 	if err != nil {
 		return err
@@ -178,7 +178,7 @@ func runFacilityAction(cmd *cobra.Command, deps *Deps, id string, body entityDoc
 // comparison against NaN is false, so a range check alone waves them through —
 // to die later inside json.Marshal as an unclassified "unsupported value".
 func checkCoordinates(lat, lon float64) error {
-	for _, c := range []struct {
+	for _, coordinate := range []struct {
 		flag  string
 		value float64
 		limit float64
@@ -187,11 +187,11 @@ func checkCoordinates(lat, lon float64) error {
 		{"lon", lon, 180},
 	} {
 		switch {
-		case math.IsNaN(c.value) || math.IsInf(c.value, 0):
-			return exitcode.UsageError{Err: fmt.Errorf("--%s must be a number, and %g is not", c.flag, c.value)}
-		case c.value < -c.limit || c.value > c.limit:
+		case math.IsNaN(coordinate.value) || math.IsInf(coordinate.value, 0):
+			return exitcode.UsageError{Err: fmt.Errorf("--%s must be a number, and %g is not", coordinate.flag, coordinate.value)}
+		case coordinate.value < -coordinate.limit || coordinate.value > coordinate.limit:
 			return exitcode.UsageError{Err: fmt.Errorf("--%s must be between -%g and %g, and %g is not",
-				c.flag, c.limit, c.limit, c.value)}
+				coordinate.flag, coordinate.limit, coordinate.limit, coordinate.value)}
 		}
 	}
 	return nil

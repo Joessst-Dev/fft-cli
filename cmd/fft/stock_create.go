@@ -101,7 +101,7 @@ func newStockCreateCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -109,9 +109,9 @@ func newStockCreateCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			raw, err := sendEntity(ctx, c, "create the stock", doc,
+			raw, err := sendEntity(ctx, apiClient, "create the stock", doc,
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().CreateStockWithBody(ctx, contentTypeJSON, body)
+					return apiClient.API().CreateStockWithBody(ctx, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err
@@ -125,12 +125,12 @@ func newStockCreateCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&file, "file", "", "JSON file holding the stock ('-' for stdin)")
-	f.BoolVar(&example, "example", false, "Print a sample request body and exit")
-	f.StringVar(&article, "tenant-article-id", "", "The article this is stock of")
-	f.StringVar(&facility, "facility", "", "The facility, by tenantFacilityId or platform UUID")
-	f.IntVar(&value, "value", 0, "How many there are")
+	flags := cmd.Flags()
+	flags.StringVar(&file, "file", "", "JSON file holding the stock ('-' for stdin)")
+	flags.BoolVar(&example, "example", false, "Print a sample request body and exit")
+	flags.StringVar(&article, "tenant-article-id", "", "The article this is stock of")
+	flags.StringVar(&facility, "facility", "", "The facility, by tenantFacilityId or platform UUID")
+	flags.IntVar(&value, "value", 0, "How many there are")
 
 	cmd.MarkFlagsMutuallyExclusive("file", "example")
 	for _, flag := range []string{"tenant-article-id", "facility", "value"} {
@@ -213,7 +213,7 @@ func stockFromFlags(cmd *cobra.Command, article, facility string, value int) (en
 func checkStockFacility(doc entityDoc, path string) error {
 	var found []string
 	for _, name := range stockFacilityFields {
-		if v, ok := doc[name]; ok && v != nil {
+		if value, ok := doc[name]; ok && value != nil {
 			found = append(found, name)
 		}
 	}
@@ -254,16 +254,16 @@ func createdStock(raw []byte, sent entityDoc) string {
 // quoted renders a list of field names as a reader expects to see them.
 func quoted(names []string) []string {
 	out := make([]string, 0, len(names))
-	for _, n := range names {
-		out = append(out, fmt.Sprintf("%q", n))
+	for _, name := range names {
+		out = append(out, fmt.Sprintf("%q", name))
 	}
 	return out
 }
 
 // plural picks the verb. "--value is required" and "--facility, --value are
 // required" — a message that gets this wrong reads as though fft is guessing.
-func plural(n int, one, many string) string {
-	if n == 1 {
+func plural(count int, one, many string) string {
+	if count == 1 {
 		return one
 	}
 	return many

@@ -90,7 +90,7 @@ func newRoutingStrategyActionsCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -99,9 +99,9 @@ func newRoutingStrategyActionsCmd(deps *Deps) *cobra.Command {
 			defer cancel()
 
 			id := args[0]
-			answer, err := sendDoc(ctx, c, fmt.Sprintf("run %s against routing strategy %s", name, id), raw,
+			answer, err := sendDoc(ctx, apiClient, fmt.Sprintf("run %s against routing strategy %s", name, id), raw,
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().ActionsRoutingStrategyWithBody(ctx, id, contentTypeJSON, body)
+					return apiClient.API().ActionsRoutingStrategyWithBody(ctx, id, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err
@@ -112,9 +112,9 @@ func newRoutingStrategyActionsCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&file, "file", "", "JSON file holding the action ('-' for stdin)")
-	f.BoolVar(&example, "example", false, "Print a sample request body and exit")
+	flags := cmd.Flags()
+	flags.StringVar(&file, "file", "", "JSON file holding the action ('-' for stdin)")
+	flags.BoolVar(&example, "example", false, "Print a sample request body and exit")
 	cmd.MarkFlagsMutuallyExclusive("file", "example")
 
 	return cmd

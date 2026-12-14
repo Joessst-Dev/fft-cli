@@ -44,7 +44,7 @@ func newComponentInstallCmd(deps *Deps) *cobra.Command {
 		},
 
 		RunE: func(cmd *cobra.Command, args []string) error {
-			src, err := installSource(args, path)
+			source, err := installSource(args, path)
 			if err != nil {
 				return err
 			}
@@ -59,7 +59,7 @@ func newComponentInstallCmd(deps *Deps) *cobra.Command {
 				ctx = context.Background()
 			}
 
-			return runComponentInstall(ctx, deps, src, "Install")
+			return runComponentInstall(ctx, deps, source, "Install")
 		},
 	}
 
@@ -82,16 +82,16 @@ func installSource(args []string, path string) (component.Source, error) {
 			"name a component to install, or pass --path")}
 	}
 
-	src, err := component.ParseSource(args[0])
+	source, err := component.ParseSource(args[0])
 	if err != nil {
 		return component.Source{}, exitcode.UsageError{Err: err}
 	}
-	return src, nil
+	return source, nil
 }
 
 // runComponentInstall stages, asks, and commits. verb is the word the question and
 // the summary use, so that an upgrade reads as one.
-func runComponentInstall(ctx context.Context, deps *Deps, src component.Source, verb string) error {
+func runComponentInstall(ctx context.Context, deps *Deps, source component.Source, verb string) error {
 	root := deps.Components.Root()
 	if root == "" {
 		return componentsDisabled()
@@ -99,8 +99,8 @@ func runComponentInstall(ctx context.Context, deps *Deps, src component.Source, 
 
 	installer := deps.NewInstaller(root)
 
-	deps.Printer.Notef("Fetching %s…", src)
-	plan, err := installer.Prepare(ctx, src)
+	deps.Printer.Notef("Fetching %s…", source)
+	plan, err := installer.Prepare(ctx, source)
 	if err != nil {
 		return err
 	}
@@ -170,18 +170,18 @@ func confirmInstall(deps *Deps, plan component.Plan, verb string) (bool, error) 
 
 // printGrants spells out what the manifest is asking for, per command, in the terms
 // the read-only gate will actually apply.
-func printGrants(notef func(string, ...any), m component.Manifest) {
-	for _, cmd := range m.Commands {
+func printGrants(notef func(string, ...any), manifest component.Manifest) {
+	for _, cmd := range manifest.Commands {
 		notef("  adds     fft %s — %s", cmd.Name, cmd.Short)
 		notef("           %s", grantOf(cmd))
 		for _, id := range cmd.Claims {
 			notef("           replaces the generated command for %s", id)
 		}
 	}
-	for _, target := range m.Targets {
+	for _, target := range manifest.Targets {
 		notef("  delivers %s for the emulator", target)
 	}
-	for _, name := range m.Env {
+	for _, name := range manifest.Env {
 		notef("  reads    $%s", name)
 	}
 }

@@ -73,7 +73,7 @@ func runAuthToken(cmd *cobra.Command, deps *Deps, raw, refresh bool) error {
 		}
 		token, expiresAt = minted.ID, minted.ExpiresAt
 	} else {
-		_, src, err := deps.tokenSource()
+		_, source, err := deps.tokenSource()
 		if err != nil {
 			return err
 		}
@@ -81,7 +81,7 @@ func runAuthToken(cmd *cobra.Command, deps *Deps, raw, refresh bool) error {
 		ctx, cancel := deps.Context(cmd)
 		defer cancel()
 
-		token, err = src.Token(ctx)
+		token, err = source.Token(ctx)
 		if err != nil {
 			return err
 		}
@@ -104,18 +104,18 @@ func runAuthToken(cmd *cobra.Command, deps *Deps, raw, refresh bool) error {
 // lifetime renders what is left of a token for a person: whole minutes, because
 // a consumer deciding whether the token outlasts its job does not care about the
 // seconds.
-func lifetime(d time.Duration) string {
-	if d < time.Minute {
+func lifetime(duration time.Duration) string {
+	if duration < time.Minute {
 		return "under a minute"
 	}
-	d = d.Round(time.Minute)
-	h, m := int(d/time.Hour), int(d%time.Hour/time.Minute)
+	duration = duration.Round(time.Minute)
+	hours, minutes := int(duration/time.Hour), int(duration%time.Hour/time.Minute)
 	switch {
-	case h == 0:
-		return fmt.Sprintf("%dm", m)
-	case m == 0:
-		return fmt.Sprintf("%dh", h)
+	case hours == 0:
+		return fmt.Sprintf("%dm", minutes)
+	case minutes == 0:
+		return fmt.Sprintf("%dh", hours)
 	default:
-		return fmt.Sprintf("%dh%dm", h, m)
+		return fmt.Sprintf("%dh%dm", hours, minutes)
 	}
 }

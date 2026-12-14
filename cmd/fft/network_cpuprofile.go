@@ -30,17 +30,17 @@ func startCPUProfile(deps *Deps, path string) (stop func(), err error) {
 		return func() {}, nil
 	}
 	// Owner only, as the other files fft writes about a tenant's network.
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("create --cpuprofile %s: %w", path, err)
 	}
-	if err := pprof.StartCPUProfile(f); err != nil {
-		_ = f.Close()
+	if err := pprof.StartCPUProfile(file); err != nil {
+		_ = file.Close()
 		return nil, fmt.Errorf("start --cpuprofile: %w", err)
 	}
 	return func() {
 		pprof.StopCPUProfile()
-		if err := f.Close(); err != nil {
+		if err := file.Close(); err != nil {
 			deps.Printer.Warnf("write --cpuprofile %s: %v", path, err)
 			return
 		}

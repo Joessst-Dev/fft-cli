@@ -39,53 +39,53 @@ var _ tui.Catalog = (*cliCatalog)(nil)
 func newCLICatalog(root *cobra.Command) *cliCatalog {
 	commands := operationCommands(root)
 	global := make(map[string]bool)
-	root.PersistentFlags().VisitAll(func(f *pflag.Flag) { global[f.Name] = true })
+	root.PersistentFlags().VisitAll(func(flag *pflag.Flag) { global[flag.Name] = true })
 
 	viaEscape := escapeCommand(root, global)
 
 	byTag := make(map[string][]tui.Operation)
-	for _, op := range api.Operations() {
-		tag := op.Tag()
+	for _, operation := range api.Operations() {
+		tag := operation.Tag()
 		if tag == "" {
 			tag = untaggedGroup
 		}
 
-		claimants := commands[op.ID]
-		sender := operationSender(op, claimants)
+		claimants := commands[operation.ID]
+		sender := operationSender(operation, claimants)
 		var cmd tui.Command
 		switch {
 		case sender != nil:
-			cmd = describeCommand(sender, op, global)
+			cmd = describeCommand(sender, operation, global)
 		case viaEscape != nil:
 			// No single command of fft's own stands for it: an installed component
 			// claimed it, or several curated commands each send one use of it. `fft
 			// api` reaches it, and sends the body as it is.
-			cmd = viaEscape(op)
+			cmd = viaEscape(operation)
 		default:
 			continue
 		}
 
 		var also []tui.Command
-		for _, c := range claimants {
-			if c != sender {
-				also = append(also, describeCommand(c, op, global))
+		for _, claimant := range claimants {
+			if claimant != sender {
+				also = append(also, describeCommand(claimant, operation, global))
 			}
 		}
 		if sender != nil && viaEscape != nil {
-			also = append(also, viaEscape(op))
+			also = append(also, viaEscape(operation))
 		}
 
 		byTag[tag] = append(byTag[tag], tui.Operation{
-			ID:          op.ID,
-			Summary:     op.Summary,
-			Description: op.Description,
-			Method:      op.Method,
-			Path:        op.Path,
+			ID:          operation.ID,
+			Summary:     operation.Summary,
+			Description: operation.Description,
+			Method:      operation.Method,
+			Path:        operation.Path,
 			Tag:         tag,
-			Permissions: slices.Clone(op.Permissions),
-			Mutates:     op.Mutates(),
-			Deprecated:  op.Deprecated,
-			SampleBody:  op.SampleBody,
+			Permissions: slices.Clone(operation.Permissions),
+			Mutates:     operation.Mutates(),
+			Deprecated:  operation.Deprecated,
+			SampleBody:  operation.SampleBody,
 			Command:     cmd,
 			Also:        also,
 		})
@@ -99,13 +99,13 @@ func newCLICatalog(root *cobra.Command) *cliCatalog {
 	if len(byTag[untaggedGroup]) > 0 && !slices.Contains(tags, untaggedGroup) {
 		tags = append(tags, untaggedGroup)
 	}
-	c := &cliCatalog{}
+	catalog := &cliCatalog{}
 	for _, tag := range tags {
 		if ops := byTag[tag]; len(ops) > 0 {
-			c.groups = append(c.groups, tui.OperationGroup{Tag: tag, Operations: ops})
+			catalog.groups = append(catalog.groups, tui.OperationGroup{Tag: tag, Operations: ops})
 		}
 	}
-	return c
+	return catalog
 }
 
 // Groups implements [tui.Catalog].
@@ -125,13 +125,13 @@ func escapeCommand(root *cobra.Command, global map[string]bool) func(api.Operati
 		return nil
 	}
 	base := describeCommand(escape, api.Operation{}, global)
-	return func(op api.Operation) tui.Command {
+	return func(operation api.Operation) tui.Command {
 		cmd := base
-		cmd.Path = append(slices.Clone(base.Path), op.ID)
+		cmd.Path = append(slices.Clone(base.Path), operation.ID)
 		cmd.Args = nil
 		cmd.Flags = slices.Clone(base.Flags)
 		cmd.Curated, cmd.Example = false, false
-		cmd.Body, cmd.BodyRequired = op.HasBody, op.BodyRequired
+		cmd.Body, cmd.BodyRequired = operation.HasBody, operation.BodyRequired
 		return cmd
 	}
 }
@@ -160,8 +160,8 @@ func operationCommands(root *cobra.Command) map[string][]*cobra.Command {
 // because the form offers the operation's body, not one command's use of it.
 const annotationSharedReadSender = "sharedReadSender"
 
-// operationSender is the command the request form for op runs, out of the commands
-// that claim op, or nil when none of them can stand for the operation and it must
+// operationSender is the command the request form for operation runs, out of the commands
+// that claim operation, or nil when none of them can stand for the operation and it must
 // go through `fft api`.
 //
 // A write several commands share is never given to one of them: `order cancel` and
@@ -171,29 +171,29 @@ const annotationSharedReadSender = "sharedReadSender"
 // and the paging to what `fft api` would send. Anything else, including two marked
 // claimants, stays with `fft api`: the catalog spec's census makes a new shared
 // operation a decision.
-func operationSender(op api.Operation, claimants []*cobra.Command) *cobra.Command {
+func operationSender(operation api.Operation, claimants []*cobra.Command) *cobra.Command {
 	switch {
 	case len(claimants) == 1:
 		return claimants[0]
-	case op.Mutates(), !op.HasBody:
+	case operation.Mutates(), !operation.HasBody:
 		return nil
 	}
 
 	var sender *cobra.Command
-	for _, c := range claimants {
-		if c.Annotations[annotationSharedReadSender] == "" {
+	for _, cmd := range claimants {
+		if cmd.Annotations[annotationSharedReadSender] == "" {
 			continue
 		}
 		if sender != nil {
 			return nil
 		}
-		sender = c
+		sender = cmd
 	}
 	return sender
 }
 
-// describeCommand is what the request form needs to know about cmd, which sends op.
-func describeCommand(cmd *cobra.Command, op api.Operation, global map[string]bool) tui.Command {
+// describeCommand is what the request form needs to know about cmd, which sends operation.
+func describeCommand(cmd *cobra.Command, operation api.Operation, global map[string]bool) tui.Command {
 	path := strings.Fields(cmd.CommandPath())[1:]
 	args, required := usageSyntax(cmd.Use)
 	generated := cmd.Annotations[annotationGenerated] != ""
@@ -211,7 +211,7 @@ func describeCommand(cmd *cobra.Command, op api.Operation, global map[string]boo
 	switch {
 	case !out.Body:
 	case generated:
-		out.BodyRequired = op.BodyRequired
+		out.BodyRequired = operation.BodyRequired
 	default:
 		out.BodyRequired = required["file"]
 	}
@@ -220,21 +220,21 @@ func describeCommand(cmd *cobra.Command, op api.Operation, global map[string]boo
 	// schema is wrong about what the API needs.
 	out.Example = !generated && flags.Lookup("example") != nil
 
-	add := func(f *pflag.Flag) {
-		if f.Hidden || f.Deprecated != "" || global[f.Name] || slices.Contains(formFlagsExcluded, f.Name) {
+	add := func(flag *pflag.Flag) {
+		if flag.Hidden || flag.Deprecated != "" || global[flag.Name] || slices.Contains(formFlagsExcluded, flag.Name) {
 			return
 		}
-		out.Flags = append(out.Flags, describeFlag(f, required[f.Name]))
+		out.Flags = append(out.Flags, describeFlag(flag, required[flag.Name]))
 	}
 	flags.VisitAll(add)
 	cmd.InheritedFlags().VisitAll(add)
 
 	// Required first: they are the ones the form cannot be sent without.
-	slices.SortStableFunc(out.Flags, func(a, b tui.Flag) int {
+	slices.SortStableFunc(out.Flags, func(left, right tui.Flag) int {
 		switch {
-		case a.Required == b.Required:
-			return strings.Compare(a.Name, b.Name)
-		case a.Required:
+		case left.Required == right.Required:
+			return strings.Compare(left.Name, right.Name)
+		case left.Required:
 			return -1
 		default:
 			return 1
@@ -243,25 +243,25 @@ func describeCommand(cmd *cobra.Command, op api.Operation, global map[string]boo
 	return out
 }
 
-func describeFlag(f *pflag.Flag, requiredByUse bool) tui.Flag {
-	kind := flagKind(f.Value.Type())
-	if kind == tui.FlagList && len(f.Annotations[flagAnnotationPairs]) > 0 {
+func describeFlag(flag *pflag.Flag, requiredByUse bool) tui.Flag {
+	kind := flagKind(flag.Value.Type())
+	if kind == tui.FlagList && len(flag.Annotations[flagAnnotationPairs]) > 0 {
 		kind = tui.FlagPairs
 	}
 	out := tui.Flag{
-		Name:        f.Name,
+		Name:        flag.Name,
 		Kind:        kind,
-		Usage:       f.Usage,
-		Required:    requiredByUse || len(f.Annotations[flagAnnotationRequired]) > 0,
-		Enum:        slices.Clone(f.Annotations[flagAnnotationEnum]),
+		Usage:       flag.Usage,
+		Required:    requiredByUse || len(flag.Annotations[flagAnnotationRequired]) > 0,
+		Enum:        slices.Clone(flag.Annotations[flagAnnotationEnum]),
 		WithExample: true,
 	}
-	switch f.DefValue {
+	switch flag.DefValue {
 	case "", "false", "0", "[]", "0s":
 	default:
-		out.Default = f.DefValue
+		out.Default = flag.DefValue
 	}
-	for _, group := range f.Annotations[cobraMutuallyExclusive] {
+	for _, group := range flag.Annotations[cobraMutuallyExclusive] {
 		if slices.Contains(strings.Fields(group), "example") {
 			out.WithExample = false
 		}

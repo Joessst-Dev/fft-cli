@@ -82,7 +82,7 @@ func newFacilityPatchCmd(deps *Deps) *cobra.Command {
 				changes["type"] = wantType
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -97,7 +97,7 @@ func newFacilityPatchCmd(deps *Deps) *cobra.Command {
 			// fields being changed, and nothing else. Sending the fields fft did not
 			// touch back again would turn a patch into a replace.
 			get := func(ctx context.Context) (entityDoc, int, error) {
-				current, v, err := getFacilityDoc(ctx, c, ref)
+				current, currentVersion, err := getFacilityDoc(ctx, apiClient, ref)
 				if err != nil {
 					return nil, 0, err
 				}
@@ -113,7 +113,7 @@ func newFacilityPatchCmd(deps *Deps) *cobra.Command {
 						ref, actual, wantType)}
 				}
 
-				return entityDoc{"type": actual}, v, nil
+				return entityDoc{"type": actual}, currentVersion, nil
 			}
 
 			// Re-applied to the *fresh* facility after a 409, which is the whole point
@@ -126,9 +126,9 @@ func newFacilityPatchCmd(deps *Deps) *cobra.Command {
 				return nil
 			}
 
-			raw, err := putVersioned(ctx, c, "patch facility "+ref, get, apply, version.value(),
+			raw, err := putVersioned(ctx, apiClient, "patch facility "+ref, get, apply, version.value(),
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().PatchFacilityWithBody(ctx, ref, contentTypeJSON, body)
+					return apiClient.API().PatchFacilityWithBody(ctx, ref, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err
@@ -139,13 +139,13 @@ func newFacilityPatchCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&name, "name", "", "New name")
-	f.StringVar(&status, "status", "", "New state: "+strings.Join(facilityStatuses(), ", "))
-	f.StringVar(&tenantID, "tenant-facility-id", "", "New tenantFacilityId")
-	f.StringVar(&typ, "type", "",
+	flags := cmd.Flags()
+	flags.StringVar(&name, "name", "", "New name")
+	flags.StringVar(&status, "status", "", "New state: "+strings.Join(facilityStatuses(), ", "))
+	flags.StringVar(&tenantID, "tenant-facility-id", "", "New tenantFacilityId")
+	flags.StringVar(&typ, "type", "",
 		"The facility's type, required only with --if-version: "+strings.Join(facilityTypes(), " or "))
-	version.register(f)
+	version.register(flags)
 
 	registerEnumCompletion(cmd, "status", facilityStatuses())
 	registerEnumCompletion(cmd, "type", facilityTypes())
@@ -168,11 +168,11 @@ func facilityChanges(cmd *cobra.Command, name, status, tenantID string) (entityD
 		changes["tenantFacilityId"] = tenantID
 	}
 	if cmd.Flags().Changed("status") {
-		v, err := enumValue("status", status, facilityStatuses())
+		validStatus, err := enumValue("status", status, facilityStatuses())
 		if err != nil {
 			return nil, err
 		}
-		changes["status"] = v
+		changes["status"] = validStatus
 	}
 
 	if len(changes) == 0 {

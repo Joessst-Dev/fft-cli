@@ -51,16 +51,16 @@ func runProcess(ctx context.Context, deps *Deps, args []string) int {
 // report writes err the way a user should see it and returns the exit code it
 // means. The spec harness calls this too, so a spec can never assert on a message
 // that no terminal would ever have shown.
-func report(w io.Writer, err error) int {
+func report(out io.Writer, err error) int {
 	err = explainKeyring(err)
-	writeError(w, err)
+	writeError(out, err)
 	return exitcode.FromError(err)
 }
 
 // writeError reports err the way a user should see it: the message, then the one
 // thing they could do about it. A cancelled context is the user pressing Ctrl-C,
 // which needs no explaining.
-func writeError(w io.Writer, err error) {
+func writeError(out io.Writer, err error) {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
@@ -70,15 +70,15 @@ func writeError(w io.Writer, err error) {
 		return
 	}
 
-	fmt.Fprintln(w, "Error:", err)
+	fmt.Fprintln(out, "Error:", err)
 
 	var usageErr exitcode.UsageError
-	var h hinted
+	var hint hinted
 
 	switch {
 	case errors.As(err, &usageErr):
-		fmt.Fprintln(w, "\nRun 'fft --help' for usage.")
-	case errors.As(err, &h) && h.Hint() != "":
-		fmt.Fprintln(w, "\n"+h.Hint())
+		fmt.Fprintln(out, "\nRun 'fft --help' for usage.")
+	case errors.As(err, &hint) && hint.Hint() != "":
+		fmt.Fprintln(out, "\n"+hint.Hint())
 	}
 }

@@ -95,13 +95,13 @@ cannot be matched, and is refused with exit 3.`
 
 func newNetworkCheckCmd(deps *Deps) *cobra.Command {
 	var (
-		snapshot   string
-		configPath string
-		rules      []string
-		baseline   string
-		show       string
-		failOn     string
-		cpuProfile *string
+		snapshotFlag string
+		configPath   string
+		rules        []string
+		baseline     string
+		show         string
+		failOn       string
+		cpuProfile   *string
 	)
 
 	cmd := &cobra.Command{
@@ -114,10 +114,10 @@ func newNetworkCheckCmd(deps *Deps) *cobra.Command {
 			if err := validateBaselineFlags(cmd, baseline, show, failOn); err != nil {
 				return err
 			}
-			for _, r := range rules {
-				if !slices.Contains(network.RuleIDs(), r) {
+			for _, rule := range rules {
+				if !slices.Contains(network.RuleIDs(), rule) {
 					return exitcode.UsageError{Err: fmt.Errorf("unknown --rule %q: want one of %s",
-						r, strings.Join(network.RuleIDs(), ", "))}
+						rule, strings.Join(network.RuleIDs(), ", "))}
 				}
 			}
 
@@ -136,51 +136,51 @@ func newNetworkCheckCmd(deps *Deps) *cobra.Command {
 				}
 			}
 
-			path, err := snapshotPath(deps, snapshot)
+			path, err := snapshotPath(deps, snapshotFlag)
 			if err != nil {
 				return err
 			}
-			s, err := network.Load(path)
+			snapshot, err := network.Load(path)
 			if err != nil {
 				return err
 			}
-			n := network.New(s)
+			graph := network.New(snapshot)
 
-			cfg := network.DefaultConfig()
-			lf, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"), n)
+			networkConfig := network.DefaultConfig()
+			loaded, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"), graph)
 			if err != nil {
 				return err
 			}
-			if lf != nil {
-				cfg = lf.Settings(time.Now())
-				describeConfig(deps, lf, n)
+			if loaded != nil {
+				networkConfig = loaded.Settings(time.Now())
+				describeConfig(deps, loaded, graph)
 			}
 			if len(rules) > 0 {
-				cfg.Rules = rules
+				networkConfig.Rules = rules
 			}
-			report := n.Check(cfg)
+			report := graph.Check(networkConfig)
 
-			describeCheck(deps, path, n, cfg, report)
+			describeCheck(deps, path, graph, networkConfig, report)
 			describeSkipped(deps, report.Skipped)
 			if base != nil {
-				return renderComparison(deps, report, network.Compare(report, cfg, base), base.Path, show, failOn)
+				return renderComparison(deps, report, network.Compare(report, networkConfig, base), base.Path, show, failOn)
 			}
 			return renderFindings(deps, report)
 		},
 	}
 
 	cpuProfile = cpuProfileFlag(cmd)
-	f := cmd.Flags()
-	f.StringVar(&snapshot, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
-	f.StringVar(&configPath, "config", network.DefaultConfigFile,
+	flags := cmd.Flags()
+	flags.StringVar(&snapshotFlag, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
+	flags.StringVar(&configPath, "config", network.DefaultConfigFile,
 		"The config file; when it is the default and does not exist, the check infers everything")
-	f.StringArrayVar(&rules, "rule", nil, "Run only this rule (repeatable): "+strings.Join(network.RuleIDs(), ", "))
+	flags.StringArrayVar(&rules, "rule", nil, "Run only this rule (repeatable): "+strings.Join(network.RuleIDs(), ", "))
 	registerEnumCompletion(cmd, "rule", network.RuleIDs())
-	f.StringVar(&baseline, "baseline", "",
+	flags.StringVar(&baseline, "baseline", "",
 		"Compare with the output of an earlier check, and report only what changed")
-	f.StringVar(&show, "baseline-show", "", "With --baseline, also list the findings that did not change: unchanged")
+	flags.StringVar(&show, "baseline-show", "", "With --baseline, also list the findings that did not change: unchanged")
 	registerEnumCompletion(cmd, "baseline-show", []string{baselineShowUnchanged})
-	f.StringVar(&failOn, "fail-on", failOnNew, "With --baseline, exit 11 for: new (a new finding) or any (any finding)")
+	flags.StringVar(&failOn, "fail-on", failOnNew, "With --baseline, exit 11 for: new (a new finding) or any (any finding)")
 	registerEnumCompletion(cmd, "fail-on", []string{failOnNew, failOnAny})
 
 	return cmd
@@ -226,7 +226,7 @@ func snapshotPath(deps *Deps, flag string) (string, error) {
 }
 
 // loadNetworkConfig reads the config file and resolves what it names by tenant
-// id against the snapshot n. The default file is optional — a check without one
+// id against the snapshot graph. The default file is optional — a check without one
 // infers everything — but one named with --config must exist: a CI job that
 // points at a file which is not there is misconfigured, and quietly checking
 // without it would pass gaps the file exists to catch.
@@ -234,14 +234,14 @@ func snapshotPath(deps *Deps, flag string) (string, error) {
 // A category reference that does not resolve is an error, not a warning: the
 // profile or suppression it is in would match nothing, and a check that runs
 // anyway reports a coverage it never measured.
-func loadNetworkConfig(path string, named bool, n *network.Network) (*network.LoadedFile, error) {
-	lf, err := network.ReadConfig(path)
+func loadNetworkConfig(path string, named bool, graph *network.Network) (*network.LoadedFile, error) {
+	loaded, err := network.ReadConfig(path)
 	switch {
 	case err == nil:
-		if problems := lf.ResolveCategories(n); len(problems) > 0 {
+		if problems := loaded.ResolveCategories(graph); len(problems) > 0 {
 			return nil, &network.ConfigError{Path: path, Problems: problems}
 		}
-		return lf, nil
+		return loaded, nil
 	case network.IsNotExist(err) && !named:
 		return nil, nil
 	case network.IsNotExist(err):
@@ -254,27 +254,27 @@ func loadNetworkConfig(path string, named bool, n *network.Network) (*network.Lo
 
 // describeConfig says on stderr what the config file changes, and warns about
 // what in it has stopped doing anything.
-func describeConfig(deps *Deps, lf *network.LoadedFile, n *network.Network) {
-	inForce := len(lf.Settings(time.Now()).Suppress)
-	name := lf.Path
-	if lf.Base != "" {
-		name += " (extends " + lf.Base + ")"
+func describeConfig(deps *Deps, loaded *network.LoadedFile, graph *network.Network) {
+	inForce := len(loaded.Settings(time.Now()).Suppress)
+	name := loaded.Path
+	if loaded.Base != "" {
+		name += " (extends " + loaded.Base + ")"
 	}
 	deps.Printer.Notef("Config %s: %s, %s in force.", name,
-		countOf(len(lf.Expect), "expectation"), countOf(inForce, "suppression"))
-	for _, p := range lf.Expired(time.Now()) {
-		deps.Printer.Warnf("%s: %s", lf.Path, p)
+		countOf(len(loaded.Expect), "expectation"), countOf(inForce, "suppression"))
+	for _, problem := range loaded.Expired(time.Now()) {
+		deps.Printer.Warnf("%s: %s", loaded.Path, problem)
 	}
-	for _, p := range lf.Unmatched(n) {
-		deps.Printer.Warnf("%s: %s", lf.Path, p)
+	for _, problem := range loaded.Unmatched(graph) {
+		deps.Printer.Warnf("%s: %s", loaded.Path, problem)
 	}
 }
 
-func countOf(n int, noun string) string {
-	if n == 1 {
+func countOf(count int, noun string) string {
+	if count == 1 {
 		return "1 " + noun
 	}
-	return strconv.Itoa(n) + " " + noun + "s"
+	return strconv.Itoa(count) + " " + noun + "s"
 }
 
 // maxSetAside is how many facilities set aside as hubs the stderr note names,
@@ -283,31 +283,31 @@ const maxSetAside = 3
 
 // describeCheck tells the person on stderr what the check assumed. A finding is
 // only as good as the roles and kinds of order behind it, and those were guessed.
-func describeCheck(deps *Deps, path string, n *network.Network, cfg network.Config, r network.Report) {
-	s := n.Snapshot()
+func describeCheck(deps *Deps, path string, graph *network.Network, networkConfig network.Config, report network.Report) {
+	snapshot := graph.Snapshot()
 	note := deps.Printer.Notef
 
 	scope := ""
-	if s.Scoped() {
-		scope = ", scope " + s.ScopeName()
+	if snapshot.Scoped() {
+		scope = ", scope " + snapshot.ScopeName()
 	}
 	note("Snapshot %s, taken %s (%s ago%s): %d facilities, %d connections.", path,
-		s.CreatedAt.Format(time.DateTime), time.Since(s.CreatedAt).Round(time.Minute), scope,
-		len(s.Facilities), len(s.Edges))
+		snapshot.CreatedAt.Format(time.DateTime), time.Since(snapshot.CreatedAt).Round(time.Minute), scope,
+		len(snapshot.Facilities), len(snapshot.Edges))
 
-	switch hubs := r.Roles.Hubs.Count(); {
-	case r.Roles.HubCut == 0 && hubs > 0:
+	switch hubs := report.Roles.Hubs.Count(); {
+	case report.Roles.HubCut == 0 && hubs > 0:
 		note("Hubs: %d, as the config pins them.", hubs)
 	case hubs > 0:
 		note("Hubs: %d, the facilities reaching %d or more others, %.1f× the next one down.",
-			hubs, r.Roles.HubCut, r.Roles.HubJump)
+			hubs, report.Roles.HubCut, report.Roles.HubJump)
 	default:
-		note("Hubs: none. No facility's connections reach %g× more facilities than the next one's.", cfg.HubRatio)
+		note("Hubs: none. No facility's connections reach %g× more facilities than the next one's.", networkConfig.HubRatio)
 	}
-	if aside := r.Roles.HubsSetAside; len(aside) > 0 {
+	if aside := report.Roles.HubsSetAside; len(aside) > 0 {
 		reasons := make([]string, 0, min(len(aside), maxSetAside))
-		for _, a := range aside[:min(len(aside), maxSetAside)] {
-			reasons = append(reasons, fmt.Sprintf("%s (%s)", n.Facility(a.Index).Label(), a.Reason))
+		for _, setAside := range aside[:min(len(aside), maxSetAside)] {
+			reasons = append(reasons, fmt.Sprintf("%s (%s)", graph.Facility(setAside.Index).Label(), setAside.Reason))
 		}
 		if more := len(aside) - len(reasons); more > 0 {
 			reasons = append(reasons, fmt.Sprintf("%d more", more))
@@ -315,29 +315,29 @@ func describeCheck(deps *Deps, path string, n *network.Network, cfg network.Conf
 		note("Set aside as hubs: %d, reaching as far through one slow connection each: %s.",
 			len(aside), strings.Join(reasons, "; "))
 	}
-	note("Stores: %d. Suppliers: %d.", r.Roles.Stores.Count(), r.Roles.Suppliers.Count())
-	describeCustomRoles(deps, r.Roles)
+	note("Stores: %d. Suppliers: %d.", report.Roles.Stores.Count(), report.Roles.Suppliers.Count())
+	describeCustomRoles(deps, report.Roles)
 
-	groups := make([]string, 0, len(r.Peers))
-	for _, g := range r.Peers {
-		groups = append(groups, fmt.Sprintf("%s %d", g.Key, g.Size))
+	groups := make([]string, 0, len(report.Peers))
+	for _, group := range report.Peers {
+		groups = append(groups, fmt.Sprintf("%s %d", group.Key, group.Size))
 	}
 	by := "by country"
-	if cfg.PeerBy != network.DefaultConfig().PeerBy {
-		by = "by " + cfg.PeerBy
+	if networkConfig.PeerBy != network.DefaultConfig().PeerBy {
+		by = "by " + networkConfig.PeerBy
 	}
-	note("Peer groups, %s: %s (fewer than %d stores: not compared).", by, strings.Join(groups, ", "), cfg.PeerMinSize)
+	note("Peer groups, %s: %s (fewer than %d stores: not compared).", by, strings.Join(groups, ", "), networkConfig.PeerMinSize)
 
-	source, orders := network.ProfileOriginOf(cfg, r.Profiles)
-	note("Order profiles: %d, %s.", len(r.Profiles), source.Describe(orders))
+	source, orders := network.ProfileOriginOf(networkConfig, report.Profiles)
+	note("Order profiles: %d, %s.", len(report.Profiles), source.Describe(orders))
 
-	labels := newProfileLabels(r.Profiles)
-	for _, c := range r.Coverage {
+	labels := newProfileLabels(report.Profiles)
+	for _, coverage := range report.Coverage {
 		note("Coverage: a %s reaches %d of %d stores in %s (%s, for %s).",
-			c.Kind, c.Have, c.Size, c.Group, pct(c.Have, c.Size), labels.of(c.Profile))
+			coverage.Kind, coverage.Have, coverage.Size, coverage.Group, pct(coverage.Have, coverage.Size), labels.of(coverage.Profile))
 	}
-	if len(r.Suppressed) > 0 {
-		note("Suppressed by the config: %s.", countOf(len(r.Suppressed), "finding"))
+	if len(report.Suppressed) > 0 {
+		note("Suppressed by the config: %s.", countOf(len(report.Suppressed), "finding"))
 	}
 }
 
@@ -361,20 +361,20 @@ func describeSkipped(deps *Deps, skipped []network.Skipped) {
 	}
 	var keys []key
 	byKey := map[key][]string{}
-	for _, s := range skipped {
-		k := key{s.Reason, s.Partial}
-		if _, ok := byKey[k]; !ok {
-			keys = append(keys, k)
+	for _, entry := range skipped {
+		reasonKey := key{entry.Reason, entry.Partial}
+		if _, ok := byKey[reasonKey]; !ok {
+			keys = append(keys, reasonKey)
 		}
-		byKey[k] = append(byKey[k], s.Rule)
+		byKey[reasonKey] = append(byKey[reasonKey], entry.Rule)
 	}
-	for _, k := range keys {
-		if k.partial {
+	for _, reasonKey := range keys {
+		if reasonKey.partial {
 			deps.Printer.Warnf("Checked %s only on the connections the snapshot holds: %s.",
-				strings.Join(byKey[k], ", "), k.reason)
+				strings.Join(byKey[reasonKey], ", "), reasonKey.reason)
 			continue
 		}
-		deps.Printer.Warnf("Skipped %s: %s.", strings.Join(byKey[k], ", "), k.reason)
+		deps.Printer.Warnf("Skipped %s: %s.", strings.Join(byKey[reasonKey], ", "), reasonKey.reason)
 	}
 }
 
@@ -386,24 +386,24 @@ func pct(have, size int) string {
 }
 
 // renderFindings prints the findings and turns their presence into exit 11.
-func renderFindings(deps *Deps, r network.Report) error {
-	if len(r.Findings) == 0 {
+func renderFindings(deps *Deps, report network.Report) error {
+	if len(report.Findings) == 0 {
 		if err := deps.Printer.Empty("problems"); err != nil {
 			return err
 		}
 		return nil
 	}
 
-	labels := newProfileLabels(r.Profiles)
-	rows := make([][]string, 0, len(r.Findings))
-	for _, f := range r.Findings {
-		rows = append(rows, []string{f.Rule, f.Subject, profilesCell(f.Profiles, len(r.Profiles), labels), f.Detail})
+	labels := newProfileLabels(report.Profiles)
+	rows := make([][]string, 0, len(report.Findings))
+	for _, finding := range report.Findings {
+		rows = append(rows, []string{finding.Rule, finding.Subject, profilesCell(finding.Profiles, len(report.Profiles), labels), finding.Detail})
 	}
 	table := output.Rows{Headers: []string{"RULE", "SUBJECT", "PROFILES", "DETAIL"}, Rows: rows}
-	if err := deps.Printer.Render(table, r.Findings); err != nil {
+	if err := deps.Printer.Render(table, report.Findings); err != nil {
 		return err
 	}
-	return &problemsError{findings: len(r.Findings)}
+	return &problemsError{findings: len(report.Findings)}
 }
 
 // describeBaseline counts on stderr what a comparison with the baseline found,
@@ -422,27 +422,27 @@ func describeBaseline(deps *Deps, baseline string, counts network.BaselineCounts
 // renderComparison prints what changed since the baseline and turns a new
 // finding into exit 11. The unchanged are counted on stderr, and listed only on
 // request: the point of a baseline is that they do not drown the news.
-func renderComparison(deps *Deps, r network.Report, c network.Comparison, baseline, show, failOn string) error {
+func renderComparison(deps *Deps, report network.Report, comparison network.Comparison, baseline, show, failOn string) error {
 	note := deps.Printer.Notef
-	describeBaseline(deps, baseline, c.Counts, c.NotCompared, c.NowSuppressed)
+	describeBaseline(deps, baseline, comparison.Counts, comparison.NotCompared, comparison.NowSuppressed)
 
-	labels := newProfileLabels(r.Profiles)
+	labels := newProfileLabels(report.Profiles)
 	var rows [][]string
-	row := func(status string, f network.Finding) {
-		rows = append(rows, []string{status, f.Rule, f.Subject, profilesCell(f.Profiles, len(r.Profiles), labels), f.Detail})
+	row := func(status string, finding network.Finding) {
+		rows = append(rows, []string{status, finding.Rule, finding.Subject, profilesCell(finding.Profiles, len(report.Profiles), labels), finding.Detail})
 	}
-	for _, f := range c.Findings {
-		if f.Baseline == network.BaselineNew {
-			row(f.Baseline, f.Finding)
+	for _, compared := range comparison.Findings {
+		if compared.Baseline == network.BaselineNew {
+			row(compared.Baseline, compared.Finding)
 		}
 	}
-	for _, f := range c.Resolved {
-		row(network.BaselineResolved, f)
+	for _, finding := range comparison.Resolved {
+		row(network.BaselineResolved, finding)
 	}
 	if show == baselineShowUnchanged {
-		for _, f := range c.Findings {
-			if f.Baseline == network.BaselineUnchanged {
-				row(f.Baseline, f.Finding)
+		for _, compared := range comparison.Findings {
+			if compared.Baseline == network.BaselineUnchanged {
+				row(compared.Baseline, compared.Finding)
 			}
 		}
 	}
@@ -452,15 +452,15 @@ func renderComparison(deps *Deps, r network.Report, c network.Comparison, baseli
 		// Not Printer.Empty: that is for a list, and under -o json this is a
 		// document with counts, which is printed below.
 		note("No changes since the baseline.")
-	} else if err := deps.Printer.Render(table, c); err != nil {
+	} else if err := deps.Printer.Render(table, comparison); err != nil {
 		return err
 	}
 
 	switch {
-	case c.Counts.New > 0:
-		return &problemsError{findings: c.Counts.New, qualifier: "new "}
-	case failOn == failOnAny && len(r.Findings) > 0:
-		return &problemsError{findings: len(r.Findings)}
+	case comparison.Counts.New > 0:
+		return &problemsError{findings: comparison.Counts.New, qualifier: "new "}
+	case failOn == failOnAny && len(report.Findings) > 0:
+		return &problemsError{findings: len(report.Findings)}
 	}
 	return nil
 }
@@ -485,13 +485,13 @@ func profilesCell(profiles []string, of int, labels profileLabels) string {
 type profileLabels map[string]string
 
 func newProfileLabels(profiles []network.ProfileCount) profileLabels {
-	l := profileLabels{}
-	for _, pc := range profiles {
-		if pc.Profile.Alias != "" {
-			l[pc.Profile.String()] = pc.Profile.Alias
+	labels := profileLabels{}
+	for _, profileCount := range profiles {
+		if profileCount.Profile.Alias != "" {
+			labels[profileCount.Profile.String()] = profileCount.Profile.Alias
 		}
 	}
-	return l
+	return labels
 }
 
 // of is what the person reads for profile: its name when the config gives it

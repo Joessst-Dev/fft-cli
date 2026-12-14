@@ -67,15 +67,15 @@ func newFacilityListCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringSliceVar(&status, "status", nil,
+	flags := cmd.Flags()
+	flags.StringSliceVar(&status, "status", nil,
 		"Only facilities in these states: "+strings.Join(facilityStatuses(), ", "))
-	f.StringVar(&typ, "type", "",
+	flags.StringVar(&typ, "type", "",
 		"Only facilities of this type: "+strings.Join(facilityTypes(), " or "))
-	f.StringVar(&tenantID, "tenant-facility-id", "", "Only the facility with this tenantFacilityId")
-	f.StringVar(&sortBy, "sort", "",
+	flags.StringVar(&tenantID, "tenant-facility-id", "", "Only the facility with this tenantFacilityId")
+	flags.StringVar(&sortBy, "sort", "",
 		"Sort by one field, as field:asc or field:desc ("+strings.Join(facilitySortFields, ", ")+")")
-	page.register(f, "facilities", client.DefaultSize)
+	page.register(flags, "facilities", client.DefaultSize)
 
 	registerEnumCompletion(cmd, "status", facilityStatuses())
 	registerEnumCompletion(cmd, "type", facilityTypes())
@@ -91,23 +91,23 @@ func facilityQuery(status []string, typ, tenantID string) (api.FacilitySearchQue
 
 	if len(status) > 0 {
 		in := make([]api.FacilityStatusEnumFilterIn, 0, len(status))
-		for _, s := range status {
-			v, err := enumValue("status", s, facilityStatuses())
+		for _, requested := range status {
+			valid, err := enumValue("status", requested, facilityStatuses())
 			if err != nil {
 				return query, err
 			}
-			in = append(in, api.FacilityStatusEnumFilterIn(v))
+			in = append(in, api.FacilityStatusEnumFilterIn(valid))
 		}
 		query.Status = &api.FacilityStatusEnumFilter{In: &in}
 	}
 
 	if typ != "" {
-		v, err := enumValue("type", typ, facilityTypes())
+		validType, err := enumValue("type", typ, facilityTypes())
 		if err != nil {
 			return query, err
 		}
-		eq := api.FacilityTypeEnumFilterEq(v)
-		query.Type = &api.FacilityTypeEnumFilter{Eq: &eq}
+		typeFilter := api.FacilityTypeEnumFilterEq(validType)
+		query.Type = &api.FacilityTypeEnumFilter{Eq: &typeFilter}
 	}
 
 	if tenantID != "" {
@@ -119,23 +119,23 @@ func facilityQuery(status []string, typ, tenantID string) (api.FacilitySearchQue
 
 // facilitySort parses --sort into the API's sort object, which is a struct with
 // exactly one field set rather than a string.
-func facilitySort(v string) ([]api.FacilitySort, error) {
-	return parseSort(v, facilitySortFields, func(s *api.FacilitySort, field, dir string) bool {
+func facilitySort(value string) ([]api.FacilitySort, error) {
+	return parseSort(value, facilitySortFields, func(entry *api.FacilitySort, field, dir string) bool {
 		switch field {
 		case "id":
-			s.Id = ptr(api.FacilitySortId(dir))
+			entry.Id = ptr(api.FacilitySortId(dir))
 		case "name":
-			s.Name = ptr(api.FacilitySortName(dir))
+			entry.Name = ptr(api.FacilitySortName(dir))
 		case "status":
-			s.Status = ptr(api.FacilitySortStatus(dir))
+			entry.Status = ptr(api.FacilitySortStatus(dir))
 		case "type":
-			s.Type = ptr(api.FacilitySortType(dir))
+			entry.Type = ptr(api.FacilitySortType(dir))
 		case "tenantfacilityid":
-			s.TenantFacilityId = ptr(api.FacilitySortTenantFacilityId(dir))
+			entry.TenantFacilityId = ptr(api.FacilitySortTenantFacilityId(dir))
 		case "locationtype":
-			s.LocationType = ptr(api.FacilitySortLocationType(dir))
+			entry.LocationType = ptr(api.FacilitySortLocationType(dir))
 		case "lastmodified":
-			s.LastModified = ptr(api.FacilitySortLastModified(dir))
+			entry.LastModified = ptr(api.FacilitySortLastModified(dir))
 		default:
 			return false
 		}

@@ -126,7 +126,7 @@ func newListingUpsertCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -139,7 +139,7 @@ func newListingUpsertCmd(deps *Deps) *cobra.Command {
 					len(entries), len(chunks), maxBulkBudget)
 			}
 
-			results, err := sendUpsertChunks(ctx, deps, c, chunks)
+			results, err := sendUpsertChunks(ctx, deps, apiClient, chunks)
 
 			// What is known is printed even when the run was cut short, because the
 			// listings it names really were written and this table is the only record of
@@ -154,9 +154,9 @@ func newListingUpsertCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&file, "file", "", `JSON file holding {"listings": [...]} ('-' for stdin)`)
-	f.BoolVar(&example, "example", false, "Print a sample request body and exit")
+	flags := cmd.Flags()
+	flags.StringVar(&file, "file", "", `JSON file holding {"listings": [...]} ('-' for stdin)`)
+	flags.BoolVar(&example, "example", false, "Print a sample request body and exit")
 	cmd.MarkFlagsMutuallyExclusive("file", "example")
 
 	return cmd
@@ -214,8 +214,8 @@ func parseUpsertEntries(raw []byte, path string) ([]upsertEntry, error) {
 	return entries, nil
 }
 
-func parseUpsertEntry(raw json.RawMessage, path string, n, total int) (upsertEntry, error) {
-	where := fmt.Sprintf("%s: listing %d of %d", path, n, total)
+func parseUpsertEntry(raw json.RawMessage, path string, position, total int) (upsertEntry, error) {
+	where := fmt.Sprintf("%s: listing %d of %d", path, position, total)
 
 	var shape upsertShape
 	if err := json.Unmarshal(raw, &shape); err != nil {
@@ -322,20 +322,20 @@ func chunkUpsert(entries []upsertEntry, path string) ([][]upsertEntry, error) {
 // A transport failure or a cancelled context *does* stop it: those are not "this
 // entry was bad", they are "fft cannot talk to the API", and grinding through
 // another forty requests to say so forty more times helps nobody.
-func sendUpsertChunks(ctx context.Context, deps *Deps, c *client.Client, chunks [][]upsertEntry) ([]bulkResult, error) {
+func sendUpsertChunks(ctx context.Context, deps *Deps, apiClient *client.Client, chunks [][]upsertEntry) ([]bulkResult, error) {
 	var results []bulkResult
 
 	for i, chunk := range chunks {
-		op := fmt.Sprintf("upsert listings (request %d of %d)", i+1, len(chunks))
+		operation := fmt.Sprintf("upsert listings (request %d of %d)", i+1, len(chunks))
 
 		body, err := encodeUpsertChunk(chunk)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", op, err)
+			return nil, fmt.Errorf("%s: %w", operation, err)
 		}
 
-		raw, err := sendDoc(ctx, c, op, body,
+		raw, err := sendDoc(ctx, apiClient, operation, body,
 			func(ctx context.Context, body io.Reader) (*http.Response, error) {
-				return c.API().BulkUpsertListingsWithBody(ctx, contentTypeJSON, body)
+				return apiClient.API().BulkUpsertListingsWithBody(ctx, contentTypeJSON, body)
 			})
 		if err != nil {
 			// Only a rejection of *this chunk's entries* is a per-item failure. A dead

@@ -102,11 +102,11 @@ func activeProjectName(deps *Deps) string {
 		return deps.Ephemeral.Name
 	}
 
-	cfg, err := deps.LoadConfig()
+	projectConfig, err := deps.LoadConfig()
 	if err != nil {
 		return ""
 	}
-	project, err := cfg.Resolve(deps.Project)
+	project, err := projectConfig.Resolve(deps.Project)
 	if err != nil {
 		if errors.Is(err, config.ErrNoActiveProject) || errors.Is(err, config.ErrProjectNotFound) {
 			return ""
@@ -164,8 +164,8 @@ func warnShadowing(deps *Deps, store *template.Store, saved template.Saved) {
 // be silent either — a template somebody edited into invalid JSON would otherwise
 // simply stop appearing.
 func reportTemplateProblems(deps *Deps, problems []template.Problem) {
-	for _, p := range problems {
-		deps.Printer.Warnf("ignoring %s: %v", p.Path, p.Err)
+	for _, problem := range problems {
+		deps.Printer.Warnf("ignoring %s: %v", problem.Path, problem.Err)
 	}
 }
 
@@ -207,17 +207,17 @@ func operationSummary(deps *Deps, saved template.Saved) {
 		return
 	}
 
-	op, ok := api.LookupOperation(saved.OperationID)
+	operation, ok := api.LookupOperation(saved.OperationID)
 	if !ok {
 		deps.Printer.Warnf("this fft has no operation %q: the spec may have moved since %s was saved.",
 			saved.OperationID, saved.Name)
 		return
 	}
-	if !op.HasBody {
+	if !operation.HasBody {
 		deps.Printer.Warnf("%s takes no request body, so %s has nowhere to send one.",
 			saved.OperationID, saved.Name)
 	}
-	if op.Deprecated {
+	if operation.Deprecated {
 		deps.Printer.Warnf("%s is deprecated.", saved.OperationID)
 	}
 }

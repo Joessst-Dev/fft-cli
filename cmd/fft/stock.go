@@ -61,20 +61,20 @@ func newStockCmd(deps *Deps) *cobra.Command {
 
 // getStock reads one stock, as the API wrote it. A stock *is* addressed by its
 // platform id — unlike a listing.
-func getStock(ctx context.Context, c *client.Client, id string) ([]byte, error) {
-	res, err := c.Do(ctx, "get stock "+id, func(ctx context.Context) (*http.Response, error) {
-		return c.API().GetStock(ctx, id)
+func getStock(ctx context.Context, apiClient *client.Client, id string) ([]byte, error) {
+	result, err := apiClient.Do(ctx, "get stock "+id, func(ctx context.Context) (*http.Response, error) {
+		return apiClient.API().GetStock(ctx, id)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return res.Body, nil
+	return result.Body, nil
 }
 
 // getStockDoc reads one stock and its version together, which is what a
 // read-then-write mutation starts with.
-func getStockDoc(ctx context.Context, c *client.Client, id string) (entityDoc, int, error) {
-	raw, err := getStock(ctx, c, id)
+func getStockDoc(ctx context.Context, apiClient *client.Client, id string) (entityDoc, int, error) {
+	raw, err := getStock(ctx, apiClient, id)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -106,16 +106,16 @@ var stockHeaders = []string{"ID", "TENANT ARTICLE ID", "FACILITY", "LOCATION", "
 // difference the API computed — all three are shown, because a user who sees only
 // one of them will draw the wrong conclusion from it.
 func stockRows(style output.Style, items []json.RawMessage) (output.Rows, error) {
-	return viewRows(items, "stock", stockHeaders, func(v stockView) []string {
+	return viewRows(items, "stock", stockHeaders, func(view stockView) []string {
 		return []string{
-			field(style, v.ID),
-			field(style, v.TenantArticleID),
-			field(style, v.FacilityRef),
-			field(style, v.LocationRef),
-			fmt.Sprintf("%d", v.Value),
-			quantity(v.Reserved),
-			availableCell(style, v.Available),
-			fmt.Sprintf("%d", v.Version),
+			field(style, view.ID),
+			field(style, view.TenantArticleID),
+			field(style, view.FacilityRef),
+			field(style, view.LocationRef),
+			fmt.Sprintf("%d", view.Value),
+			quantity(view.Reserved),
+			availableCell(style, view.Available),
+			fmt.Sprintf("%d", view.Version),
 		}
 	})
 }
@@ -132,11 +132,11 @@ func availableCell(style output.Style, available float64) string {
 // quantity renders a count. The API types these as `number` rather than integer,
 // so a whole one is printed whole — "12" and not "12.0", which is what a reader
 // scanning a column of counts expects.
-func quantity(v float64) string {
-	if v == float64(int64(v)) {
-		return fmt.Sprintf("%d", int64(v))
+func quantity(amount float64) string {
+	if amount == float64(int64(amount)) {
+		return fmt.Sprintf("%d", int64(amount))
 	}
-	return fmt.Sprintf("%.2f", v)
+	return fmt.Sprintf("%.2f", amount)
 }
 
 // renderStock renders one stock: the API's own JSON object under -o json, a

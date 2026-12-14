@@ -53,14 +53,14 @@ func newAuthCmd(deps *Deps) *cobra.Command {
 // only an id token — FFT_ID_TOKEN, the CI job that authenticated elsewhere — uses
 // it as it is: there is nothing behind it to renew from, and pretending otherwise
 // would fail later and less clearly.
-func newTokenSource(p config.Project, store secrets.Store, now func() time.Time, debug io.Writer) (auth.TokenSource, error) {
-	password, err := lookupSecret(store, p.Name, secrets.KindPassword)
+func newTokenSource(project config.Project, store secrets.Store, now func() time.Time, debug io.Writer) (auth.TokenSource, error) {
+	password, err := lookupSecret(store, project.Name, secrets.KindPassword)
 	if err != nil {
 		return nil, err
 	}
 
 	if password == "" {
-		idToken, err := lookupSecret(store, p.Name, secrets.KindIDToken)
+		idToken, err := lookupSecret(store, project.Name, secrets.KindIDToken)
 		if err != nil {
 			return nil, err
 		}
@@ -68,33 +68,33 @@ func newTokenSource(p config.Project, store secrets.Store, now func() time.Time,
 			return auth.StaticTokenSource(idToken), nil
 		}
 		return nil, config.NewError(
-			fmt.Errorf("no credential is stored for project %q", p.Name),
-			fmt.Sprintf("Run 'fft project add %s --force' to store one.", p.Name),
+			fmt.Errorf("no credential is stored for project %q", project.Name),
+			fmt.Sprintf("Run 'fft project add %s --force' to store one.", project.Name),
 		)
 	}
 
-	c, err := auth.NewClient(p.FirebaseAPIKey, debugOption(debug)...)
+	authClient, err := auth.NewClient(project.FirebaseAPIKey, debugOption(debug)...)
 	if err != nil {
 		return nil, config.NewError(
-			fmt.Errorf("project %q: %w", p.Name, err),
-			fmt.Sprintf("Run 'fft project add %s --force' and give the Firebase Web API key.", p.Name),
+			fmt.Errorf("project %q: %w", project.Name, err),
+			fmt.Sprintf("Run 'fft project add %s --force' and give the Firebase Web API key.", project.Name),
 		)
 	}
-	return auth.NewFirebaseTokenSource(c, p, store, now), nil
+	return auth.NewFirebaseTokenSource(authClient, project, store, now), nil
 }
 
 // lookupSecret reads one secret, treating "there is none" as an empty string
 // rather than as a failure: the caller is deciding *which* credential exists, and
 // a missing one is an answer.
 func lookupSecret(store secrets.Store, project, kind string) (string, error) {
-	val, err := store.Get(secrets.Key(project, kind))
+	value, err := store.Get(secrets.Key(project, kind))
 	switch {
 	case errors.Is(err, secrets.ErrNotFound):
 		return "", nil
 	case err != nil:
 		return "", fmt.Errorf("read the %s for project %q: %w", kind, project, err)
 	}
-	return val, nil
+	return value, nil
 }
 
 // verifyCredentials is the real [VerifyFunc]: it signs in against Google and
@@ -103,25 +103,25 @@ func lookupSecret(store secrets.Store, project, kind string) (string, error) {
 // `fft project add` runs this before it writes anything, so a project that cannot
 // authenticate is never persisted — and the address fft guessed at from the
 // username is replaced by the one Google confirmed.
-func verifyCredentials(ctx context.Context, p config.Project, password string, debug io.Writer) (string, error) {
-	c, err := auth.NewClient(p.FirebaseAPIKey, debugOption(debug)...)
+func verifyCredentials(ctx context.Context, project config.Project, password string, debug io.Writer) (string, error) {
+	authClient, err := auth.NewClient(project.FirebaseAPIKey, debugOption(debug)...)
 	if err != nil {
 		return "", err
 	}
 
-	tok, err := c.SignIn(ctx, p.Email, password)
+	tok, err := authClient.SignIn(ctx, project.Email, password)
 	if err != nil {
 		return "", err
 	}
 	return tok.Email, nil
 }
 
-// apiClient builds the API client for a project. src may be nil, which yields an
+// apiClient builds the API client for a project. source may be nil, which yields an
 // unauthenticated client — what `fft ping` uses.
-func (d *Deps) apiClient(p config.Project, src auth.TokenSource) (*client.Client, error) {
+func (d *Deps) apiClient(project config.Project, source auth.TokenSource) (*client.Client, error) {
 	opts := []client.Option{client.WithRetry(d.Retry)}
-	if src != nil {
-		opts = append(opts, client.WithTokenSource(src))
+	if source != nil {
+		opts = append(opts, client.WithTokenSource(source))
 	}
 	if d.Debug != nil {
 		opts = append(opts, client.WithDebug(d.Debug))
@@ -130,11 +130,11 @@ func (d *Deps) apiClient(p config.Project, src auth.TokenSource) (*client.Client
 		opts = append(opts, client.WithObserver(d.observe))
 	}
 
-	c, err := client.New(p.BaseURL, opts...)
+	apiClient, err := client.New(project.BaseURL, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return c, nil
+	return apiClient, nil
 }
 
 // debugOption turns --debug into an auth option. Google's traffic is where the
@@ -150,25 +150,25 @@ func debugOption(debug io.Writer) []auth.Option {
 // tokenSource resolves the active project and its TokenSource together, which is
 // the first thing every authenticated command needs.
 func (d *Deps) tokenSource() (config.Project, auth.TokenSource, error) {
-	p, err := d.ActiveProject()
+	project, err := d.ActiveProject()
 	if err != nil {
 		return config.Project{}, nil, err
 	}
 
 	build := func() (auth.TokenSource, error) {
-		return d.NewTokenSource(p, d.Secrets, d.Clock, d.Debug)
+		return d.NewTokenSource(project, d.Secrets, d.Clock, d.Debug)
 	}
 	// A run with --debug builds a source of its own: the shared one would trace to
 	// the stderr of whichever run built it, and this run's trace would not show the
 	// sign-in it is being asked to show.
-	var src auth.TokenSource
+	var source auth.TokenSource
 	if d.tokens != nil && d.Debug == nil {
-		src, err = d.tokens.source(p, build)
+		source, err = d.tokens.source(project, build)
 	} else {
-		src, err = build()
+		source, err = build()
 	}
 	if err != nil {
 		return config.Project{}, nil, err
 	}
-	return p, src, nil
+	return project, source, nil
 }

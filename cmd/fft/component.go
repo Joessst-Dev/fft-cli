@@ -92,44 +92,44 @@ const (
 	statusAvailable = "available"
 )
 
-func newComponentView(c component.Component) componentView {
-	v := componentView{
-		Name:        c.Name,
-		Kind:        string(c.Kind),
-		Version:     c.Version,
+func newComponentView(installed component.Component) componentView {
+	view := componentView{
+		Name:        installed.Name,
+		Kind:        string(installed.Kind),
+		Version:     installed.Version,
 		Status:      statusAvailable,
-		Source:      c.Source,
-		Description: c.Description,
+		Source:      installed.Source,
+		Description: installed.Description,
 		Origin:      "community",
-		Targets:     c.Targets,
+		Targets:     installed.Targets,
 	}
-	if c.Installed {
-		v.Status = statusInstalled
+	if installed.Installed {
+		view.Status = statusInstalled
 	}
-	if c.FirstParty {
-		v.Origin = "first-party"
-		if v.Source == "" {
-			v.Source = component.DefaultRepo
+	if installed.FirstParty {
+		view.Origin = "first-party"
+		if view.Source == "" {
+			view.Source = component.DefaultRepo
 		}
 	}
-	for _, cmd := range c.Commands {
-		v.Commands = append(v.Commands, "fft "+cmd.Name)
+	for _, cmd := range installed.Commands {
+		view.Commands = append(view.Commands, "fft "+cmd.Name)
 	}
-	return v
+	return view
 }
 
 var componentHeaders = []string{"NAME", "KIND", "VERSION", "STATUS", "ORIGIN", "SOURCE"}
 
 func componentRows(style output.Style, views []componentView) output.Rows {
 	rows := make([][]string, 0, len(views))
-	for _, v := range views {
+	for _, view := range views {
 		rows = append(rows, []string{
-			field(style, v.Name),
-			field(style, v.Kind),
-			field(style, v.Version),
-			componentStatusCell(style, v.Status),
-			field(style, v.Origin),
-			field(style, v.Source),
+			field(style, view.Name),
+			field(style, view.Kind),
+			field(style, view.Version),
+			componentStatusCell(style, view.Status),
+			field(style, view.Origin),
+			field(style, view.Source),
 		})
 	}
 	return output.Rows{Headers: componentHeaders, Rows: rows}
@@ -152,8 +152,8 @@ func componentStatusCell(style output.Style, status string) string {
 // because "I installed it and it is not in the list" is a much worse afternoon than
 // "I installed it and fft says why it is ignoring it".
 func reportProblems(deps *Deps, reg *component.Registry) {
-	for _, p := range reg.Problems() {
-		deps.Printer.Warnf("ignoring %s: %v", p.Dir, p.Err)
+	for _, problem := range reg.Problems() {
+		deps.Printer.Warnf("ignoring %s: %v", problem.Dir, problem.Err)
 	}
 }
 
@@ -161,9 +161,9 @@ func reportProblems(deps *Deps, reg *component.Registry) {
 func completeComponentNames(deps *Deps) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 	return func(_ *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
 		var names []string
-		for _, c := range deps.Components.All() {
-			if strings.HasPrefix(c.Name, prefix) {
-				names = append(names, c.Name)
+		for _, installed := range deps.Components.All() {
+			if strings.HasPrefix(installed.Name, prefix) {
+				names = append(names, installed.Name)
 			}
 		}
 		return names, cobra.ShellCompDirectiveNoFileComp

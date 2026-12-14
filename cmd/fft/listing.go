@@ -108,22 +108,22 @@ func requireFacility(cmd *cobra.Command, id string) (string, error) {
 // is addressed by the tenant's own article id, not by a platform UUID. Alone in
 // this API. Hence the separate helper, rather than the generic "get by id" every
 // other entity shares.
-func getListing(ctx context.Context, c *client.Client, facility, tenantArticleID string) ([]byte, error) {
-	op := fmt.Sprintf("get listing %s of facility %s", tenantArticleID, facility)
+func getListing(ctx context.Context, apiClient *client.Client, facility, tenantArticleID string) ([]byte, error) {
+	operation := fmt.Sprintf("get listing %s of facility %s", tenantArticleID, facility)
 
-	res, err := c.Do(ctx, op, func(ctx context.Context) (*http.Response, error) {
-		return c.API().GetListing(ctx, facility, tenantArticleID, &api.GetListingParams{})
+	result, err := apiClient.Do(ctx, operation, func(ctx context.Context) (*http.Response, error) {
+		return apiClient.API().GetListing(ctx, facility, tenantArticleID, &api.GetListingParams{})
 	})
 	if err != nil {
 		return nil, err
 	}
-	return res.Body, nil
+	return result.Body, nil
 }
 
 // getListingDoc reads one listing and its version together, which is what a
 // read-then-write mutation starts with.
-func getListingDoc(ctx context.Context, c *client.Client, facility, tenantArticleID string) (entityDoc, int, error) {
-	raw, err := getListing(ctx, c, facility, tenantArticleID)
+func getListingDoc(ctx context.Context, apiClient *client.Client, facility, tenantArticleID string) (entityDoc, int, error) {
+	raw, err := getListing(ctx, apiClient, facility, tenantArticleID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -151,14 +151,14 @@ var listingHeaders = []string{"TENANT ARTICLE ID", "FACILITY", "TITLE", "STATUS"
 // listingRows renders the catalog table. A listing fft cannot parse is a bug
 // worth reporting, not a row worth skipping.
 func listingRows(style output.Style, items []json.RawMessage) (output.Rows, error) {
-	return viewRows(items, "listing", listingHeaders, func(v listingView) []string {
+	return viewRows(items, "listing", listingHeaders, func(view listingView) []string {
 		return []string{
-			field(style, v.TenantArticleID),
-			field(style, v.FacilityID),
-			field(style, v.Title),
-			listingStatusCell(style, v.Status),
-			priceCell(style, v.Price),
-			fmt.Sprintf("%d", v.Version),
+			field(style, view.TenantArticleID),
+			field(style, view.FacilityID),
+			field(style, view.Title),
+			listingStatusCell(style, view.Status),
+			priceCell(style, view.Price),
+			fmt.Sprintf("%d", view.Version),
 		}
 	})
 }

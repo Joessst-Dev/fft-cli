@@ -50,14 +50,14 @@ func listProjectViews(deps *Deps) ([]projectView, error) {
 		return []projectView{newProjectView(*deps.Ephemeral, true, deps.Secrets)}, nil
 	}
 
-	cfg, err := deps.LoadConfig()
+	projectConfig, err := deps.LoadConfig()
 	if err != nil {
 		return nil, err
 	}
 
-	views := make([]projectView, 0, len(cfg.Projects))
-	for _, p := range cfg.Projects {
-		views = append(views, newProjectView(p, p.Name == cfg.ActiveProject, deps.Secrets))
+	views := make([]projectView, 0, len(projectConfig.Projects))
+	for _, project := range projectConfig.Projects {
+		views = append(views, newProjectView(project, project.Name == projectConfig.ActiveProject, deps.Secrets))
 	}
 	return views, nil
 }

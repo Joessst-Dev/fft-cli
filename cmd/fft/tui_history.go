@@ -32,9 +32,9 @@ func (h cliHistory) Read() ([]history.Entry, string, error) {
 	// A session pointed at the emulator records nothing — its runs act on the
 	// environment's project — and the screen has to say that rather than report the
 	// configured project's setting.
-	d := h.runner.deps.forRun(nil, h.runner.sessionRun())
-	off := d.historyOff()
-	log, err := d.historyLog()
+	deps := h.runner.deps.forRun(nil, h.runner.sessionRun())
+	off := deps.historyOff()
+	log, err := deps.historyLog()
 	if err != nil {
 		return nil, off, err
 	}

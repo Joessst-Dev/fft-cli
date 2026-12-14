@@ -67,7 +67,7 @@ func newConnectionUpdateCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -81,15 +81,15 @@ func newConnectionUpdateCmd(deps *Deps) *cobra.Command {
 			)
 
 			get := func(ctx context.Context) (entityDoc, int, error) {
-				return getConnectionDoc(ctx, c, source, id)
+				return getConnectionDoc(ctx, apiClient, source, id)
 			}
 
 			// A PUT: whatever was read, the file wins. Which is also why --if-version
 			// demands the *whole* connection in the file — there is no read for a partial
 			// one to be merged into.
-			raw, err := putVersioned(ctx, c, "update connection "+id, get, replaceWith(body), version.value(),
+			raw, err := putVersioned(ctx, apiClient, "update connection "+id, get, replaceWith(body), version.value(),
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().UpdateFacilityConnectionWithBody(ctx, source, id,
+					return apiClient.API().UpdateFacilityConnectionWithBody(ctx, source, id,
 						&api.UpdateFacilityConnectionParams{}, contentTypeJSON, body)
 				})
 			if err != nil {
@@ -101,10 +101,10 @@ func newConnectionUpdateCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
+	flags := cmd.Flags()
 	registerFacilityFlag(cmd, &facility)
-	f.StringVar(&file, "file", "", "JSON file holding the whole connection ('-' for stdin)")
-	version.register(f)
+	flags.StringVar(&file, "file", "", "JSON file holding the whole connection ('-' for stdin)")
+	version.register(flags)
 
 	return cmd
 }

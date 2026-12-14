@@ -185,7 +185,7 @@ func newConnectionCreateCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -195,9 +195,9 @@ func newConnectionCreateCmd(deps *Deps) *cobra.Command {
 
 			source := client.FacilityRef(facility)
 
-			raw, err := sendEntity(ctx, c, "create the connection", doc,
+			raw, err := sendEntity(ctx, apiClient, "create the connection", doc,
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().CreateConnectionToFacilityWithBody(ctx, source, contentTypeJSON, body)
+					return apiClient.API().CreateConnectionToFacilityWithBody(ctx, source, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err
@@ -210,11 +210,11 @@ func newConnectionCreateCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
+	flags := cmd.Flags()
 	registerFacilityFlag(cmd, &facility)
-	f.StringVar(&file, "file", "", "JSON file holding the connection ('-' for stdin)")
-	f.BoolVar(&example, "example", false, "Print a sample request body and exit")
-	f.StringVar(&typ, "type", typeSupplier,
+	flags.StringVar(&file, "file", "", "JSON file holding the connection ('-' for stdin)")
+	flags.BoolVar(&example, "example", false, "Print a sample request body and exit")
+	flags.StringVar(&typ, "type", typeSupplier,
 		"With --example, the kind of connection to print: "+strings.Join(connectionTypes(), ", "))
 
 	cmd.MarkFlagsMutuallyExclusive("file", "example")

@@ -177,7 +177,7 @@ func sessionFlags(cmd *cobra.Command, deps *Deps) uiRun {
 // UI on stderr with stdout redirected is still a UI on a terminal. The switches are
 // the ones every other command honours: --no-color, FFT_NO_COLOR and NO_COLOR.
 func uiColor(cmd *cobra.Command) bool {
-	if f := cmd.Root().PersistentFlags().Lookup("no-color"); f != nil && f.Value.String() == "true" {
+	if flag := cmd.Root().PersistentFlags().Lookup("no-color"); flag != nil && flag.Value.String() == "true" {
 		return false
 	}
 	if off, err := strconv.ParseBool(os.Getenv("FFT_NO_COLOR")); err == nil && off {

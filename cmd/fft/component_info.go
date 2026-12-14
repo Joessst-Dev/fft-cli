@@ -34,13 +34,13 @@ func newComponentInfoCmd(deps *Deps) *cobra.Command {
 }
 
 func runComponentInfo(deps *Deps, name string) error {
-	c, ok := deps.Components.Lookup(name)
+	installed, ok := deps.Components.Lookup(name)
 	if !ok {
 		return exitcode.UsageError{Err: fmt.Errorf(
 			"no component called %q; run 'fft component list' to see what is installed", name)}
 	}
 
-	view := newComponentView(c)
+	view := newComponentView(installed)
 	rows := output.Rows{
 		Headers: []string{"FIELD", "VALUE"},
 		Rows: [][]string{
@@ -50,24 +50,24 @@ func runComponentInfo(deps *Deps, name string) error {
 			{"status", componentStatusCell(deps.Printer.Style(), view.Status)},
 			{"origin", field(deps.Printer.Style(), view.Origin)},
 			{"source", field(deps.Printer.Style(), view.Source)},
-			{"path", field(deps.Printer.Style(), c.ExecPath())},
+			{"path", field(deps.Printer.Style(), installed.ExecPath())},
 		},
 	}
-	for _, cmd := range c.Commands {
+	for _, cmd := range installed.Commands {
 		rows.Rows = append(rows.Rows, []string{
 			"command",
 			fmt.Sprintf("fft %s (session %s, mutates %t)", cmd.Name, cmd.Session, cmd.Mutates),
 		})
 	}
-	for _, target := range c.Targets {
+	for _, target := range installed.Targets {
 		rows.Rows = append(rows.Rows, []string{"target", field(deps.Printer.Style(), target)})
 	}
-	for _, name := range c.Env {
+	for _, name := range installed.Env {
 		rows.Rows = append(rows.Rows, []string{"env", field(deps.Printer.Style(), name)})
 	}
 
 	// Render, not RenderRaw: the manifest is fft's document, read and validated, not
 	// bytes some API sent. -o json is what fft understood it to say, which is the
 	// thing worth reviewing.
-	return deps.Printer.Render(rows, c.Manifest)
+	return deps.Printer.Render(rows, installed.Manifest)
 }

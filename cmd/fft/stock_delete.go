@@ -46,7 +46,7 @@ func newStockDeleteCmd(deps *Deps) *cobra.Command {
 				return nil
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -55,8 +55,8 @@ func newStockDeleteCmd(deps *Deps) *cobra.Command {
 			defer cancel()
 
 			// A DELETE is idempotent, so Do may safely retry it on a dropped connection.
-			if _, err := c.Do(ctx, "delete stock "+id, func(ctx context.Context) (*http.Response, error) {
-				return c.API().DeleteStock(ctx, id)
+			if _, err := apiClient.Do(ctx, "delete stock "+id, func(ctx context.Context) (*http.Response, error) {
+				return apiClient.API().DeleteStock(ctx, id)
 			}); err != nil {
 				return err
 			}

@@ -30,7 +30,7 @@ func onWSL(goos string, lookupEnv func(string) (string, bool), readFile func(str
 	}
 
 	for _, name := range []string{"WSL_DISTRO_NAME", "WSL_INTEROP"} {
-		if v, ok := lookupEnv(name); ok && v != "" {
+		if value, ok := lookupEnv(name); ok && value != "" {
 			return true
 		}
 	}

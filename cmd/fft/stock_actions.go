@@ -111,7 +111,7 @@ func newStockActionsCmd(deps *Deps) *cobra.Command {
 				return nil
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -119,9 +119,9 @@ func newStockActionsCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			answer, err := sendDoc(ctx, c, "run the stock action "+name, raw,
+			answer, err := sendDoc(ctx, apiClient, "run the stock action "+name, raw,
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().PerformStocksActionsWithBody(ctx, contentTypeJSON, body)
+					return apiClient.API().PerformStocksActionsWithBody(ctx, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err
@@ -132,9 +132,9 @@ func newStockActionsCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&file, "file", "", `JSON file holding {"action": {...}} ('-' for stdin)`)
-	f.BoolVar(&example, "example", false, "Print a sample request body and exit")
+	flags := cmd.Flags()
+	flags.StringVar(&file, "file", "", `JSON file holding {"action": {...}} ('-' for stdin)`)
+	flags.BoolVar(&example, "example", false, "Print a sample request body and exit")
 	cmd.MarkFlagsMutuallyExclusive("file", "example")
 
 	return cmd

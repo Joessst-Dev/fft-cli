@@ -93,7 +93,7 @@ func newStockUpsertCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -109,7 +109,7 @@ func newStockUpsertCmd(deps *Deps) *cobra.Command {
 					len(entries), len(chunks), maxStockUpsert)
 			}
 
-			results, err := sendStockChunks(ctx, deps, c, chunks)
+			results, err := sendStockChunks(ctx, deps, apiClient, chunks)
 
 			// What is known is printed even when the run was cut short: for a create,
 			// re-running the whole file duplicates every stock that already landed, so
@@ -123,9 +123,9 @@ func newStockUpsertCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&file, "file", "", `JSON file holding {"stocks": [...]} ('-' for stdin)`)
-	f.BoolVar(&example, "example", false, "Print a sample request body and exit")
+	flags := cmd.Flags()
+	flags.StringVar(&file, "file", "", `JSON file holding {"stocks": [...]} ('-' for stdin)`)
+	flags.BoolVar(&example, "example", false, "Print a sample request body and exit")
 	cmd.MarkFlagsMutuallyExclusive("file", "example")
 
 	return cmd
@@ -212,20 +212,20 @@ func parseStockEntries(raw []byte, path string) ([]stockEntry, error) {
 // and the run continues; a transport failure or a cancelled context stops it,
 // because those say nothing about the entries and the next request would fail the
 // same way.
-func sendStockChunks(ctx context.Context, deps *Deps, c *client.Client, chunks [][]stockEntry) ([]bulkResult, error) {
+func sendStockChunks(ctx context.Context, deps *Deps, apiClient *client.Client, chunks [][]stockEntry) ([]bulkResult, error) {
 	var results []bulkResult
 
 	for i, chunk := range chunks {
-		op := fmt.Sprintf("upsert stocks (request %d of %d)", i+1, len(chunks))
+		operation := fmt.Sprintf("upsert stocks (request %d of %d)", i+1, len(chunks))
 
 		body, err := encodeStockChunk(chunk)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", op, err)
+			return nil, fmt.Errorf("%s: %w", operation, err)
 		}
 
-		raw, err := sendDoc(ctx, c, op, body,
+		raw, err := sendDoc(ctx, apiClient, operation, body,
 			func(ctx context.Context, body io.Reader) (*http.Response, error) {
-				return c.API().UpsertStocksWithBody(ctx, contentTypeJSON, body)
+				return apiClient.API().UpsertStocksWithBody(ctx, contentTypeJSON, body)
 			})
 		if err != nil {
 			// Only a rejection of *this chunk's entries* is a per-item failure — see

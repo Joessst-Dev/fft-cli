@@ -85,13 +85,13 @@ func (d *Deps) historyOff() string {
 		}
 		d.Config = config.NewStore(path)
 	}
-	cfg, err := d.LoadConfig()
+	projectConfig, err := d.LoadConfig()
 	if err != nil {
 		// A setting that cannot be read cannot be honoured, and the one it might say
 		// is "do not record".
 		return "the config file cannot be read"
 	}
-	if cfg.Settings.NoHistory {
+	if projectConfig.Settings.NoHistory {
 		return "settings.noHistory is set in the config file"
 	}
 	return ""
@@ -107,8 +107,8 @@ func (d *Deps) actsOnEnvironment() bool {
 		}
 	}
 	if d.run != nil {
-		if p := d.run.project.Load(); p != nil {
-			return *p == config.EphemeralName
+		if project := d.run.project.Load(); project != nil {
+			return *project == config.EphemeralName
 		}
 	}
 	return d.Project == "" || d.Project == config.EphemeralName
@@ -124,8 +124,8 @@ func (d *Deps) actsOnEnvironment() bool {
 // be written.
 func (d *Deps) recordHistory(cmd *cobra.Command, code int, elapsed time.Duration) {
 	defer func() {
-		if r := recover(); r != nil {
-			d.debugHistory("recording failed: %v", r)
+		if recovered := recover(); recovered != nil {
+			d.debugHistory("recording failed: %v", recovered)
 		}
 	}()
 
@@ -220,8 +220,8 @@ func historyOperation(cmd *cobra.Command, positional []string) (string, bool) {
 	if cmd.CommandPath() != "fft api" || len(positional) == 0 {
 		return "", false
 	}
-	op, ok := api.LookupOperation(strings.TrimSpace(positional[0]))
-	return op.ID, ok
+	operation, ok := api.LookupOperation(strings.TrimSpace(positional[0]))
+	return operation.ID, ok
 }
 
 // historyProject is the project the run acted on: the one it resolved, or, for a
@@ -229,8 +229,8 @@ func historyOperation(cmd *cobra.Command, positional []string) (string, bool) {
 // reads the keychain — only a name is needed.
 func (d *Deps) historyProject() string {
 	if d.run != nil {
-		if p := d.run.project.Load(); p != nil {
-			return *p
+		if project := d.run.project.Load(); project != nil {
+			return *project
 		}
 	}
 	if d.Ephemeral != nil && (d.Project == "" || d.Project == d.Ephemeral.Name) {
@@ -239,37 +239,37 @@ func (d *Deps) historyProject() string {
 	if d.Config == nil {
 		return d.Project
 	}
-	cfg, err := d.LoadConfig()
+	projectConfig, err := d.LoadConfig()
 	if err != nil {
 		return d.Project
 	}
-	p, err := cfg.Resolve(d.Project)
+	project, err := projectConfig.Resolve(d.Project)
 	if err != nil {
 		return d.Project
 	}
-	return p.Name
+	return project.Name
 }
 
 // changedFlags is every flag given on cmd's command line, as --name=value, with a
 // repeated or list flag given once per value and a true boolean as a bare --name.
 func changedFlags(cmd *cobra.Command) []string {
 	var out []string
-	cmd.Flags().VisitAll(func(f *pflag.Flag) {
-		if !f.Changed || f.Name == "help" {
+	cmd.Flags().VisitAll(func(flag *pflag.Flag) {
+		if !flag.Changed || flag.Name == "help" {
 			return
 		}
-		name := "--" + f.Name
-		switch v := f.Value.(type) {
+		name := "--" + flag.Name
+		switch sliceValue := flag.Value.(type) {
 		case pflag.SliceValue:
-			for _, item := range v.GetSlice() {
+			for _, item := range sliceValue.GetSlice() {
 				out = append(out, name+"="+item)
 			}
 		default:
-			if f.Value.Type() == "bool" && f.Value.String() == "true" {
+			if flag.Value.Type() == "bool" && flag.Value.String() == "true" {
 				out = append(out, name)
 				return
 			}
-			out = append(out, name+"="+f.Value.String())
+			out = append(out, name+"="+flag.Value.String())
 		}
 	})
 	return out
@@ -277,6 +277,6 @@ func changedFlags(cmd *cobra.Command) []string {
 
 // flagTrue reports whether cmd's boolean flag name was set to true.
 func flagTrue(cmd *cobra.Command, name string) bool {
-	f := cmd.Flags().Lookup(name)
-	return f != nil && f.Value.String() == "true"
+	flag := cmd.Flags().Lookup(name)
+	return flag != nil && flag.Value.String() == "true"
 }

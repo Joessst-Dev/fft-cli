@@ -80,7 +80,7 @@ func newStockSummaryCmd(deps *Deps) *cobra.Command {
 				params.AllowStale = &allowStale
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -95,8 +95,8 @@ func newStockSummaryCmd(deps *Deps) *cobra.Command {
 			// stock. Each one is therefore resolved to its id first.
 			if len(facilities) > 0 {
 				refs := make([]string, 0, len(facilities))
-				for _, f := range facilities {
-					id, err := resolveFacilityID(ctx, c, f)
+				for _, facility := range facilities {
+					id, err := resolveFacilityID(ctx, apiClient, facility)
 					if err != nil {
 						return err
 					}
@@ -105,7 +105,7 @@ func newStockSummaryCmd(deps *Deps) *cobra.Command {
 				params.FacilityRefs = &refs
 			}
 
-			raw, err := getStockSummaries(ctx, c, params)
+			raw, err := getStockSummaries(ctx, apiClient, params)
 			if err != nil {
 				return err
 			}
@@ -114,26 +114,26 @@ func newStockSummaryCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringSliceVar(&facilities, "facility", nil,
+	flags := cmd.Flags()
+	flags.StringSliceVar(&facilities, "facility", nil,
 		"Only these facilities, by tenantFacilityId or platform UUID (repeatable)")
-	f.StringSliceVar(&articles, "tenant-article-id", nil, "Only these articles (repeatable)")
-	f.IntVar(&size, "size", 0,
+	flags.StringSliceVar(&articles, "tenant-article-id", nil, "Only these articles (repeatable)")
+	flags.IntVar(&size, "size", 0,
 		fmt.Sprintf("Articles per page, %d–%d (default %d)", minSummarySize, maxSummarySize, defaultSummarySize))
-	f.BoolVar(&allowStale, "allow-stale", false,
+	flags.BoolVar(&allowStale, "allow-stale", false,
 		"Let the API answer from a cache: faster, and possibly out of date")
 
 	return cmd
 }
 
-func getStockSummaries(ctx context.Context, c *client.Client, params *api.GetStockSummariesParams) ([]byte, error) {
-	res, err := c.Do(ctx, "get the stock summaries", func(ctx context.Context) (*http.Response, error) {
-		return c.API().GetStockSummaries(ctx, params)
+func getStockSummaries(ctx context.Context, apiClient *client.Client, params *api.GetStockSummariesParams) ([]byte, error) {
+	result, err := apiClient.Do(ctx, "get the stock summaries", func(ctx context.Context) (*http.Response, error) {
+		return apiClient.API().GetStockSummaries(ctx, params)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return res.Body, nil
+	return result.Body, nil
 }
 
 // stockSummaryView is the table's model of one article's accumulated stock.
@@ -206,16 +206,16 @@ func renderStockSummaries(deps *Deps, raw []byte) error {
 }
 
 func summaryRows(style output.Style, items []json.RawMessage) (output.Rows, error) {
-	return viewRows(items, "stock summary", summaryHeaders, func(v stockSummaryView) []string {
+	return viewRows(items, "stock summary", summaryHeaders, func(view stockSummaryView) []string {
 		return []string{
-			field(style, v.Article.TenantArticleID),
-			field(style, v.Article.Title),
-			quantity(v.Details.StockOnHand),
-			quantity(v.Details.Reserved),
-			availableCell(style, v.Details.AvailableOnStock),
-			quantity(v.Details.AvailableForPicking),
-			quantity(v.Details.SafetyStock),
-			fmt.Sprintf("%d", len(v.IncludedFacilityRefs)),
+			field(style, view.Article.TenantArticleID),
+			field(style, view.Article.Title),
+			quantity(view.Details.StockOnHand),
+			quantity(view.Details.Reserved),
+			availableCell(style, view.Details.AvailableOnStock),
+			quantity(view.Details.AvailableForPicking),
+			quantity(view.Details.SafetyStock),
+			fmt.Sprintf("%d", len(view.IncludedFacilityRefs)),
 		}
 	})
 }

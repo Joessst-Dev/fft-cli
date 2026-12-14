@@ -65,12 +65,12 @@ func runProjectReadOnly(deps *Deps, name string, off bool) error {
 		return err
 	}
 
-	cfg, err := deps.LoadConfig()
+	projectConfig, err := deps.LoadConfig()
 	if err != nil {
 		return err
 	}
 
-	project, err := cfg.Resolve(name)
+	project, err := projectConfig.Resolve(name)
 	if err != nil {
 		return err
 	}
@@ -82,7 +82,7 @@ func runProjectReadOnly(deps *Deps, name string, off bool) error {
 	// config file to the value it already holds is a change to nothing.
 	if project.ReadOnly == readOnly {
 		deps.Printer.Notef("Project %q is already %s.", project.Name, access(readOnly))
-		return renderProject(deps, cfg, project)
+		return renderProject(deps, projectConfig, project)
 	}
 
 	if off {
@@ -97,8 +97,8 @@ func runProjectReadOnly(deps *Deps, name string, off bool) error {
 	}
 
 	project.ReadOnly = readOnly
-	cfg.Upsert(project)
-	if err := deps.SaveConfig(cfg); err != nil {
+	projectConfig.Upsert(project)
+	if err := deps.SaveConfig(projectConfig); err != nil {
 		return err
 	}
 
@@ -107,13 +107,13 @@ func runProjectReadOnly(deps *Deps, name string, off bool) error {
 	} else {
 		deps.Printer.Warnf("Project %q accepts writes again.", project.Name)
 	}
-	return renderProject(deps, cfg, project)
+	return renderProject(deps, projectConfig, project)
 }
 
 // renderProject prints the project's new state, so that `-o json` gets an answer on
 // stdout rather than only a sentence on stderr.
-func renderProject(deps *Deps, cfg *config.Config, project config.Project) error {
-	view := newProjectView(project, cfg.ActiveProject == project.Name, deps.Secrets)
+func renderProject(deps *Deps, projectConfig *config.Config, project config.Project) error {
+	view := newProjectView(project, projectConfig.ActiveProject == project.Name, deps.Secrets)
 	return deps.Printer.Render(projectRows([]projectView{view}), view)
 }
 

@@ -142,8 +142,8 @@ func newTemplateSaveCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 			if len(declared) == 0 && len(envelope.Params) > 0 {
-				for name, p := range envelope.Params {
-					if err := validateParamName(name, p.Path, body); err != nil {
+				for name, param := range envelope.Params {
+					if err := validateParamName(name, param.Path, body); err != nil {
 						return err
 					}
 				}
@@ -201,18 +201,18 @@ func newTemplateSaveCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
+	flags := cmd.Flags()
 	scope.register(cmd, "Write to")
-	f.StringVar(&file, "file", "", "JSON file holding the request body ('-' for stdin)")
-	f.StringVar(&data, "data", "", "Request body: inline JSON, @file, or '-' for stdin")
-	f.StringVar(&from, "from", "", "Seed the body from this operation's example")
-	f.StringVar(&operation, "operation", "", "Record the operation (an operationId) the body is sent with")
-	f.StringVar(&description, "description", "", "What this template is for")
-	f.StringArrayVar(&params, "param", nil,
+	flags.StringVar(&file, "file", "", "JSON file holding the request body ('-' for stdin)")
+	flags.StringVar(&data, "data", "", "Request body: inline JSON, @file, or '-' for stdin")
+	flags.StringVar(&from, "from", "", "Seed the body from this operation's example")
+	flags.StringVar(&operation, "operation", "", "Record the operation (an operationId) the body is sent with")
+	flags.StringVar(&description, "description", "", "What this template is for")
+	flags.StringArrayVar(&params, "param", nil,
 		"Declare a parameter: --param name=path[=default] (repeatable)")
-	f.StringArrayVar(&required, "require", nil,
+	flags.StringArrayVar(&required, "require", nil,
 		"Declare a required parameter: --require name=path (repeatable)")
-	f.BoolVar(&force, "force", false, "Replace a template of the same name")
+	flags.BoolVar(&force, "force", false, "Replace a template of the same name")
 
 	cmd.MarkFlagsMutuallyExclusive("file", "data")
 	cmd.MarkFlagsMutuallyExclusive("file", "from")
@@ -255,15 +255,15 @@ func projectShadow(store *template.Store, name string, scope template.Scope) (st
 // already know the shape of.
 func templateSource(deps *Deps, file, data, from string) ([]byte, string, error) {
 	if from != "" {
-		op, err := findOperation(from)
+		operation, err := findOperation(from)
 		if err != nil {
 			return nil, "", err
 		}
-		if op.SampleBody == "" {
+		if operation.SampleBody == "" {
 			return nil, "", exitcode.UsageError{Err: fmt.Errorf(
-				"the spec has no example body for %s: save one with --file instead", op.ID)}
+				"the spec has no example body for %s: save one with --file instead", operation.ID)}
 		}
-		return []byte(op.SampleBody), op.ID, nil
+		return []byte(operation.SampleBody), operation.ID, nil
 	}
 
 	raw, err := requestBody(deps, file, data)
@@ -283,15 +283,15 @@ func templateOperation(id string) (string, error) {
 	if id == "" {
 		return "", nil
 	}
-	op, err := findOperation(id)
+	operation, err := findOperation(id)
 	if err != nil {
 		return "", err
 	}
-	if !op.HasBody {
+	if !operation.HasBody {
 		return "", exitcode.UsageError{Err: fmt.Errorf(
-			"%s takes no request body, so a template has nothing to send it", op.ID)}
+			"%s takes no request body, so a template has nothing to send it", operation.ID)}
 	}
-	return op.ID, nil
+	return operation.ID, nil
 }
 
 // declaredParams builds the params block from --param and --require.
@@ -320,18 +320,18 @@ func declaredParams(body entityDoc, params, required []string) (map[string]templ
 				"--require takes name=path and no default, but %q carries one", arg)}
 		}
 
-		p := template.Param{Path: path, Required: isRequired}
+		param := template.Param{Path: path, Required: isRequired}
 		if hasDefault {
-			p.Default = template.ParseValue(def)
+			param.Default = template.ParseValue(def)
 		}
-		if _, err := template.ParsePath(p.Path); err != nil {
+		if _, err := template.ParsePath(param.Path); err != nil {
 			return exitcode.UsageError{Err: fmt.Errorf("--%s %s: %w", flag, arg, err)}
 		}
 		if _, clash := out[name]; clash {
 			return exitcode.UsageError{Err: fmt.Errorf("parameter %q is declared twice", name)}
 		}
 
-		out[name] = p
+		out[name] = param
 		return nil
 	}
 
@@ -377,18 +377,18 @@ func declaredParams(body entityDoc, params, required []string) (map[string]templ
 // The caller decides what to do with the returned envelope: an explicit flag
 // (--description, --param, --require) still wins over what was carried in.
 func unwrapShownTemplate(body entityDoc) (entityDoc, template.Template, error) {
-	sv, hasVersion := body["schemaVersion"]
+	value, hasVersion := body["schemaVersion"]
 	rawInner, hasBody := body["body"]
 	if !hasVersion || !hasBody {
 		return body, template.Template{}, nil
 	}
 
-	version, isNumber := sv.(json.Number)
-	n, err := version.Int64()
-	if !isNumber || err != nil || n <= 0 || n > template.Version {
+	version, isNumber := value.(json.Number)
+	number, err := version.Int64()
+	if !isNumber || err != nil || number <= 0 || number > template.Version {
 		return nil, template.Template{}, exitcode.UsageError{Err: fmt.Errorf(
 			"the input is a template of schema version %v, as 'fft template show' prints it, "+
-				"and this fft reads versions 1 to %d: a newer fft may save it", sv, template.Version)}
+				"and this fft reads versions 1 to %d: a newer fft may save it", value, template.Version)}
 	}
 	inner, ok := rawInner.(map[string]any)
 	if !ok {
@@ -422,9 +422,9 @@ func credentialLikePaths(body entityDoc) []string {
 
 	var walk func(node any, path string)
 	walk = func(node any, path string) {
-		switch n := node.(type) {
+		switch typed := node.(type) {
 		case map[string]any:
-			for key, v := range n {
+			for key, value := range typed {
 				sub := key
 				if path != "" {
 					sub = path + "." + key
@@ -432,11 +432,11 @@ func credentialLikePaths(body entityDoc) []string {
 				if secrets.LooksLikeCredential(key) {
 					out = append(out, sub)
 				}
-				walk(v, sub)
+				walk(value, sub)
 			}
 		case []any:
-			for i, v := range n {
-				walk(v, fmt.Sprintf("%s.%d", path, i))
+			for i, value := range typed {
+				walk(value, fmt.Sprintf("%s.%d", path, i))
 			}
 		}
 	}

@@ -64,7 +64,7 @@ func newRoutingStrategyEvaluateCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -73,9 +73,9 @@ func newRoutingStrategyEvaluateCmd(deps *Deps) *cobra.Command {
 			defer cancel()
 
 			id := args[0]
-			answer, err := sendDoc(ctx, c, "evaluate routing strategy "+id, body,
+			answer, err := sendDoc(ctx, apiClient, "evaluate routing strategy "+id, body,
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().EvaluateRoutingStrategyWithBody(ctx, id, contentTypeJSON, body)
+					return apiClient.API().EvaluateRoutingStrategyWithBody(ctx, id, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err
@@ -84,9 +84,9 @@ func newRoutingStrategyEvaluateCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&file, "file", "", "JSON file holding the order to evaluate ('-' for stdin)")
-	f.BoolVar(&example, "example", false, "Print a sample order body and exit")
+	flags := cmd.Flags()
+	flags.StringVar(&file, "file", "", "JSON file holding the order to evaluate ('-' for stdin)")
+	flags.BoolVar(&example, "example", false, "Print a sample order body and exit")
 	cmd.MarkFlagsMutuallyExclusive("file", "example")
 
 	return cmd
@@ -115,15 +115,15 @@ func renderEvaluation(deps *Deps, raw []byte) error {
 		return nil
 	}
 
-	var res evaluationResult
-	if err := json.Unmarshal(raw, &res); err != nil {
+	var result evaluationResult
+	if err := json.Unmarshal(raw, &result); err != nil {
 		return fmt.Errorf("decode the evaluation result: %w", err)
 	}
 
 	// An empty path is a real answer for a single-object response, so the API's
 	// document is still printed under -o json rather than replaced with `[]`. Only the
 	// table has nothing to show.
-	if len(res.EvaluatedPath) == 0 {
+	if len(result.EvaluatedPath) == 0 {
 		deps.Printer.Warnf("The strategy evaluated to an empty path for this order.")
 		if deps.Printer.Format() != output.Table {
 			return deps.Printer.RenderRaw(output.Rows{}, raw)
@@ -132,13 +132,13 @@ func renderEvaluation(deps *Deps, raw []byte) error {
 	}
 
 	style := deps.Printer.Style()
-	rows := make([][]string, 0, len(res.EvaluatedPath))
-	for _, e := range res.EvaluatedPath {
+	rows := make([][]string, 0, len(result.EvaluatedPath))
+	for _, step := range result.EvaluatedPath {
 		rows = append(rows, []string{
-			field(style, e.Type),
-			field(style, localeName(e.NameLocalized)),
-			field(style, e.Ref),
-			field(style, e.EvaluationResult),
+			field(style, step.Type),
+			field(style, localeName(step.NameLocalized)),
+			field(style, step.Ref),
+			field(style, step.EvaluationResult),
 		})
 	}
 

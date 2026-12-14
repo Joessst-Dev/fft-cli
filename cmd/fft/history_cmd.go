@@ -98,7 +98,7 @@ func newHistoryListCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 			if project != "" {
-				entries = slices.DeleteFunc(entries, func(e history.Entry) bool { return e.Project != project })
+				entries = slices.DeleteFunc(entries, func(entry history.Entry) bool { return entry.Project != project })
 			}
 			slices.Reverse(entries)
 			if limit > 0 && len(entries) > limit {
@@ -112,9 +112,9 @@ func newHistoryListCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.IntVar(&limit, "limit", 20, "Show at most this many requests (0 for all)")
-	f.BoolVar(&allProjects, "all-projects", false, "List every project's requests")
+	flags := cmd.Flags()
+	flags.IntVar(&limit, "limit", 20, "Show at most this many requests (0 for all)")
+	flags.BoolVar(&allProjects, "all-projects", false, "List every project's requests")
 	return cmd
 }
 
@@ -152,9 +152,9 @@ func newHistoryTopCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.IntVar(&limit, "limit", 10, "Show at most this many operations (0 for all)")
-	f.BoolVar(&allProjects, "all-projects", false, "Count every project's requests, each project separately")
+	flags := cmd.Flags()
+	flags.IntVar(&limit, "limit", 10, "Show at most this many operations (0 for all)")
+	flags.BoolVar(&allProjects, "all-projects", false, "Count every project's requests, each project separately")
 	return cmd
 }
 
@@ -178,11 +178,11 @@ func newHistoryClearCmd(deps *Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			n, err := log.Clear()
+			cleared, err := log.Clear()
 			if err != nil {
 				return err
 			}
-			deps.Printer.Notef("Cleared %d %s from the request history.", n, plural(n, "entry", "entries"))
+			deps.Printer.Notef("Cleared %d %s from the request history.", cleared, plural(cleared, "entry", "entries"))
 			return nil
 		},
 	}
@@ -230,11 +230,11 @@ func (d *Deps) currentProjectName() (string, error) {
 	if d.Ephemeral != nil && (d.Project == "" || d.Project == d.Ephemeral.Name) {
 		return d.Ephemeral.Name, nil
 	}
-	cfg, err := d.LoadConfig()
+	projectConfig, err := d.LoadConfig()
 	if err != nil {
 		return "", err
 	}
-	p, err := cfg.Resolve(d.Project)
+	project, err := projectConfig.Resolve(d.Project)
 	if err != nil {
 		if errors.Is(err, config.ErrNoActiveProject) {
 			return "", config.NewError(config.ErrNoActiveProject,
@@ -242,24 +242,24 @@ func (d *Deps) currentProjectName() (string, error) {
 		}
 		return "", err
 	}
-	return p.Name, nil
+	return project.Name, nil
 }
 
 func historyRows(style output.Style, entries []history.Entry) output.Rows {
 	rows := make([][]string, 0, len(entries))
-	for _, e := range entries {
-		exit := strconv.Itoa(e.Exit)
-		if e.Exit != exitcode.OK {
+	for _, entry := range entries {
+		exit := strconv.Itoa(entry.Exit)
+		if entry.Exit != exitcode.OK {
 			exit = style.Red(exit)
 		}
 		rows = append(rows, []string{
-			e.TS.Local().Format(time.DateTime),
-			e.Project,
-			e.OperationID,
-			orDash(e.Status),
+			entry.TS.Local().Format(time.DateTime),
+			entry.Project,
+			entry.OperationID,
+			orDash(entry.Status),
 			exit,
-			(time.Duration(e.DurationMS) * time.Millisecond).String(),
-			strings.Join(append([]string{e.Command}, e.Args...), " "),
+			(time.Duration(entry.DurationMS) * time.Millisecond).String(),
+			strings.Join(append([]string{entry.Command}, entry.Args...), " "),
 		})
 	}
 	return output.Rows{
@@ -270,13 +270,13 @@ func historyRows(style output.Style, entries []history.Entry) output.Rows {
 
 func usageRows(top []history.Usage) output.Rows {
 	rows := make([][]string, 0, len(top))
-	for _, u := range top {
+	for _, usage := range top {
 		rows = append(rows, []string{
-			strconv.Itoa(u.Count),
-			u.LastUsed.Local().Format(time.DateTime),
-			u.Project,
-			u.OperationID,
-			u.Command,
+			strconv.Itoa(usage.Count),
+			usage.LastUsed.Local().Format(time.DateTime),
+			usage.Project,
+			usage.OperationID,
+			usage.Command,
 		})
 	}
 	return output.Rows{
