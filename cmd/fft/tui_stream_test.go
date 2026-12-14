@@ -15,164 +15,164 @@ import (
 
 // awaitStreamed reads r's events until run id is done, and returns what arrived on
 // each stream as chunks, with the result.
-func awaitStreamed(r tui.Runner, id tui.RunID) (stdout, stderr string, res tui.Result) {
+func awaitStreamed(runner tui.Runner, id tui.RunID) (stdout, stderr string, result tui.Result) {
 	GinkgoHelper()
 	var out, errOut strings.Builder
 	for {
-		var ev tui.RunEvent
-		Eventually(r.Events()).WithTimeout(runTimeout).Should(Receive(&ev))
-		if ev.ID != id {
+		var event tui.RunEvent
+		Eventually(runner.Events()).WithTimeout(runTimeout).Should(Receive(&event))
+		if event.ID != id {
 			continue
 		}
-		if ev.Chunk != nil {
-			Expect(ev.State).To(Equal(tui.RunRunning), "output is not a change of state")
-			Expect(ev.Question).To(BeNil())
-			if ev.Chunk.Stderr {
-				errOut.Write(ev.Chunk.Bytes)
+		if event.Chunk != nil {
+			Expect(event.State).To(Equal(tui.RunRunning), "output is not a change of state")
+			Expect(event.Question).To(BeNil())
+			if event.Chunk.Stderr {
+				errOut.Write(event.Chunk.Bytes)
 			} else {
-				out.Write(ev.Chunk.Bytes)
+				out.Write(event.Chunk.Bytes)
 			}
 			continue
 		}
-		if ev.State == tui.RunDone {
-			return out.String(), errOut.String(), ev.Result
+		if event.State == tui.RunDone {
+			return out.String(), errOut.String(), event.Result
 		}
 	}
 }
 
 var _ = Describe("a streaming run in the TUI", func() {
-	var c *cli
+	var harness *cli
 
 	BeforeEach(func() {
-		c = newCLI()
-		c.installFake(fakeManifest("weather"))
+		harness = newCLI()
+		harness.installFake(fakeManifest("weather"))
 	})
 
 	It("reports the output as it is produced, and the same bytes end up in the result", func() {
-		r := c.newRunner()
-		id := start(r, tui.Invocation{Args: []string{"weather"}, Stream: true})
+		runner := harness.newRunner()
+		id := start(runner, tui.Invocation{Args: []string{"weather"}, Stream: true})
 
-		stdout, stderr, res := awaitStreamed(r, id)
-		Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
+		stdout, stderr, result := awaitStreamed(runner, id)
+		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 
 		Expect(stdout).NotTo(BeEmpty())
-		Expect(stdout).To(Equal(string(res.Stdout)))
-		Expect(stderr).To(Equal(string(res.Stderr)))
+		Expect(stdout).To(Equal(string(result.Stdout)))
+		Expect(stderr).To(Equal(string(result.Stderr)))
 		Expect(stderr).To(ContainSubstring("fake component weather speaking"))
 	})
 
 	It("says nothing as it goes unless it was asked to", func() {
-		r := c.newRunner()
-		id := start(r, tui.Invocation{Args: []string{"version"}})
+		runner := harness.newRunner()
+		id := start(runner, tui.Invocation{Args: []string{"version"}})
 
-		stdout, stderr, res := awaitStreamed(r, id)
-		Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
+		stdout, stderr, result := awaitStreamed(runner, id)
+		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 		Expect(stdout).To(BeEmpty())
 		Expect(stderr).To(BeEmpty())
-		Expect(res.Stdout).NotTo(BeEmpty(), "the result still has all of it")
+		Expect(result.Stdout).NotTo(BeEmpty(), "the result still has all of it")
 	})
 
 	It("refuses a component it would not be showing", func() {
-		r := c.newRunner()
-		id := start(r, tui.Invocation{Args: []string{"weather"}})
+		runner := harness.newRunner()
+		id := start(runner, tui.Invocation{Args: []string{"weather"}})
 
-		res := awaitDone(r, id)[id]
-		Expect(res.ExitCode).To(Equal(exitcode.Usage))
-		Expect(string(res.Stderr)).To(ContainSubstring("only shows for a run it is watching"))
+		result := awaitDone(runner, id)[id]
+		Expect(result.ExitCode).To(Equal(exitcode.Usage))
+		Expect(string(result.Stderr)).To(ContainSubstring("only shows for a run it is watching"))
 	})
 })
 
 var _ = Describe("the streaming writer", func() {
 	It("passes everything through to the run's own buffer", func() {
-		buf := &cappedBuffer{limit: 64}
-		w := &streamWriter{to: buf, limit: 64}
+		buffer := &cappedBuffer{limit: 64}
+		writer := &streamWriter{to: buffer, limit: 64}
 
-		n, err := w.Write([]byte("hello"))
+		written, err := writer.Write([]byte("hello"))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(n).To(Equal(5))
-		Expect(string(buf.buf)).To(Equal("hello"))
+		Expect(written).To(Equal(5))
+		Expect(string(buffer.buf)).To(Equal("hello"))
 	})
 
 	It("hands over what was written, and starts again from empty", func() {
-		w := &streamWriter{to: &cappedBuffer{limit: 64}, limit: 64, stderr: true}
-		_, _ = w.Write([]byte("one"))
-		_, _ = w.Write([]byte("two"))
+		writer := &streamWriter{to: &cappedBuffer{limit: 64}, limit: 64, stderr: true}
+		_, _ = writer.Write([]byte("one"))
+		_, _ = writer.Write([]byte("two"))
 
-		c := w.take()
-		Expect(c).NotTo(BeNil())
-		Expect(c.Stderr).To(BeTrue())
-		Expect(string(c.Bytes)).To(Equal("onetwo"))
-		Expect(c.Dropped).To(BeFalse())
+		chunk := writer.take()
+		Expect(chunk).NotTo(BeNil())
+		Expect(chunk.Stderr).To(BeTrue())
+		Expect(string(chunk.Bytes)).To(Equal("onetwo"))
+		Expect(chunk.Dropped).To(BeFalse())
 
-		Expect(w.take()).To(BeNil(), "nothing has been written since")
+		Expect(writer.take()).To(BeNil(), "nothing has been written since")
 	})
 
 	It("keeps the newest bytes past its limit, and says it dropped the rest", func() {
-		w := &streamWriter{to: &cappedBuffer{limit: 1 << 20}, limit: 8}
-		_, _ = w.Write([]byte("0123456789abc"))
+		writer := &streamWriter{to: &cappedBuffer{limit: 1 << 20}, limit: 8}
+		_, _ = writer.Write([]byte("0123456789abc"))
 
-		c := w.take()
-		Expect(string(c.Bytes)).To(Equal("56789abc"), "the tail is what a live log shows")
-		Expect(c.Dropped).To(BeTrue(), "a log tail that quietly loses lines is worse than one that says so")
+		chunk := writer.take()
+		Expect(string(chunk.Bytes)).To(Equal("56789abc"), "the tail is what a live log shows")
+		Expect(chunk.Dropped).To(BeTrue(), "a log tail that quietly loses lines is worse than one that says so")
 	})
 
 	It("remembers a chunk the UI never took", func() {
-		w := &streamWriter{to: &cappedBuffer{limit: 64}, limit: 64}
-		w.drop()
-		_, _ = w.Write([]byte("after"))
+		writer := &streamWriter{to: &cappedBuffer{limit: 64}, limit: 64}
+		writer.drop()
+		_, _ = writer.Write([]byte("after"))
 
-		c := w.take()
-		Expect(string(c.Bytes)).To(Equal("after"))
-		Expect(c.Dropped).To(BeTrue())
+		chunk := writer.take()
+		Expect(string(chunk.Bytes)).To(Equal("after"))
+		Expect(chunk.Dropped).To(BeTrue())
 	})
 })
 
 var _ = Describe("the component registry inside the TUI", func() {
-	var c *cli
+	var harness *cli
 
-	BeforeEach(func() { c = newCLI() })
+	BeforeEach(func() { harness = newCLI() })
 
 	// localComponent is a directory `component install --path` will accept.
 	localComponent := func(name string) string {
 		GinkgoHelper()
-		src := GinkgoT().TempDir()
-		m := fakeManifest(name)
-		writeManifestFile(src, m)
-		Expect(os.MkdirAll(filepath.Join(src, "bin"), 0o755)).To(Succeed())
-		Expect(copyExecutable(fakeComponentBinary(), componentExecPath(src, m.Exec))).To(Succeed())
-		c.setenv(envFakeComponent, "1")
-		return src
+		sourceDir := GinkgoT().TempDir()
+		manifest := fakeManifest(name)
+		writeManifestFile(sourceDir, manifest)
+		Expect(os.MkdirAll(filepath.Join(sourceDir, "bin"), 0o755)).To(Succeed())
+		Expect(copyExecutable(fakeComponentBinary(), componentExecPath(sourceDir, manifest.Exec))).To(Succeed())
+		harness.setenv(envFakeComponent, "1")
+		return sourceDir
 	}
 
 	It("is read again after an install, so the new component is listed and can be run", func() {
-		src := localComponent("weather")
+		sourceDir := localComponent("weather")
 		// The root has to exist before the runner takes its first scan, or the
 		// registry it starts with is one of a directory that was never there.
-		c.componentRoot()
-		r := c.newRunner()
+		harness.componentRoot()
+		runner := harness.newRunner()
 
-		install := start(r, tui.Invocation{Args: []string{"component", "install", "--path", src}})
-		q := awaitQuestion(r, install)
-		Expect(q.Text).To(ContainSubstring("weather"))
-		r.Answer(install, q.ID, true)
-		Expect(awaitDone(r, install)[install].ExitCode).To(Equal(exitcode.OK))
+		install := start(runner, tui.Invocation{Args: []string{"component", "install", "--path", sourceDir}})
+		question := awaitQuestion(runner, install)
+		Expect(question.Text).To(ContainSubstring("weather"))
+		runner.Answer(install, question.ID, true)
+		Expect(awaitDone(runner, install)[install].ExitCode).To(Equal(exitcode.OK))
 
-		list := start(r, tui.Invocation{Args: []string{"component", "list"}})
-		res := awaitDone(r, list)[list]
-		Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
-		Expect(string(res.Stdout)).To(ContainSubstring("weather"),
+		list := start(runner, tui.Invocation{Args: []string{"component", "list"}})
+		result := awaitDone(runner, list)[list]
+		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
+		Expect(string(result.Stdout)).To(ContainSubstring("weather"),
 			"a component installed in the UI must not need a restart to be seen")
 
 		// And its command is in the tree the next run builds.
-		run := start(r, tui.Invocation{Args: []string{"weather"}, Stream: true})
-		Expect(awaitDone(r, run)[run].ExitCode).To(Equal(exitcode.OK))
+		run := start(runner, tui.Invocation{Args: []string{"weather"}, Stream: true})
+		Expect(awaitDone(runner, run)[run].ExitCode).To(Equal(exitcode.OK))
 	})
 
 	It("keeps the registry it has when the root cannot be read", func() {
-		c.installFake(fakeManifest("weather"))
-		r := c.newRunner()
+		harness.installFake(fakeManifest("weather"))
+		runner := harness.newRunner()
 
-		before := r.components.Load()
+		before := runner.components.Load()
 		Expect(before).NotTo(BeNil())
 		_, found := before.Lookup("weather")
 		Expect(found).To(BeTrue())
@@ -186,20 +186,20 @@ var _ = Describe("the component registry inside the TUI", func() {
 		root := before.Root()
 		breakComponentRoot(root)
 
-		r.rescanComponents()
+		runner.rescanComponents()
 
-		after := r.components.Load()
+		after := runner.components.Load()
 		Expect(after).To(BeIdenticalTo(before), "a failed rescan must keep the last good registry")
 		_, found = after.Lookup("weather")
 		Expect(found).To(BeTrue())
 	})
 
 	It("does nothing when components are disabled", func() {
-		c.setenv(component.EnvRoot, "")
-		r := c.newRunner()
+		harness.setenv(component.EnvRoot, "")
+		runner := harness.newRunner()
 
-		was := r.components.Load()
-		r.rescanComponents()
-		Expect(r.components.Load()).To(BeIdenticalTo(was), "there is no root to read")
+		was := runner.components.Load()
+		runner.rescanComponents()
+		Expect(runner.components.Load()).To(BeIdenticalTo(was), "there is no root to read")
 	})
 })

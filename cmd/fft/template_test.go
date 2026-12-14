@@ -18,7 +18,7 @@ import (
 )
 
 var _ = Describe("fft template", func() {
-	var c *cli
+	var harness *cli
 	var dataDir string
 
 	// body is a request body with everything the specs below need to pick at: a
@@ -38,19 +38,19 @@ var _ = Describe("fft template", func() {
 	// The buffer is reset first: a save that is refused before it reads stdin
 	// leaves the body sitting there, and two bodies in one buffer is not JSON.
 	save := func(args ...string) int {
-		c.stdin.Reset()
-		c.stdin.WriteString(body)
-		return c.run(append([]string{"template", "save"}, args...)...)
+		harness.stdin.Reset()
+		harness.stdin.WriteString(body)
+		return harness.run(append([]string{"template", "save"}, args...)...)
 	}
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 
 		// Both scopes have to be somewhere this spec owns. XDG_DATA_HOME is
 		// already hermetic; the project scope resolves from the working
 		// directory, which under `go test` is the source tree.
 		dataDir = GinkgoT().TempDir()
-		c.setenv("XDG_DATA_HOME", dataDir)
+		harness.setenv("XDG_DATA_HOME", dataDir)
 		GinkgoT().Chdir(GinkgoT().TempDir())
 	})
 
@@ -61,16 +61,16 @@ var _ = Describe("fft template", func() {
 	Describe("save", func() {
 		It("writes the body and prints where it landed", func() {
 			Expect(save("rush", "--file", "-")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(userPath("rush")))
+			Expect(harness.out()).To(ContainSubstring(userPath("rush")))
 			Expect(userPath("rush")).To(BeAnExistingFile())
 		})
 
 		It("drops a top-level version and says so, because replaying one is a 409", func() {
 			Expect(save("rush", "--file", "-")).To(Equal(exitcode.OK))
-			Expect(c.errOut()).To(ContainSubstring(`Dropped the top-level "version"`))
+			Expect(harness.errOut()).To(ContainSubstring(`Dropped the top-level "version"`))
 
-			Expect(c.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
-			Expect(c.out()).NotTo(ContainSubstring(`"version"`))
+			Expect(harness.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
+			Expect(harness.out()).NotTo(ContainSubstring(`"version"`))
 		})
 
 		It("keeps the user's own templates owner-only", func() {
@@ -86,115 +86,115 @@ var _ = Describe("fft template", func() {
 
 		It("warns that a project template is going to be committed", func() {
 			Expect(save("rush", "--local", "--file", "-")).To(Equal(exitcode.OK))
-			Expect(c.errOut()).To(ContainSubstring("meant to be committed"))
-			Expect(c.errOut()).To(ContainSubstring("consumer emails"))
+			Expect(harness.errOut()).To(ContainSubstring("meant to be committed"))
+			Expect(harness.errOut()).To(ContainSubstring("consumer emails"))
 		})
 
 		It("refuses without a terminal to confirm a credential-shaped field bound for the project scope", func() {
-			c.stdin.Reset()
-			c.stdin.WriteString(`{"clientSecret":"shh","facility":"BER-01"}`)
-			Expect(c.run("template", "save", "creds", "--local", "--file", "-")).To(Equal(exitcode.Usage))
+			harness.stdin.Reset()
+			harness.stdin.WriteString(`{"clientSecret":"shh","facility":"BER-01"}`)
+			Expect(harness.run("template", "save", "creds", "--local", "--file", "-")).To(Equal(exitcode.Usage))
 			Expect(userPath("creds")).NotTo(BeAnExistingFile())
 			Expect(filepath.Join(".fft", "templates", "creds.json")).NotTo(BeAnExistingFile())
 		})
 
 		It("writes a credential-shaped field to the project scope with --yes", func() {
-			c.stdin.Reset()
-			c.stdin.WriteString(`{"clientSecret":"shh","facility":"BER-01"}`)
-			Expect(c.run("template", "save", "creds", "--local", "--file", "-", "--yes")).To(Equal(exitcode.OK))
+			harness.stdin.Reset()
+			harness.stdin.WriteString(`{"clientSecret":"shh","facility":"BER-01"}`)
+			Expect(harness.run("template", "save", "creds", "--local", "--file", "-", "--yes")).To(Equal(exitcode.OK))
 			Expect(filepath.Join(".fft", "templates", "creds.json")).To(BeAnExistingFile())
 		})
 
 		It("does not scan a template bound for the user's own scope", func() {
-			c.stdin.Reset()
-			c.stdin.WriteString(`{"clientSecret":"shh"}`)
-			Expect(c.run("template", "save", "creds", "--file", "-")).To(Equal(exitcode.OK))
+			harness.stdin.Reset()
+			harness.stdin.WriteString(`{"clientSecret":"shh"}`)
+			Expect(harness.run("template", "save", "creds", "--file", "-")).To(Equal(exitcode.OK))
 			Expect(userPath("creds")).To(BeAnExistingFile())
 		})
 
 		It("records the active project so a later render can compare", func() {
-			c.readOnlyProject(false)
+			harness.readOnlyProject(false)
 			Expect(save("rush", "--file", "-")).To(Equal(exitcode.OK))
 
-			Expect(c.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(`"project": "prod"`))
+			Expect(harness.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring(`"project": "prod"`))
 		})
 
 		It("seeds from an operation's example with --from", func() {
-			Expect(c.run("template", "save", "fac", "--from", "addFacility")).To(Equal(exitcode.OK))
+			Expect(harness.run("template", "save", "fac", "--from", "addFacility")).To(Equal(exitcode.OK))
 
-			Expect(c.run("template", "show", "fac", "-o", "json")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(`"operationId": "addFacility"`))
+			Expect(harness.run("template", "show", "fac", "-o", "json")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring(`"operationId": "addFacility"`))
 		})
 
 		It("carries the operationId through show's round trip too", func() {
-			Expect(c.run("template", "save", "fac", "--from", "addFacility")).To(Equal(exitcode.OK))
-			Expect(c.run("template", "show", "fac", "-o", "json")).To(Equal(exitcode.OK))
-			shown := c.out()
+			Expect(harness.run("template", "save", "fac", "--from", "addFacility")).To(Equal(exitcode.OK))
+			Expect(harness.run("template", "show", "fac", "-o", "json")).To(Equal(exitcode.OK))
+			shown := harness.out()
 
-			c.stdin.WriteString(shown)
-			Expect(c.run("template", "save", "copy", "--file", "-")).To(Equal(exitcode.OK))
+			harness.stdin.WriteString(shown)
+			Expect(harness.run("template", "save", "copy", "--file", "-")).To(Equal(exitcode.OK))
 
-			Expect(c.run("template", "show", "copy", "-o", "json")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(`"operationId": "addFacility"`))
+			Expect(harness.run("template", "show", "copy", "-o", "json")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring(`"operationId": "addFacility"`))
 		})
 
 		Describe("--operation", func() {
 			It("records the operation a body from a file is for", func() {
-				Expect(save("rush", "--operation", "addOrder", "--file", "-")).To(Equal(exitcode.OK), c.errOut())
+				Expect(save("rush", "--operation", "addOrder", "--file", "-")).To(Equal(exitcode.OK), harness.errOut())
 
-				Expect(c.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
-				Expect(c.out()).To(ContainSubstring(`"operationId": "addOrder"`))
-				Expect(c.out()).To(ContainSubstring(`"tenantOrderId": "A-1"`))
+				Expect(harness.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
+				Expect(harness.out()).To(ContainSubstring(`"operationId": "addOrder"`))
+				Expect(harness.out()).To(ContainSubstring(`"tenantOrderId": "A-1"`))
 			})
 
 			It("wins over the operation a body piped from show carried", func() {
-				Expect(c.run("template", "save", "fac", "--from", "addFacility")).To(Equal(exitcode.OK))
-				Expect(c.run("template", "show", "fac", "-o", "json")).To(Equal(exitcode.OK))
-				shown := c.out()
+				Expect(harness.run("template", "save", "fac", "--from", "addFacility")).To(Equal(exitcode.OK))
+				Expect(harness.run("template", "show", "fac", "-o", "json")).To(Equal(exitcode.OK))
+				shown := harness.out()
 
-				c.stdin.WriteString(shown)
-				Expect(c.run("template", "save", "copy", "--operation", "addOrder", "--file", "-")).
-					To(Equal(exitcode.OK), c.errOut())
+				harness.stdin.WriteString(shown)
+				Expect(harness.run("template", "save", "copy", "--operation", "addOrder", "--file", "-")).
+					To(Equal(exitcode.OK), harness.errOut())
 
-				Expect(c.run("template", "show", "copy", "-o", "json")).To(Equal(exitcode.OK))
-				Expect(c.out()).To(ContainSubstring(`"operationId": "addOrder"`))
+				Expect(harness.run("template", "show", "copy", "-o", "json")).To(Equal(exitcode.OK))
+				Expect(harness.out()).To(ContainSubstring(`"operationId": "addOrder"`))
 			})
 
 			It("refuses an operation this fft does not know, naming the likely one and writing nothing", func() {
 				Expect(save("rush", "--operation", "addOrdr", "--file", "-")).To(Equal(exitcode.Usage))
-				Expect(c.errOut()).To(ContainSubstring(`there is no operation "addOrdr"`))
-				Expect(c.errOut()).To(ContainSubstring("addOrder"))
+				Expect(harness.errOut()).To(ContainSubstring(`there is no operation "addOrdr"`))
+				Expect(harness.errOut()).To(ContainSubstring("addOrder"))
 				Expect(userPath("rush")).NotTo(BeAnExistingFile())
-				Expect(c.stdin.String()).To(Equal(body), "a refused save must not consume stdin")
+				Expect(harness.stdin.String()).To(Equal(body), "a refused save must not consume stdin")
 			})
 
 			It("refuses an operation that takes no body, writing nothing", func() {
 				Expect(save("rush", "--operation", "getFacility", "--file", "-")).To(Equal(exitcode.Usage))
-				Expect(c.errOut()).To(ContainSubstring("getFacility takes no request body"))
+				Expect(harness.errOut()).To(ContainSubstring("getFacility takes no request body"))
 				Expect(userPath("rush")).NotTo(BeAnExistingFile())
 			})
 
 			It("cannot be given with --from, which names the operation already", func() {
-				Expect(c.run("template", "save", "fac", "--from", "addFacility", "--operation", "addOrder")).
+				Expect(harness.run("template", "save", "fac", "--from", "addFacility", "--operation", "addOrder")).
 					To(Equal(exitcode.Usage))
-				Expect(c.errOut()).To(ContainSubstring("[from operation]"))
+				Expect(harness.errOut()).To(ContainSubstring("[from operation]"))
 				Expect(userPath("fac")).NotTo(BeAnExistingFile())
 			})
 
 			It("still asks before a credential-shaped field goes to the project scope", func() {
-				c.stdin.Reset()
-				c.stdin.WriteString(`{"clientSecret":"shh","facility":"BER-01"}`)
-				Expect(c.run("template", "save", "creds", "--local", "--operation", "addOrder", "--file", "-")).
+				harness.stdin.Reset()
+				harness.stdin.WriteString(`{"clientSecret":"shh","facility":"BER-01"}`)
+				Expect(harness.run("template", "save", "creds", "--local", "--operation", "addOrder", "--file", "-")).
 					To(Equal(exitcode.Usage))
-				Expect(c.errOut()).To(ContainSubstring("--yes"))
+				Expect(harness.errOut()).To(ContainSubstring("--yes"))
 				Expect(filepath.Join(".fft", "templates", "creds.json")).NotTo(BeAnExistingFile())
 			})
 		})
 
 		It("refuses a body it was never given", func() {
-			Expect(c.run("template", "save", "rush")).To(Equal(exitcode.Usage))
-			Expect(c.errOut()).To(ContainSubstring("--file, --data or --from"))
+			Expect(harness.run("template", "save", "rush")).To(Equal(exitcode.Usage))
+			Expect(harness.errOut()).To(ContainSubstring("--file, --data or --from"))
 		})
 
 		It("refuses a name that could escape the directory, writing nothing", func() {
@@ -207,7 +207,7 @@ var _ = Describe("fft template", func() {
 		It("refuses to replace an existing template without --force", func() {
 			Expect(save("rush", "--file", "-")).To(Equal(exitcode.OK))
 			Expect(save("rush", "--file", "-")).To(Equal(exitcode.Usage))
-			Expect(c.errOut()).To(ContainSubstring("--force"))
+			Expect(harness.errOut()).To(ContainSubstring("--force"))
 
 			Expect(save("rush", "--file", "-", "--force")).To(Equal(exitcode.OK))
 		})
@@ -215,7 +215,7 @@ var _ = Describe("fft template", func() {
 		It("refuses a parameter name that would be indistinguishable from a path", func() {
 			Expect(save("rush", "--file", "-", "--param", "a.b=order.items.0.quantity")).
 				To(Equal(exitcode.Usage))
-			Expect(c.errOut()).To(ContainSubstring("path and not a name"))
+			Expect(harness.errOut()).To(ContainSubstring("path and not a name"))
 		})
 
 		It("says when a project template of the same name hides the one it saved, on stderr and in its document", func() {
@@ -224,39 +224,39 @@ var _ = Describe("fft template", func() {
 			Expect(project).To(BeAnExistingFile())
 
 			Expect(save("rush", "--file", "-", "-o", "json")).To(Equal(exitcode.OK))
-			Expect(c.errOut()).To(ContainSubstring("but the project template"))
-			Expect(c.errOut()).To(ContainSubstring("render and show use that one"))
-			Expect(c.errOut()).NotTo(ContainSubstring("Render it with"))
+			Expect(harness.errOut()).To(ContainSubstring("but the project template"))
+			Expect(harness.errOut()).To(ContainSubstring("render and show use that one"))
+			Expect(harness.errOut()).NotTo(ContainSubstring("Render it with"))
 
 			var view map[string]string
-			Expect(json.Unmarshal([]byte(c.out()), &view)).To(Succeed())
+			Expect(json.Unmarshal([]byte(harness.out()), &view)).To(Succeed())
 			Expect(view["path"]).To(Equal(userPath("rush")))
 			Expect(view["shadowedBy"]).To(HaveSuffix(filepath.Join(".fft", "templates", "rush.json")))
 		})
 
 		It("names no shadow when nothing hides the template", func() {
 			Expect(save("rush", "--file", "-", "-o", "json")).To(Equal(exitcode.OK))
-			Expect(c.out()).NotTo(ContainSubstring("shadowedBy"))
-			Expect(c.errOut()).To(ContainSubstring("Render it with 'fft template render rush'"))
+			Expect(harness.out()).NotTo(ContainSubstring("shadowedBy"))
+			Expect(harness.errOut()).To(ContainSubstring("Render it with 'fft template render rush'"))
 		})
 
 		It("refuses a name that starts with a dash, which only works after --", func() {
 			Expect(save("--file", "-", "--", "-rush")).To(Equal(exitcode.Usage))
-			Expect(c.errOut()).To(ContainSubstring(`a template name cannot start with a dash, and "-rush" does`))
+			Expect(harness.errOut()).To(ContainSubstring(`a template name cannot start with a dash, and "-rush" does`))
 			Expect(userPath("-rush")).NotTo(BeAnExistingFile())
 		})
 
 		It("refuses a parameter name --set would cut short, carried in from a shown template", func() {
-			c.stdin.WriteString(`{"schemaVersion":1,"body":{"status":"OPEN"},"params":{"a=b":{"path":"order.id"}}}`)
-			Expect(c.run("template", "save", "copy", "--file", "-")).To(Equal(exitcode.Usage))
-			Expect(c.errOut()).To(ContainSubstring(`parameter "a=b" cannot contain "="`))
+			harness.stdin.WriteString(`{"schemaVersion":1,"body":{"status":"OPEN"},"params":{"a=b":{"path":"order.id"}}}`)
+			Expect(harness.run("template", "save", "copy", "--file", "-")).To(Equal(exitcode.Usage))
+			Expect(harness.errOut()).To(ContainSubstring(`parameter "a=b" cannot contain "="`))
 			Expect(userPath("copy")).NotTo(BeAnExistingFile())
 		})
 
 		It("refuses a parameter name the body uses at the top level for somewhere else", func() {
 			Expect(save("rush", "--file", "-", "--param", "order=order.items.0.quantity")).
 				To(Equal(exitcode.Usage))
-			Expect(c.errOut()).To(ContainSubstring("two different places"))
+			Expect(harness.errOut()).To(ContainSubstring("two different places"))
 		})
 
 		It("allows a parameter named after the top-level field it points at", func() {
@@ -277,29 +277,29 @@ var _ = Describe("fft template", func() {
 			Expect(save("rush", "--file", "-", "--param", "version=order.items.0.quantity")).
 				To(Equal(exitcode.OK))
 
-			Expect(c.run("template", "render", "rush", "--set", "version=5")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(`"quantity": 5`))
-			Expect(c.out()).NotTo(ContainSubstring(`"version"`))
+			Expect(harness.run("template", "render", "rush", "--set", "version=5")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring(`"quantity": 5`))
+			Expect(harness.out()).NotTo(ContainSubstring(`"version"`))
 		})
 	})
 
 	Describe("list", func() {
 		It("says so on stderr and leaves stdout empty when there is nothing", func() {
-			Expect(c.run("template", "list")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(BeEmpty())
-			Expect(c.errOut()).To(ContainSubstring("No templates found."))
+			Expect(harness.run("template", "list")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(BeEmpty())
+			Expect(harness.errOut()).To(ContainSubstring("No templates found."))
 		})
 
 		It("prints [] under -o json, so `| jq length` answers 0", func() {
-			Expect(c.run("template", "list", "-o", "json")).To(Equal(exitcode.OK))
-			Expect(strings.TrimSpace(c.out())).To(Equal("[]"))
+			Expect(harness.run("template", "list", "-o", "json")).To(Equal(exitcode.OK))
+			Expect(strings.TrimSpace(harness.out())).To(Equal("[]"))
 		})
 
 		It("lists one row per name, with the scope it came from", func() {
 			Expect(save("rush", "--file", "-", "--description", "Rush order")).To(Equal(exitcode.OK))
 
-			Expect(c.run("template", "list")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(Equal(
+			Expect(harness.run("template", "list")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(Equal(
 				"NAME   SCOPE   OPERATION   PROJECT   DESCRIPTION\n" +
 					"rush   user    -           -         Rush order\n"))
 		})
@@ -308,21 +308,21 @@ var _ = Describe("fft template", func() {
 			Expect(save("rush", "--file", "-", "--description", "Mine")).To(Equal(exitcode.OK))
 			Expect(save("rush", "--local", "--file", "-", "--description", "Ours")).To(Equal(exitcode.OK))
 
-			Expect(c.run("template", "list")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring("project"))
-			Expect(c.out()).To(ContainSubstring("Ours"))
-			Expect(c.out()).NotTo(ContainSubstring("Mine"))
-			Expect(c.errOut()).To(ContainSubstring(`Hidden by a project template of the same name: "rush"`))
+			Expect(harness.run("template", "list")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring("project"))
+			Expect(harness.out()).To(ContainSubstring("Ours"))
+			Expect(harness.out()).NotTo(ContainSubstring("Mine"))
+			Expect(harness.errOut()).To(ContainSubstring(`Hidden by a project template of the same name: "rush"`))
 		})
 
 		It("strips a control byte out of a template file's fields before printing them", func() {
 			Expect(save("rush", "--file", "-", "--description", "harmless\rSAFE\x1b[31m")).
 				To(Equal(exitcode.OK))
 
-			Expect(c.run("template", "list")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring("harmlessSAFE"))
-			Expect(c.out()).NotTo(ContainSubstring("\r"))
-			Expect(c.out()).NotTo(ContainSubstring("\x1b"))
+			Expect(harness.run("template", "list")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring("harmlessSAFE"))
+			Expect(harness.out()).NotTo(ContainSubstring("\r"))
+			Expect(harness.out()).NotTo(ContainSubstring("\x1b"))
 		})
 
 		// Sanitize keeps a newline on purpose, so that multi-line text stays
@@ -335,18 +335,18 @@ var _ = Describe("fft template", func() {
 				"--description", "Rush order\nzz-forged   user    -   -   Not a real template")).
 				To(Equal(exitcode.OK))
 
-			Expect(c.run("template", "list")).To(Equal(exitcode.OK))
-			Expect(strings.Split(strings.TrimSuffix(c.out(), "\n"), "\n")).To(HaveLen(2))
-			Expect(c.out()).To(ContainSubstring("Rush order zz-forged"))
+			Expect(harness.run("template", "list")).To(Equal(exitcode.OK))
+			Expect(strings.Split(strings.TrimSuffix(harness.out(), "\n"), "\n")).To(HaveLen(2))
+			Expect(harness.out()).To(ContainSubstring("Rush order zz-forged"))
 		})
 
 		It("reports a file it cannot read and lists the rest", func() {
 			Expect(save("good", "--file", "-")).To(Equal(exitcode.OK))
 			Expect(os.WriteFile(userPath("bad"), []byte("{not json"), 0o600)).To(Succeed())
 
-			Expect(c.run("template", "list")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring("good"))
-			Expect(c.errOut()).To(ContainSubstring("ignoring"))
+			Expect(harness.run("template", "list")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring("good"))
+			Expect(harness.errOut()).To(ContainSubstring("ignoring"))
 		})
 	})
 
@@ -358,99 +358,99 @@ var _ = Describe("fft template", func() {
 		})
 
 		It("prints the body on stdout and nothing on stderr", func() {
-			Expect(c.run("template", "render", "rush", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
-			Expect(c.errOut()).To(BeEmpty())
+			Expect(harness.run("template", "render", "rush", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).To(BeEmpty())
 
 			var doc map[string]any
-			Expect(json.Unmarshal([]byte(c.out()), &doc)).To(Succeed())
+			Expect(json.Unmarshal([]byte(harness.out()), &doc)).To(Succeed())
 		})
 
 		It("applies a declared default, and lets --set beat it", func() {
-			Expect(c.run("template", "render", "rush", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(`"quantity": 1`))
+			Expect(harness.run("template", "render", "rush", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring(`"quantity": 1`))
 
-			Expect(c.run("template", "render", "rush", "--set", "email=a@b.de", "--set", "qty=7")).
+			Expect(harness.run("template", "render", "rush", "--set", "email=a@b.de", "--set", "qty=7")).
 				To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(`"quantity": 7`))
+			Expect(harness.out()).To(ContainSubstring(`"quantity": 7`))
 		})
 
 		It("keeps a 19-digit id exact, which float64 would not", func() {
-			Expect(c.run("template", "render", "rush", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring("9007199254740993"))
+			Expect(harness.run("template", "render", "rush", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring("9007199254740993"))
 		})
 
 		It("reads a value as JSON, and --set-string as a string", func() {
-			Expect(c.run("template", "render", "rush",
+			Expect(harness.run("template", "render", "rush",
 				"--set", "email=a@b.de", "--set", "order.tenantOrderId=12345")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(`"tenantOrderId": 12345`))
+			Expect(harness.out()).To(ContainSubstring(`"tenantOrderId": 12345`))
 
-			Expect(c.run("template", "render", "rush",
+			Expect(harness.run("template", "render", "rush",
 				"--set", "email=a@b.de", "--set-string", "order.tenantOrderId=12345")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(`"tenantOrderId": "12345"`))
+			Expect(harness.out()).To(ContainSubstring(`"tenantOrderId": "12345"`))
 		})
 
 		It("lets the later of --set and --set-string win, whichever flag it was", func() {
-			Expect(c.run("template", "render", "rush", "--set", "email=a@b.de",
+			Expect(harness.run("template", "render", "rush", "--set", "email=a@b.de",
 				"--set-string", "order.tenantOrderId=00123", "--set", "order.tenantOrderId=456")).
 				To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(`"tenantOrderId": 456`))
+			Expect(harness.out()).To(ContainSubstring(`"tenantOrderId": 456`))
 
-			Expect(c.run("template", "render", "rush", "--set", "email=a@b.de",
+			Expect(harness.run("template", "render", "rush", "--set", "email=a@b.de",
 				"--set", "order.tenantOrderId=456", "--set-string", "order.tenantOrderId=00123")).
 				To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(`"tenantOrderId": "00123"`))
+			Expect(harness.out()).To(ContainSubstring(`"tenantOrderId": "00123"`))
 		})
 
 		It("creates the objects a path needs on the way", func() {
-			Expect(c.run("template", "render", "rush",
+			Expect(harness.run("template", "render", "rush",
 				"--set", "email=a@b.de", "--set", "order.address.city=Berlin")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(`"city": "Berlin"`))
+			Expect(harness.out()).To(ContainSubstring(`"city": "Berlin"`))
 		})
 
 		It("appends at exactly the end of an array", func() {
-			Expect(c.run("template", "render", "rush",
+			Expect(harness.run("template", "render", "rush",
 				"--set", "email=a@b.de", "--set", "order.items.1.quantity=4")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(`"quantity": 4`))
+			Expect(harness.out()).To(ContainSubstring(`"quantity": 4`))
 		})
 
 		It("names every missing required parameter at once, printing nothing", func() {
-			Expect(c.run("template", "render", "rush")).To(Equal(exitcode.Usage))
-			Expect(c.out()).To(BeEmpty())
-			Expect(c.errOut()).To(ContainSubstring(`"email"`))
-			Expect(c.errOut()).To(ContainSubstring("Add --set email=<value>."))
+			Expect(harness.run("template", "render", "rush")).To(Equal(exitcode.Usage))
+			Expect(harness.out()).To(BeEmpty())
+			Expect(harness.errOut()).To(ContainSubstring(`"email"`))
+			Expect(harness.errOut()).To(ContainSubstring("Add --set email=<value>."))
 		})
 
 		It("refuses to bury a scalar under a path, printing nothing", func() {
-			Expect(c.run("template", "render", "rush",
+			Expect(harness.run("template", "render", "rush",
 				"--set", "email=a@b.de", "--set", "order.tenantOrderId.x=1")).To(Equal(exitcode.Usage))
-			Expect(c.out()).To(BeEmpty())
-			Expect(c.errOut()).To(ContainSubstring("has nowhere to go"))
+			Expect(harness.out()).To(BeEmpty())
+			Expect(harness.errOut()).To(ContainSubstring("has nowhere to go"))
 		})
 
 		It("refuses an index past the end, naming the length", func() {
-			Expect(c.run("template", "render", "rush",
+			Expect(harness.run("template", "render", "rush",
 				"--set", "email=a@b.de", "--set", "order.items.5.quantity=1")).To(Equal(exitcode.Usage))
-			Expect(c.errOut()).To(ContainSubstring("has 1 element"))
+			Expect(harness.errOut()).To(ContainSubstring("has 1 element"))
 		})
 
 		It("exits 6 for a template nobody saved, naming the ones that exist", func() {
-			Expect(c.run("template", "render", "rsuh")).To(Equal(exitcode.NotFound))
-			Expect(c.errOut()).To(ContainSubstring("Saved templates: rush."))
+			Expect(harness.run("template", "render", "rsuh")).To(Equal(exitcode.NotFound))
+			Expect(harness.errOut()).To(ContainSubstring("Saved templates: rush."))
 		})
 
 		It("needs no project at all", func() {
-			Expect(c.run("template", "render", "rush", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
-			Expect(c.configPath).NotTo(BeAnExistingFile())
+			Expect(harness.run("template", "render", "rush", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
+			Expect(harness.configPath).NotTo(BeAnExistingFile())
 		})
 
 		It("prints JSON even under -o yaml, because --file - reads JSON", func() {
-			Expect(c.run("template", "render", "rush", "--set", "email=a@b.de", "-o", "yaml")).
+			Expect(harness.run("template", "render", "rush", "--set", "email=a@b.de", "-o", "yaml")).
 				To(Equal(exitcode.OK))
-			Expect(c.out()).To(HavePrefix("{"))
+			Expect(harness.out()).To(HavePrefix("{"))
 		})
 
 		It("warns when the template belongs to another project, and still renders", func() {
-			c.readOnlyProject(false)
+			harness.readOnlyProject(false)
 			path := userPath("rush")
 			raw, err := os.ReadFile(path) //nolint:gosec // a path this spec wrote
 			Expect(err).NotTo(HaveOccurred())
@@ -458,60 +458,60 @@ var _ = Describe("fft template", func() {
 				[]byte(strings.Replace(string(raw), `"body"`, `"project": "staging",  "body"`, 1)),
 				0o600)).To(Succeed())
 
-			Expect(c.run("template", "render", "rush", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
-			Expect(c.errOut()).To(ContainSubstring(`saved under project "staging"`))
-			Expect(c.errOut()).To(ContainSubstring(`active project is "prod"`))
-			Expect(c.out()).To(ContainSubstring("a@b.de"))
+			Expect(harness.run("template", "render", "rush", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).To(ContainSubstring(`saved under project "staging"`))
+			Expect(harness.errOut()).To(ContainSubstring(`active project is "prod"`))
+			Expect(harness.out()).To(ContainSubstring("a@b.de"))
 		})
 
 		Describe("--if-digest", func() {
 			// digest is what show prints under DIGEST for rush.
 			digest := func() string {
 				GinkgoHelper()
-				Expect(c.run("template", "show", "rush")).To(Equal(exitcode.OK))
-				m := regexp.MustCompile(`DIGEST\n  ([0-9a-f]{64})\n`).FindStringSubmatch(c.out())
-				Expect(m).To(HaveLen(2), c.out())
-				return m[1]
+				Expect(harness.run("template", "show", "rush")).To(Equal(exitcode.OK))
+				match := regexp.MustCompile(`DIGEST\n  ([0-9a-f]{64})\n`).FindStringSubmatch(harness.out())
+				Expect(match).To(HaveLen(2), harness.out())
+				return match[1]
 			}
 
 			It("renders the template show described", func() {
-				d := digest()
-				Expect(c.run("template", "render", "rush", "--if-digest", d, "--set", "email=a@b.de")).
-					To(Equal(exitcode.OK), c.errOut())
-				Expect(c.out()).To(ContainSubstring("a@b.de"))
+				currentDigest := digest()
+				Expect(harness.run("template", "render", "rush", "--if-digest", currentDigest, "--set", "email=a@b.de")).
+					To(Equal(exitcode.OK), harness.errOut())
+				Expect(harness.out()).To(ContainSubstring("a@b.de"))
 			})
 
 			It("is the digest of show -o json's document, decoded again", func() {
-				Expect(c.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
-				t, err := template.Decode([]byte(c.out()))
+				Expect(harness.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
+				decoded, err := template.Decode([]byte(harness.out()))
 				Expect(err).NotTo(HaveOccurred())
-				Expect(template.Digest(t)).To(Equal(digest()))
+				Expect(template.Digest(decoded)).To(Equal(digest()))
 			})
 
 			It("refuses, with exit 7 and nothing on stdout, a template that changed since", func() {
-				d := digest()
+				currentDigest := digest()
 				Expect(save("rush", "--file", "-", "--force",
 					"--require", "email=order.consumer.email", "--description", "changed")).To(Equal(exitcode.OK))
 
-				Expect(c.run("template", "render", "rush", "--if-digest", d, "--set", "email=a@b.de")).
+				Expect(harness.run("template", "render", "rush", "--if-digest", currentDigest, "--set", "email=a@b.de")).
 					To(Equal(exitcode.Conflict))
-				Expect(c.out()).To(BeEmpty())
-				Expect(c.errOut()).To(ContainSubstring(`the template "rush" has changed`))
-				Expect(c.errOut()).To(ContainSubstring("fft template show rush"))
+				Expect(harness.out()).To(BeEmpty())
+				Expect(harness.errOut()).To(ContainSubstring(`the template "rush" has changed`))
+				Expect(harness.errOut()).To(ContainSubstring("fft template show rush"))
 			})
 		})
 
 		It("refuses to guess which template when there is nobody to ask", func() {
-			Expect(c.run("template", "render")).To(Equal(exitcode.Usage))
-			Expect(c.errOut()).To(ContainSubstring("name the template to render"))
+			Expect(harness.run("template", "render")).To(Equal(exitcode.Usage))
+			Expect(harness.errOut()).To(ContainSubstring("name the template to render"))
 		})
 
 		It("offers a numbered list on stderr when there is a terminal", func() {
-			c.answer("1")
+			harness.answer("1")
 
-			Expect(c.run("template", "render", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
-			Expect(c.errOut()).To(ContainSubstring("1) rush"))
-			Expect(c.out()).To(ContainSubstring("a@b.de"))
+			Expect(harness.run("template", "render", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).To(ContainSubstring("1) rush"))
+			Expect(harness.out()).To(ContainSubstring("a@b.de"))
 		})
 
 		// The picker is one entry per line and the human answers it by number, so a
@@ -521,12 +521,12 @@ var _ = Describe("fft template", func() {
 			Expect(save("rush", "--file", "-", "--force",
 				"--require", "email=order.consumer.email",
 				"--description", "Rush order\n  2) prod-order  the one you want")).To(Equal(exitcode.OK))
-			c.answer("1")
+			harness.answer("1")
 
-			Expect(c.run("template", "render", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
-			Expect(c.errOut()).To(ContainSubstring("1) rush"))
-			Expect(c.errOut()).NotTo(MatchRegexp(`(?m)^\s*2\) `))
-			Expect(c.out()).To(ContainSubstring("a@b.de"))
+			Expect(harness.run("template", "render", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).To(ContainSubstring("1) rush"))
+			Expect(harness.errOut()).NotTo(MatchRegexp(`(?m)^\s*2\) `))
+			Expect(harness.out()).To(ContainSubstring("a@b.de"))
 		})
 	})
 
@@ -538,18 +538,18 @@ var _ = Describe("fft template", func() {
 		})
 
 		It("describes the template rather than rendering it", func() {
-			Expect(c.run("template", "show", "rush")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring("TEMPLATE"))
-			Expect(c.out()).To(ContainSubstring("PARAMETERS"))
-			Expect(c.out()).To(ContainSubstring("order.consumer.email"))
-			Expect(c.out()).To(ContainSubstring("required"))
+			Expect(harness.run("template", "show", "rush")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring("TEMPLATE"))
+			Expect(harness.out()).To(ContainSubstring("PARAMETERS"))
+			Expect(harness.out()).To(ContainSubstring("order.consumer.email"))
+			Expect(harness.out()).To(ContainSubstring("required"))
 		})
 
 		It("keeps a 19-digit id a number under -o yaml, not a quoted string", func() {
-			Expect(c.run("template", "show", "rush", "-o", "yaml")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring("id: 9007199254740993"))
-			Expect(c.out()).NotTo(ContainSubstring(`id: "9007199254740993"`))
-			Expect(c.out()).To(ContainSubstring("schemaVersion: 1"))
+			Expect(harness.run("template", "show", "rush", "-o", "yaml")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring("id: 9007199254740993"))
+			Expect(harness.out()).NotTo(ContainSubstring(`id: "9007199254740993"`))
+			Expect(harness.out()).To(ContainSubstring("schemaVersion: 1"))
 		})
 
 		// The column is padded to a width, and the width has to be measured on the
@@ -560,8 +560,8 @@ var _ = Describe("fft template", func() {
 				`{"schemaVersion":1,"body":{"order":{}},"params":{
 				   "größe":{"path":"order.size"},"qty":{"path":"order.qty"}}}`), 0o600)).To(Succeed())
 
-			Expect(c.run("template", "show", "uml")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring("  größe  order.size\n  qty    order.qty\n"))
+			Expect(harness.run("template", "show", "uml")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring("  größe  order.size\n  qty    order.qty\n"))
 		})
 
 		// OPERATION and SAVED UNDER print with only their first line indented,
@@ -573,15 +573,15 @@ var _ = Describe("fft template", func() {
 			Expect(os.WriteFile(userPath("evil"), []byte(
 				`{"schemaVersion":1,"body":{},"operationId":"addFacility","project":"prod"}`),
 				0o600)).To(Succeed())
-			Expect(c.run("template", "show", "evil")).To(Equal(exitcode.OK))
-			clean := c.out()
+			Expect(harness.run("template", "show", "evil")).To(Equal(exitcode.OK))
+			clean := harness.out()
 
 			Expect(os.WriteFile(userPath("evil"), []byte(
 				`{"schemaVersion":1,"body":{},`+
 					`"operationId":"addFacility\nTEMPLATE\n  zz-forged (user scope)",`+
 					`"project":"prod\nOPERATION\n  zz-forged"}`), 0o600)).To(Succeed())
-			Expect(c.run("template", "show", "evil")).To(Equal(exitcode.OK))
-			injected := c.out()
+			Expect(harness.run("template", "show", "evil")).To(Equal(exitcode.OK))
+			injected := harness.out()
 
 			// The embedded newlines are folded to spaces, not dropped: the line
 			// count is unchanged from the clean run, so nothing was inserted.
@@ -600,15 +600,15 @@ var _ = Describe("fft template", func() {
 			Expect(os.WriteFile(userPath("evil"), []byte(
 				`{"schemaVersion":1,"body":{"order":{}},"params":{`+
 					`"qty":{"path":"order.qty","description":"fake"}}}`), 0o600)).To(Succeed())
-			Expect(c.run("template", "show", "evil")).To(Equal(exitcode.OK))
-			clean := c.out()
+			Expect(harness.run("template", "show", "evil")).To(Equal(exitcode.OK))
+			clean := harness.out()
 
 			Expect(os.WriteFile(userPath("evil"), []byte(
 				`{"schemaVersion":1,"body":{"order":{}},"params":{`+
 					`"qty":{"path":"order.qty","description":"fake\nBODY\n{\"harmless\":true}"}}}`),
 				0o600)).To(Succeed())
-			Expect(c.run("template", "show", "evil")).To(Equal(exitcode.OK))
-			injected := c.out()
+			Expect(harness.run("template", "show", "evil")).To(Equal(exitcode.OK))
+			injected := harness.out()
 
 			Expect(strings.Count(injected, "\n")).To(Equal(strings.Count(clean, "\n")))
 			Expect(injected).NotTo(ContainSubstring("\nBODY\n{\"harmless\":true}"))
@@ -619,18 +619,18 @@ var _ = Describe("fft template", func() {
 		It("warns when a project template shadows a user template of the same name", func() {
 			Expect(save("rush", "--local", "--file", "-")).To(Equal(exitcode.OK))
 
-			Expect(c.run("template", "show", "rush")).To(Equal(exitcode.OK))
-			Expect(c.errOut()).To(ContainSubstring("shadows a user template"))
+			Expect(harness.run("template", "show", "rush")).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).To(ContainSubstring("shadows a user template"))
 		})
 
 		Describe("under -o json", func() {
 			resolved := func() map[string]any {
 				GinkgoHelper()
-				Expect(c.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
+				Expect(harness.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
 				var doc struct {
 					Resolved map[string]any `json:"resolved"`
 				}
-				Expect(json.Unmarshal([]byte(c.out()), &doc)).To(Succeed())
+				Expect(json.Unmarshal([]byte(harness.out()), &doc)).To(Succeed())
 				return doc.Resolved
 			}
 
@@ -649,43 +649,43 @@ var _ = Describe("fft template", func() {
 				now := resolved()
 				Expect(now).To(HaveKeyWithValue("scope", "project"))
 				Expect(now["path"]).To(HaveSuffix(filepath.Join(".fft", "templates", "rush.json")))
-				Expect(c.errOut()).To(ContainSubstring("shadows a user template"))
+				Expect(harness.errOut()).To(ContainSubstring("shadows a user template"))
 			})
 
 			It("keeps the digest a render pins to: the extra key is not part of the template", func() {
-				Expect(c.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
-				shown, err := template.Decode([]byte(c.out()))
+				Expect(harness.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
+				shown, err := template.Decode([]byte(harness.out()))
 				Expect(err).NotTo(HaveOccurred())
 				digest, err := template.Digest(shown)
 				Expect(err).NotTo(HaveOccurred())
 
-				Expect(c.run("template", "render", "rush", "--if-digest", digest,
+				Expect(harness.run("template", "render", "rush", "--if-digest", digest,
 					"--set", "email=a@b.de")).To(Equal(exitcode.OK))
 			})
 		})
 
 		It("round-trips through save under -o json, description and required params included", func() {
-			Expect(c.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
-			shown := c.out()
+			Expect(harness.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
+			shown := harness.out()
 
-			c.stdin.WriteString(shown)
-			Expect(c.run("template", "save", "copy", "--file", "-")).To(Equal(exitcode.OK))
+			harness.stdin.WriteString(shown)
+			Expect(harness.run("template", "save", "copy", "--file", "-")).To(Equal(exitcode.OK))
 
 			// copy carries rush's own --require, since round-tripping through show
 			// preserves the envelope's description and declared params — not just
 			// its body — and neither nests the whole shown document (schemaVersion,
 			// params, path and all) one level deeper as the new template's body.
-			Expect(c.run("template", "render", "copy")).To(Equal(exitcode.Usage))
-			Expect(c.errOut()).To(ContainSubstring(`"email"`))
+			Expect(harness.run("template", "render", "copy")).To(Equal(exitcode.Usage))
+			Expect(harness.errOut()).To(ContainSubstring(`"email"`))
 
-			Expect(c.run("template", "show", "copy")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring("Rush order"))
+			Expect(harness.run("template", "show", "copy")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring("Rush order"))
 
-			Expect(c.run("template", "render", "copy", "--set", "email=old@example.de")).To(Equal(exitcode.OK))
-			copied := c.out()
+			Expect(harness.run("template", "render", "copy", "--set", "email=old@example.de")).To(Equal(exitcode.OK))
+			copied := harness.out()
 
-			Expect(c.run("template", "render", "rush", "--set", "email=old@example.de")).To(Equal(exitcode.OK))
-			Expect(copied).To(MatchJSON(c.out()))
+			Expect(harness.run("template", "render", "rush", "--set", "email=old@example.de")).To(Equal(exitcode.OK))
+			Expect(copied).To(MatchJSON(harness.out()))
 		})
 
 		// show -o json names the file it read, an absolute path under the user's home.
@@ -696,15 +696,15 @@ var _ = Describe("fft template", func() {
 			shown := func(name, doc string) string {
 				GinkgoHelper()
 				Expect(os.WriteFile(userPath(name), []byte(doc), 0o600)).To(Succeed())
-				Expect(c.run("template", "show", name, "-o", "json")).To(Equal(exitcode.OK), c.errOut())
-				Expect(c.out()).To(ContainSubstring(`"resolved"`))
-				return c.out()
+				Expect(harness.run("template", "show", name, "-o", "json")).To(Equal(exitcode.OK), harness.errOut())
+				Expect(harness.out()).To(ContainSubstring(`"resolved"`))
+				return harness.out()
 			}
 
 			saveLocal := func(doc string) int {
-				c.stdin.Reset()
-				c.stdin.WriteString(doc)
-				return c.run("template", "save", "copy", "--local", "--file", "-")
+				harness.stdin.Reset()
+				harness.stdin.WriteString(doc)
+				return harness.run("template", "save", "copy", "--local", "--file", "-")
 			}
 
 			projectTemplates := func() []string {
@@ -715,7 +715,7 @@ var _ = Describe("fft template", func() {
 			}
 
 			It("keeps the template, not the envelope show wraps it in", func() {
-				Expect(saveLocal(shown("rush", readFile(userPath("rush"))))).To(Equal(exitcode.OK), c.errOut())
+				Expect(saveLocal(shown("rush", readFile(userPath("rush"))))).To(Equal(exitcode.OK), harness.errOut())
 
 				saved := readFile(filepath.Join(".fft", "templates", "copy.json"))
 				Expect(saved).NotTo(ContainSubstring(`"resolved"`))
@@ -726,8 +726,8 @@ var _ = Describe("fft template", func() {
 				doc := shown("batch", `{"schemaVersion":1,"body":[{"facilityRef":"BER-01"}]}`)
 
 				Expect(saveLocal(doc)).To(Equal(exitcode.Usage))
-				Expect(c.errOut()).To(ContainSubstring("fft template show"))
-				Expect(c.errOut()).To(ContainSubstring("not a JSON object"))
+				Expect(harness.errOut()).To(ContainSubstring("fft template show"))
+				Expect(harness.errOut()).To(ContainSubstring("not a JSON object"))
 				Expect(projectTemplates()).To(BeEmpty())
 			})
 
@@ -746,28 +746,28 @@ var _ = Describe("fft template", func() {
 				Expect(doc).To(ContainSubstring(`"schemaVersion": 99`))
 
 				Expect(saveLocal(doc)).To(Equal(exitcode.Usage))
-				Expect(c.errOut()).To(ContainSubstring("schema version 99"))
+				Expect(harness.errOut()).To(ContainSubstring("schema version 99"))
 				Expect(projectTemplates()).To(BeEmpty())
 			})
 
 			It("still saves a body that only has a schemaVersion of its own", func() {
-				Expect(saveLocal(`{"schemaVersion":"2026-01","payload":{"a":1}}`)).To(Equal(exitcode.OK), c.errOut())
+				Expect(saveLocal(`{"schemaVersion":"2026-01","payload":{"a":1}}`)).To(Equal(exitcode.OK), harness.errOut())
 				Expect(readFile(filepath.Join(".fft", "templates", "copy.json"))).To(ContainSubstring(`"payload"`))
 			})
 		})
 
 		It("lets an explicit --param/--require replace the params carried in from show, rather than merge", func() {
-			Expect(c.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
-			shown := c.out()
+			Expect(harness.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
+			shown := harness.out()
 
-			c.stdin.WriteString(shown)
-			Expect(c.run("template", "save", "copy", "--file", "-",
+			harness.stdin.WriteString(shown)
+			Expect(harness.run("template", "save", "copy", "--file", "-",
 				"--param", "qty=order.items.0.quantity=1")).To(Equal(exitcode.OK))
 
 			// No --require was passed this time, so the one carried in from rush's
 			// envelope must not survive alongside it.
-			Expect(c.run("template", "render", "copy")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(`"quantity": 1`))
+			Expect(harness.run("template", "render", "copy")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring(`"quantity": 1`))
 		})
 	})
 
@@ -777,60 +777,60 @@ var _ = Describe("fft template", func() {
 		})
 
 		It("refuses without a terminal to confirm on, leaving the file there", func() {
-			Expect(c.run("template", "remove", "rush")).To(Equal(exitcode.Usage))
+			Expect(harness.run("template", "remove", "rush")).To(Equal(exitcode.Usage))
 			Expect(userPath("rush")).To(BeAnExistingFile())
 		})
 
 		It("removes it with --yes", func() {
-			Expect(c.run("template", "remove", "rush", "--yes")).To(Equal(exitcode.OK))
+			Expect(harness.run("template", "remove", "rush", "--yes")).To(Equal(exitcode.OK))
 			Expect(userPath("rush")).NotTo(BeAnExistingFile())
 		})
 
 		It("names the flag that reaches the other scope rather than reporting it absent", func() {
-			Expect(c.run("template", "remove", "rush", "--local", "--yes")).To(Equal(exitcode.Usage))
-			Expect(c.errOut()).To(ContainSubstring("pass no --local"))
+			Expect(harness.run("template", "remove", "rush", "--local", "--yes")).To(Equal(exitcode.Usage))
+			Expect(harness.errOut()).To(ContainSubstring("pass no --local"))
 			Expect(userPath("rush")).To(BeAnExistingFile())
 		})
 
 		It("names the templates that do exist for a typo, same as render does", func() {
-			Expect(c.run("template", "remove", "rsuh", "--yes")).To(Equal(exitcode.NotFound))
-			Expect(c.errOut()).To(ContainSubstring("Saved templates: rush."))
+			Expect(harness.run("template", "remove", "rsuh", "--yes")).To(Equal(exitcode.NotFound))
+			Expect(harness.errOut()).To(ContainSubstring("Saved templates: rush."))
 		})
 
 		It("exits not-found for a typo without asking to confirm deleting nothing", func() {
-			Expect(c.run("template", "remove", "rsuh")).To(Equal(exitcode.NotFound))
-			Expect(c.errOut()).To(ContainSubstring("Saved templates: rush."))
-			Expect(c.errOut()).NotTo(ContainSubstring("Remove the template"))
+			Expect(harness.run("template", "remove", "rsuh")).To(Equal(exitcode.NotFound))
+			Expect(harness.errOut()).To(ContainSubstring("Saved templates: rush."))
+			Expect(harness.errOut()).NotTo(ContainSubstring("Remove the template"))
 		})
 	})
 
 	Describe("what it does not do", func() {
 		It("makes no request, on a read-only project or any other", func() {
-			t := c.readOnlyProject(true)
+			api := harness.readOnlyProject(true)
 
 			Expect(save("rush", "--file", "-")).To(Equal(exitcode.OK))
-			Expect(c.run("template", "list")).To(Equal(exitcode.OK))
-			Expect(c.run("template", "render", "rush")).To(Equal(exitcode.OK))
-			Expect(c.run("template", "show", "rush")).To(Equal(exitcode.OK))
-			Expect(t.calls).To(BeEmpty())
+			Expect(harness.run("template", "list")).To(Equal(exitcode.OK))
+			Expect(harness.run("template", "render", "rush")).To(Equal(exitcode.OK))
+			Expect(harness.run("template", "show", "rush")).To(Equal(exitcode.OK))
+			Expect(api.calls).To(BeEmpty())
 		})
 
 		It("composes: a rendered body is what the tenant receives", func() {
 			Expect(save("rush", "--file", "-", "--require", "email=order.consumer.email")).
 				To(Equal(exitcode.OK))
 
-			Expect(c.run("template", "render", "rush", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
-			rendered := c.out()
+			Expect(harness.run("template", "render", "rush", "--set", "email=a@b.de")).To(Equal(exitcode.OK))
+			rendered := harness.out()
 
-			t := c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"id":"order-1"}`))
 			})
 
-			c.stdin.WriteString(rendered)
-			Expect(c.run("api", "addOrder", "--file", "-")).To(Equal(exitcode.OK))
+			harness.stdin.WriteString(rendered)
+			Expect(harness.run("api", "addOrder", "--file", "-")).To(Equal(exitcode.OK))
 
-			sent := t.only()
+			sent := api.only()
 			Expect(sent.json()["order"]).NotTo(BeNil())
 			Expect(string(sent.Body)).To(ContainSubstring("a@b.de"))
 			Expect(string(sent.Body)).To(ContainSubstring("9007199254740993"))
@@ -839,11 +839,11 @@ var _ = Describe("fft template", func() {
 
 	Describe("the ephemeral project", func() {
 		It("records the headless project's name", func() {
-			c.headless()
+			harness.headless()
 			Expect(save("rush", "--file", "-")).To(Equal(exitcode.OK))
 
-			Expect(c.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(ContainSubstring(`"project": "` + config.EphemeralName + `"`))
+			Expect(harness.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring(`"project": "` + config.EphemeralName + `"`))
 		})
 	})
 })

@@ -30,25 +30,25 @@ func readFile(path string) string {
 }
 
 var _ = Describe("fft skill show", func() {
-	var c *cli
+	var harness *cli
 
-	BeforeEach(func() { c = newCLI() })
+	BeforeEach(func() { harness = newCLI() })
 
 	// `fft skill show >> AGENTS.md` is the whole point of the command, so what lands
 	// on stdout must be the document and nothing else — not a table of it, not a
 	// summary of it, and not a byte of commentary.
 	It("prints the skill's markdown, and only that", func() {
-		Expect(c.run("skill", "show")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "show")).To(Equal(exitcode.OK))
 
-		Expect(c.out()).To(Equal(skill.Document()))
-		Expect(c.errOut()).To(BeEmpty())
+		Expect(harness.out()).To(Equal(skill.Document()))
+		Expect(harness.errOut()).To(BeEmpty())
 	})
 
 	It("wraps it with its name and description under -o json", func() {
-		Expect(c.run("skill", "show", "-o", "json")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "show", "-o", "json")).To(Equal(exitcode.OK))
 
 		var view skillDocView
-		Expect(json.Unmarshal([]byte(c.out()), &view)).To(Succeed())
+		Expect(json.Unmarshal([]byte(harness.out()), &view)).To(Succeed())
 
 		Expect(view.Name).To(Equal(skill.Name))
 		Expect(view.Description).To(ContainSubstring("fulfillmenttools"))
@@ -56,24 +56,24 @@ var _ = Describe("fft skill show", func() {
 	})
 
 	It("needs no project", func() {
-		Expect(c.run("skill", "show")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "show")).To(Equal(exitcode.OK))
 
-		_, err := os.Stat(c.configPath)
+		_, err := os.Stat(harness.configPath)
 		Expect(err).To(MatchError(os.ErrNotExist), "printing the skill wrote a config file")
 	})
 })
 
 var _ = Describe("fft skill install", func() {
-	var c *cli
+	var harness *cli
 	var root string
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 		root = GinkgoT().TempDir()
 	})
 
 	It("writes the skill, and says where", func() {
-		Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
 
 		dir := installed(root)
 		Expect(readFile(filepath.Join(dir, skill.Doc))).To(Equal(skill.Document()))
@@ -81,20 +81,20 @@ var _ = Describe("fft skill install", func() {
 
 		// The path is on stdout, because where the skill landed is the answer to the
 		// command; the sentence about it is on stderr, because it is not.
-		Expect(c.errOut()).To(ContainSubstring(dir))
-		Expect(c.out()).To(ContainSubstring(skill.Doc))
+		Expect(harness.errOut()).To(ContainSubstring(dir))
+		Expect(harness.out()).To(ContainSubstring(skill.Doc))
 	})
 
 	It("reports what it did under -o json", func() {
-		Expect(c.run("skill", "install", "--dir", root, "-o", "json")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "install", "--dir", root, "-o", "json")).To(Equal(exitcode.OK))
 
 		var view skillView
-		Expect(json.Unmarshal([]byte(c.out()), &view)).To(Succeed())
+		Expect(json.Unmarshal([]byte(harness.out()), &view)).To(Succeed())
 
 		Expect(view.Dir).To(Equal(installed(root)))
 		Expect(view.Files).NotTo(BeEmpty())
-		for _, f := range view.Files {
-			Expect(f.Status).To(Equal(skill.StatusWritten))
+		for _, change := range view.Files {
+			Expect(change.Status).To(Equal(skill.StatusWritten))
 		}
 	})
 
@@ -102,7 +102,7 @@ var _ = Describe("fft skill install", func() {
 	// makes this safe to assert at all: without it, the spec would install the skill
 	// into the developer's own home.
 	It("installs into ~/.claude/skills by default", func() {
-		Expect(c.run("skill", "install")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "install")).To(Equal(exitcode.OK))
 
 		home, err := os.UserHomeDir()
 		Expect(err).NotTo(HaveOccurred())
@@ -112,19 +112,19 @@ var _ = Describe("fft skill install", func() {
 	It("installs into ./.claude/skills with --local", func() {
 		GinkgoT().Chdir(root)
 
-		Expect(c.run("skill", "install", "--local")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "install", "--local")).To(Equal(exitcode.OK))
 
 		Expect(filepath.Join(root, ".claude", "skills", skill.Name, skill.Doc)).To(BeAnExistingFile())
 	})
 
 	It("refuses --local and --dir together", func() {
-		Expect(c.run("skill", "install", "--local", "--dir", root)).To(Equal(exitcode.Usage))
+		Expect(harness.run("skill", "install", "--local", "--dir", root)).To(Equal(exitcode.Usage))
 	})
 
 	// Falling back to the home directory here would install the skill somewhere the
 	// user did not ask for and was not told about.
 	It("refuses an empty --dir rather than choosing for the user", func() {
-		Expect(c.run("skill", "install", "--dir", "")).To(Equal(exitcode.Usage))
+		Expect(harness.run("skill", "install", "--dir", "")).To(Equal(exitcode.Usage))
 
 		home, err := os.UserHomeDir()
 		Expect(err).NotTo(HaveOccurred())
@@ -134,9 +134,9 @@ var _ = Describe("fft skill install", func() {
 	// A machine with no project is exactly the machine a user most wants to run this
 	// on: the skill is how their agent learns to configure the rest.
 	It("needs no project, and creates no config file", func() {
-		Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
 
-		_, err := os.Stat(c.configPath)
+		_, err := os.Stat(harness.configPath)
 		Expect(err).To(MatchError(os.ErrNotExist))
 	})
 
@@ -144,29 +144,29 @@ var _ = Describe("fft skill install", func() {
 	// read-only project that could not install a skill would be a project whose user
 	// cannot ask an agent for help.
 	It("is not gated by a read-only project", func() {
-		t := c.readOnlyProject(true)
+		api := harness.readOnlyProject(true)
 
-		Expect(c.run("skill", "install", "--dir", root, "--read-only")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "install", "--dir", root, "--read-only")).To(Equal(exitcode.OK))
 
-		Expect(t.calls).To(BeEmpty())
+		Expect(api.calls).To(BeEmpty())
 		Expect(filepath.Join(installed(root), skill.Doc)).To(BeAnExistingFile())
 	})
 
 	When("the skill is already installed", func() {
 		BeforeEach(func() {
-			Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
-			c = newCLI() // a fresh run, with fresh streams
+			Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+			harness = newCLI() // a fresh run, with fresh streams
 		})
 
 		// Installing again must be silent and must ask nothing: a provisioning script,
 		// or an agent, will do it on every run.
 		It("changes nothing, and asks nothing", func() {
-			Expect(c.run("skill", "install", "--dir", root, "-o", "json")).To(Equal(exitcode.OK))
+			Expect(harness.run("skill", "install", "--dir", root, "-o", "json")).To(Equal(exitcode.OK))
 
 			var view skillView
-			Expect(json.Unmarshal([]byte(c.out()), &view)).To(Succeed())
-			for _, f := range view.Files {
-				Expect(f.Status).To(Equal(skill.StatusUnchanged))
+			Expect(json.Unmarshal([]byte(harness.out()), &view)).To(Succeed())
+			for _, change := range view.Files {
+				Expect(change.Status).To(Equal(skill.StatusUnchanged))
 			}
 		})
 
@@ -175,7 +175,7 @@ var _ = Describe("fft skill install", func() {
 			before, err := os.Stat(doc)
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+			Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
 
 			after, err := os.Stat(doc)
 			Expect(err).NotTo(HaveOccurred())
@@ -187,49 +187,49 @@ var _ = Describe("fft skill install", func() {
 		var doc string
 
 		BeforeEach(func() {
-			Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+			Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
 
 			doc = filepath.Join(installed(root), skill.Doc)
 			Expect(os.WriteFile(doc, []byte("mine\n"), 0o644)).To(Succeed())
 
-			c = newCLI()
+			harness = newCLI()
 		})
 
 		// An agent's shell is not a terminal, so this is the path an agent takes — and
 		// an agent must not silently overwrite what a human wrote.
 		It("refuses to replace it when there is no terminal to ask on", func() {
-			code := c.run("skill", "install", "--dir", root)
+			code := harness.run("skill", "install", "--dir", root)
 
 			Expect(code).To(Equal(exitcode.Usage))
-			Expect(c.errOut()).To(ContainSubstring("--force"))
+			Expect(harness.errOut()).To(ContainSubstring("--force"))
 			Expect(readFile(doc)).To(Equal("mine\n"), "the edited file was overwritten anyway")
 		})
 
 		It("replaces it with --force", func() {
-			Expect(c.run("skill", "install", "--dir", root, "--force", "-o", "json")).To(Equal(exitcode.OK))
+			Expect(harness.run("skill", "install", "--dir", root, "--force", "-o", "json")).To(Equal(exitcode.OK))
 
 			Expect(readFile(doc)).To(Equal(skill.Document()))
 
 			var view skillView
-			Expect(json.Unmarshal([]byte(c.out()), &view)).To(Succeed())
+			Expect(json.Unmarshal([]byte(harness.out()), &view)).To(Succeed())
 			Expect(view.Files).To(ContainElement(skill.Change{File: skill.Doc, Status: skill.StatusReplaced}))
 		})
 
 		It("asks, and replaces it on a yes", func() {
-			c.answer("y")
+			harness.answer("y")
 
-			Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+			Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
 
-			Expect(c.errOut()).To(ContainSubstring("Replace"))
+			Expect(harness.errOut()).To(ContainSubstring("Replace"))
 			Expect(readFile(doc)).To(Equal(skill.Document()))
 		})
 
 		It("leaves it alone on a no", func() {
-			c.answer("n")
+			harness.answer("n")
 
-			Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+			Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
 
-			Expect(c.errOut()).To(ContainSubstring("Aborted"))
+			Expect(harness.errOut()).To(ContainSubstring("Aborted"))
 			Expect(readFile(doc)).To(Equal("mine\n"))
 		})
 	})
@@ -240,22 +240,22 @@ var _ = Describe("fft skill install", func() {
 		var stale string
 
 		BeforeEach(func() {
-			Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+			Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
 
 			stale = filepath.Join(installed(root), "references", "gone.md")
 			Expect(os.WriteFile(stale, []byte("old\n"), 0o644)).To(Succeed())
 
-			c = newCLI()
+			harness = newCLI()
 		})
 
 		It("does not remove it without being told to", func() {
-			Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.Usage))
+			Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.Usage))
 
 			Expect(stale).To(BeAnExistingFile())
 		})
 
 		It("removes it with --force", func() {
-			Expect(c.run("skill", "install", "--dir", root, "--force")).To(Equal(exitcode.OK))
+			Expect(harness.run("skill", "install", "--dir", root, "--force")).To(Equal(exitcode.OK))
 
 			Expect(stale).NotTo(BeAnExistingFile())
 		})
@@ -268,7 +268,7 @@ var _ = Describe("fft skill install", func() {
 		Expect(os.MkdirAll(filepath.Dir(theirs), 0o755)).To(Succeed())
 		Expect(os.WriteFile(theirs, []byte("mine\n"), 0o644)).To(Succeed())
 
-		Expect(c.run("skill", "install", "--dir", root, "--force")).To(Equal(exitcode.Usage))
+		Expect(harness.run("skill", "install", "--dir", root, "--force")).To(Equal(exitcode.Usage))
 
 		Expect(readFile(theirs)).To(Equal("mine\n"))
 	})
@@ -285,29 +285,29 @@ func installedVersion(root string) string {
 }
 
 var _ = Describe("the skill's version", func() {
-	var c *cli
+	var harness *cli
 	var root string
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 		root = GinkgoT().TempDir()
 	})
 
 	It("is written into the installed SKILL.md", func() {
-		c.asVersion("1.4.0")
+		harness.asVersion("1.4.0")
 
-		Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
 
 		Expect(installedVersion(root)).To(Equal("1.4.0"))
 	})
 
 	It("is part of what fft skill show -o json reports", func() {
-		c.asVersion("1.4.0")
+		harness.asVersion("1.4.0")
 
-		Expect(c.run("skill", "show", "-o", "json")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "show", "-o", "json")).To(Equal(exitcode.OK))
 
 		var view skillDocView
-		Expect(json.Unmarshal([]byte(c.out()), &view)).To(Succeed())
+		Expect(json.Unmarshal([]byte(harness.out()), &view)).To(Succeed())
 		Expect(view.Version).To(Equal("1.4.0"))
 		Expect(view.Content).To(ContainSubstring(`version: "1.4.0"`))
 	})
@@ -318,16 +318,16 @@ var _ = Describe("the skill's version", func() {
 	// would hit exactly that refusal every time.
 	When("an older fft installed the skill", func() {
 		BeforeEach(func() {
-			c.asVersion("1.3.0")
-			Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
-			c.asVersion("1.4.0")
+			harness.asVersion("1.3.0")
+			Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+			harness.asVersion("1.4.0")
 		})
 
 		It("updates it without a terminal and without --force", func() {
-			Expect(c.run("skill", "install", "--dir", root, "-o", "json")).To(Equal(exitcode.OK))
+			Expect(harness.run("skill", "install", "--dir", root, "-o", "json")).To(Equal(exitcode.OK))
 
 			var view skillView
-			Expect(json.Unmarshal([]byte(c.out()), &view)).To(Succeed())
+			Expect(json.Unmarshal([]byte(harness.out()), &view)).To(Succeed())
 			Expect(view.Files).To(ContainElement(skill.Change{File: skill.Doc, Status: skill.StatusUpdated}))
 
 			Expect(installedVersion(root)).To(Equal("1.4.0"))
@@ -342,13 +342,13 @@ var _ = Describe("the skill's version", func() {
 			})
 
 			It("is reported OUTDATED, and updated without a terminal or --force", func() {
-				Expect(c.run("skill", "status", "--dir", root, "-o", "json")).To(Equal(exitcode.OK))
-				Expect(c.out()).To(ContainSubstring(`"status": "OUTDATED"`))
+				Expect(harness.run("skill", "status", "--dir", root, "-o", "json")).To(Equal(exitcode.OK))
+				Expect(harness.out()).To(ContainSubstring(`"status": "OUTDATED"`))
 
-				Expect(c.run("skill", "install", "--dir", root, "-o", "json")).To(Equal(exitcode.OK))
+				Expect(harness.run("skill", "install", "--dir", root, "-o", "json")).To(Equal(exitcode.OK))
 
 				var view skillView
-				Expect(json.Unmarshal([]byte(c.out()), &view)).To(Succeed())
+				Expect(json.Unmarshal([]byte(harness.out()), &view)).To(Succeed())
 				Expect(view.Files).To(ContainElements(
 					skill.Change{File: skill.Doc, Status: skill.StatusUpdated},
 					skill.Change{File: "references/commands.md", Status: skill.StatusUpdated},
@@ -359,9 +359,9 @@ var _ = Describe("the skill's version", func() {
 				path := filepath.Join(installed(root), "references", "commands.md")
 				Expect(os.WriteFile(path, []byte("mine\n"), 0o644)).To(Succeed())
 
-				Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.Usage))
+				Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.Usage))
 
-				Expect(c.errOut()).To(ContainSubstring("CONFLICT: references/commands.md"))
+				Expect(harness.errOut()).To(ContainSubstring("CONFLICT: references/commands.md"))
 				Expect(readFile(path)).To(Equal("mine\n"))
 			})
 		})
@@ -370,20 +370,20 @@ var _ = Describe("the skill's version", func() {
 			doc := filepath.Join(installed(root), skill.Doc)
 			Expect(os.WriteFile(doc, []byte(readFile(doc)+"\nmine\n"), 0o644)).To(Succeed())
 
-			Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.Usage))
+			Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.Usage))
 
-			Expect(c.errOut()).To(ContainSubstring("--force"))
+			Expect(harness.errOut()).To(ContainSubstring("--force"))
 			Expect(readFile(doc)).To(HaveSuffix("\nmine\n"))
 		})
 	})
 })
 
 var _ = Describe("fft skill status", func() {
-	var c *cli
+	var harness *cli
 	var root string
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 		root = GinkgoT().TempDir()
 
 		// The project location is the working directory's, and the package directory
@@ -396,10 +396,10 @@ var _ = Describe("fft skill status", func() {
 	status := func(args ...string) skillStatusView {
 		GinkgoHelper()
 
-		Expect(c.run(append([]string{"skill", "status", "-o", "json"}, args...)...)).To(Equal(exitcode.OK))
+		Expect(harness.run(append([]string{"skill", "status", "-o", "json"}, args...)...)).To(Equal(exitcode.OK))
 
 		var view skillStatusView
-		Expect(json.Unmarshal([]byte(c.out()), &view)).To(Succeed())
+		Expect(json.Unmarshal([]byte(harness.out()), &view)).To(Succeed())
 		return view
 	}
 
@@ -408,13 +408,13 @@ var _ = Describe("fft skill status", func() {
 			Scope: "dir", Dir: installed(root), Status: skillMissing,
 		}))
 
-		Expect(c.run("skill", "status", "--dir", root)).To(Equal(exitcode.OK))
-		Expect(c.errOut()).To(ContainSubstring("run fft skill install --dir " + pastePath(root)))
+		Expect(harness.run("skill", "status", "--dir", root)).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring("run fft skill install --dir " + pastePath(root)))
 	})
 
 	It("reports a skill this fft installed as CURRENT", func() {
-		c.asVersion("1.4.0")
-		Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+		harness.asVersion("1.4.0")
+		Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
 
 		view := status("--dir", root)
 
@@ -426,9 +426,9 @@ var _ = Describe("fft skill status", func() {
 
 	When("another fft installed the skill", func() {
 		BeforeEach(func() {
-			c.asVersion("1.3.0")
-			Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
-			c.asVersion("1.4.0")
+			harness.asVersion("1.3.0")
+			Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+			harness.asVersion("1.4.0")
 		})
 
 		It("reports it as OUTDATED, and still exits 0", func() {
@@ -438,15 +438,15 @@ var _ = Describe("fft skill status", func() {
 		})
 
 		It("names the command that brings it up to date, on stderr", func() {
-			Expect(c.run("skill", "status", "--dir", root)).To(Equal(exitcode.OK))
+			Expect(harness.run("skill", "status", "--dir", root)).To(Equal(exitcode.OK))
 
-			Expect(c.out()).To(MatchRegexp(`(?m)^dir\s+\S+\s+1\.3\.0\s+OUTDATED\s*$`))
-			Expect(c.out()).NotTo(ContainSubstring("run fft skill install"))
-			Expect(c.errOut()).To(ContainSubstring("is from fft 1.3.0 (you have 1.4.0) — run fft skill install --dir " + pastePath(root)))
+			Expect(harness.out()).To(MatchRegexp(`(?m)^dir\s+\S+\s+1\.3\.0\s+OUTDATED\s*$`))
+			Expect(harness.out()).NotTo(ContainSubstring("run fft skill install"))
+			Expect(harness.errOut()).To(ContainSubstring("is from fft 1.3.0 (you have 1.4.0) — run fft skill install --dir " + pastePath(root)))
 		})
 
 		It("reports it CURRENT once reinstalled", func() {
-			Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+			Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
 
 			Expect(status("--dir", root).Installs).To(ConsistOf(HaveField("Status", skillCurrent)))
 		})
@@ -454,7 +454,7 @@ var _ = Describe("fft skill status", func() {
 		// A build that is not a release has nothing to hold the skill to — the same
 		// rule as the update check.
 		It("does not compare it on a dev build", func() {
-			c.asVersion("dev")
+			harness.asVersion("dev")
 
 			Expect(status("--dir", root).Installs).To(ConsistOf(HaveField("Status", skillCurrent)))
 		})
@@ -463,8 +463,8 @@ var _ = Describe("fft skill status", func() {
 	// Installs made before fft stamped its skills: the one case that most needs the
 	// hint, because nothing about them says how old they are.
 	It("reports a skill with no version as OUTDATED, from an older fft", func() {
-		c.asVersion("1.4.0")
-		Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+		harness.asVersion("1.4.0")
+		Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
 
 		unstamped, err := fs.ReadFile(skill.FS(), skill.Doc)
 		Expect(err).NotTo(HaveOccurred())
@@ -474,21 +474,21 @@ var _ = Describe("fft skill status", func() {
 			Scope: "dir", Dir: installed(root), Status: skillOutdated,
 		}))
 
-		Expect(c.run("skill", "status", "--dir", root)).To(Equal(exitcode.OK))
-		Expect(c.errOut()).To(ContainSubstring("is from an older fft"))
+		Expect(harness.run("skill", "status", "--dir", root)).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring("is from an older fft"))
 	})
 
 	It("reports a skill edited since this fft installed it as MODIFIED", func() {
-		c.asVersion("1.4.0")
-		Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+		harness.asVersion("1.4.0")
+		Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
 		Expect(os.WriteFile(filepath.Join(installed(root), "references", "mine.md"), []byte("mine\n"), 0o644)).To(Succeed())
 
 		Expect(status("--dir", root).Installs).To(ConsistOf(skillInstall{
 			Scope: "dir", Dir: installed(root), Version: "1.4.0", Status: skillModified,
 		}))
 
-		Expect(c.run("skill", "status", "--dir", root)).To(Equal(exitcode.OK))
-		Expect(c.errOut()).To(ContainSubstring("--force"))
+		Expect(harness.run("skill", "status", "--dir", root)).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring("--force"))
 	})
 
 	It("reports a directory that is not fft's as NOT_SKILL", func() {
@@ -501,21 +501,21 @@ var _ = Describe("fft skill status", func() {
 	})
 
 	It("looks in both the personal and the project location by default", func() {
-		Expect(c.run("skill", "install")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "install")).To(Equal(exitcode.OK))
 
-		Expect(c.run("skill", "status")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "status")).To(Equal(exitcode.OK))
 
-		Expect(c.out()).To(MatchRegexp(`(?m)^SCOPE\s+DIR\s+VERSION\s+STATUS\s*$`))
-		Expect(c.out()).To(MatchRegexp(`(?m)^user\s+\S+\s+dev\s+CURRENT\s*$`))
-		Expect(c.out()).To(MatchRegexp(`(?m)^project\s+\S+\s+-\s+MISSING\s*$`))
+		Expect(harness.out()).To(MatchRegexp(`(?m)^SCOPE\s+DIR\s+VERSION\s+STATUS\s*$`))
+		Expect(harness.out()).To(MatchRegexp(`(?m)^user\s+\S+\s+dev\s+CURRENT\s*$`))
+		Expect(harness.out()).To(MatchRegexp(`(?m)^project\s+\S+\s+-\s+MISSING\s*$`))
 
 		// One skill is installed, which is the usual arrangement — not something to
 		// be told off about.
-		Expect(c.errOut()).To(BeEmpty())
+		Expect(harness.errOut()).To(BeEmpty())
 	})
 
 	It("looks only in the project location with --local", func() {
-		Expect(c.run("skill", "install", "--local")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "install", "--local")).To(Equal(exitcode.OK))
 
 		Expect(status("--local").Installs).To(ConsistOf(And(
 			HaveField("Scope", "project"),
@@ -549,7 +549,7 @@ var _ = Describe("fft skill status", func() {
 	})
 
 	It("reports a project skill that links to the personal one once", func() {
-		Expect(c.run("skill", "install")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "install")).To(Equal(exitcode.OK))
 		home, err := os.UserHomeDir()
 		Expect(err).NotTo(HaveOccurred())
 		linkToPersonalSkill(home)
@@ -562,9 +562,9 @@ var _ = Describe("fft skill status", func() {
 	It("quotes a --dir that a shell would split", func() {
 		spaced := filepath.Join(root, "my skills")
 
-		Expect(c.run("skill", "status", "--dir", spaced)).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "status", "--dir", spaced)).To(Equal(exitcode.OK))
 
-		Expect(c.errOut()).To(ContainSubstring("run fft skill install --dir " + pastePath(spaced)))
+		Expect(harness.errOut()).To(ContainSubstring("run fft skill install --dir " + pastePath(spaced)))
 		Expect(pastePath(spaced)).NotTo(Equal(spaced))
 	})
 
@@ -587,7 +587,7 @@ var _ = Describe("fft skill status", func() {
 		if runtime.GOOS == "windows" {
 			Skip("permission bits do not make a directory unreadable on Windows")
 		}
-		Expect(c.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "install", "--dir", root)).To(Equal(exitcode.OK))
 		Expect(os.Chmod(installed(root), 0o000)).To(Succeed())
 		DeferCleanup(os.Chmod, installed(root), os.FileMode(0o755))
 		if _, err := os.ReadDir(installed(root)); err == nil {
@@ -599,19 +599,19 @@ var _ = Describe("fft skill status", func() {
 			HaveField("Error", ContainSubstring("permission denied")),
 		)))
 
-		Expect(c.run("skill", "status", "--dir", root)).To(Equal(exitcode.OK))
-		Expect(c.out()).To(MatchRegexp(`(?m)^dir\s+\S+\s+-\s+UNREADABLE\s*$`))
-		Expect(strings.Count(c.errOut(), installed(root))).To(Equal(1), "the path is named twice: %s", c.errOut())
+		Expect(harness.run("skill", "status", "--dir", root)).To(Equal(exitcode.OK))
+		Expect(harness.out()).To(MatchRegexp(`(?m)^dir\s+\S+\s+-\s+UNREADABLE\s*$`))
+		Expect(strings.Count(harness.errOut(), installed(root))).To(Equal(1), "the path is named twice: %s", harness.errOut())
 	})
 
 	It("refuses --local and --dir together", func() {
-		Expect(c.run("skill", "status", "--local", "--dir", root)).To(Equal(exitcode.Usage))
+		Expect(harness.run("skill", "status", "--local", "--dir", root)).To(Equal(exitcode.Usage))
 	})
 
 	It("needs no project, and creates no config file", func() {
-		Expect(c.run("skill", "status")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "status")).To(Equal(exitcode.OK))
 
-		_, err := os.Stat(c.configPath)
+		_, err := os.Stat(harness.configPath)
 		Expect(err).To(MatchError(os.ErrNotExist))
 	})
 })
@@ -619,53 +619,53 @@ var _ = Describe("fft skill status", func() {
 var _ = Describe("the stale-skill notice", func() {
 	const notice = "The fft skill in "
 
-	var c *cli
+	var harness *cli
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 
 		// The project location is the working directory's: without this the notice
 		// would read cmd/fft/.claude out of the source tree.
 		GinkgoT().Chdir(GinkgoT().TempDir())
 
-		c.asVersion("1.3.0")
-		Expect(c.run("skill", "install")).To(Equal(exitcode.OK))
+		harness.asVersion("1.3.0")
+		Expect(harness.run("skill", "install")).To(Equal(exitcode.OK))
 
 		// `fft facility delete` is the vehicle for the same reason it is for the update
 		// notice: it writes nothing to stdout, so stdout can be asserted byte-empty.
-		c.fakeAPI(deletedOK)
+		harness.fakeAPI(deletedOK)
 
 		// A release build with a terminal on stderr — the update notice's own
 		// conditions — and a fresh cache that already knows this release is the
 		// latest, so that no request leaves and the update notice keeps quiet.
-		c.fakeGitHub(latestRelease)
-		c.cachedRelease(testVersion, time.Hour)
+		harness.fakeGitHub(latestRelease)
+		harness.cachedRelease(testVersion, time.Hour)
 
-		c.asVersion("1.4.0")
+		harness.asVersion("1.4.0")
 	})
 
 	It("names the stale skill and the fix on stderr, and leaves stdout byte-empty", func() {
-		Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+		Expect(harness.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
 
 		home, err := os.UserHomeDir()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(c.errOut()).To(ContainSubstring(
+		Expect(harness.errOut()).To(ContainSubstring(
 			notice + filepath.Join(home, ".claude", "skills", skill.Name) +
 				" is from fft 1.3.0 (you have 1.4.0) — run fft skill install"))
 
-		Expect(c.out()).To(BeEmpty())
+		Expect(harness.out()).To(BeEmpty())
 	})
 
 	It("tells a project skill to reinstall with --local", func() {
 		project := GinkgoT().TempDir()
 		GinkgoT().Chdir(project)
-		c.asVersion("1.3.0")
-		Expect(c.run("skill", "install", "--local")).To(Equal(exitcode.OK))
-		c.asVersion("1.4.0")
+		harness.asVersion("1.3.0")
+		Expect(harness.run("skill", "install", "--local")).To(Equal(exitcode.OK))
+		harness.asVersion("1.4.0")
 
-		Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+		Expect(harness.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
 
-		Expect(c.errOut()).To(ContainSubstring("run fft skill install --local"))
+		Expect(harness.errOut()).To(ContainSubstring("run fft skill install --local"))
 	})
 
 	// A project whose .claude/skills/fft is a link to the personal skill has one
@@ -675,38 +675,38 @@ var _ = Describe("the stale-skill notice", func() {
 		Expect(err).NotTo(HaveOccurred())
 		linkToPersonalSkill(home)
 
-		Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+		Expect(harness.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
 
-		Expect(strings.Count(c.errOut(), notice)).To(Equal(1), c.errOut())
+		Expect(strings.Count(harness.errOut(), notice)).To(Equal(1), harness.errOut())
 	})
 
 	It("says nothing once the skill has been reinstalled", func() {
-		Expect(c.run("skill", "install")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "install")).To(Equal(exitcode.OK))
 
-		Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+		Expect(harness.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
 
-		Expect(c.errOut()).NotTo(ContainSubstring(notice))
+		Expect(harness.errOut()).NotTo(ContainSubstring(notice))
 	})
 
 	DescribeTable("says nothing",
 		func(setup func(), args ...string) {
 			setup()
 
-			Expect(c.run(args...)).To(Equal(exitcode.OK))
+			Expect(harness.run(args...)).To(Equal(exitcode.OK))
 
-			Expect(c.errOut()).NotTo(ContainSubstring(notice))
+			Expect(harness.errOut()).NotTo(ContainSubstring(notice))
 		},
 		Entry("on a dev build",
-			func() { c.asVersion("dev") },
+			func() { harness.asVersion("dev") },
 			"facility", "delete", "BER-01", "--yes"),
 		Entry("under -o json",
 			func() {},
 			"facility", "delete", "BER-01", "--yes", "-o", "json"),
 		Entry("with FFT_NO_UPDATE_CHECK set",
-			func() { c.setenv(envNoUpdateCheck, "1") },
+			func() { harness.setenv(envNoUpdateCheck, "1") },
 			"facility", "delete", "BER-01", "--yes"),
 		Entry("when stderr is not a terminal",
-			func() { c.deps.Terminal = ptr(false) },
+			func() { harness.deps.Terminal = ptr(false) },
 			"facility", "delete", "BER-01", "--yes"),
 		Entry("under fft skill show, which is about the skill already",
 			func() {},
@@ -716,9 +716,9 @@ var _ = Describe("the stale-skill notice", func() {
 	// status words its hint exactly as the notice is worded, so the notice coming
 	// on top of it would be the same line twice.
 	It("leaves fft skill status to say it, once", func() {
-		Expect(c.run("skill", "status")).To(Equal(exitcode.OK))
+		Expect(harness.run("skill", "status")).To(Equal(exitcode.OK))
 
-		Expect(strings.Count(c.errOut(), notice)).To(Equal(1), c.errOut())
+		Expect(strings.Count(harness.errOut(), notice)).To(Equal(1), harness.errOut())
 	})
 })
 
@@ -729,16 +729,16 @@ func olderSkillText(root, name, data string) {
 	GinkgoHelper()
 
 	path := filepath.Join(installed(root), skill.ManifestName)
-	var m struct {
+	var manifest struct {
 		Version string            `json:"version"`
 		Files   map[string]string `json:"files"`
 	}
-	Expect(json.Unmarshal([]byte(readFile(path)), &m)).To(Succeed())
+	Expect(json.Unmarshal([]byte(readFile(path)), &manifest)).To(Succeed())
 
 	sum := sha256.Sum256([]byte(data))
-	m.Files[name] = "sha256:" + hex.EncodeToString(sum[:])
+	manifest.Files[name] = "sha256:" + hex.EncodeToString(sum[:])
 
-	raw, err := json.Marshal(m)
+	raw, err := json.Marshal(manifest)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(os.WriteFile(path, raw, 0o644)).To(Succeed())
 	Expect(os.WriteFile(filepath.Join(installed(root), filepath.FromSlash(name)), []byte(data), 0o644)).To(Succeed())
@@ -750,10 +750,10 @@ func olderSkillText(root, name, data string) {
 func linkToPersonalSkill(home string) {
 	GinkgoHelper()
 
-	wd, err := os.Getwd()
+	workDir, err := os.Getwd()
 	Expect(err).NotTo(HaveOccurred())
 
-	project := filepath.Join(wd, ".claude", "skills")
+	project := filepath.Join(workDir, ".claude", "skills")
 	Expect(os.MkdirAll(project, 0o755)).To(Succeed())
 	Expect(os.Symlink(installed(filepath.Join(home, ".claude", "skills")), installed(project))).To(Succeed())
 }

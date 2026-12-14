@@ -17,27 +17,27 @@ import (
 // and each key asserted on is one the screen reads.
 var _ = Describe("the commands behind the TUI's Projects screen", func() {
 	var (
-		c *cli
-		r *cliRunner
+		harness *cli
+		runner  *cliRunner
 	)
 
 	BeforeEach(func() {
-		c = newCLI()
-		r = c.newRunner()
+		harness = newCLI()
+		runner = harness.newRunner()
 	})
 
 	run := func(inv tui.Invocation) tui.Result {
 		GinkgoHelper()
-		id := start(r, inv)
-		return awaitDone(r, id)[id]
+		id := start(runner, inv)
+		return awaitDone(runner, id)[id]
 	}
 
 	succeeds := func(inv tui.Invocation) map[string]any {
 		GinkgoHelper()
-		res := run(inv)
-		Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
+		result := run(inv)
+		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 		var doc map[string]any
-		Expect(json.Unmarshal(res.Stdout, &doc)).To(Succeed(), "stdout: %s", res.Stdout)
+		Expect(json.Unmarshal(result.Stdout, &doc)).To(Succeed(), "stdout: %s", result.Stdout)
 		return doc
 	}
 
@@ -58,7 +58,7 @@ var _ = Describe("the commands behind the TUI's Projects screen", func() {
 
 		Expect(doc).To(HaveKeyWithValue("name", "qa"))
 		Expect(doc).To(HaveKeyWithValue("active", true))
-		Expect(c.secrets.Snapshot()).To(Equal(map[string]string{
+		Expect(harness.secrets.Snapshot()).To(Equal(map[string]string{
 			"fft:qa:apiKey":   "AIzaSyFromTheForm",
 			"fft:qa:password": "password from the form",
 		}))
@@ -73,11 +73,11 @@ var _ = Describe("the commands behind the TUI's Projects screen", func() {
 		})
 
 		It("lists them with the fields the table and the badge read", func() {
-			res := run(tui.Invocation{Args: []string{"project", "list"}})
-			Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
+			result := run(tui.Invocation{Args: []string{"project", "list"}})
+			Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 
 			var rows []map[string]any
-			Expect(json.Unmarshal(res.Stdout, &rows)).To(Succeed())
+			Expect(json.Unmarshal(result.Stdout, &rows)).To(Succeed())
 			Expect(rows).To(HaveLen(2))
 			for _, key := range []string{"name", "active", "baseUrl", "email", "credential", "readOnly"} {
 				Expect(rows[0]).To(HaveKey(key))
@@ -85,7 +85,7 @@ var _ = Describe("the commands behind the TUI's Projects screen", func() {
 		})
 
 		It("reports the selected project's credential state with the fields the status bar reads", func() {
-			r.SetProject("prod")
+			runner.SetProject("prod")
 			doc := succeeds(tui.Invocation{Args: []string{"auth", "status"}})
 
 			Expect(doc).To(HaveKeyWithValue("project", "prod"))
@@ -101,38 +101,38 @@ var _ = Describe("the commands behind the TUI's Projects screen", func() {
 				{"project", "read-only", "prod", "--off", "--yes"},
 				{"project", "remove", "qa", "--yes"},
 			} {
-				res := run(tui.Invocation{Args: args, Exclusive: true})
-				Expect(res.ExitCode).To(Equal(exitcode.OK), "%v: %s", args, res.Stderr)
+				result := run(tui.Invocation{Args: args, Exclusive: true})
+				Expect(result.ExitCode).To(Equal(exitcode.OK), "%v: %s", args, result.Stderr)
 			}
 
-			cfg, err := config.NewStore(c.configPath).Load()
+			fftConfig, err := config.NewStore(harness.configPath).Load()
 			Expect(err).NotTo(HaveOccurred())
-			Expect(cfg.ActiveProject).To(Equal("prod"))
-			Expect(cfg.Projects).To(HaveLen(1))
-			Expect(cfg.Projects[0].ReadOnly).To(BeFalse())
+			Expect(fftConfig.ActiveProject).To(Equal("prod"))
+			Expect(fftConfig.Projects).To(HaveLen(1))
+			Expect(fftConfig.Projects[0].ReadOnly).To(BeFalse())
 		})
 	})
 
 	When("fft is running from the environment", func() {
 		BeforeEach(func() {
-			c.headless()
-			c.deps.Secrets = nil
+			harness.headless()
+			harness.deps.Secrets = nil
 		})
 
 		It("lists the environment's project as ephemeral, which is how the screen knows", func() {
-			res := run(tui.Invocation{Args: []string{"project", "list"}})
-			Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
+			result := run(tui.Invocation{Args: []string{"project", "list"}})
+			Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 
 			var rows []map[string]any
-			Expect(json.Unmarshal(res.Stdout, &rows)).To(Succeed())
+			Expect(json.Unmarshal(result.Stdout, &rows)).To(Succeed())
 			Expect(rows).To(ConsistOf(HaveKeyWithValue("ephemeral", true)))
 		})
 
 		It("refuses the changes the screen refuses before sending them", func() {
-			res := run(tui.Invocation{Args: []string{"project", "use", "env"}, Exclusive: true})
+			result := run(tui.Invocation{Args: []string{"project", "use", "env"}, Exclusive: true})
 
-			Expect(res.ExitCode).To(Equal(exitcode.Config))
-			Expect(string(res.Stderr)).To(ContainSubstring("running from the environment"))
+			Expect(result.ExitCode).To(Equal(exitcode.Config))
+			Expect(string(result.Stderr)).To(ContainSubstring("running from the environment"))
 		})
 	})
 })

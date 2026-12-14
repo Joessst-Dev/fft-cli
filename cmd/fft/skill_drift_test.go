@@ -58,8 +58,8 @@ func skillSnippets() []snippet {
 
 	var out []snippet
 
-	err := fs.WalkDir(skill.FS(), ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || path.Ext(name) != ".md" {
+	err := fs.WalkDir(skill.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || path.Ext(name) != ".md" {
 			return err
 		}
 
@@ -222,20 +222,20 @@ func fields(line string) ([]string, bool) {
 		open  bool
 	)
 
-	for _, r := range line {
+	for _, char := range line {
 		switch {
 		case quote != 0:
-			if r == quote {
+			if char == quote {
 				quote = 0
 				continue
 			}
-			token.WriteRune(r)
+			token.WriteRune(char)
 
-		case r == '\'' || r == '"':
-			quote = r
+		case char == '\'' || char == '"':
+			quote = char
 			open = true
 
-		case r == ' ' || r == '\t':
+		case char == ' ' || char == '\t':
 			if token.Len() > 0 || open {
 				out = append(out, token.String())
 				token.Reset()
@@ -243,7 +243,7 @@ func fields(line string) ([]string, bool) {
 			}
 
 		default:
-			token.WriteRune(r)
+			token.WriteRune(char)
 		}
 	}
 	if quote != 0 {
@@ -256,10 +256,10 @@ func fields(line string) ([]string, bool) {
 	return out, true
 }
 
-func keys(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
+func keys(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for key := range set {
+		out = append(out, key)
 	}
 	return out
 }
@@ -279,15 +279,15 @@ var _ = Describe("the skill's fft invocations", func() {
 	})
 
 	It("resolves every one against the real command tree", func() {
-		for _, s := range snippets {
+		for _, example := range snippets {
 			// A fresh tree per snippet: ParseFlags mutates the flag set — Changed, and the
 			// accumulated values of a StringArray — so a shared one would leak --param from
 			// one snippet into the next and let a wrong one pass.
 			root := newRootCmd(&Deps{})
 
-			cmd, rest, err := root.Find(s.args[1:])
-			Expect(err).NotTo(HaveOccurred(), s.where())
-			Expect(cmd).NotTo(Equal(root), "%s: resolves to no command", s.where())
+			cmd, rest, err := root.Find(example.args[1:])
+			Expect(err).NotTo(HaveOccurred(), example.where())
+			Expect(cmd).NotTo(Equal(root), "%s: resolves to no command", example.where())
 
 			// What cobra itself does before it runs a command. Doing the same thing means
 			// this spec has no opinion of its own to keep in step with the real one:
@@ -295,16 +295,16 @@ var _ = Describe("the skill's fft invocations", func() {
 			// merges every parent's persistent flags, so -o and --read-only resolve on a
 			// leaf exactly as they do in anger.
 			cmd.InitDefaultHelpFlag()
-			Expect(cmd.ParseFlags(rest)).To(Succeed(), s.where())
+			Expect(cmd.ParseFlags(rest)).To(Succeed(), example.where())
 
 			args := cmd.Flags().Args()
 
 			// ValidateArgs is what catches a typo in a *subcommand*: `fft facility lst`
 			// resolves to `fft facility` with a leftover positional, and only NoArgs
 			// notices. Without it, a misspelled command would sail through the flag check.
-			Expect(cmd.ValidateArgs(args)).To(Succeed(), s.where())
-			Expect(cmd.ValidateRequiredFlags()).To(Succeed(), s.where())
-			Expect(cmd.ValidateFlagGroups()).To(Succeed(), s.where())
+			Expect(cmd.ValidateArgs(args)).To(Succeed(), example.where())
+			Expect(cmd.ValidateRequiredFlags()).To(Succeed(), example.where())
+			Expect(cmd.ValidateFlagGroups()).To(Succeed(), example.where())
 
 			// `fft api <operationId>` names its operation as an argument, so the tree
 			// cannot check it and this must: a skill that tells an agent to run an
@@ -312,7 +312,7 @@ var _ = Describe("the skill's fft invocations", func() {
 			// rather than from the CLI, which is no better.
 			if cmd.CommandPath() == "fft api" && len(args) > 0 {
 				_, found := api.LookupOperation(args[0])
-				Expect(found).To(BeTrue(), "%s: no such operation %q", s.where(), args[0])
+				Expect(found).To(BeTrue(), "%s: no such operation %q", example.where(), args[0])
 			}
 		}
 	})
@@ -321,8 +321,8 @@ var _ = Describe("the skill's fft invocations", func() {
 	// into a terminal it truncates a file. Placeholders belong in prose; a fence gets
 	// a value that runs.
 	It("uses no angle-bracket placeholders a shell would misread", func() {
-		for _, s := range snippets {
-			Expect(s.args).NotTo(ContainElement(HavePrefix("<")), s.where())
+		for _, example := range snippets {
+			Expect(example.args).NotTo(ContainElement(HavePrefix("<")), example.where())
 		}
 	})
 })
@@ -404,8 +404,8 @@ var _ = Describe("the skill's progressive disclosure", func() {
 		doc := skill.Document()
 
 		var shipped []string
-		Expect(fs.WalkDir(skill.FS(), ".", func(name string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || name == skill.Doc {
+		Expect(fs.WalkDir(skill.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || name == skill.Doc {
 				return err
 			}
 			shipped = append(shipped, name)

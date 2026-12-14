@@ -73,10 +73,10 @@ type bearers struct {
 	seen []string
 }
 
-func (b *bearers) add(h string) {
+func (b *bearers) add(bearer string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.seen = append(b.seen, h)
+	b.seen = append(b.seen, bearer)
 }
 
 func (b *bearers) all() []string {
@@ -94,43 +94,43 @@ func answerJSON(w http.ResponseWriter, body string) {
 
 var _ = Describe("the TUI session's tokens", func() {
 	var (
-		c      *cli
-		counts *tokenCounts
-		seen   *bearers
+		harness *cli
+		counts  *tokenCounts
+		seen    *bearers
 	)
 
 	BeforeEach(func() {
-		c = newCLI()
-		counts = c.countTokens()
+		harness = newCLI()
+		counts = harness.countTokens()
 		seen = &bearers{}
 	})
 
-	runOK := func(r tui.Runner, args ...string) {
+	runOK := func(runner tui.Runner, args ...string) {
 		GinkgoHelper()
-		id := start(r, tui.Invocation{Args: args})
-		res := awaitDone(r, id)[id]
-		Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
+		id := start(runner, tui.Invocation{Args: args})
+		result := awaitDone(runner, id)[id]
+		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 	}
 
 	When("the project's store keeps no token between runs", func() {
 		BeforeEach(func() {
 			// The environment's store is read-only: a minted token has nowhere to go.
-			c.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
+			harness.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
 				seen.add(r.Header.Get("Authorization"))
 				answerJSON(w, emptyFacilities)
 			})
 		})
 
 		It("signs in once for runs started side by side, and signs every one of them with that token", func() {
-			r := c.newRunner()
+			runner := harness.newRunner()
 
 			const runs = 3 * runnerSlots
 			ids := make([]tui.RunID, runs)
 			for i := range ids {
-				ids[i] = start(r, tui.Invocation{Args: []string{"facility", "list"}})
+				ids[i] = start(runner, tui.Invocation{Args: []string{"facility", "list"}})
 			}
-			for id, res := range awaitDone(r, ids...) {
-				Expect(res.ExitCode).To(Equal(exitcode.OK), "run %d: %s", id, res.Stderr)
+			for id, result := range awaitDone(runner, ids...) {
+				Expect(result.ExitCode).To(Equal(exitcode.OK), "run %d: %s", id, result.Stderr)
 			}
 
 			Expect(counts.mints.Load()).To(BeEquivalentTo(1))
@@ -140,25 +140,25 @@ var _ = Describe("the TUI session's tokens", func() {
 		})
 
 		It("signs in again for a command typed in a shell, which is a session of its own", func() {
-			Expect(c.run("facility", "list")).To(Equal(exitcode.OK), c.errOut())
-			Expect(c.run("facility", "list")).To(Equal(exitcode.OK), c.errOut())
+			Expect(harness.run("facility", "list")).To(Equal(exitcode.OK), harness.errOut())
+			Expect(harness.run("facility", "list")).To(Equal(exitcode.OK), harness.errOut())
 
 			Expect(counts.mints.Load()).To(BeEquivalentTo(2))
 		})
 
 		It("builds a source of its own for a run that traces its requests", func() {
-			r := c.newRunner()
+			runner := harness.newRunner()
 
-			runOK(r, "facility", "list", "--debug")
-			runOK(r, "facility", "list", "--debug")
-			runOK(r, "facility", "list")
+			runOK(runner, "facility", "list", "--debug")
+			runOK(runner, "facility", "list", "--debug")
+			runOK(runner, "facility", "list")
 
 			Expect(counts.builds.Load()).To(BeEquivalentTo(3))
 		})
 	})
 
 	It("renews the shared token after a 401, and the runs after it use the new one", func() {
-		c.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		harness.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
 			bearer := r.Header.Get("Authorization")
 			seen.add(bearer)
 			if bearer == "Bearer token-1" {
@@ -167,66 +167,66 @@ var _ = Describe("the TUI session's tokens", func() {
 			}
 			answerJSON(w, emptyFacilities)
 		})
-		r := c.newRunner()
+		runner := harness.newRunner()
 
-		runOK(r, "facility", "list")
-		runOK(r, "facility", "list")
+		runOK(runner, "facility", "list")
+		runOK(runner, "facility", "list")
 
 		Expect(seen.all()).To(Equal([]string{"Bearer token-1", "Bearer token-2", "Bearer token-2"}))
 		Expect(counts.mints.Load()).To(BeEquivalentTo(2))
 	})
 
 	When("the projects come from the config file", func() {
-		var r *cliRunner
+		var runner *cliRunner
 
 		BeforeEach(func() {
-			c.configuredTenant(func(w http.ResponseWriter, r *http.Request) {
+			harness.configuredTenant(func(w http.ResponseWriter, r *http.Request) {
 				seen.add(r.Header.Get("Authorization"))
 				answerJSON(w, emptyFacilities)
 			})
-			r = c.newRunner()
-			r.SetProject("prod")
+			runner = harness.newRunner()
+			runner.SetProject("prod")
 		})
 
 		It("keeps one source per project for as long as nothing changes", func() {
-			runOK(r, "facility", "list")
-			runOK(r, "facility", "list")
+			runOK(runner, "facility", "list")
+			runOK(runner, "facility", "list")
 
 			Expect(counts.builds.Load()).To(BeEquivalentTo(1))
 		})
 
 		It("forgets every token when the UI selects a project", func() {
-			runOK(r, "facility", "list")
-			r.SetProject("prod")
-			runOK(r, "facility", "list")
+			runOK(runner, "facility", "list")
+			runner.SetProject("prod")
+			runOK(runner, "facility", "list")
 
 			Expect(counts.builds.Load()).To(BeEquivalentTo(2))
 			Expect(seen.all()).To(Equal([]string{"Bearer token-1", "Bearer token-2"}))
 		})
 
 		It("forgets every token after a command that rewrites the config file", func() {
-			runOK(r, "facility", "list")
-			runOK(r, "project", "use", "prod")
-			runOK(r, "facility", "list")
+			runOK(runner, "facility", "list")
+			runOK(runner, "project", "use", "prod")
+			runOK(runner, "facility", "list")
 
 			Expect(counts.builds.Load()).To(BeEquivalentTo(2))
 		})
 
 		It("keeps the token of a run the UI asked to run alone", func() {
-			id := start(r, tui.Invocation{Args: []string{"facility", "list"}, Exclusive: true})
-			Expect(awaitDone(r, id)[id].ExitCode).To(Equal(exitcode.OK))
-			runOK(r, "facility", "list")
+			id := start(runner, tui.Invocation{Args: []string{"facility", "list"}, Exclusive: true})
+			Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
+			runOK(runner, "facility", "list")
 
 			Expect(counts.builds.Load()).To(BeEquivalentTo(1))
 			Expect(counts.mints.Load()).To(BeEquivalentTo(1))
 		})
 
 		It("signs the runs after a refresh with the refreshed token", func() {
-			runOK(r, "facility", "list")
+			runOK(runner, "facility", "list")
 			// Alone, as the Projects screen starts it.
-			id := start(r, tui.Invocation{Args: []string{"auth", "refresh"}, Exclusive: true})
-			Expect(awaitDone(r, id)[id].ExitCode).To(Equal(exitcode.OK))
-			runOK(r, "facility", "list")
+			id := start(runner, tui.Invocation{Args: []string{"auth", "refresh"}, Exclusive: true})
+			Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
+			runOK(runner, "facility", "list")
 
 			Expect(counts.builds.Load()).To(BeEquivalentTo(1))
 			Expect(seen.all()).To(Equal([]string{"Bearer token-1", "Bearer token-2"}))
@@ -242,83 +242,83 @@ var _ = Describe("the TUI session's tokens", func() {
 				building = make(chan struct{}, 8)
 				unblock := make(chan struct{})
 				release = sync.OnceFunc(func() { close(unblock) })
-				c.deps.NewTokenSource = func(config.Project, secrets.Store, func() time.Time, io.Writer) (auth.TokenSource, error) {
+				harness.deps.NewTokenSource = func(config.Project, secrets.Store, func() time.Time, io.Writer) (auth.TokenSource, error) {
 					counts.builds.Add(1)
 					building <- struct{}{}
 					// A keychain dialog nobody has answered yet.
 					<-unblock
 					return &mintingSource{mints: &counts.mints}, nil
 				}
-				r = c.newRunner()
+				runner = harness.newRunner()
 				// After the runner's own cleanup is registered, so that it runs first: the
 				// runner cannot shut down while a build waits.
 				DeferCleanup(release)
-				r.SetProject("prod")
+				runner.SetProject("prod")
 			})
 
 			It("still lets the UI switch project and start other runs", func() {
-				first := start(r, tui.Invocation{Args: []string{"facility", "list"}})
+				first := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
 				Eventually(building).WithTimeout(runTimeout).Should(Receive())
 
 				switched := make(chan tui.RunID)
 				go func() {
 					defer GinkgoRecover()
-					r.SetProject("other")
-					id, err := r.Start(tui.Invocation{Args: []string{"version"}})
+					runner.SetProject("other")
+					id, err := runner.Start(tui.Invocation{Args: []string{"version"}})
 					Expect(err).NotTo(HaveOccurred())
 					switched <- id
 				}()
 				var second tui.RunID
 				Eventually(switched).WithTimeout(runTimeout).Should(Receive(&second))
-				Expect(awaitDone(r, second)[second].ExitCode).To(Equal(exitcode.OK))
+				Expect(awaitDone(runner, second)[second].ExitCode).To(Equal(exitcode.OK))
 
 				release()
-				Expect(awaitDone(r, first)[first].ExitCode).To(Equal(exitcode.OK))
+				Expect(awaitDone(runner, first)[first].ExitCode).To(Equal(exitcode.OK))
 			})
 
 			It("builds once for the runs that ask meanwhile", func() {
-				first := start(r, tui.Invocation{Args: []string{"facility", "list"}})
+				first := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
 				Eventually(building).WithTimeout(runTimeout).Should(Receive())
-				second := start(r, tui.Invocation{Args: []string{"facility", "list"}})
-				awaitState(r, second, tui.RunRunning)
+				second := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
+				awaitState(runner, second, tui.RunRunning)
 
 				release()
-				for id, res := range awaitDone(r, first, second) {
-					Expect(res.ExitCode).To(Equal(exitcode.OK), "run %d: %s", id, res.Stderr)
+				for id, result := range awaitDone(runner, first, second) {
+					Expect(result.ExitCode).To(Equal(exitcode.OK), "run %d: %s", id, result.Stderr)
 				}
 				Expect(counts.builds.Load()).To(BeEquivalentTo(1))
 			})
 
 			It("does not keep a source whose build began before a switch", func() {
-				first := start(r, tui.Invocation{Args: []string{"facility", "list"}})
+				first := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
 				Eventually(building).WithTimeout(runTimeout).Should(Receive())
 
 				switched := make(chan struct{})
 				go func() {
 					defer close(switched)
-					r.SetProject("prod")
+					runner.SetProject("prod")
 				}()
 				Eventually(switched).WithTimeout(runTimeout).Should(BeClosed())
 
 				release()
-				Expect(awaitDone(r, first)[first].ExitCode).To(Equal(exitcode.OK))
-				runOK(r, "facility", "list")
+				Expect(awaitDone(runner, first)[first].ExitCode).To(Equal(exitcode.OK))
+				runOK(runner, "facility", "list")
 				Expect(counts.builds.Load()).To(BeEquivalentTo(2), "a source built before the switch was kept after it")
 			})
 		})
 
 		It("does not hand a project changed outside the session the token of the account it was", func() {
-			runOK(r, "facility", "list")
+			runOK(runner, "facility", "list")
 
-			cfg, err := c.deps.Config.Load()
+			fftConfig, err := harness.deps.Config.Load()
 			Expect(err).NotTo(HaveOccurred())
-			p, err := cfg.Resolve("prod")
+			project, err := fftConfig.Resolve("prod")
 			Expect(err).NotTo(HaveOccurred())
-			p.Email = "someone-else@ocff-acme-prod.com"
-			cfg.Upsert(p)
-			Expect(c.deps.Config.Save(cfg)).To(Succeed())
+			project.Email = "someone-else@ocff-acme-prod.com"
+			fftConfig.Upsert(project)
+			Expect(harness.deps.Config.Save(fftConfig)).To(Succeed())
 
-			runOK(r, "facility", "list")
+			runOK(runner, "facility", "list")
 
 			Expect(counts.builds.Load()).To(BeEquivalentTo(2))
 			Expect(seen.all()).To(Equal([]string{"Bearer token-1", "Bearer token-2"}))

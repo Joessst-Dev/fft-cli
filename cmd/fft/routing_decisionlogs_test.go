@@ -22,66 +22,66 @@ func decisionLogPage(items []string, total int) string {
 }
 
 var _ = Describe("fft routing decision-logs", func() {
-	var c *cli
+	var harness *cli
 
-	BeforeEach(func() { c = newCLI() })
+	BeforeEach(func() { harness = newCLI() })
 
 	It("renders the logs, keyed by the refs a run belonged to", func() {
-		c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, decisionLogPage([]string{
 				decisionLog("l1", "R456", "o-uuid"),
 			}, 1))
 		})
 
-		Expect(c.run("routing", "decision-logs")).To(Equal(exitcode.OK))
-		Expect(c.out()).To(ContainSubstring("R456"))
-		Expect(c.out()).To(ContainSubstring("o-uuid"))
-		Expect(c.out()).To(ContainSubstring("p1"))
+		Expect(harness.run("routing", "decision-logs")).To(Equal(exitcode.OK))
+		Expect(harness.out()).To(ContainSubstring("R456"))
+		Expect(harness.out()).To(ContainSubstring("o-uuid"))
+		Expect(harness.out()).To(ContainSubstring("p1"))
 	})
 
 	It("reads the logs out of the decisionLogs envelope", func() {
-		api := c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, decisionLogPage(nil, 0))
 		})
 
-		Expect(c.run("routing", "decision-logs")).To(Equal(exitcode.OK))
+		Expect(harness.run("routing", "decision-logs")).To(Equal(exitcode.OK))
 		Expect(api.only().Path).To(Equal("/api/routing/decisionlogs"))
 	})
 
 	It("passes the filters through as exact-match query params", func() {
-		api := c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, decisionLogPage(nil, 0))
 		})
 
-		Expect(c.run("routing", "decision-logs",
+		Expect(harness.run("routing", "decision-logs",
 			"--order", "o-1", "--routing-plan", "rp-1", "--process", "pr-1",
 			"--tenant-order-id", "R9", "--sourcing-option", "so-1", "--sourcing-options", "sos-1",
 		)).To(Equal(exitcode.OK))
 
-		q := api.only().Query
-		Expect(q.Get("orderRef")).To(Equal("o-1"))
-		Expect(q.Get("routingPlanRef")).To(Equal("rp-1"))
-		Expect(q.Get("processRef")).To(Equal("pr-1"))
-		Expect(q.Get("tenantOrderId")).To(Equal("R9"))
-		Expect(q.Get("sourcingOptionRef")).To(Equal("so-1"))
-		Expect(q.Get("sourcingOptionsRef")).To(Equal("sos-1"))
+		query := api.only().Query
+		Expect(query.Get("orderRef")).To(Equal("o-1"))
+		Expect(query.Get("routingPlanRef")).To(Equal("rp-1"))
+		Expect(query.Get("processRef")).To(Equal("pr-1"))
+		Expect(query.Get("tenantOrderId")).To(Equal("R9"))
+		Expect(query.Get("sourcingOptionRef")).To(Equal("so-1"))
+		Expect(query.Get("sourcingOptionsRef")).To(Equal("sos-1"))
 	})
 
 	It("leaves stdout empty and says so on stderr when there are no logs", func() {
-		c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, decisionLogPage(nil, 0))
 		})
 
-		Expect(c.run("routing", "decision-logs")).To(Equal(exitcode.OK))
-		Expect(c.out()).To(BeEmpty())
-		Expect(c.errOut()).To(ContainSubstring("No decision logs"))
+		Expect(harness.run("routing", "decision-logs")).To(Equal(exitcode.OK))
+		Expect(harness.out()).To(BeEmpty())
+		Expect(harness.errOut()).To(ContainSubstring("No decision logs"))
 	})
 
 	Context("when there is more than one page", func() {
 		// The API answers a startAfterId taken from its own response with a 404, so
 		// the second page must never be requested.
 		It("reads one page, warns on stderr and never asks for page 2", func() {
-			api := c.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
+			api := harness.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
 				if r.URL.Query().Get("startAfterId") != "" {
 					writeJSON(w, http.StatusNotFound, `{"message":"Invalid ObjectId string: l1"}`)
 					return
@@ -89,51 +89,51 @@ var _ = Describe("fft routing decision-logs", func() {
 				writeJSON(w, http.StatusOK, decisionLogPage([]string{decisionLog("l1", "R456", "o-uuid")}, 5))
 			})
 
-			Expect(c.run("routing", "decision-logs", "--all", "-o", "json")).To(Equal(exitcode.OK))
+			Expect(harness.run("routing", "decision-logs", "--all", "-o", "json")).To(Equal(exitcode.OK))
 			Expect(api.only().Query.Get("startAfterId")).To(BeEmpty())
 			Expect(api.only().Query.Get("size")).To(Equal("250"))
-			Expect(c.out()).To(ContainSubstring("l1"))
-			Expect(c.errOut()).To(ContainSubstring("1 of 5"))
-			Expect(c.errOut()).To(ContainSubstring("filter"))
+			Expect(harness.out()).To(ContainSubstring("l1"))
+			Expect(harness.errOut()).To(ContainSubstring("1 of 5"))
+			Expect(harness.errOut()).To(ContainSubstring("filter"))
 		})
 
 		// Same total as the single-page path prints: the API counted, so a script
 		// keyed on the "Total:" line must not break only under --all.
 		It("reports the API's own total under --all --total", func() {
-			c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 				writeJSON(w, http.StatusOK, decisionLogPage([]string{decisionLog("l1", "R456", "o-uuid")}, 5))
 			})
 
-			Expect(c.run("routing", "decision-logs", "--all", "--total")).To(Equal(exitcode.OK))
-			Expect(c.errOut()).To(ContainSubstring("Total: 5"))
+			Expect(harness.run("routing", "decision-logs", "--all", "--total")).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).To(ContainSubstring("Total: 5"))
 		})
 
 		// A plain run reads the API's default page, but --all reads MaxSize at once, so
 		// when the total fits in that, --all is the one flag that gets everything.
 		It("tells a plain run to pass --all when everything would fit in one page", func() {
-			api := c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 				writeJSON(w, http.StatusOK, decisionLogPage([]string{decisionLog("l1", "R456", "o-uuid")}, 80))
 			})
 
-			Expect(c.run("routing", "decision-logs")).To(Equal(exitcode.OK))
+			Expect(harness.run("routing", "decision-logs")).To(Equal(exitcode.OK))
 			Expect(api.only().Query.Get("startAfterId")).To(BeEmpty())
-			Expect(c.errOut()).To(ContainSubstring("--all"))
-			Expect(c.errOut()).To(ContainSubstring("cannot page past the first page"))
-			Expect(c.out()).To(ContainSubstring("l1"))
+			Expect(harness.errOut()).To(ContainSubstring("--all"))
+			Expect(harness.errOut()).To(ContainSubstring("cannot page past the first page"))
+			Expect(harness.out()).To(ContainSubstring("l1"))
 		})
 
 		// Past that bound --all would return the same truncated page, so the notice
 		// must not send the user to it.
 		It("tells a plain run to narrow with a filter when the total exceeds one page", func() {
-			api := c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 				writeJSON(w, http.StatusOK, decisionLogPage([]string{decisionLog("l1", "R456", "o-uuid")}, 900))
 			})
 
-			Expect(c.run("routing", "decision-logs")).To(Equal(exitcode.OK))
+			Expect(harness.run("routing", "decision-logs")).To(Equal(exitcode.OK))
 			Expect(api.only().Query.Get("startAfterId")).To(BeEmpty())
-			Expect(c.errOut()).To(ContainSubstring("Narrow with a filter"))
-			Expect(c.errOut()).NotTo(ContainSubstring("--all"))
-			Expect(c.out()).To(ContainSubstring("l1"))
+			Expect(harness.errOut()).To(ContainSubstring("Narrow with a filter"))
+			Expect(harness.errOut()).NotTo(ContainSubstring("--all"))
+			Expect(harness.out()).To(ContainSubstring("l1"))
 		})
 	})
 })

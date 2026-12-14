@@ -17,12 +17,12 @@ const queryTooComplex = `[{"summary":"Query too complex - please simplify your s
 const genericSentence = "filter on an exact match"
 
 var _ = Describe("the API's 'Query too complex' 400 on a search", func() {
-	var c *cli
+	var harness *cli
 
-	BeforeEach(func() { c = newCLI() })
+	BeforeEach(func() { harness = newCLI() })
 
 	tooComplexTenant := func() *tenant {
-		return c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		return harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusBadRequest, queryTooComplex)
 		})
 	}
@@ -35,45 +35,45 @@ var _ = Describe("the API's 'Query too complex' 400 on a search", func() {
 		GinkgoHelper()
 
 		Expect(code).To(Equal(exitcode.General))
-		Expect(c.errOut()).To(ContainSubstring("Query too complex"))
-		Expect(c.errOut()).To(ContainSubstring("will not help:"))
-		Expect(c.out()).To(BeEmpty())
+		Expect(harness.errOut()).To(ContainSubstring("Query too complex"))
+		Expect(harness.errOut()).To(ContainSubstring("will not help:"))
+		Expect(harness.out()).To(BeEmpty())
 	}
 
 	Describe("a curated search", func() {
 		It("explains it for `stock search --file`, with the generic hint", func() {
 			tooComplexTenant()
 
-			expectExplained(c.run("stock", "search", "--file", tempFile(`{"query":{}}`)))
+			expectExplained(harness.run("stock", "search", "--file", tempFile(`{"query":{}}`)))
 
-			Expect(c.errOut()).To(ContainSubstring(genericSentence))
+			Expect(harness.errOut()).To(ContainSubstring(genericSentence))
 		})
 
 		It("names the narrow filters of a stock list", func() {
 			tooComplexTenant()
 
-			expectExplained(c.run("stock", "list", "--sort", "value:desc"))
+			expectExplained(harness.run("stock", "list", "--sort", "value:desc"))
 
-			Expect(c.errOut()).To(ContainSubstring("--facility <id> --tenant-article-id <id>"))
-			Expect(c.errOut()).NotTo(ContainSubstring(genericSentence))
+			Expect(harness.errOut()).To(ContainSubstring("--facility <id> --tenant-article-id <id>"))
+			Expect(harness.errOut()).NotTo(ContainSubstring(genericSentence))
 		})
 
 		It("names the narrow filter of a facility list", func() {
 			tooComplexTenant()
 
-			expectExplained(c.run("facility", "list"))
+			expectExplained(harness.run("facility", "list"))
 
-			Expect(c.errOut()).To(ContainSubstring("--tenant-facility-id <id>"))
+			Expect(harness.errOut()).To(ContainSubstring("--tenant-facility-id <id>"))
 		})
 
 		It("names the narrow filter of a listing list", func() {
-			c.listingTenant(func(w http.ResponseWriter, _ []byte) {
+			harness.listingTenant(func(w http.ResponseWriter, _ []byte) {
 				writeJSON(w, http.StatusBadRequest, queryTooComplex)
 			})
 
-			expectExplained(c.run("listing", "list", "--facility", "BER-01"))
+			expectExplained(harness.run("listing", "list", "--facility", "BER-01"))
 
-			Expect(c.errOut()).To(ContainSubstring("--tenant-article-id <id>"))
+			Expect(harness.errOut()).To(ContainSubstring("--tenant-article-id <id>"))
 		})
 	})
 
@@ -81,12 +81,12 @@ var _ = Describe("the API's 'Query too complex' 400 on a search", func() {
 		It("explains it for `picking search-pick-job`", func() {
 			api := tooComplexTenant()
 
-			expectExplained(c.run("picking", "search-pick-job", "--file", tempFile(`{"query":{}}`)))
+			expectExplained(harness.run("picking", "search-pick-job", "--file", tempFile(`{"query":{}}`)))
 
 			Expect(api.only().Path).To(Equal("/api/pickjobs/search"))
-			Expect(c.errOut()).To(ContainSubstring(genericSentence))
+			Expect(harness.errOut()).To(ContainSubstring(genericSentence))
 			// Tier 2 has no --size flag: the hint must name the body's "size" too.
-			Expect(c.errOut()).To(ContainSubstring(`the body's "size"`))
+			Expect(harness.errOut()).To(ContainSubstring(`the body's "size"`))
 		})
 	})
 
@@ -94,17 +94,17 @@ var _ = Describe("the API's 'Query too complex' 400 on a search", func() {
 		It("explains it for `fft api searchListing`", func() {
 			tooComplexTenant()
 
-			expectExplained(c.run("api", "searchListing", "--file", tempFile(`{"query":{}}`)))
+			expectExplained(harness.run("api", "searchListing", "--file", tempFile(`{"query":{}}`)))
 
-			Expect(c.errOut()).To(ContainSubstring(genericSentence))
-			Expect(c.errOut()).To(ContainSubstring(`the body's "size"`))
+			Expect(harness.errOut()).To(ContainSubstring(genericSentence))
+			Expect(harness.errOut()).To(ContainSubstring(`the body's "size"`))
 		})
 	})
 
 	Describe("an --all walk that fails on its second page", func() {
 		It("says how far it got, with the hint, and prints no half list", func() {
 			calls := 0
-			c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 				calls++
 				if calls == 1 {
 					writeJSON(w, http.StatusOK, envelope("stocks",
@@ -114,16 +114,16 @@ var _ = Describe("the API's 'Query too complex' 400 on a search", func() {
 				writeJSON(w, http.StatusBadRequest, queryTooComplex)
 			})
 
-			expectExplained(c.run("stock", "list", "--all"))
+			expectExplained(harness.run("stock", "list", "--all"))
 
 			Expect(calls).To(Equal(2))
-			Expect(c.errOut()).To(ContainSubstring("after 1 page (1 item) of an --all walk"))
-			Expect(c.errOut()).To(ContainSubstring("--facility <id> --tenant-article-id <id>"))
+			Expect(harness.errOut()).To(ContainSubstring("after 1 page (1 item) of an --all walk"))
+			Expect(harness.errOut()).To(ContainSubstring("--facility <id> --tenant-article-id <id>"))
 		})
 
 		It("says so for a --file search too, with the generic hint", func() {
 			calls := 0
-			c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 				calls++
 				if calls == 1 {
 					writeJSON(w, http.StatusOK, envelope("stocks",
@@ -133,10 +133,10 @@ var _ = Describe("the API's 'Query too complex' 400 on a search", func() {
 				writeJSON(w, http.StatusBadRequest, queryTooComplex)
 			})
 
-			expectExplained(c.run("stock", "search", "--file", tempFile(`{"query":{}}`), "--all"))
+			expectExplained(harness.run("stock", "search", "--file", tempFile(`{"query":{}}`), "--all"))
 
-			Expect(c.errOut()).To(ContainSubstring("after 1 page (1 item) of an --all walk"))
-			Expect(c.errOut()).To(ContainSubstring(genericSentence))
+			Expect(harness.errOut()).To(ContainSubstring("after 1 page (1 item) of an --all walk"))
+			Expect(harness.errOut()).To(ContainSubstring(genericSentence))
 		})
 	})
 
@@ -146,7 +146,7 @@ var _ = Describe("the API's 'Query too complex' 400 on a search", func() {
 		const other = `[{"summary":"status must be one of OPEN, CLOSED"}]`
 
 		BeforeEach(func() {
-			c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 				writeJSON(w, http.StatusBadRequest, other)
 			})
 		})
@@ -156,16 +156,16 @@ var _ = Describe("the API's 'Query too complex' 400 on a search", func() {
 				// The body file is made here: a spec's temp dir does not exist yet while
 				// the table is being built.
 				file := tempFile(`{"query":{}}`)
-				for i, a := range args {
-					if a == "BODY" {
+				for i, arg := range args {
+					if arg == "BODY" {
 						args[i] = file
 					}
 				}
-				Expect(c.run(args...)).To(Equal(exitcode.General))
+				Expect(harness.run(args...)).To(Equal(exitcode.General))
 
-				Expect(c.errOut()).To(ContainSubstring("status must be one of OPEN, CLOSED"))
-				Expect(c.errOut()).NotTo(ContainSubstring("will not help:"))
-				Expect(c.errOut()).NotTo(ContainSubstring(genericSentence))
+				Expect(harness.errOut()).To(ContainSubstring("status must be one of OPEN, CLOSED"))
+				Expect(harness.errOut()).NotTo(ContainSubstring("will not help:"))
+				Expect(harness.errOut()).NotTo(ContainSubstring(genericSentence))
 			},
 			Entry("stock search", "stock", "search", "--file", "BODY"),
 			Entry("stock list", "stock", "list"),
@@ -175,23 +175,23 @@ var _ = Describe("the API's 'Query too complex' 400 on a search", func() {
 	})
 
 	It("does not explain the same message from an operation that is not a search", func() {
-		c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusBadRequest, queryTooComplex)
 		})
 
-		Expect(c.run("api", "getPickJob", "--param", "pickJobId=abc")).To(Equal(exitcode.General))
+		Expect(harness.run("api", "getPickJob", "--param", "pickJobId=abc")).To(Equal(exitcode.General))
 
-		Expect(c.errOut()).To(ContainSubstring("Query too complex"))
-		Expect(c.errOut()).NotTo(ContainSubstring("will not help:"))
-		Expect(c.errOut()).NotTo(ContainSubstring(genericSentence))
+		Expect(harness.errOut()).To(ContainSubstring("Query too complex"))
+		Expect(harness.errOut()).NotTo(ContainSubstring("will not help:"))
+		Expect(harness.errOut()).NotTo(ContainSubstring(genericSentence))
 	})
 
 	It("lets the order hint replace the generic one rather than add to it", func() {
 		tooComplexTenant()
 
-		expectExplained(c.run("order", "search", "--since", "2026-11-24"))
+		expectExplained(harness.run("order", "search", "--since", "2026-11-24"))
 
-		Expect(c.errOut()).To(ContainSubstring("fft routing decision-logs"))
-		Expect(c.errOut()).NotTo(ContainSubstring(genericSentence))
+		Expect(harness.errOut()).To(ContainSubstring("fft routing decision-logs"))
+		Expect(harness.errOut()).NotTo(ContainSubstring(genericSentence))
 	})
 })

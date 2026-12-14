@@ -22,14 +22,14 @@ import (
 
 // fakeEmulator starts a loopback server standing in for the local emulator, and
 // points nothing at it: a spec says where the runs go itself.
-func (c *cli) fakeEmulator() (baseURL string, t *tenant) {
-	t = &tenant{}
+func (c *cli) fakeEmulator() (baseURL string, emulator *tenant) {
+	emulator = &tenant{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.record(call{Method: r.Method, Path: r.URL.Path, Query: r.URL.Query()})
+		emulator.record(call{Method: r.Method, Path: r.URL.Path, Query: r.URL.Query()})
 		answerJSON(w, emptyFacilities)
 	}))
 	DeferCleanup(srv.Close)
-	return srv.URL, t
+	return srv.URL, emulator
 }
 
 // listFacilities answers the configured tenant's facility list, so that a run which
@@ -62,16 +62,16 @@ var _ = Describe("the environment a TUI run is given", func() {
 
 		lookup := maskedEnv(config.EmulatorEnv("http://localhost:8080"))
 
-		p, ok, err := config.FromEnv(lookup)
+		project, ok, err := config.FromEnv(lookup)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ok).To(BeTrue())
-		Expect(p.BaseURL).To(Equal("http://localhost:8080"))
-		Expect(p.Email).To(Equal("dev@localhost"))
-		Expect(p.FirebaseAPIKey).To(Equal("emulator"))
-		Expect(p.Username).To(BeEmpty())
-		Expect(p.Tenant).To(BeEmpty())
-		Expect(p.ProjectID).To(BeEmpty())
-		Expect(p.Environment).To(BeEmpty())
+		Expect(project.BaseURL).To(Equal("http://localhost:8080"))
+		Expect(project.Email).To(Equal("dev@localhost"))
+		Expect(project.FirebaseAPIKey).To(Equal("emulator"))
+		Expect(project.Username).To(BeEmpty())
+		Expect(project.Tenant).To(BeEmpty())
+		Expect(project.ProjectID).To(BeEmpty())
+		Expect(project.Environment).To(BeEmpty())
 
 		// The credential is the recipe's fixed token, and the shell's password is not
 		// reachable at all — which is what stops a sign-in as somebody real.
@@ -82,9 +82,9 @@ var _ = Describe("the environment a TUI run is given", func() {
 		Expect(token).To(Equal("emulator-token"))
 
 		for _, name := range []string{config.EnvReadOnly, config.EnvHistory, "FFT_NO_KEYRING", component.EnvRoot, "XDG_DATA_HOME"} {
-			v, ok := lookup(name)
+			value, ok := lookup(name)
 			Expect(ok).To(BeTrue(), "%s was hidden, and it says what fft may do rather than to whom", name)
-			Expect(v).To(Equal(os.Getenv(name)))
+			Expect(value).To(Equal(os.Getenv(name)))
 		}
 
 		// The actual fail-closed rule: an FFT_ variable maskedEnv does not know by
@@ -95,158 +95,158 @@ var _ = Describe("the environment a TUI run is given", func() {
 })
 
 var _ = Describe("a TUI session pointed at the emulator", func() {
-	var c *cli
+	var harness *cli
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 	})
 
 	It("sends its runs to the emulator, and nothing to the configured tenant", func() {
-		base, e := c.fakeEmulator()
-		t := c.configuredTenant(listFacilities)
+		base, emulator := harness.fakeEmulator()
+		api := harness.configuredTenant(listFacilities)
 
-		r := c.newRunner()
-		r.SetProject("prod")
-		r.SetEmulator(base)
+		runner := harness.newRunner()
+		runner.SetProject("prod")
+		runner.SetEmulator(base)
 
-		id := start(r, tui.Invocation{Args: []string{"facility", "list"}})
-		res := awaitDone(r, id)[id]
+		id := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
+		result := awaitDone(runner, id)[id]
 
-		Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
-		Expect(res.Project).To(Equal(config.EphemeralName))
-		Expect(e.recorded()).To(HaveLen(1))
-		Expect(t.recorded()).To(BeEmpty(), "the configured tenant was sent a request")
+		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
+		Expect(result.Project).To(Equal(config.EphemeralName))
+		Expect(emulator.recorded()).To(HaveLen(1))
+		Expect(api.recorded()).To(BeEmpty(), "the configured tenant was sent a request")
 	})
 
 	It("gives a component it dispatches to the emulator's masked environment, not the shell's own", func() {
-		base, _ := c.fakeEmulator()
+		base, _ := harness.fakeEmulator()
 		// The shell's own tenant, exported before fft started. The bug this guards
 		// against had componentEnv build the child's environment from os.Environ
 		// directly, so this leaked straight through instead of being hidden by
 		// maskedEnv like everything else a run pointed at the emulator sees.
-		c.setenv(config.EnvBaseURL, "https://acme.api.fulfillmenttools.com")
+		harness.setenv(config.EnvBaseURL, "https://acme.api.fulfillmenttools.com")
 
-		m := fakeManifest("probe")
-		m.Env = []string{config.EnvBaseURL}
-		c.installFake(m)
+		manifest := fakeManifest("probe")
+		manifest.Env = []string{config.EnvBaseURL}
+		harness.installFake(manifest)
 
-		r := c.newRunner()
-		r.SetEmulator(base)
+		runner := harness.newRunner()
+		runner.SetEmulator(base)
 
 		// A component dispatch from the UI is refused unless the run is streamed;
 		// see Deps.guard.
-		id := start(r, tui.Invocation{Args: []string{"probe"}, Stream: true})
-		res := awaitDone(r, id)[id]
-		Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
+		id := start(runner, tui.Invocation{Args: []string{"probe"}, Stream: true})
+		result := awaitDone(runner, id)[id]
+		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 
 		var rep fakeReport
-		Expect(json.Unmarshal(res.Stdout, &rep)).To(Succeed(), "stdout: %s", res.Stdout)
+		Expect(json.Unmarshal(result.Stdout, &rep)).To(Succeed(), "stdout: %s", result.Stdout)
 		Expect(rep.Env[config.EnvBaseURL]).To(Equal(base),
 			"the component read the shell's real FFT_BASE_URL instead of the emulator's own")
 	})
 
 	It("signs in to nothing, whatever the shell was going to sign in as", func() {
-		base, _ := c.fakeEmulator()
+		base, _ := harness.fakeEmulator()
 		// A shell headless against a real tenant, signing in with a password.
-		c.headless()
+		harness.headless()
 
-		r := c.newRunner()
-		r.SetEmulator(base)
+		runner := harness.newRunner()
+		runner.SetEmulator(base)
 
-		id := start(r, tui.Invocation{Args: []string{"auth", "status"}})
-		res := awaitDone(r, id)[id]
-		Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
+		id := start(runner, tui.Invocation{Args: []string{"auth", "status"}})
+		result := awaitDone(runner, id)[id]
+		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 
-		var st struct{ Project, Store, SignIn string }
-		Expect(json.Unmarshal(res.Stdout, &st)).To(Succeed())
-		Expect(st.Project).To(Equal(config.EphemeralName))
-		Expect(st.Store).To(Equal("env"))
+		var status struct{ Project, Store, SignIn string }
+		Expect(json.Unmarshal(result.Stdout, &status)).To(Succeed())
+		Expect(status.Project).To(Equal(config.EphemeralName))
+		Expect(status.Store).To(Equal("env"))
 		// Not "password": the shell's FFT_PASSWORD never reached the run, so there is
 		// nothing to sign in with but the recipe's fixed token.
-		Expect(st.SignIn).To(Equal("idToken"))
+		Expect(status.SignIn).To(Equal("idToken"))
 	})
 
 	It("keeps the session's read-only floor across the switch", func() {
-		base, e := c.fakeEmulator()
-		c.setenv(config.EnvReadOnly, "1")
+		base, emulator := harness.fakeEmulator()
+		harness.setenv(config.EnvReadOnly, "1")
 
-		r := c.newRunner()
-		r.SetEmulator(base)
+		runner := harness.newRunner()
+		runner.SetEmulator(base)
 
-		id := start(r, tui.Invocation{Args: []string{"picking", "add-pick-job", "--data", `{"pickLineItems":[]}`}})
-		res := awaitDone(r, id)[id]
+		id := start(runner, tui.Invocation{Args: []string{"picking", "add-pick-job", "--data", `{"pickLineItems":[]}`}})
+		result := awaitDone(runner, id)[id]
 
-		Expect(res.ExitCode).To(Equal(exitcode.ReadOnly), "stderr: %s", res.Stderr)
-		Expect(e.recorded()).To(BeEmpty(), "a read-only session sent a write to the emulator")
+		Expect(result.ExitCode).To(Equal(exitcode.ReadOnly), "stderr: %s", result.Stderr)
+		Expect(emulator.recorded()).To(BeEmpty(), "a read-only session sent a write to the emulator")
 	})
 
 	It("goes on listing the configured projects, which are what it switches back to", func() {
-		base, _ := c.fakeEmulator()
-		c.configuredTenant(listFacilities)
+		base, _ := harness.fakeEmulator()
+		harness.configuredTenant(listFacilities)
 
-		r := c.newRunner()
-		r.SetEmulator(base)
+		runner := harness.newRunner()
+		runner.SetEmulator(base)
 
-		id := start(r, tui.Invocation{Args: []string{"project", "list"}})
-		res := awaitDone(r, id)[id]
+		id := start(runner, tui.Invocation{Args: []string{"project", "list"}})
+		result := awaitDone(runner, id)[id]
 
-		Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
-		Expect(string(res.Stdout)).To(ContainSubstring(`"prod"`))
-		Expect(string(res.Stdout)).To(ContainSubstring(`"other"`))
-		Expect(string(res.Stdout)).NotTo(ContainSubstring(`"` + config.EphemeralName + `"`))
+		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
+		Expect(string(result.Stdout)).To(ContainSubstring(`"prod"`))
+		Expect(string(result.Stdout)).To(ContainSubstring(`"other"`))
+		Expect(string(result.Stdout)).NotTo(ContainSubstring(`"` + config.EphemeralName + `"`))
 	})
 
 	It("points the runs back at the selected project", func() {
-		base, e := c.fakeEmulator()
-		t := c.configuredTenant(listFacilities)
+		base, emulator := harness.fakeEmulator()
+		api := harness.configuredTenant(listFacilities)
 
-		r := c.newRunner()
-		r.SetProject("prod")
-		r.SetEmulator(base)
-		r.SetEmulator("")
+		runner := harness.newRunner()
+		runner.SetProject("prod")
+		runner.SetEmulator(base)
+		runner.SetEmulator("")
 
-		id := start(r, tui.Invocation{Args: []string{"facility", "list"}})
-		res := awaitDone(r, id)[id]
+		id := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
+		result := awaitDone(runner, id)[id]
 
-		Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
-		Expect(res.Project).To(Equal("prod"))
-		Expect(t.recorded()).To(HaveLen(1))
-		Expect(e.recorded()).To(BeEmpty())
+		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
+		Expect(result.Project).To(Equal("prod"))
+		Expect(api.recorded()).To(HaveLen(1))
+		Expect(emulator.recorded()).To(BeEmpty())
 	})
 
 	It("leaves a run that was already started where it was started", func() {
-		base, e := c.fakeEmulator()
+		base, emulator := harness.fakeEmulator()
 		arrived, release := make(chan struct{}, 1), make(chan struct{})
-		t := c.configuredTenant(func(w http.ResponseWriter, r *http.Request) {
+		api := harness.configuredTenant(func(w http.ResponseWriter, r *http.Request) {
 			arrived <- struct{}{}
 			<-release
 			listFacilities(w, r)
 		})
 
-		r := c.newRunner()
-		r.SetProject("prod")
+		runner := harness.newRunner()
+		runner.SetProject("prod")
 
-		id := start(r, tui.Invocation{Args: []string{"facility", "list"}})
+		id := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
 		Eventually(arrived).WithTimeout(runTimeout).Should(Receive())
 
 		// The switch lands while the request is in flight. The user confirmed this run
 		// against the project that was on screen when they started it.
-		r.SetEmulator(base)
+		runner.SetEmulator(base)
 		close(release)
 
-		res := awaitDone(r, id)[id]
-		Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
-		Expect(res.Project).To(Equal("prod"))
-		Expect(t.recorded()).To(HaveLen(1))
-		Expect(e.recorded()).To(BeEmpty())
+		result := awaitDone(runner, id)[id]
+		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
+		Expect(result.Project).To(Equal("prod"))
+		Expect(api.recorded()).To(HaveLen(1))
+		Expect(emulator.recorded()).To(BeEmpty())
 	})
 })
 
 var _ = Describe("a run the TUI is streaming", func() {
 	It("does not hold the config file, so a switch behind a running server still happens", func() {
-		c := newCLI()
+		harness := newCLI()
 		arrived, release := make(chan struct{}, 1), make(chan struct{})
-		c.configuredTenant(func(w http.ResponseWriter, r *http.Request) {
+		harness.configuredTenant(func(w http.ResponseWriter, r *http.Request) {
 			arrived <- struct{}{}
 			<-release
 			listFacilities(w, r)
@@ -259,59 +259,59 @@ var _ = Describe("a run the TUI is streaming", func() {
 			}
 		})
 
-		r := c.newRunner()
+		runner := harness.newRunner()
 		// A streaming run that does not end until it is let go, standing in for the
 		// emulator: `fft emulator` is a component, and a spec has none installed.
-		held := start(r, tui.Invocation{Args: []string{"facility", "list"}, Stream: true})
+		held := start(runner, tui.Invocation{Args: []string{"facility", "list"}, Stream: true})
 		Eventually(arrived).WithTimeout(runTimeout).Should(Receive())
 
 		// Exclusive, and it rewrites the config file. Before, this waited for the
 		// server to be stopped — and Go's RWMutex would have queued every later run
 		// behind it, so the whole UI would have stopped with it.
-		id := start(r, tui.Invocation{Args: []string{"project", "use", "other"}, Exclusive: true})
-		res := awaitDone(r, id)[id]
-		Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
-		Expect(c.activeProject()).To(Equal("other"))
+		id := start(runner, tui.Invocation{Args: []string{"project", "use", "other"}, Exclusive: true})
+		result := awaitDone(runner, id)[id]
+		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
+		Expect(harness.activeProject()).To(Equal("other"))
 
 		close(release)
-		awaitDone(r, held)
+		awaitDone(runner, held)
 	})
 
 	It("hides a tenant variable from a component whatever case the shell spelled it in", func() {
-		c := newCLI()
-		base, _ := c.fakeEmulator()
+		harness := newCLI()
+		base, _ := harness.fakeEmulator()
 		// Windows environment lookups ignore case, so a mask that only strips the
 		// canonical spelling is one a child can walk straight through. The component
 		// asks for the canonical name; the shell exported the other one.
-		c.setenv("fft_password", "real-secret")
-		c.setenv(config.EnvBaseURL, "https://acme.api.fulfillmenttools.com")
+		harness.setenv("fft_password", "real-secret")
+		harness.setenv(config.EnvBaseURL, "https://acme.api.fulfillmenttools.com")
 
-		m := fakeManifest("probe")
-		m.Env = []string{config.EnvBaseURL}
-		c.installFake(m)
+		manifest := fakeManifest("probe")
+		manifest.Env = []string{config.EnvBaseURL}
+		harness.installFake(manifest)
 
-		r := c.newRunner()
-		r.SetEmulator(base)
+		runner := harness.newRunner()
+		runner.SetEmulator(base)
 
-		id := start(r, tui.Invocation{Args: []string{"probe"}, Stream: true})
-		res := awaitDone(r, id)[id]
-		Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
+		id := start(runner, tui.Invocation{Args: []string{"probe"}, Stream: true})
+		result := awaitDone(runner, id)[id]
+		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 
 		var rep fakeReport
-		Expect(json.Unmarshal(res.Stdout, &rep)).To(Succeed(), "stdout: %s", res.Stdout)
+		Expect(json.Unmarshal(result.Stdout, &rep)).To(Succeed(), "stdout: %s", result.Stdout)
 		Expect(rep.Env[config.EnvBaseURL]).To(Equal(base))
-		for name, v := range rep.Env {
+		for name, value := range rep.Env {
 			Expect(strings.ToUpper(name)).NotTo(Equal(config.EnvPassword),
-				"the shell's password reached the component as %q=%q", name, v)
+				"the shell's password reached the component as %q=%q", name, value)
 		}
 	})
 
 	It("does not sweep a pre-v2 config file, which it holds no lock on", func() {
-		c := newCLI()
+		harness := newCLI()
 		// A version-1 config with the Firebase API key still in the plaintext field,
 		// as a pre-migration fft would have left it.
-		Expect(os.MkdirAll(filepath.Dir(c.configPath), 0o700)).To(Succeed())
-		Expect(os.WriteFile(c.configPath, []byte(`version: 1
+		Expect(os.MkdirAll(filepath.Dir(harness.configPath), 0o700)).To(Succeed())
+		Expect(os.WriteFile(harness.configPath, []byte(`version: 1
 activeProject: legacy
 projects:
     - name: legacy
@@ -320,35 +320,35 @@ projects:
       email: bot@ocff-acme-prd.com
 `), 0o600)).To(Succeed())
 
-		r := c.newRunner()
-		id := start(r, tui.Invocation{Args: []string{"project", "list"}, Stream: true})
-		Expect(awaitDone(r, id)[id].ExitCode).To(Equal(exitcode.OK))
+		runner := harness.newRunner()
+		id := start(runner, tui.Invocation{Args: []string{"project", "list"}, Stream: true})
+		Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
 
 		// The sweep is a read-modify-write, and this run takes no lock: doing it here
 		// is how it loses an exclusive run's update.
-		Expect(c.secrets.Snapshot()).NotTo(HaveKey("fft:legacy:apiKey"))
-		data, err := os.ReadFile(c.configPath)
+		Expect(harness.secrets.Snapshot()).NotTo(HaveKey("fft:legacy:apiKey"))
+		data, err := os.ReadFile(harness.configPath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(ContainSubstring("firebaseApiKey"))
 
 		// Deferred, not dropped: the next ordinary run holds the lock and does it.
-		id = start(r, tui.Invocation{Args: []string{"project", "list"}})
-		Expect(awaitDone(r, id)[id].ExitCode).To(Equal(exitcode.OK))
-		Expect(c.secrets.Snapshot()).To(HaveKeyWithValue("fft:legacy:apiKey", "AIzaSyLegacy"))
+		id = start(runner, tui.Invocation{Args: []string{"project", "list"}})
+		Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
+		Expect(harness.secrets.Snapshot()).To(HaveKeyWithValue("fft:legacy:apiKey", "AIzaSyLegacy"))
 	})
 })
 
 var _ = Describe("the commands a TUI session never redirects", func() {
 	It("is the fft project group, and nothing else", func() {
-		r := newCLIRunner(context.Background(), newCLI().deps, uiRun{})
-		DeferCleanup(r.Close)
+		runner := newCLIRunner(context.Background(), newCLI().deps, uiRun{})
+		DeferCleanup(runner.Close)
 
 		var managed, free []string
 		var walk func(cmd *cobra.Command, path []string)
 		walk = func(cmd *cobra.Command, path []string) {
 			if cmd.Runnable() {
 				line := strings.Join(path, " ")
-				if r.classify(path).managesProjects {
+				if runner.classify(path).managesProjects {
 					managed = append(managed, line)
 				} else {
 					free = append(free, line)
@@ -358,7 +358,7 @@ var _ = Describe("the commands a TUI session never redirects", func() {
 				walk(sub, append(slices.Clone(path), sub.Name()))
 			}
 		}
-		walk(r.catalog, nil)
+		walk(runner.catalog, nil)
 
 		underProject := func(line string) bool { return line == "project" || strings.HasPrefix(line, "project ") }
 

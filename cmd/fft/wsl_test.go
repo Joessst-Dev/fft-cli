@@ -16,8 +16,8 @@ var _ = Describe("detecting WSL", func() {
 			values[pairs[i]] = pairs[i+1]
 		}
 		return func(name string) (string, bool) {
-			v, ok := values[name]
-			return v, ok
+			value, ok := values[name]
+			return value, ok
 		}
 	}
 	proc := func(release string) func(string) ([]byte, error) {
