@@ -14,7 +14,7 @@ import (
 // scopedSnapshot is a store a hub reaches within a day for restock orders and
 // in three days for online orders, with both kinds of order routed.
 func scopedSnapshot() *network.Snapshot {
-	tag := func(v string) []network.TagValue { return []network.TagValue{{ID: "orderType", Value: v}} }
+	tag := func(value string) []network.TagValue { return []network.TagValue{{ID: "orderType", Value: value}} }
 	return &network.Snapshot{
 		SchemaVersion: network.SchemaVersion,
 		Facilities: []network.Facility{
@@ -34,13 +34,13 @@ func scopedSnapshot() *network.Snapshot {
 
 var _ = Describe("fft network: an expectation scoped to some order profiles", func() {
 	var (
-		c        *cli
+		harness  *cli
 		snapshot string
 		config   string
 	)
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 		dir := GinkgoT().TempDir()
 		snapshot = filepath.Join(dir, "s.json.gz")
 		config = filepath.Join(dir, network.DefaultConfigFile)
@@ -55,58 +55,77 @@ var _ = Describe("fft network: an expectation scoped to some order profiles", fu
 	}
 
 	It("passes when it is scoped to the order type the store serves in time", func() {
+		// given
 		write("    profiles:\n      - {orderType: restock}\n")
 
-		Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect")
 
-		Expect(c.out()).To(BeEmpty())
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.out()).To(BeEmpty())
 	})
 
 	It("reports the store, naming the profile it failed for, when it is not scoped", func() {
+		// given
 		write("")
 
-		Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect")).
-			To(Equal(exitcode.ProblemsFound))
+		// when
+		exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect")
 
-		Expect(c.out()).To(MatchRegexp(`(?m)^expect\s+BER-01\s+.*one-day: 0 hubs reach it within 1 days, and at least 1 should$`))
-		Expect(c.out()).To(ContainSubstring("orderType=online"))
-		Expect(c.out()).NotTo(ContainSubstring("orderType=restock"))
+		// then
+		Expect(exit).To(Equal(exitcode.ProblemsFound))
+		Expect(harness.out()).To(MatchRegexp(`(?m)^expect\s+BER-01\s+.*one-day: 0 hubs reach it within 1 days, and at least 1 should$`))
+		Expect(harness.out()).To(ContainSubstring("orderType=online"))
+		Expect(harness.out()).NotTo(ContainSubstring("orderType=restock"))
 	})
 
 	It("lists, when validating against a snapshot, an entry that matches no profile, and exits 3", func() {
+		// given
 		write("    profiles:\n      - {orderType: transfer}\n")
 
-		Expect(c.run("network", "config", "validate", "--config", config, "--snapshot", snapshot)).To(Equal(exitcode.Config))
+		// when
+		exit := harness.run("network", "config", "validate", "--config", config, "--snapshot", snapshot)
 
-		Expect(c.out()).To(MatchRegexp(`(?m)^9\s+expect\[0\]\.profiles\[0\]\s+matches none of the snapshot's profiles, so this expectation never runs$`))
+		// then
+		Expect(exit).To(Equal(exitcode.Config))
+		Expect(harness.out()).To(MatchRegexp(`(?m)^9\s+expect\[0\]\.profiles\[0\]\s+matches none of the snapshot's profiles, so this expectation never runs$`))
 	})
 
 	It("warns on stderr when a check would silently skip the expectation", func() {
+		// given
 		write("    profiles:\n      - {orderType: transfer}\n")
 
-		Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect")
 
-		Expect(c.errOut()).To(ContainSubstring("matches none of the snapshot's profiles, so this expectation never runs"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring("matches none of the snapshot's profiles, so this expectation never runs"))
 	})
 
 	It("rejects an empty entry as a config it cannot use, without a snapshot", func() {
+		// given
 		write("    profiles:\n      - {}\n")
 
-		Expect(c.run("network", "config", "validate", "--config", config)).To(Equal(exitcode.Config))
+		// when
+		exit := harness.run("network", "config", "validate", "--config", config)
 
-		Expect(c.out()).To(ContainSubstring("drop profiles: instead"))
+		// then
+		Expect(exit).To(Equal(exitcode.Config))
+		Expect(harness.out()).To(ContainSubstring("drop profiles: instead"))
 	})
 })
 
 var _ = Describe("fft network: a declared profile with a name", func() {
 	var (
-		c        *cli
+		harness  *cli
 		snapshot string
 		config   string
 	)
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 		dir := GinkgoT().TempDir()
 		snapshot = filepath.Join(dir, "s.json.gz")
 		config = filepath.Join(dir, network.DefaultConfigFile)
@@ -120,35 +139,46 @@ var _ = Describe("fft network: a declared profile with a name", func() {
 	})
 
 	It("shows the name in the check's table instead of the tags", func() {
-		Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect")).
-			To(Equal(exitcode.ProblemsFound))
+		// when
+		exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect")
 
-		Expect(c.out()).To(MatchRegexp(`(?m)^expect\s+BER-01\s+Online parcels\s+one-day: `))
-		Expect(c.out()).NotTo(ContainSubstring("orderType=online"))
+		// then
+		Expect(exit).To(Equal(exitcode.ProblemsFound))
+		Expect(harness.out()).To(MatchRegexp(`(?m)^expect\s+BER-01\s+Online parcels\s+one-day: `))
+		Expect(harness.out()).NotTo(ContainSubstring("orderType=online"))
 	})
 
 	It("keeps the profile string in -o json, which suppressions and scripts match on", func() {
-		Expect(c.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect", "-o", "json")).
-			To(Equal(exitcode.ProblemsFound))
+		// when
+		exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config, "--rule", "expect", "-o", "json")
 
-		Expect(c.out()).To(ContainSubstring(`"orderType=online"`))
-		Expect(c.out()).NotTo(ContainSubstring("Online parcels"))
+		// then
+		Expect(exit).To(Equal(exitcode.ProblemsFound))
+		Expect(harness.out()).To(ContainSubstring(`"orderType=online"`))
+		Expect(harness.out()).NotTo(ContainSubstring("Online parcels"))
 	})
 
 	It("carries the name beside the profile string in the report's data", func() {
-		Expect(c.run("network", "report", "--snapshot", snapshot, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", snapshot, "--config", config, "-o", "json")
 
-		Expect(c.out()).To(MatchRegexp(`"name": "orderType=online",\s+"alias": "Online parcels"`))
-		Expect(c.out()).To(MatchRegexp(`"name": "orderType=restock",\s+"alias": "Restock"`))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.out()).To(MatchRegexp(`"name": "orderType=online",\s+"alias": "Online parcels"`))
+		Expect(harness.out()).To(MatchRegexp(`"name": "orderType=restock",\s+"alias": "Restock"`))
 	})
 
 	It("refuses two profiles of one name as a config it cannot use", func() {
+		// given
 		Expect(os.WriteFile(config, []byte("version: 1\nprofiles:\n  from: declared\n  declared:\n"+
 			"    - {name: Restock, tags: {orderType: restock}}\n"+
 			"    - {name: Restock, tags: {orderType: online}}\n"), 0o600)).To(Succeed())
 
-		Expect(c.run("network", "config", "validate", "--config", config)).To(Equal(exitcode.Config))
+		// when
+		exit := harness.run("network", "config", "validate", "--config", config)
 
-		Expect(c.out()).To(ContainSubstring(`"Restock" already names profiles.declared[0]`))
+		// then
+		Expect(exit).To(Equal(exitcode.Config))
+		Expect(harness.out()).To(ContainSubstring(`"Restock" already names profiles.declared[0]`))
 	})
 })

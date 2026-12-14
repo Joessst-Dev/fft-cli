@@ -29,12 +29,12 @@ expect:
 
 var _ = Describe("fft network config show", func() {
 	var (
-		c   *cli
-		dir string
+		harness *cli
+		dir     string
 	)
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 		dir = GinkgoT().TempDir()
 		for name, text := range map[string]string{
 			"fft-network.base.yaml": tenantBase,
@@ -52,18 +52,21 @@ var _ = Describe("fft network config show", func() {
 	// category has its own platform id.
 	tenantSnapshot := func(name, hazmat string) string {
 		GinkgoHelper()
-		s := categorySnapshot(true)
-		s.ItemCategories[0].ID = hazmat
-		s.ValueSets[0] = []string{hazmat}
+		snapshot := categorySnapshot(true)
+		snapshot.ItemCategories[0].ID = hazmat
+		snapshot.ValueSets[0] = []string{hazmat}
 		path := filepath.Join(dir, name)
-		Expect(network.Save(path, s)).To(Succeed())
+		Expect(network.Save(path, snapshot)).To(Succeed())
 		return path
 	}
 
 	It("prints the file merged with its base, the categories as written, and says it merged", func() {
-		Expect(c.run("network", "config", "show", "--config", file("fft-network.prod.yaml"))).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "config", "show", "--config", file("fft-network.prod.yaml"))
 
-		Expect(c.out()).To(Equal(`version: 1
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.out()).To(Equal(`version: 1
 roles:
   hub:
     facilities:
@@ -89,21 +92,26 @@ expect:
       atLeast: 1
       maxTransitDays: 1
 `))
-		Expect(c.errOut()).To(ContainSubstring("fft-network.prod.yaml extends " + file("fft-network.base.yaml")))
+		Expect(harness.errOut()).To(ContainSubstring("fft-network.prod.yaml extends " + file("fft-network.base.yaml")))
 	})
 
 	It("prints, for each of two tenants sharing one base, the config a run against its snapshot uses", func() {
+		// given
 		testSnap := tenantSnapshot("test.json.gz", "11111111-1111-4111-8111-111111111111")
 		prodSnap := tenantSnapshot("prod.json.gz", "99999999-9999-4999-8999-999999999999")
 
-		Expect(c.run("network", "config", "show", "--config", file("fft-network.test.yaml"),
-			"--resolved", "--snapshot", testSnap)).To(Equal(exitcode.OK))
-		test := c.out()
-		c = newCLI()
-		Expect(c.run("network", "config", "show", "--config", file("fft-network.prod.yaml"),
-			"--resolved", "--snapshot", prodSnap)).To(Equal(exitcode.OK))
-		prod := c.out()
+		// when
+		testExit := harness.run("network", "config", "show", "--config", file("fft-network.test.yaml"),
+			"--resolved", "--snapshot", testSnap)
+		test := harness.out()
+		harness = newCLI()
+		prodExit := harness.run("network", "config", "show", "--config", file("fft-network.prod.yaml"),
+			"--resolved", "--snapshot", prodSnap)
+		prod := harness.out()
 
+		// then
+		Expect(testExit).To(Equal(exitcode.OK))
+		Expect(prodExit).To(Equal(exitcode.OK))
 		Expect(test).To(ContainSubstring("- 11111111-1111-4111-8111-111111111111"))
 		Expect(test).To(ContainSubstring("- HUB-01"))
 		Expect(test).NotTo(ContainSubstring("one-day"))
@@ -114,16 +122,20 @@ expect:
 	})
 
 	It("prints JSON with -o json", func() {
-		Expect(c.run("network", "config", "show", "--config", file("fft-network.test.yaml"), "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "config", "show", "--config", file("fft-network.test.yaml"), "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var doc map[string]any
-		Expect(json.Unmarshal([]byte(c.out()), &doc)).To(Succeed())
+		Expect(json.Unmarshal([]byte(harness.out()), &doc)).To(Succeed())
 		Expect(doc).To(HaveKeyWithValue("roles", HaveKeyWithValue("hub", HaveKeyWithValue("facilities", ConsistOf("HUB-01")))))
 		Expect(doc).NotTo(HaveKey("extends"))
 	})
 
 	It("exits 3 with --resolved when a category does not resolve, and prints nothing", func() {
-		snap := tenantSnapshot("s.json.gz", hazmatID)
+		// given
+		snapshotPath := tenantSnapshot("s.json.gz", hazmatID)
 		Expect(os.WriteFile(file("fft-network.base.yaml"),
 			[]byte(`version: 1
 profiles:
@@ -132,30 +144,36 @@ profiles:
     - {categories: [tenant:dangerous-good]}
 `), 0o600)).To(Succeed())
 
-		Expect(c.run("network", "config", "show", "--config", file("fft-network.test.yaml"),
-			"--resolved", "--snapshot", snap)).To(Equal(exitcode.Config))
+		// when
+		exit := harness.run("network", "config", "show", "--config", file("fft-network.test.yaml"),
+			"--resolved", "--snapshot", snapshotPath)
 
-		Expect(c.out()).To(BeEmpty())
-		Expect(c.errOut()).To(ContainSubstring("line 5 of " + file("fft-network.base.yaml") +
+		// then
+		Expect(exit).To(Equal(exitcode.Config))
+		Expect(harness.out()).To(BeEmpty())
+		Expect(harness.errOut()).To(ContainSubstring("line 5 of " + file("fft-network.base.yaml") +
 			": profiles.declared[0].categories[0]: no item category in the snapshot has the tenantCategoryId dangerous-good"))
 	})
 
 	It("exits 3 when there is no config file", func() {
-		Expect(c.run("network", "config", "show", "--config", file("missing.yaml"))).To(Equal(exitcode.Config))
+		// when
+		exit := harness.run("network", "config", "show", "--config", file("missing.yaml"))
 
-		Expect(c.out()).To(BeEmpty())
+		// then
+		Expect(exit).To(Equal(exitcode.Config))
+		Expect(harness.out()).To(BeEmpty())
 	})
 })
 
 var _ = Describe("fft network: a config file that extends a base", func() {
 	var (
-		c        *cli
+		harness  *cli
 		dir      string
 		snapshot string
 	)
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 		dir = GinkgoT().TempDir()
 		snapshot = filepath.Join(dir, "s.json.gz")
 		Expect(network.Save(snapshot, categorySnapshot(true))).To(Succeed())
@@ -166,27 +184,37 @@ var _ = Describe("fft network: a config file that extends a base", func() {
 	})
 
 	It("lists, in validate, a problem in the base with the base's file and line", func() {
-		Expect(c.run("network", "config", "validate", "--config", filepath.Join(dir, "tenant.yaml"))).To(Equal(exitcode.Config))
+		// when
+		exit := harness.run("network", "config", "validate", "--config", filepath.Join(dir, "tenant.yaml"))
 
-		Expect(c.out()).To(MatchRegexp(`(?m)^` + regexp.QuoteMeta(filepath.Join(dir, "base.yaml")) +
+		// then
+		Expect(exit).To(Equal(exitcode.Config))
+		Expect(harness.out()).To(MatchRegexp(`(?m)^` + regexp.QuoteMeta(filepath.Join(dir, "base.yaml")) +
 			`:11\s+suppress\[0\]\.reason\s+say why the finding is accepted`))
 	})
 
 	It("names just the file for a problem in the base that has no line", func() {
+		// given
 		// A base too large to read is a problem of the file, not of a line of it.
 		Expect(os.WriteFile(filepath.Join(dir, "base.yaml"), []byte("version: 1\n# "+strings.Repeat("x", 4<<20)+"\n"), 0o600)).To(Succeed())
 
-		Expect(c.run("network", "config", "validate", "--config", filepath.Join(dir, "tenant.yaml"))).To(Equal(exitcode.Config))
+		// when
+		exit := harness.run("network", "config", "validate", "--config", filepath.Join(dir, "tenant.yaml"))
 
-		Expect(c.out()).To(MatchRegexp(`(?m)^` + regexp.QuoteMeta(filepath.Join(dir, "base.yaml")) + `\s+the file is larger than 4 MiB`))
-		Expect(c.out()).NotTo(ContainSubstring("base.yaml:-"))
+		// then
+		Expect(exit).To(Equal(exitcode.Config))
+		Expect(harness.out()).To(MatchRegexp(`(?m)^` + regexp.QuoteMeta(filepath.Join(dir, "base.yaml")) + `\s+the file is larger than 4 MiB`))
+		Expect(harness.out()).NotTo(ContainSubstring("base.yaml:-"))
 	})
 
 	It("lists it as the file in -o json", func() {
-		Expect(c.run("network", "config", "validate", "--config", filepath.Join(dir, "tenant.yaml"), "-o", "json")).To(Equal(exitcode.Config))
+		// when
+		exit := harness.run("network", "config", "validate", "--config", filepath.Join(dir, "tenant.yaml"), "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.Config))
 		var got []map[string]any
-		Expect(json.Unmarshal([]byte(c.out()), &got)).To(Succeed())
+		Expect(json.Unmarshal([]byte(harness.out()), &got)).To(Succeed())
 		Expect(got).To(ConsistOf(And(
 			HaveKeyWithValue("file", filepath.Join(dir, "base.yaml")),
 			HaveKeyWithValue("line", BeNumerically("==", 11)),
@@ -194,11 +222,14 @@ var _ = Describe("fft network: a config file that extends a base", func() {
 	})
 
 	It("names the base when check says which config it read", func() {
+		// given
 		Expect(os.WriteFile(filepath.Join(dir, "base.yaml"), []byte(tenantBase), 0o600)).To(Succeed())
 
-		Expect(c.run("network", "check", "--snapshot", snapshot, "--config", filepath.Join(dir, "tenant.yaml"), "--rule", "expect")).
-			To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "check", "--snapshot", snapshot, "--config", filepath.Join(dir, "tenant.yaml"), "--rule", "expect")
 
-		Expect(c.errOut()).To(ContainSubstring("tenant.yaml (extends " + filepath.Join(dir, "base.yaml") + "): 1 expectation"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring("tenant.yaml (extends " + filepath.Join(dir, "base.yaml") + "): 1 expectation"))
 	})
 })

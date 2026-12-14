@@ -14,39 +14,43 @@ import (
 
 var _ = Describe("--cpuprofile", func() {
 	var (
-		c    *cli
-		dir  string
-		path string
-		prof string
+		harness     *cli
+		dir         string
+		path        string
+		profilePath string
 	)
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 		dir = GinkgoT().TempDir()
 		path = filepath.Join(dir, "s.json.gz")
-		prof = filepath.Join(dir, "cpu.out")
+		profilePath = filepath.Join(dir, "cpu.out")
 		Expect(network.Save(path, gappySnapshot())).To(Succeed())
 	})
 
 	// A pprof profile is gzipped, which is all a spec needs to know of its bytes.
 	expectProfile := func() {
 		GinkgoHelper()
-		testsupport.ExpectOwnerOnlyFile(prof)
-		b, err := os.ReadFile(prof)
+		testsupport.ExpectOwnerOnlyFile(profilePath)
+		profile, err := os.ReadFile(profilePath)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(b).To(HavePrefix("\x1f\x8b"))
+		Expect(profile).To(HavePrefix("\x1f\x8b"))
 	}
 
 	DescribeTable("writes a CPU profile of the run to the file and tells stderr, never stdout",
 		func(verb string) {
+			// given
 			want := newCLI()
 			wantCode := want.run("network", verb, "--snapshot", path)
 
-			Expect(c.run("network", verb, "--snapshot", path, "--cpuprofile", prof)).To(Equal(wantCode))
+			// when
+			exit := harness.run("network", verb, "--snapshot", path, "--cpuprofile", profilePath)
 
+			// then
+			Expect(exit).To(Equal(wantCode))
 			expectProfile()
-			Expect(c.out()).To(Equal(want.out()))
-			Expect(c.errOut()).To(ContainSubstring("CPU profile written to " + prof))
+			Expect(harness.out()).To(Equal(want.out()))
+			Expect(harness.errOut()).To(ContainSubstring("CPU profile written to " + profilePath))
 		},
 		Entry("on report", "report"),
 		Entry("on check", "check"),
@@ -54,27 +58,37 @@ var _ = Describe("--cpuprofile", func() {
 
 	DescribeTable("is not part of the documented surface",
 		func(verb string) {
-			Expect(c.run("network", verb, "--help")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", verb, "--help")
 
-			Expect(c.out() + c.errOut()).NotTo(ContainSubstring("cpuprofile"))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.out() + harness.errOut()).NotTo(ContainSubstring("cpuprofile"))
 		},
 		Entry("on report", "report"),
 		Entry("on check", "check"),
 	)
 
 	It("writes no profile unless asked", func() {
-		Expect(c.run("network", "report", "--snapshot", path)).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path)
 
-		Expect(c.errOut()).NotTo(ContainSubstring("CPU profile"))
-		Expect(prof).NotTo(BeAnExistingFile())
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).NotTo(ContainSubstring("CPU profile"))
+		Expect(profilePath).NotTo(BeAnExistingFile())
 	})
 
 	It("refuses a file it cannot create before doing any work", func() {
+		// given
 		bad := filepath.Join(dir, "no-such-dir", "cpu.out")
 
-		Expect(c.run("network", "report", "--snapshot", path, "--cpuprofile", bad)).NotTo(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "report", "--snapshot", path, "--cpuprofile", bad)
 
-		Expect(c.out()).To(BeEmpty())
+		// then
+		Expect(exit).NotTo(Equal(exitcode.OK))
+		Expect(harness.out()).To(BeEmpty())
 		Expect(filepath.Join(dir, "s.report.html")).NotTo(BeAnExistingFile())
 	})
 })
