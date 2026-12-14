@@ -66,13 +66,7 @@ connections one snapshot's scope did not read is not compared, and stderr says s
 const maxDiffListed = 5
 
 func newNetworkDiffCmd(deps *Deps) *cobra.Command {
-	var (
-		base       string
-		other      string
-		configPath string
-		fields     []string
-		from       []string
-	)
+	var opts networkDiffOptions
 
 	cmd := &cobra.Command{
 		Use:   "diff --base <snapshot> [--other <snapshot>]",
@@ -81,88 +75,109 @@ func newNetworkDiffCmd(deps *Deps) *cobra.Command {
 		Args:  usageArgs(cobra.NoArgs),
 
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := requireFlag(cmd, "base"); err != nil {
-				return err
-			}
-			for _, field := range fields {
-				if !network.ValidDiffField(field) {
-					return exitcode.UsageError{Err: fmt.Errorf(
-						"--fields %q: want status, type, name, address.country, address.postalCode or customAttributes.<key>", field)}
-				}
-			}
-			var end network.ConnectionEnd
-			if cmd.Flags().Changed("from") {
-				var err error
-				if end, err = parseEnd(from); err != nil {
-					return err
-				}
-			}
-
-			otherPath, err := snapshotPath(deps, other)
-			if err != nil {
-				return err
-			}
-			baseSnap, err := network.Load(base)
-			if err != nil {
-				return err
-			}
-			otherSnap, err := network.Load(otherPath)
-			if err != nil {
-				return err
-			}
-			graph, on := network.New(baseSnap), network.New(otherSnap)
-			describeDiffSide(deps, "base", base, baseSnap)
-			describeDiffSide(deps, "other", otherPath, otherSnap)
-
-			for _, id := range end.Facilities {
-				_, inBase := graph.Locate(id)
-				_, inOther := on.Locate(id)
-				if !inBase && !inOther {
-					return exitcode.UsageError{Err: fmt.Errorf("%s is not a facility in either snapshot", id)}
-				}
-			}
-
-			named := cmd.Flags().Changed("config")
-			baseCfg, err := diffConfig(deps, configPath, named, graph, "")
-			if err != nil {
-				return err
-			}
-			otherCfg, err := diffConfig(deps, configPath, named, on, "other snapshot: ")
-			if err != nil {
-				return err
-			}
-
-			diff, err := network.Diff(graph, on, baseCfg, otherCfg, network.DiffOptions{Fields: fields, From: end})
-			if errors.Is(err, network.ErrBadQuery) {
-				return exitcode.UsageError{Err: err}
-			}
-			if err != nil {
-				return err
-			}
-			diff.Base.Path, diff.Other.Path = base, otherPath
-
-			describeDiff(deps, diff)
-			table := diffTable(diff)
-			// The document is one object, so -o json prints it whole even when
-			// nothing differs: Empty would print [], which is a list's answer.
-			if len(table.Rows) == 0 && deps.Printer.Format() == output.Table {
-				return deps.Printer.Empty("differences")
-			}
-			return deps.Printer.Render(table, diff)
+			return runNetworkDiff(cmd, deps, &opts)
 		},
 	}
 
 	flags := cmd.Flags()
-	flags.StringVar(&base, "base", "", "The snapshot to compare from")
-	flags.StringVar(&other, "other", "", "The snapshot to compare with (default: the project's current snapshot)")
-	flags.StringSliceVar(&fields, "fields", network.DefaultDiffFields,
+	flags.StringVar(&opts.base, "base", "", "The snapshot to compare from")
+	flags.StringVar(&opts.other, "other", "", "The snapshot to compare with (default: the project's current snapshot)")
+	flags.StringSliceVar(&opts.fields, "fields", network.DefaultDiffFields,
 		"The facility fields to compare: status, type, name, address.country, address.postalCode, customAttributes.<key>")
-	flags.StringSliceVar(&from, "from", nil,
+	flags.StringSliceVar(&opts.from, "from", nil,
 		"The sources whose reach is compared: role:<name>, or type:<TYPE>, <field>=<value> and facility ids (default: role:hub)")
-	flags.StringVar(&configPath, "config", network.DefaultConfigFile,
+	flags.StringVar(&opts.configPath, "config", network.DefaultConfigFile,
 		"The config file whose roles, declared profiles and peers.by to use, when it exists")
 
 	return cmd
+}
+
+// networkDiffOptions holds the flags of fft network diff.
+type networkDiffOptions struct {
+	base       string
+	other      string
+	configPath string
+	fields     []string
+	from       []string
+}
+
+func runNetworkDiff(cmd *cobra.Command, deps *Deps, opts *networkDiffOptions) error {
+	if err := requireFlag(cmd, "base"); err != nil {
+		return err
+	}
+	if err := checkDiffFields(opts.fields); err != nil {
+		return err
+	}
+	var end network.ConnectionEnd
+	if cmd.Flags().Changed("from") {
+		var err error
+		if end, err = parseEnd(opts.from); err != nil {
+			return err
+		}
+	}
+
+	otherPath, err := snapshotPath(deps, opts.other)
+	if err != nil {
+		return err
+	}
+	baseSnap, err := network.Load(opts.base)
+	if err != nil {
+		return err
+	}
+	otherSnap, err := network.Load(otherPath)
+	if err != nil {
+		return err
+	}
+	baseGraph, otherGraph := network.New(baseSnap), network.New(otherSnap)
+	describeDiffSide(deps, "base", opts.base, baseSnap)
+	describeDiffSide(deps, "other", otherPath, otherSnap)
+
+	for _, id := range end.Facilities {
+		_, inBase := baseGraph.Locate(id)
+		_, inOther := otherGraph.Locate(id)
+		if !inBase && !inOther {
+			return exitcode.UsageError{Err: fmt.Errorf("%s is not a facility in either snapshot", id)}
+		}
+	}
+
+	named := cmd.Flags().Changed("config")
+	baseConfig, err := diffConfig(deps, opts.configPath, named, baseGraph, "")
+	if err != nil {
+		return err
+	}
+	otherConfig, err := diffConfig(deps, opts.configPath, named, otherGraph, "other snapshot: ")
+	if err != nil {
+		return err
+	}
+
+	diff, err := network.Diff(baseGraph, otherGraph, baseConfig, otherConfig, network.DiffOptions{Fields: opts.fields, From: end})
+	if errors.Is(err, network.ErrBadQuery) {
+		return exitcode.UsageError{Err: err}
+	}
+	if err != nil {
+		return err
+	}
+	diff.Base.Path, diff.Other.Path = opts.base, otherPath
+
+	describeDiff(deps, diff)
+	table := diffTable(diff)
+	// The document is one object, so -o json prints it whole even when
+	// nothing differs: Empty would print [], which is a list's answer.
+	if len(table.Rows) == 0 && deps.Printer.Format() == output.Table {
+		return deps.Printer.Empty("differences")
+	}
+	return deps.Printer.Render(table, diff)
+}
+
+// checkDiffFields refuses a --fields entry that names no facility field.
+func checkDiffFields(fields []string) error {
+	for _, field := range fields {
+		if !network.ValidDiffField(field) {
+			return exitcode.UsageError{Err: fmt.Errorf(
+				"--fields %q: want status, type, name, address.country, address.postalCode or customAttributes.<key>", field)}
+		}
+	}
+	return nil
 }
 
 // diffConfig reads the config against one snapshot, so that a category it names
@@ -233,16 +248,7 @@ func diffTable(diff network.SnapshotDiff) output.Rows {
 	}
 
 	for _, facilityDiff := range diff.Facilities {
-		switch facilityDiff.Change {
-		case network.DiffOnlyBase:
-			add("facility", facilityDiff.Facility, "present", "yes", "no")
-		case network.DiffOnlyOther:
-			add("facility", facilityDiff.Facility, "present", "no", "yes")
-		default:
-			for _, fieldDiff := range facilityDiff.Fields {
-				add("facility", facilityDiff.Facility, fieldDiff.Field, diffDash(fieldDiff.Base), diffDash(fieldDiff.Other))
-			}
-		}
+		addFacilityDiff(add, facilityDiff)
 	}
 
 	for _, sourceDiff := range diff.Connections {
@@ -250,20 +256,7 @@ func diffTable(diff network.SnapshotDiff) output.Rows {
 			add("connection", sourceDiff.Source, "connections", fmt.Sprint(sourceDiff.Base), fmt.Sprint(sourceDiff.Other))
 		}
 		for _, change := range sourceDiff.Connections {
-			subject := connectionSubject(sourceDiff.Source, change)
-			switch change.Change {
-			case network.DiffOnlyBase:
-				add("connection", subject, "present", "yes", "no")
-			case network.DiffOnlyOther:
-				add("connection", subject, "present", "no", "yes")
-			default:
-				if slices.Contains(change.Differs, "transit") {
-					add("connection", subject, "transit", diffTransit(change.Base.Transit), diffTransit(change.Other.Transit))
-				}
-				for _, set := range change.Sets {
-					add("connection", subject, set.Field, listCell(set.OnlyBase), listCell(set.OnlyOther))
-				}
-			}
+			addConnectionDiff(add, connectionSubject(sourceDiff.Source, change), change)
 		}
 	}
 
@@ -275,6 +268,40 @@ func diffTable(diff network.SnapshotDiff) output.Rows {
 		}
 	}
 	return table
+}
+
+// diffRowAdder adds one row to the diff table.
+type diffRowAdder func(section, subject, field, base, other string)
+
+// addFacilityDiff adds the rows of one facility that differs.
+func addFacilityDiff(add diffRowAdder, facilityDiff network.FacilityDiff) {
+	switch facilityDiff.Change {
+	case network.DiffOnlyBase:
+		add("facility", facilityDiff.Facility, "present", "yes", "no")
+	case network.DiffOnlyOther:
+		add("facility", facilityDiff.Facility, "present", "no", "yes")
+	default:
+		for _, fieldDiff := range facilityDiff.Fields {
+			add("facility", facilityDiff.Facility, fieldDiff.Field, diffDash(fieldDiff.Base), diffDash(fieldDiff.Other))
+		}
+	}
+}
+
+// addConnectionDiff adds the rows of one connection that differs.
+func addConnectionDiff(add diffRowAdder, subject string, change network.ConnectionDiff) {
+	switch change.Change {
+	case network.DiffOnlyBase:
+		add("connection", subject, "present", "yes", "no")
+	case network.DiffOnlyOther:
+		add("connection", subject, "present", "no", "yes")
+	default:
+		if slices.Contains(change.Differs, "transit") {
+			add("connection", subject, "transit", diffTransit(change.Base.Transit), diffTransit(change.Other.Transit))
+		}
+		for _, set := range change.Sets {
+			add("connection", subject, set.Field, listCell(set.OnlyBase), listCell(set.OnlyOther))
+		}
+	}
 }
 
 // connectionSubject names a connection by what identifies it: where it leads
@@ -338,19 +365,22 @@ type foldedReach struct {
 func foldReach(rows []network.ReachDiff) []foldedReach {
 	var out []foldedReach
 	for _, diff := range rows {
-		merged := false
-		for last := len(out) - 1; last >= 0 && out[last].row.Source == diff.Source && out[last].row.Group == diff.Group; last-- {
-			if sameReachDiff(out[last].row, diff) {
-				out[last].profiles = append(out[last].profiles, diff.Profile)
-				merged = true
-				break
-			}
-		}
-		if !merged {
+		if !mergeReach(out, diff) {
 			out = append(out, foldedReach{row: diff, profiles: []string{diff.Profile}})
 		}
 	}
 	return out
+}
+
+// mergeReach adds diff's profile to the folded row that diff is the same as, if any.
+func mergeReach(out []foldedReach, diff network.ReachDiff) bool {
+	for last := len(out) - 1; last >= 0 && out[last].row.Source == diff.Source && out[last].row.Group == diff.Group; last-- {
+		if sameReachDiff(out[last].row, diff) {
+			out[last].profiles = append(out[last].profiles, diff.Profile)
+			return true
+		}
+	}
+	return false
 }
 
 func sameReachDiff(left, right network.ReachDiff) bool {

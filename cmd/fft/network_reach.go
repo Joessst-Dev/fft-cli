@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -88,13 +87,9 @@ func newNetworkReachCmd(deps *Deps) *cobra.Command {
 				return exitcode.UsageError{Err: fmt.Errorf("%s is not a facility in the snapshot %s", to, path)}
 			}
 
-			networkConfig := network.DefaultConfig()
-			loaded, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"), graph)
+			networkConfig, err := networkSettings(cmd, configPath, graph)
 			if err != nil {
 				return err
-			}
-			if loaded != nil {
-				networkConfig = loaded.Settings(time.Now())
 			}
 
 			roles := graph.InferRoles(networkConfig)

@@ -94,15 +94,7 @@ also readable as the next baseline. A baseline written by an fft that kept less
 cannot be matched, and is refused with exit 3.`
 
 func newNetworkCheckCmd(deps *Deps) *cobra.Command {
-	var (
-		snapshotFlag string
-		configPath   string
-		rules        []string
-		baseline     string
-		show         string
-		failOn       string
-		cpuProfile   *string
-	)
+	var opts networkCheckOptions
 
 	cmd := &cobra.Command{
 		Use:   "check",
@@ -111,79 +103,102 @@ func newNetworkCheckCmd(deps *Deps) *cobra.Command {
 		Args:  usageArgs(cobra.NoArgs),
 
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := validateBaselineFlags(cmd, baseline, show, failOn); err != nil {
-				return err
-			}
-			for _, rule := range rules {
-				if !slices.Contains(network.RuleIDs(), rule) {
-					return exitcode.UsageError{Err: fmt.Errorf("unknown --rule %q: want one of %s",
-						rule, strings.Join(network.RuleIDs(), ", "))}
-				}
-			}
-
-			stop, err := startCPUProfile(deps, *cpuProfile)
-			if err != nil {
-				return err
-			}
-			defer stop()
-
-			// Read before the check: a baseline that cannot be matched fails
-			// at once, not after the work.
-			var base *network.Baseline
-			if baseline != "" {
-				if base, err = network.ReadBaseline(baseline); err != nil {
-					return err
-				}
-			}
-
-			path, err := snapshotPath(deps, snapshotFlag)
-			if err != nil {
-				return err
-			}
-			snapshot, err := network.Load(path)
-			if err != nil {
-				return err
-			}
-			graph := network.New(snapshot)
-
-			networkConfig := network.DefaultConfig()
-			loaded, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"), graph)
-			if err != nil {
-				return err
-			}
-			if loaded != nil {
-				networkConfig = loaded.Settings(time.Now())
-				describeConfig(deps, loaded, graph)
-			}
-			if len(rules) > 0 {
-				networkConfig.Rules = rules
-			}
-			report := graph.Check(networkConfig)
-
-			describeCheck(deps, path, graph, networkConfig, report)
-			describeSkipped(deps, report.Skipped)
-			if base != nil {
-				return renderComparison(deps, report, network.Compare(report, networkConfig, base), base.Path, show, failOn)
-			}
-			return renderFindings(deps, report)
+			return runNetworkCheck(cmd, deps, &opts)
 		},
 	}
 
-	cpuProfile = cpuProfileFlag(cmd)
+	opts.cpuProfile = cpuProfileFlag(cmd)
 	flags := cmd.Flags()
-	flags.StringVar(&snapshotFlag, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
-	flags.StringVar(&configPath, "config", network.DefaultConfigFile,
+	flags.StringVar(&opts.snapshotFlag, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
+	flags.StringVar(&opts.configPath, "config", network.DefaultConfigFile,
 		"The config file; when it is the default and does not exist, the check infers everything")
-	flags.StringArrayVar(&rules, "rule", nil, "Run only this rule (repeatable): "+strings.Join(network.RuleIDs(), ", "))
+	flags.StringArrayVar(&opts.rules, "rule", nil, "Run only this rule (repeatable): "+strings.Join(network.RuleIDs(), ", "))
 	registerEnumCompletion(cmd, "rule", network.RuleIDs())
-	flags.StringVar(&baseline, "baseline", "",
+	flags.StringVar(&opts.baseline, "baseline", "",
 		"Compare with the output of an earlier check, and report only what changed")
-	flags.StringVar(&show, "baseline-show", "", "With --baseline, also list the findings that did not change: unchanged")
+	flags.StringVar(&opts.show, "baseline-show", "", "With --baseline, also list the findings that did not change: unchanged")
 	registerEnumCompletion(cmd, "baseline-show", []string{baselineShowUnchanged})
-	flags.StringVar(&failOn, "fail-on", failOnNew, "With --baseline, exit 11 for: new (a new finding) or any (any finding)")
+	flags.StringVar(&opts.failOn, "fail-on", failOnNew, "With --baseline, exit 11 for: new (a new finding) or any (any finding)")
 	registerEnumCompletion(cmd, "fail-on", []string{failOnNew, failOnAny})
 
 	return cmd
+}
+
+// networkCheckOptions holds the flags of fft network check.
+type networkCheckOptions struct {
+	snapshotFlag string
+	configPath   string
+	rules        []string
+	baseline     string
+	show         string
+	failOn       string
+	cpuProfile   *string
+}
+
+func runNetworkCheck(cmd *cobra.Command, deps *Deps, opts *networkCheckOptions) error {
+	if err := validateBaselineFlags(cmd, opts.baseline, opts.show, opts.failOn); err != nil {
+		return err
+	}
+	if err := checkRuleIDs(opts.rules); err != nil {
+		return err
+	}
+
+	stop, err := startCPUProfile(deps, *opts.cpuProfile)
+	if err != nil {
+		return err
+	}
+	defer stop()
+
+	// Read before the check: a baseline that cannot be matched fails
+	// at once, not after the work.
+	var base *network.Baseline
+	if opts.baseline != "" {
+		if base, err = network.ReadBaseline(opts.baseline); err != nil {
+			return err
+		}
+	}
+
+	path, err := snapshotPath(deps, opts.snapshotFlag)
+	if err != nil {
+		return err
+	}
+	snapshot, err := network.Load(path)
+	if err != nil {
+		return err
+	}
+	graph := network.New(snapshot)
+
+	networkConfig := network.DefaultConfig()
+	loaded, err := loadNetworkConfig(opts.configPath, cmd.Flags().Changed("config"), graph)
+	if err != nil {
+		return err
+	}
+	if loaded != nil {
+		networkConfig = loaded.Settings(time.Now())
+		describeConfig(deps, loaded, graph)
+	}
+	if len(opts.rules) > 0 {
+		networkConfig.Rules = opts.rules
+	}
+	report := graph.Check(networkConfig)
+
+	describeCheck(deps, path, graph, networkConfig, report)
+	describeSkipped(deps, report.Skipped)
+	if base != nil {
+		return renderComparison(deps, report, network.Compare(report, networkConfig, base), base.Path, opts.show, opts.failOn)
+	}
+	return renderFindings(deps, report)
+}
+
+// checkRuleIDs refuses a --rule that names no rule.
+func checkRuleIDs(rules []string) error {
+	for _, rule := range rules {
+		if !slices.Contains(network.RuleIDs(), rule) {
+			return exitcode.UsageError{Err: fmt.Errorf("unknown --rule %q: want one of %s",
+				rule, strings.Join(network.RuleIDs(), ", "))}
+		}
+	}
+	return nil
 }
 
 const (
@@ -202,11 +217,12 @@ func validateBaselineFlags(cmd *cobra.Command, baseline, show, failOn string) er
 	if failOn != failOnNew && failOn != failOnAny {
 		return exitcode.UsageError{Err: fmt.Errorf("unknown --fail-on %q: want %s or %s", failOn, failOnNew, failOnAny)}
 	}
-	if baseline == "" {
-		for _, name := range []string{"baseline-show", "fail-on"} {
-			if cmd.Flags().Changed(name) {
-				return exitcode.UsageError{Err: fmt.Errorf("--%s compares with an earlier check: name one with --baseline", name)}
-			}
+	if baseline != "" {
+		return nil
+	}
+	for _, name := range []string{"baseline-show", "fail-on"} {
+		if cmd.Flags().Changed(name) {
+			return exitcode.UsageError{Err: fmt.Errorf("--%s compares with an earlier check: name one with --baseline", name)}
 		}
 	}
 	return nil
@@ -250,6 +266,20 @@ func loadNetworkConfig(path string, named bool, graph *network.Network) (*networ
 	default:
 		return nil, err
 	}
+}
+
+// networkSettings is the config file's settings as of now, or the defaults when
+// there is no file to follow.
+func networkSettings(cmd *cobra.Command, configPath string, graph *network.Network) (network.Config, error) {
+	networkConfig := network.DefaultConfig()
+	loaded, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"), graph)
+	if err != nil {
+		return networkConfig, err
+	}
+	if loaded != nil {
+		networkConfig = loaded.Settings(time.Now())
+	}
+	return networkConfig, nil
 }
 
 // describeConfig says on stderr what the config file changes, and warns about
@@ -431,20 +461,19 @@ func renderComparison(deps *Deps, report network.Report, comparison network.Comp
 	row := func(status string, finding network.Finding) {
 		rows = append(rows, []string{status, finding.Rule, finding.Subject, profilesCell(finding.Profiles, len(report.Profiles), labels), finding.Detail})
 	}
-	for _, compared := range comparison.Findings {
-		if compared.Baseline == network.BaselineNew {
-			row(compared.Baseline, compared.Finding)
+	comparedRows := func(status string) {
+		for _, compared := range comparison.Findings {
+			if compared.Baseline == status {
+				row(compared.Baseline, compared.Finding)
+			}
 		}
 	}
+	comparedRows(network.BaselineNew)
 	for _, finding := range comparison.Resolved {
 		row(network.BaselineResolved, finding)
 	}
 	if show == baselineShowUnchanged {
-		for _, compared := range comparison.Findings {
-			if compared.Baseline == network.BaselineUnchanged {
-				row(compared.Baseline, compared.Finding)
-			}
-		}
+		comparedRows(network.BaselineUnchanged)
 	}
 
 	table := output.Rows{Headers: []string{"BASELINE", "RULE", "SUBJECT", "PROFILES", "DETAIL"}, Rows: rows}

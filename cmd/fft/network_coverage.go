@@ -7,7 +7,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -67,16 +66,7 @@ numbers: this measures, and 'fft network check' judges.`
 const maxMissingShown = 10
 
 func newNetworkCoverageCmd(deps *Deps) *cobra.Command {
-	var (
-		snapshotFlag string
-		configPath   string
-		from         []string
-		forStores    []string
-		by           string
-		profiles     []string
-		maxDays      float64
-		missing      bool
-	)
+	var opts networkCoverageOptions
 
 	cmd := &cobra.Command{
 		Use:   "coverage --from <sources>",
@@ -85,85 +75,107 @@ func newNetworkCoverageCmd(deps *Deps) *cobra.Command {
 		Args:  usageArgs(cobra.NoArgs),
 
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := requireFlag(cmd, "from"); err != nil {
-				return err
-			}
-			end, err := parseEnd(from)
-			if err != nil {
-				return err
-			}
-			target, err := parseFor(forStores)
-			if err != nil {
-				return err
-			}
-			matchers, err := parseProfileMatchers(profiles)
-			if err != nil {
-				return err
-			}
-			query := network.CoverageQuery{From: end, For: target, By: by, Profiles: matchers, Missing: missing}
-			if cmd.Flags().Changed("max-transit-days") {
-				if maxDays < 0 {
-					return exitcode.UsageError{Err: fmt.Errorf("--max-transit-days %g: want a number of days of 0 or more", maxDays)}
-				}
-				query.MaxTransitDays = &maxDays
-			}
-
-			path, err := snapshotPath(deps, snapshotFlag)
-			if err != nil {
-				return err
-			}
-			snapshot, err := network.Load(path)
-			if err != nil {
-				return err
-			}
-			describeScope(deps, snapshot)
-			graph := network.New(snapshot)
-			for _, id := range end.Facilities {
-				if _, ok := graph.Locate(id); !ok {
-					return exitcode.UsageError{Err: fmt.Errorf("%s is not a facility in the snapshot %s", id, path)}
-				}
-			}
-
-			networkConfig := network.DefaultConfig()
-			loaded, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"), graph)
-			if err != nil {
-				return err
-			}
-			if loaded != nil {
-				networkConfig = loaded.Settings(time.Now())
-			}
-
-			table, err := graph.MeasureCoverage(networkConfig, query)
-			if errors.Is(err, network.ErrBadQuery) {
-				return exitcode.UsageError{Err: err}
-			}
-			if err != nil {
-				return err
-			}
-
-			describeCoverage(deps, graph, networkConfig, query, table)
-			if len(table.Rows) == 0 {
-				return deps.Printer.Empty("coverage rows")
-			}
-			return renderCoverage(deps, table, missing)
+			return runNetworkCoverage(cmd, deps, &opts)
 		},
 	}
 
 	flags := cmd.Flags()
-	flags.StringSliceVar(&from, "from", nil,
+	flags.StringSliceVar(&opts.from, "from", nil,
 		"The sources: role:<name>, or type:<TYPE>, <field>=<value> and facility ids, comma-separated or repeated")
-	flags.StringSliceVar(&forStores, "for", []string{"role:store"},
+	flags.StringSliceVar(&opts.forStores, "for", []string{"role:store"},
 		"The stores counted: role:<name> and <field>=<value>")
-	flags.StringVar(&by, "by", "", "The facility field the stores are grouped by (default: the config's peers.by, or address.country)")
-	flags.StringArrayVar(&profiles, "profiles", nil,
+	flags.StringVar(&opts.by, "by", "", "The facility field the stores are grouped by (default: the config's peers.by, or address.country)")
+	flags.StringArrayVar(&opts.profiles, "profiles", nil,
 		"Only the order profiles carrying these tags, as id=value[,id=value] (repeat for any of them)")
-	flags.Float64Var(&maxDays, "max-transit-days", 0, "Count only connections that arrive within this many days")
-	flags.BoolVar(&missing, "missing", false, "Name the stores each source does not reach")
-	flags.StringVar(&snapshotFlag, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
-	flags.StringVar(&configPath, "config", network.DefaultConfigFile,
+	flags.Float64Var(&opts.maxDays, "max-transit-days", 0, "Count only connections that arrive within this many days")
+	flags.BoolVar(&opts.missing, "missing", false, "Name the stores each source does not reach")
+	flags.StringVar(&opts.snapshotFlag, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
+	flags.StringVar(&opts.configPath, "config", network.DefaultConfigFile,
 		"The config file whose roles, declared profiles and peers.by to use, when it exists")
 
 	return cmd
+}
+
+// networkCoverageOptions holds the flags of fft network coverage.
+type networkCoverageOptions struct {
+	snapshotFlag string
+	configPath   string
+	from         []string
+	forStores    []string
+	by           string
+	profiles     []string
+	maxDays      float64
+	missing      bool
+}
+
+func runNetworkCoverage(cmd *cobra.Command, deps *Deps, opts *networkCoverageOptions) error {
+	query, err := coverageQuery(cmd, opts)
+	if err != nil {
+		return err
+	}
+
+	path, err := snapshotPath(deps, opts.snapshotFlag)
+	if err != nil {
+		return err
+	}
+	snapshot, err := network.Load(path)
+	if err != nil {
+		return err
+	}
+	describeScope(deps, snapshot)
+	graph := network.New(snapshot)
+	for _, id := range query.From.Facilities {
+		if _, ok := graph.Locate(id); !ok {
+			return exitcode.UsageError{Err: fmt.Errorf("%s is not a facility in the snapshot %s", id, path)}
+		}
+	}
+
+	networkConfig, err := networkSettings(cmd, opts.configPath, graph)
+	if err != nil {
+		return err
+	}
+
+	table, err := graph.MeasureCoverage(networkConfig, query)
+	if errors.Is(err, network.ErrBadQuery) {
+		return exitcode.UsageError{Err: err}
+	}
+	if err != nil {
+		return err
+	}
+
+	describeCoverage(deps, graph, networkConfig, query, table)
+	if len(table.Rows) == 0 {
+		return deps.Printer.Empty("coverage rows")
+	}
+	return renderCoverage(deps, table, opts.missing)
+}
+
+// coverageQuery is the query the flags ask: the sources, the stores, the
+// grouping, the order profiles and the transit bound.
+func coverageQuery(cmd *cobra.Command, opts *networkCoverageOptions) (network.CoverageQuery, error) {
+	if err := requireFlag(cmd, "from"); err != nil {
+		return network.CoverageQuery{}, err
+	}
+	end, err := parseEnd(opts.from)
+	if err != nil {
+		return network.CoverageQuery{}, err
+	}
+	target, err := parseFor(opts.forStores)
+	if err != nil {
+		return network.CoverageQuery{}, err
+	}
+	matchers, err := parseProfileMatchers(opts.profiles)
+	if err != nil {
+		return network.CoverageQuery{}, err
+	}
+	query := network.CoverageQuery{From: end, For: target, By: opts.by, Profiles: matchers, Missing: opts.missing}
+	if cmd.Flags().Changed("max-transit-days") {
+		if opts.maxDays < 0 {
+			return network.CoverageQuery{}, exitcode.UsageError{Err: fmt.Errorf("--max-transit-days %g: want a number of days of 0 or more", opts.maxDays)}
+		}
+		query.MaxTransitDays = &opts.maxDays
+	}
+	return query, nil
 }
 
 // parseEnd reads --from: role:<name>, type:<TYPE>, <field>=<value> and facility
@@ -178,37 +190,53 @@ func parseEnd(values []string) (network.ConnectionEnd, error) {
 func parseEndFlag(flag string, values []string) (network.ConnectionEnd, error) {
 	var end network.ConnectionEnd
 	for _, item := range values {
-		item = strings.TrimSpace(item)
-		switch role, isRole := strings.CutPrefix(item, "role:"); {
-		case item == "":
-			return end, exitcode.UsageError{Err: fmt.Errorf("%s: an item is empty", flag)}
-		case isRole:
-			if role == "" || end.Role != "" {
-				return end, exitcode.UsageError{Err: fmt.Errorf("%s %q: name exactly one role, as role:hub", flag, item)}
-			}
-			end.Role = role
-		case strings.HasPrefix(item, "type:"):
-			if end.Type != "" {
-				return end, exitcode.UsageError{Err: fmt.Errorf("%s %q: a second type", flag, item)}
-			}
-			end.Type = strings.ToUpper(strings.TrimPrefix(item, "type:"))
-		case strings.Contains(item, "="):
-			field, value, _ := strings.Cut(item, "=")
-			if field == "" || value == "" {
-				return end, exitcode.UsageError{Err: fmt.Errorf("%s %q: want <field>=<value>, such as address.country=DE", flag, item)}
-			}
-			if end.Where == nil {
-				end.Where = map[string]string{}
-			}
-			if prev, ok := end.Where[field]; ok && prev != value {
-				return end, exitcode.UsageError{Err: fmt.Errorf("%s: %s is both %s and %s, which no facility is", flag, field, prev, value)}
-			}
-			end.Where[field] = value
-		default:
-			end.Facilities = append(end.Facilities, item)
+		if err := parseEndItem(&end, flag, strings.TrimSpace(item)); err != nil {
+			return end, err
 		}
 	}
 	return end, nil
+}
+
+// parseEndItem adds one item of a sources flag to end.
+func parseEndItem(end *network.ConnectionEnd, flag, item string) error {
+	switch role, isRole := strings.CutPrefix(item, "role:"); {
+	case item == "":
+		return exitcode.UsageError{Err: fmt.Errorf("%s: an item is empty", flag)}
+	case isRole:
+		if role == "" || end.Role != "" {
+			return exitcode.UsageError{Err: fmt.Errorf("%s %q: name exactly one role, as role:hub", flag, item)}
+		}
+		end.Role = role
+	case strings.HasPrefix(item, "type:"):
+		if end.Type != "" {
+			return exitcode.UsageError{Err: fmt.Errorf("%s %q: a second type", flag, item)}
+		}
+		end.Type = strings.ToUpper(strings.TrimPrefix(item, "type:"))
+	case strings.Contains(item, "="):
+		var err error
+		end.Where, err = whereField(end.Where, flag, item)
+		return err
+	default:
+		end.Facilities = append(end.Facilities, item)
+	}
+	return nil
+}
+
+// whereField adds the <field>=<value> item to where, refusing a side left empty
+// and a field given two values.
+func whereField(where map[string]string, flag, item string) (map[string]string, error) {
+	field, value, _ := strings.Cut(item, "=")
+	if field == "" || value == "" {
+		return where, exitcode.UsageError{Err: fmt.Errorf("%s %q: want <field>=<value>, such as address.country=DE", flag, item)}
+	}
+	if where == nil {
+		where = map[string]string{}
+	}
+	if prev, ok := where[field]; ok && prev != value {
+		return where, exitcode.UsageError{Err: fmt.Errorf("%s: %s is both %s and %s, which no facility is", flag, field, prev, value)}
+	}
+	where[field] = value
+	return where, nil
 }
 
 // parseFor reads --for: a role, and fields the stores must have. Without a role
@@ -216,30 +244,29 @@ func parseEndFlag(flag string, values []string) (network.ConnectionEnd, error) {
 func parseFor(values []string) (network.ExpectFor, error) {
 	var expectFor network.ExpectFor
 	for _, item := range values {
-		item = strings.TrimSpace(item)
-		switch role, isRole := strings.CutPrefix(item, "role:"); {
-		case isRole:
-			if role == "" || expectFor.Role != "" {
-				return expectFor, exitcode.UsageError{Err: fmt.Errorf("--for %q: name exactly one role, as role:store", item)}
-			}
-			expectFor.Role = role
-		case strings.Contains(item, "="):
-			field, value, _ := strings.Cut(item, "=")
-			if field == "" || value == "" {
-				return expectFor, exitcode.UsageError{Err: fmt.Errorf("--for %q: want <field>=<value>, such as address.country=DE", item)}
-			}
-			if expectFor.Where == nil {
-				expectFor.Where = map[string]string{}
-			}
-			if prev, ok := expectFor.Where[field]; ok && prev != value {
-				return expectFor, exitcode.UsageError{Err: fmt.Errorf("--for: %s is both %s and %s, which no facility is", field, prev, value)}
-			}
-			expectFor.Where[field] = value
-		default:
-			return expectFor, exitcode.UsageError{Err: fmt.Errorf("--for %q: want role:<name> or <field>=<value>", item)}
+		if err := parseForItem(&expectFor, strings.TrimSpace(item)); err != nil {
+			return expectFor, err
 		}
 	}
 	return expectFor, nil
+}
+
+// parseForItem adds one item of --for to expectFor.
+func parseForItem(expectFor *network.ExpectFor, item string) error {
+	switch role, isRole := strings.CutPrefix(item, "role:"); {
+	case isRole:
+		if role == "" || expectFor.Role != "" {
+			return exitcode.UsageError{Err: fmt.Errorf("--for %q: name exactly one role, as role:store", item)}
+		}
+		expectFor.Role = role
+	case strings.Contains(item, "="):
+		var err error
+		expectFor.Where, err = whereField(expectFor.Where, "--for", item)
+		return err
+	default:
+		return exitcode.UsageError{Err: fmt.Errorf("--for %q: want role:<name> or <field>=<value>", item)}
+	}
+	return nil
 }
 
 // parseProfileMatchers reads --profiles. One value is one matcher, whose tags
@@ -248,21 +275,30 @@ func parseFor(values []string) (network.ExpectFor, error) {
 func parseProfileMatchers(values []string) ([]network.ProfileMatcher, error) {
 	var out []network.ProfileMatcher
 	for _, item := range values {
-		matcher := network.ProfileMatcher{Tags: map[string]network.OneOrMany{}}
-		for _, pair := range strings.Split(item, ",") {
-			id, value, ok := strings.Cut(strings.TrimSpace(pair), "=")
-			if !ok || id == "" || value == "" {
-				return nil, exitcode.UsageError{Err: fmt.Errorf("--profiles %q: want id=value[,id=value], such as orderType=restock", item)}
-			}
-			if _, dup := matcher.Tags[id]; dup {
-				return nil, exitcode.UsageError{Err: fmt.Errorf(
-					"--profiles %q: %s is named twice; repeat --profiles to match either value", item, id)}
-			}
-			matcher.Tags[id] = network.OneOrMany{value}
+		matcher, err := parseProfileMatcher(item)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, matcher)
 	}
 	return out, nil
+}
+
+// parseProfileMatcher reads one --profiles value.
+func parseProfileMatcher(item string) (network.ProfileMatcher, error) {
+	matcher := network.ProfileMatcher{Tags: map[string]network.OneOrMany{}}
+	for _, pair := range strings.Split(item, ",") {
+		id, value, ok := strings.Cut(strings.TrimSpace(pair), "=")
+		if !ok || id == "" || value == "" {
+			return matcher, exitcode.UsageError{Err: fmt.Errorf("--profiles %q: want id=value[,id=value], such as orderType=restock", item)}
+		}
+		if _, dup := matcher.Tags[id]; dup {
+			return matcher, exitcode.UsageError{Err: fmt.Errorf(
+				"--profiles %q: %s is named twice; repeat --profiles to match either value", item, id)}
+		}
+		matcher.Tags[id] = network.OneOrMany{value}
+	}
+	return matcher, nil
 }
 
 // describeCoverage says on stderr what the table was measured over: a number
@@ -341,21 +377,24 @@ func foldCoverage(rows []network.CoverageRow) []foldedCoverage {
 	var out []foldedCoverage
 	for _, row := range rows {
 		label := cmp.Or(row.Name, row.Profile)
-		merged := false
-		// A source and group's rows are contiguous, and a fold never reaches back
-		// past them.
-		for last := len(out) - 1; last >= 0 && out[last].row.Source == row.Source && out[last].row.Group == row.Group; last-- {
-			if sameCoverage(out[last].row, row) {
-				out[last].profiles = append(out[last].profiles, label)
-				merged = true
-				break
-			}
-		}
-		if !merged {
+		if !mergeCoverage(out, row, label) {
 			out = append(out, foldedCoverage{row: row, profiles: []string{label}})
 		}
 	}
 	return out
+}
+
+// mergeCoverage adds label to the folded row that row is the same as, if any.
+func mergeCoverage(out []foldedCoverage, row network.CoverageRow, label string) bool {
+	// A source and group's rows are contiguous, and a fold never reaches back
+	// past them.
+	for last := len(out) - 1; last >= 0 && out[last].row.Source == row.Source && out[last].row.Group == row.Group; last-- {
+		if sameCoverage(out[last].row, row) {
+			out[last].profiles = append(out[last].profiles, label)
+			return true
+		}
+	}
+	return false
 }
 
 func sameCoverage(left, right network.CoverageRow) bool {

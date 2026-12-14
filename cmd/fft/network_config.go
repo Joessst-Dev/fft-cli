@@ -104,28 +104,17 @@ func newNetworkConfigValidateCmd(deps *Deps) *cobra.Command {
 
 		RunE: func(_ *cobra.Command, _ []string) error {
 			loaded, err := network.ReadConfig(configPath)
-			var cfgErr *network.ConfigError
+			var configErr *network.ConfigError
 			var problems []network.Problem
 			switch {
-			case errors.As(err, &cfgErr):
-				problems = cfgErr.Problems
+			case errors.As(err, &configErr):
+				problems = configErr.Problems
 			case network.IsNotExist(err):
 				problems = []network.Problem{{Message: "there is no config file there; write one with fft network infer"}}
 			case err != nil:
 				return err
 			default:
-				problems = loaded.Expired(time.Now())
-				if graph := validationNetwork(deps, snapshot); graph != nil {
-					// Resolved first, so that what Unmatched checks is the id a
-					// run would use.
-					problems = append(problems, loaded.ResolveCategories(graph)...)
-					problems = append(problems, loaded.Unmatched(graph)...)
-				} else {
-					deps.Printer.Notef("No snapshot to check it against, so what it names in the network is not checked.")
-					if loaded.UsesTenantCategories() {
-						deps.Printer.Notef("Nor are the categories it names by tenantCategoryId resolved.")
-					}
-				}
+				problems = configFileProblems(deps, loaded, snapshot)
 			}
 			// The file's own problems first, then its base's, each by line.
 			slices.SortStableFunc(problems, func(left, right network.Problem) int {
@@ -139,21 +128,7 @@ func newNetworkConfigValidateCmd(deps *Deps) *cobra.Command {
 			rows := make([][]string, len(problems))
 			data := make([]configProblem, len(problems))
 			for i, problem := range problems {
-				line := "-"
-				if problem.Line > 0 {
-					line = strconv.Itoa(problem.Line)
-				}
-				if problem.File != "" {
-					// A problem in the base is at a line of that file, which the
-					// LINE column must not pass off as one of this file's. One with
-					// no line (a scanner error, an oversized file) is of the file.
-					if problem.Line > 0 {
-						line = problem.File + ":" + line
-					} else {
-						line = problem.File
-					}
-				}
-				rows[i] = []string{line, problem.Path, problem.Message}
+				rows[i] = []string{problemLine(problem), problem.Path, problem.Message}
 				data[i] = configProblem(problem)
 			}
 			if err := deps.Printer.Render(output.Rows{Headers: []string{"LINE", "PATH", "PROBLEM"}, Rows: rows}, data); err != nil {
@@ -167,6 +142,42 @@ func newNetworkConfigValidateCmd(deps *Deps) *cobra.Command {
 	flags.StringVar(&configPath, "config", network.DefaultConfigFile, "The config file to check")
 	flags.StringVar(&snapshot, "snapshot", "", "Check what the file names against this snapshot instead of the project's")
 	return cmd
+}
+
+// configFileProblems is what is wrong with a config file that parsed: what has
+// expired, and what it names that the snapshot, when there is one, does not have.
+func configFileProblems(deps *Deps, loaded *network.LoadedFile, snapshot string) []network.Problem {
+	problems := loaded.Expired(time.Now())
+	if graph := validationNetwork(deps, snapshot); graph != nil {
+		// Resolved first, so that what Unmatched checks is the id a
+		// run would use.
+		problems = append(problems, loaded.ResolveCategories(graph)...)
+		problems = append(problems, loaded.Unmatched(graph)...)
+	} else {
+		deps.Printer.Notef("No snapshot to check it against, so what it names in the network is not checked.")
+		if loaded.UsesTenantCategories() {
+			deps.Printer.Notef("Nor are the categories it names by tenantCategoryId resolved.")
+		}
+	}
+	return problems
+}
+
+// problemLine is the LINE cell of a problem.
+func problemLine(problem network.Problem) string {
+	line := "-"
+	if problem.Line > 0 {
+		line = strconv.Itoa(problem.Line)
+	}
+	if problem.File == "" {
+		return line
+	}
+	// A problem in the base is at a line of that file, which the
+	// LINE column must not pass off as one of this file's. One with
+	// no line (a scanner error, an oversized file) is of the file.
+	if problem.Line > 0 {
+		return problem.File + ":" + line
+	}
+	return problem.File
 }
 
 // validationNetwork is the snapshot to check a config's names against: the one

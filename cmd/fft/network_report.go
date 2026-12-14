@@ -124,16 +124,7 @@ combined with -o json). It sends no request, and exits 0 whatever it shows: 'fft
 check' is the gate.`
 
 func newNetworkReportCmd(deps *Deps) *cobra.Command {
-	var (
-		snapshotFlag  string
-		configPath    string
-		out           string
-		facilities    []string
-		explain       []string
-		maxFacilities int
-		baseline      string
-		cpuProfile    *string
-	)
+	var opts networkReportOptions
 
 	cmd := &cobra.Command{
 		Use:   "report",
@@ -142,133 +133,164 @@ func newNetworkReportCmd(deps *Deps) *cobra.Command {
 		Args:  usageArgs(cobra.NoArgs),
 
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// Both want stdout, for different things: the page, or the data the
-			// page draws. Silently picking one hands an agent markup where it
-			// asked for JSON.
-			if out == "-" && deps.Printer.Format() != output.Table {
-				return exitcode.UsageError{Err: fmt.Errorf(
-					"--out - prints the page on stdout; it cannot be combined with -o %s", deps.Printer.Format())}
-			}
-			if maxFacilities < 1 {
-				return exitcode.UsageError{Err: fmt.Errorf("--max-facilities must be at least 1, not %d", maxFacilities)}
-			}
-			ends, err := parseExplain(explain)
-			if err != nil {
-				return err
-			}
-			stop, err := startCPUProfile(deps, *cpuProfile)
-			if err != nil {
-				return err
-			}
-			defer stop()
-			// Read before the snapshot, as 'check --baseline' does: a baseline
-			// that cannot be matched fails at once, with the check's own error.
-			var base *network.Baseline
-			if baseline != "" {
-				if base, err = network.ReadBaseline(baseline); err != nil {
-					return err
-				}
-			}
-			path, err := snapshotPath(deps, snapshotFlag)
-			if err != nil {
-				return err
-			}
-			snapshot, err := network.Load(path)
-			if err != nil {
-				return err
-			}
-			graph := network.New(snapshot)
-
-			networkConfig := network.DefaultConfig()
-			opts := network.ViewOptions{FFTVersion: buildinfo.Version, MaxFacilities: maxFacilities}
-			loaded, err := loadNetworkConfig(configPath, cmd.Flags().Changed("config"), graph)
-			if err != nil {
-				return err
-			}
-			if loaded != nil {
-				// One clock for both halves, so a suppression is in force or
-				// expired, never both or neither.
-				now := time.Now()
-				networkConfig = loaded.Settings(now)
-				opts.ExpiredSuppressions = loaded.ExpiredSuppressions(now)
-				opts.ConfigFile, opts.ConfigBase = reportConfigNames(loaded)
-			}
-
-			for _, ref := range facilities {
-				i, ok := graph.Locate(ref)
-				if !ok {
-					return exitcode.UsageError{Err: fmt.Errorf("%s is not a facility in the snapshot %s", ref, path)}
-				}
-				opts.Facilities = append(opts.Facilities, i)
-			}
-			picked, err := selectExplained(deps, graph, networkConfig, path, explain, ends)
-			if err != nil {
-				return err
-			}
-			opts.Facilities = append(opts.Facilities, picked...)
-			if base != nil {
-				opts.Baseline, opts.BaselineSource = base, pageName(base.Path)
-			}
-
-			view := graph.View(networkConfig, opts)
-			page, err := network.RenderReport(view)
-			if err != nil {
-				return err
-			}
-			describeReport(deps, view)
-			if viewBaseline := view.Baseline; viewBaseline != nil {
-				describeBaseline(deps, base.Path, viewBaseline.Counts, viewBaseline.NotCompared, viewBaseline.NowSuppressed)
-			}
-			describeExplained(deps, view, len(page), len(explain) > 0)
-			describeSkipped(deps, view.Skipped)
-
-			if out == "-" {
-				_, err := deps.Printer.Out().Write(page)
-				return err
-			}
-			if out == "" {
-				out = reportPathFor(path)
-			}
-			if repo := enclosingRepo(out); repo != "" {
-				deps.Printer.Warnf("%s is inside the repository at %s. The report holds the tenant's network; "+
-					"keep it out of version control.", out, repo)
-			}
-			// Owner-only, as the snapshot it was drawn from.
-			if err := atomicfile.Write(out, page); err != nil {
-				return fmt.Errorf("write %s: %w", out, err)
-			}
-
-			// Said in every format: under -o json stdout is the data, and this is
-			// the only place the page's path is told.
-			deps.Printer.Notef("Report written to %s; open it in a browser.", out)
-			if deps.Printer.Format() == output.Table {
-				_, err := fmt.Fprintln(deps.Printer.Out(), out)
-				return err
-			}
-			raw, err := json.Marshal(view)
-			if err != nil {
-				return err
-			}
-			return deps.Printer.RenderRaw(output.Rows{}, raw)
+			return runNetworkReport(cmd, deps, &opts)
 		},
 	}
 
-	cpuProfile = cpuProfileFlag(cmd)
+	opts.cpuProfile = cpuProfileFlag(cmd)
 	flags := cmd.Flags()
-	flags.StringVar(&out, "out", "", "Write the page here instead of next to the snapshot; '-' prints it on stdout")
-	flags.StringArrayVar(&facilities, "facility", nil,
+	flags.StringVar(&opts.out, "out", "", "Write the page here instead of next to the snapshot; '-' prints it on stdout")
+	flags.StringArrayVar(&opts.facilities, "facility", nil,
 		"Explain this facility's connections too, by tenant id or platform id (repeatable)")
-	flags.StringArrayVar(&explain, "explain", nil,
+	flags.StringArrayVar(&opts.explain, "explain", nil,
 		"Explain the connections of every facility this selector picks too: role:<name>, or type:<TYPE>, "+
 			"<field>=<value> and facility ids, comma-separated, which all must match (repeat for any of them)")
-	flags.IntVar(&maxFacilities, "max-facilities", network.DefaultMaxFacilities,
+	flags.IntVar(&opts.maxFacilities, "max-facilities", network.DefaultMaxFacilities,
 		"Explain at most this many facilities' connections")
-	flags.StringVar(&snapshotFlag, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
-	flags.StringVar(&configPath, "config", network.DefaultConfigFile, "The config file to follow, when it exists")
-	flags.StringVar(&baseline, "baseline", "",
+	flags.StringVar(&opts.snapshotFlag, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
+	flags.StringVar(&opts.configPath, "config", network.DefaultConfigFile, "The config file to follow, when it exists")
+	flags.StringVar(&opts.baseline, "baseline", "",
 		"Compare with the output of an earlier check, and mark what changed")
 
 	return cmd
+}
+
+// networkReportOptions holds the flags of fft network report.
+type networkReportOptions struct {
+	snapshotFlag  string
+	configPath    string
+	out           string
+	facilities    []string
+	explain       []string
+	maxFacilities int
+	baseline      string
+	cpuProfile    *string
+}
+
+func runNetworkReport(cmd *cobra.Command, deps *Deps, opts *networkReportOptions) error {
+	// Both want stdout, for different things: the page, or the data the
+	// page draws. Silently picking one hands an agent markup where it
+	// asked for JSON.
+	if opts.out == "-" && deps.Printer.Format() != output.Table {
+		return exitcode.UsageError{Err: fmt.Errorf(
+			"--out - prints the page on stdout; it cannot be combined with -o %s", deps.Printer.Format())}
+	}
+	if opts.maxFacilities < 1 {
+		return exitcode.UsageError{Err: fmt.Errorf("--max-facilities must be at least 1, not %d", opts.maxFacilities)}
+	}
+	ends, err := parseExplain(opts.explain)
+	if err != nil {
+		return err
+	}
+	stop, err := startCPUProfile(deps, *opts.cpuProfile)
+	if err != nil {
+		return err
+	}
+	defer stop()
+	// Read before the snapshot, as 'check --baseline' does: a baseline
+	// that cannot be matched fails at once, with the check's own error.
+	var base *network.Baseline
+	if opts.baseline != "" {
+		if base, err = network.ReadBaseline(opts.baseline); err != nil {
+			return err
+		}
+	}
+	path, err := snapshotPath(deps, opts.snapshotFlag)
+	if err != nil {
+		return err
+	}
+	snapshot, err := network.Load(path)
+	if err != nil {
+		return err
+	}
+	graph := network.New(snapshot)
+
+	view, err := reportView(cmd, deps, graph, opts, path, ends, base)
+	if err != nil {
+		return err
+	}
+	page, err := network.RenderReport(view)
+	if err != nil {
+		return err
+	}
+	describeReport(deps, view)
+	if viewBaseline := view.Baseline; viewBaseline != nil {
+		describeBaseline(deps, base.Path, viewBaseline.Counts, viewBaseline.NotCompared, viewBaseline.NowSuppressed)
+	}
+	describeExplained(deps, view, len(page), len(opts.explain) > 0)
+	describeSkipped(deps, view.Skipped)
+
+	return writeReport(deps, opts, path, page, view)
+}
+
+// reportView is the view the page draws: the config file followed, and the
+// facilities --facility and --explain ask to have explained.
+func reportView(cmd *cobra.Command, deps *Deps, graph *network.Network, opts *networkReportOptions,
+	path string, ends []network.ConnectionEnd, base *network.Baseline,
+) (network.View, error) {
+	networkConfig := network.DefaultConfig()
+	viewOptions := network.ViewOptions{FFTVersion: buildinfo.Version, MaxFacilities: opts.maxFacilities}
+	loaded, err := loadNetworkConfig(opts.configPath, cmd.Flags().Changed("config"), graph)
+	if err != nil {
+		return network.View{}, err
+	}
+	if loaded != nil {
+		// One clock for both halves, so a suppression is in force or
+		// expired, never both or neither.
+		now := time.Now()
+		networkConfig = loaded.Settings(now)
+		viewOptions.ExpiredSuppressions = loaded.ExpiredSuppressions(now)
+		viewOptions.ConfigFile, viewOptions.ConfigBase = reportConfigNames(loaded)
+	}
+
+	for _, ref := range opts.facilities {
+		i, ok := graph.Locate(ref)
+		if !ok {
+			return network.View{}, exitcode.UsageError{Err: fmt.Errorf("%s is not a facility in the snapshot %s", ref, path)}
+		}
+		viewOptions.Facilities = append(viewOptions.Facilities, i)
+	}
+	picked, err := selectExplained(deps, graph, networkConfig, path, opts.explain, ends)
+	if err != nil {
+		return network.View{}, err
+	}
+	viewOptions.Facilities = append(viewOptions.Facilities, picked...)
+	if base != nil {
+		viewOptions.Baseline, viewOptions.BaselineSource = base, pageName(base.Path)
+	}
+	return graph.View(networkConfig, viewOptions), nil
+}
+
+// writeReport puts the page where --out says, and says where it went.
+func writeReport(deps *Deps, opts *networkReportOptions, path string, page []byte, view network.View) error {
+	if opts.out == "-" {
+		_, err := deps.Printer.Out().Write(page)
+		return err
+	}
+	if opts.out == "" {
+		opts.out = reportPathFor(path)
+	}
+	if repo := enclosingRepo(opts.out); repo != "" {
+		deps.Printer.Warnf("%s is inside the repository at %s. The report holds the tenant's network; "+
+			"keep it out of version control.", opts.out, repo)
+	}
+	// Owner-only, as the snapshot it was drawn from.
+	if err := atomicfile.Write(opts.out, page); err != nil {
+		return fmt.Errorf("write %s: %w", opts.out, err)
+	}
+
+	// Said in every format: under -o json stdout is the data, and this is
+	// the only place the page's path is told.
+	deps.Printer.Notef("Report written to %s; open it in a browser.", opts.out)
+	if deps.Printer.Format() == output.Table {
+		_, err := fmt.Fprintln(deps.Printer.Out(), opts.out)
+		return err
+	}
+	raw, err := json.Marshal(view)
+	if err != nil {
+		return err
+	}
+	return deps.Printer.RenderRaw(output.Rows{}, raw)
 }
 
 // reportPathFor is where the report of the snapshot at path goes by default:
@@ -321,9 +343,11 @@ func enclosingRepo(path string) string {
 		return ""
 	}
 	for dir := filepath.Dir(abs); ; {
-		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		_, err := os.Stat(filepath.Join(dir, ".git"))
+		if err == nil {
 			return dir
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
 			return ""
 		}
 		parent := filepath.Dir(dir)
@@ -426,11 +450,8 @@ func selectExplained(deps *Deps, graph *network.Network, networkConfig network.C
 	values []string, ends []network.ConnectionEnd) ([]int, error) {
 	var picked []int
 	for i, end := range ends {
-		for _, id := range end.Facilities {
-			if _, ok := graph.Locate(id); !ok {
-				return nil, exitcode.UsageError{Err: fmt.Errorf("--explain %q: %s is not a facility in the snapshot %s",
-					values[i], id, path)}
-			}
+		if err := checkExplainedFacilities(graph, end, values[i], path); err != nil {
+			return nil, err
 		}
 		sel, err := graph.Selected(networkConfig, end)
 		if errors.Is(err, network.ErrBadQuery) {
@@ -452,6 +473,18 @@ func selectExplained(deps *Deps, graph *network.Network, networkConfig network.C
 // connections that stores share are written once, so a facility costs most when
 // its connections are its own.
 const largePage = 10 * 1000 * 1000
+
+// checkExplainedFacilities refuses an --explain naming a facility the snapshot
+// does not have.
+func checkExplainedFacilities(graph *network.Network, end network.ConnectionEnd, value, path string) error {
+	for _, id := range end.Facilities {
+		if _, ok := graph.Locate(id); !ok {
+			return exitcode.UsageError{Err: fmt.Errorf("--explain %q: %s is not a facility in the snapshot %s",
+				value, id, path)}
+		}
+	}
+	return nil
+}
 
 // describeExplained says on stderr which facilities the page explains, by why,
 // and how large the page is: a selector such as --explain role:store can make a
