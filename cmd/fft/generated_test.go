@@ -23,14 +23,14 @@ func resolve(args ...string) *cobra.Command {
 }
 
 var _ = Describe("the generated commands", func() {
-	var c *cli
+	var harness *cli
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 	})
 
 	answers := func(body string) *tenant {
-		return c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		return harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			w.Header().Set("Content-Type", "application/json")
 			_, err := w.Write([]byte(body))
 			Expect(err).NotTo(HaveOccurred())
@@ -43,14 +43,17 @@ var _ = Describe("the generated commands", func() {
 	// registration order.
 	Describe("shadowing a curated command", func() {
 		It("resolves 'fft facility list' to the hand-written command", func() {
+			// when
 			cmd := resolve("facility", "list")
 
+			// then
 			Expect(cmd.CommandPath()).To(Equal("fft facility list"))
 			Expect(cmd.Annotations).NotTo(HaveKey(annotationGenerated))
 			Expect(cmd.Annotations).To(HaveKeyWithValue(annotationOperationID, "searchFacility"))
 		})
 
 		It("registers no generated twin for an operation a curated command has claimed", func() {
+			// given
 			// searchFacility is `fft facility list` and `fft facility search`. There must be
 			// no third command for it.
 			root := newRootCmd(&Deps{})
@@ -67,15 +70,20 @@ var _ = Describe("the generated commands", func() {
 					walk(child)
 				}
 			}
+
+			// when
 			walk(root)
 
+			// then
 			Expect(found).To(BeEmpty(), "a generated command shadows the curated searchFacility")
 		})
 
 		DescribeTable("leaves every curated command reachable at the name it has always had",
 			func(path ...string) {
+				// when
 				cmd := resolve(path...)
 
+				// then
 				Expect(cmd.Annotations).NotTo(HaveKey(annotationGenerated),
 					"%s resolved to a generated command", cmd.CommandPath())
 			},
@@ -91,102 +99,139 @@ var _ = Describe("the generated commands", func() {
 		)
 
 		It("puts the generated siblings under the same noun as the curated ones", func() {
+			// when
 			// getAllFacilities is the legacy GET list. Nobody curated it, so it lands next
 			// to `fft facility list` rather than in a namespace of its own.
 			cmd := resolve("facility", "get-all-facilities")
 
+			// then
 			Expect(cmd.CommandPath()).To(Equal("fft facility get-all-facilities"))
 			Expect(cmd.Annotations).To(HaveKeyWithValue(annotationGenerated, "true"))
 		})
 
 		It("gives every operation in the spec a command", func() {
+			// given
 			root := newRootCmd(&Deps{})
 
+			// when
 			var missing []string
-			for _, op := range api.Operations() {
-				if commandPath(root, op) == "" {
-					missing = append(missing, op.ID)
+			for _, operation := range api.Operations() {
+				if commandPath(root, operation) == "" {
+					missing = append(missing, operation.ID)
 				}
 			}
+
+			// then
 			Expect(missing).To(BeEmpty())
 		})
 	})
 
 	Describe("a generated command", func() {
 		It("calls the endpoint its operation names", func() {
-			t := answers(`{"id":"pj-1"}`)
+			// given
+			fakeTenant := answers(`{"id":"pj-1"}`)
 
-			Expect(c.run("picking", "get-pick-job", "--pick-job-id", "pj-1")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("picking", "get-pick-job", "--pick-job-id", "pj-1")
 
-			Expect(t.only().Method).To(Equal(http.MethodGet))
-			Expect(t.only().Path).To(Equal("/api/pickjobs/pj-1"))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(fakeTenant.only().Method).To(Equal(http.MethodGet))
+			Expect(fakeTenant.only().Path).To(Equal("/api/pickjobs/pj-1"))
 		})
 
 		It("exits 2 without sending anything when a required flag is missing", func() {
-			t := answers(`{}`)
+			// given
+			fakeTenant := answers(`{}`)
 
-			code := c.run("picking", "get-pick-job")
+			// when
+			code := harness.run("picking", "get-pick-job")
 
+			// then
 			Expect(code).To(Equal(exitcode.Usage))
-			Expect(c.errOut()).To(ContainSubstring("pickJobId"))
-			Expect(t.calls).To(BeEmpty(), "a request was sent although the required flag was missing")
+			Expect(harness.errOut()).To(ContainSubstring("pickJobId"))
+			Expect(fakeTenant.calls).To(BeEmpty(), "a request was sent although the required flag was missing")
 		})
 
 		It("encodes a comma-joined array flag the way the spec says", func() {
-			t := answers(`{"stowJobs":[]}`)
+			// given
+			fakeTenant := answers(`{"stowJobs":[]}`)
 
-			Expect(c.run("stowing", "get-stow-jobs",
-				"--status", "OPEN", "--status", "IN_PROGRESS")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("stowing", "get-stow-jobs",
+				"--status", "OPEN", "--status", "IN_PROGRESS")
 
-			Expect(t.only().RawQuery).To(Equal("status=OPEN%2CIN_PROGRESS"))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(fakeTenant.only().RawQuery).To(Equal("status=OPEN%2CIN_PROGRESS"))
 		})
 
 		It("encodes a repeated array flag the way the spec says", func() {
-			t := answers(`{"serviceJobs":[]}`)
+			// given
+			fakeTenant := answers(`{"serviceJobs":[]}`)
 
-			Expect(c.run("service", "get-service-jobs",
-				"--status", "OPEN", "--status", "IN_PROGRESS")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("service", "get-service-jobs",
+				"--status", "OPEN", "--status", "IN_PROGRESS")
 
-			Expect(t.only().RawQuery).To(Equal("status=OPEN&status=IN_PROGRESS"))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(fakeTenant.only().RawQuery).To(Equal("status=OPEN&status=IN_PROGRESS"))
 		})
 
 		It("refuses an enum value the API does not have", func() {
-			t := answers(`{}`)
+			// given
+			fakeTenant := answers(`{}`)
 
-			code := c.run("stowing", "get-stow-jobs", "--status", "OPNE")
+			// when
+			code := harness.run("stowing", "get-stow-jobs", "--status", "OPNE")
 
+			// then
 			Expect(code).To(Equal(exitcode.Usage))
-			Expect(t.calls).To(BeEmpty())
+			Expect(fakeTenant.calls).To(BeEmpty())
 		})
 
 		It("sends a zero the user asked for, rather than reading it as 'not given'", func() {
+			// given
 			// The flag guard is Changed(), never the value. `--size 0` is a request for
 			// zero results; a zero-value guard would silently drop it and the API would
 			// apply its own default instead.
-			t := answers(`{"pickJobs":[]}`)
+			fakeTenant := answers(`{"pickJobs":[]}`)
 
-			Expect(c.run("picking", "query-pick-jobs", "--size", "0")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("picking", "query-pick-jobs", "--size", "0")
 
-			Expect(t.only().RawQuery).To(ContainSubstring("size=0"))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(fakeTenant.only().RawQuery).To(ContainSubstring("size=0"))
 		})
 
 		It("sends a false the user asked for", func() {
-			t := answers(`{"pickJobs":[]}`)
+			// given
+			fakeTenant := answers(`{"pickJobs":[]}`)
 
-			Expect(c.run("picking", "query-pick-jobs", "--anonymized=false")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("picking", "query-pick-jobs", "--anonymized=false")
 
-			Expect(t.only().RawQuery).To(ContainSubstring("anonymized=false"))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(fakeTenant.only().RawQuery).To(ContainSubstring("anonymized=false"))
 		})
 
 		It("sends nothing at all for a flag the user did not give", func() {
-			t := answers(`{"pickJobs":[]}`)
+			// given
+			fakeTenant := answers(`{"pickJobs":[]}`)
 
-			Expect(c.run("picking", "query-pick-jobs")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("picking", "query-pick-jobs")
 
-			Expect(t.only().RawQuery).To(BeEmpty())
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(fakeTenant.only().RawQuery).To(BeEmpty())
 		})
 
 		It("marks its required flags as required, and its optional ones as not", func() {
+			// when / then
 			cmd := resolve("picking", "get-pick-job")
 
 			usage := cmd.Flags().Lookup("pick-job-id").Usage
@@ -197,39 +242,52 @@ var _ = Describe("the generated commands", func() {
 		})
 
 		It("says in the flag's own help how a list is encoded", func() {
+			// when
 			// It is the one thing about an array parameter that is silently wrong when it
 			// is wrong, so it is not left to the command's Long text.
-			Expect(resolve("stowing", "get-stow-jobs").Flags().Lookup("status").Usage).
-				To(ContainSubstring("comma-joined"))
+			stowUsage := resolve("stowing", "get-stow-jobs").Flags().Lookup("status").Usage
+			serviceUsage := resolve("service", "get-service-jobs").Flags().Lookup("status").Usage
 
-			Expect(resolve("service", "get-service-jobs").Flags().Lookup("status").Usage).
-				To(ContainSubstring("repeated"))
+			// then
+			Expect(stowUsage).To(ContainSubstring("comma-joined"))
+			Expect(serviceUsage).To(ContainSubstring("repeated"))
 		})
 
 		It("takes a body from --file and prints an example with --example", func() {
-			Expect(c.run("picking", "add-pick-job", "--example")).To(Equal(exitcode.OK))
+			// when / then
+			Expect(harness.run("picking", "add-pick-job", "--example")).To(Equal(exitcode.OK))
 
-			printed := c.out()
+			printed := harness.out()
 			Expect(json.Valid([]byte(printed))).To(BeTrue())
 
-			t := answers(`{"id":"pj-1"}`)
+			fakeTenant := answers(`{"id":"pj-1"}`)
 
-			_, err := c.stdin.WriteString(printed)
+			_, err := harness.stdin.WriteString(printed)
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(c.run("picking", "add-pick-job", "--file", "-")).To(Equal(exitcode.OK))
-			Expect(t.only().Method).To(Equal(http.MethodPost))
-			Expect(t.only().json()).To(HaveKey("pickLineItems"))
+			Expect(harness.run("picking", "add-pick-job", "--file", "-")).To(Equal(exitcode.OK))
+			Expect(fakeTenant.only().Method).To(Equal(http.MethodPost))
+			Expect(fakeTenant.only().json()).To(HaveKey("pickLineItems"))
 		})
 
 		It("has no --example on an operation that takes no body", func() {
-			Expect(resolve("picking", "get-pick-job").Flags().Lookup("example")).To(BeNil())
+			// when
+			example := resolve("picking", "get-pick-job").Flags().Lookup("example")
+
+			// then
+			Expect(example).To(BeNil())
 		})
 	})
 
 	Describe("naming", func() {
 		DescribeTable("kebab-cases a spec name into a flag or command",
-			func(in, want string) { Expect(kebab(in)).To(Equal(want)) },
+			func(in, want string) {
+				// when
+				kebabbed := kebab(in)
+
+				// then
+				Expect(kebabbed).To(Equal(want))
+			},
 
 			Entry("a camelCase id", "getPickJob", "get-pick-job"),
 			Entry("a parameter", "pickJobId", "pick-job-id"),
@@ -241,7 +299,13 @@ var _ = Describe("the generated commands", func() {
 		)
 
 		DescribeTable("singularises a tag into a noun",
-			func(in, want string) { Expect(singular(in)).To(Equal(want)) },
+			func(in, want string) {
+				// when
+				noun := singular(in)
+
+				// then
+				Expect(noun).To(Equal(want))
+			},
 
 			Entry("facilities", "facilities", "facility"),
 			Entry("listings", "listings", "listing"),
@@ -258,7 +322,11 @@ var _ = Describe("the generated commands", func() {
 
 		DescribeTable("derives the group from the operation's first tag",
 			func(tag, want string) {
-				Expect(groupFor(api.Operation{Tags: []string{tag}})).To(Equal(want))
+				// when
+				group := groupFor(api.Operation{Tags: []string{tag}})
+
+				// then
+				Expect(group).To(Equal(want))
 			},
 
 			Entry("Facilities (Core)", "Facilities (Core)", "facility"),
@@ -271,6 +339,7 @@ var _ = Describe("the generated commands", func() {
 		)
 
 		It("gives no generated flag a name the root command already owns", func() {
+			// when
 			// pflag panics on a redefined flag — at startup, for every user, not just the
 			// one who typed it. So a spec parameter that one day collides with --timeout
 			// must cost a suffix and not a broken binary.
@@ -286,6 +355,7 @@ var _ = Describe("the generated commands", func() {
 			// before this line. Walking it forces every flag set to be merged.
 			walk(root)
 
+			// then
 			Expect(root.Commands()).NotTo(BeEmpty())
 		})
 	})
@@ -295,51 +365,66 @@ var _ = Describe("the generated commands", func() {
 	// pass the bare command off as complete.
 	Describe("--help on a curated command", func() {
 		It("shows the id it takes as an argument", func() {
-			Expect(c.run("facility", "get", "--help")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "get", "--help")
 
-			Expect(c.out()).To(ContainSubstring("  fft facility get <id>\n"))
-			Expect(c.out()).NotTo(ContainSubstring("fft facility get --facility-id"))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring("  fft facility get <id>\n"))
+			Expect(harness.out()).NotTo(ContainSubstring("fft facility get --facility-id"))
 		})
 	})
 
 	Describe("--help on a generated command", func() {
 		It("explains the endpoint, its permissions and how to call it", func() {
-			Expect(c.run("stowing", "get-stow-jobs", "--help")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("stowing", "get-stow-jobs", "--help")
 
-			Expect(c.out()).To(ContainSubstring("ENDPOINT"))
-			Expect(c.out()).To(ContainSubstring("GET /api/stowjobs"))
-			Expect(c.out()).To(ContainSubstring("PERMISSIONS"))
-			Expect(c.out()).To(ContainSubstring("STOW_JOB_READ"))
-			Expect(c.out()).To(ContainSubstring("EXAMPLES"))
-			Expect(c.out()).To(ContainSubstring("fft stowing get-stow-jobs"))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring("ENDPOINT"))
+			Expect(harness.out()).To(ContainSubstring("GET /api/stowjobs"))
+			Expect(harness.out()).To(ContainSubstring("PERMISSIONS"))
+			Expect(harness.out()).To(ContainSubstring("STOW_JOB_READ"))
+			Expect(harness.out()).To(ContainSubstring("EXAMPLES"))
+			Expect(harness.out()).To(ContainSubstring("fft stowing get-stow-jobs"))
 		})
 
 		It("shows the sample body for an operation that takes one", func() {
-			Expect(c.run("picking", "add-pick-job", "--help")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("picking", "add-pick-job", "--help")
 
-			Expect(c.out()).To(ContainSubstring("EXAMPLE BODY"))
-			Expect(c.out()).To(ContainSubstring("tenantOrderId"))
-			Expect(c.out()).To(ContainSubstring("--example > body.json"))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring("EXAMPLE BODY"))
+			Expect(harness.out()).To(ContainSubstring("tenantOrderId"))
+			Expect(harness.out()).To(ContainSubstring("--example > body.json"))
 		})
 	})
 
 	Describe("--help on a curated command", func() {
 		It("carries the endpoint's permissions, which the curated Long text never said", func() {
-			Expect(c.run("stock", "summary", "--help")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("stock", "summary", "--help")
 
-			Expect(c.out()).To(ContainSubstring("PERMISSIONS"))
-			Expect(c.out()).To(ContainSubstring("STOCK_AVAILABILITIES_READ"))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(ContainSubstring("PERMISSIONS"))
+			Expect(harness.out()).To(ContainSubstring("STOCK_AVAILABILITIES_READ"))
 		})
 
 		It("keeps its own hand-written prose and gains the endpoint's", func() {
-			Expect(c.run("facility", "create", "--help")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "create", "--help")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			// The curated Long text.
-			Expect(c.out()).To(ContainSubstring("Create a facility from a JSON file"))
+			Expect(harness.out()).To(ContainSubstring("Create a facility from a JSON file"))
 			// And the spec's, because the command declares the operation it calls.
-			Expect(c.out()).To(ContainSubstring("ENDPOINT"))
-			Expect(c.out()).To(ContainSubstring("POST /api/facilities"))
-			Expect(c.out()).To(ContainSubstring("EXAMPLE BODY"))
+			Expect(harness.out()).To(ContainSubstring("ENDPOINT"))
+			Expect(harness.out()).To(ContainSubstring("POST /api/facilities"))
+			Expect(harness.out()).To(ContainSubstring("EXAMPLE BODY"))
 		})
 	})
 })

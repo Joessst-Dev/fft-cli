@@ -36,27 +36,29 @@ var pairUsage = regexp.MustCompile(`[A-Za-z]=[A-Za-z0-9]`)
 // values or says here why it keeps them.
 var _ = Describe("the request history's redaction of name=value flags", func() {
 	It("withholds the values of every such flag not kept on purpose", func() {
+		// given
 		root := newRootCmd(newCLI().deps)
 
 		found := map[string]bool{}
 		var walk func(*cobra.Command)
 		walk = func(cmd *cobra.Command) {
-			cmd.Flags().VisitAll(func(f *pflag.Flag) {
-				switch f.Value.Type() {
+			cmd.Flags().VisitAll(func(flag *pflag.Flag) {
+				switch flag.Value.Type() {
 				case "stringArray", "stringSlice", "stringToString":
-					if pairUsage.MatchString(f.Usage) {
-						found[f.Name] = true
+					if pairUsage.MatchString(flag.Usage) {
+						found[flag.Name] = true
 					}
 				}
 			})
-			for _, sub := range cmd.Commands() {
-				walk(sub)
+			for _, subcommand := range cmd.Commands() {
+				walk(subcommand)
 			}
 		}
 		walk(root)
 		// The census must find the flags it is about, or it passes by finding none.
 		Expect(found).To(HaveKey("header"))
 
+		// when / then
 		for name := range found {
 			if _, kept := pairFlagsKept[name]; kept {
 				continue

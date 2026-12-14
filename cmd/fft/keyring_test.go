@@ -97,12 +97,12 @@ func (s *flickeringKeyring) refuse(key string) error {
 	return fmt.Errorf("delete %q: %w", key, secrets.ErrKeyringUnavailable)
 }
 
-func (s *flickeringKeyring) Set(key, val string) error {
+func (s *flickeringKeyring) Set(key, value string) error {
 	s.writes++
 	if s.writes > 1 {
 		return fmt.Errorf("store %q: %w", key, secrets.ErrKeyringUnavailable)
 	}
-	return s.Store.Set(key, val)
+	return s.Store.Set(key, value)
 }
 
 func (s *flickeringKeyring) Delete(key string) error {
@@ -122,8 +122,10 @@ var _ = Describe("the advice given when there is no keychain", func() {
 	// inside WSL would otherwise get the other branch and a green build for the
 	// wrong reason.
 	It("names the flag, the setting, and what the file costs", func() {
+		// when
 		hint := keyringHint(false, "/home/jane/.config/fft/config.yaml")
 
+		// then
 		Expect(hint).To(ContainSubstring("--no-keyring"))
 		Expect(hint).To(ContainSubstring("FFT_NO_KEYRING=1"))
 		Expect(hint).To(ContainSubstring(`"noKeyring: true"`))
@@ -131,24 +133,38 @@ var _ = Describe("the advice given when there is no keychain", func() {
 	})
 
 	It("says why there is no keychain, when the machine is WSL", func() {
-		Expect(keyringHint(true, "/tmp/config.yaml")).To(ContainSubstring("WSL"))
-		Expect(keyringHint(false, "/tmp/config.yaml")).NotTo(ContainSubstring("WSL"))
+		// when
+		onWSL := keyringHint(true, "/tmp/config.yaml")
+		elsewhere := keyringHint(false, "/tmp/config.yaml")
+
+		// then
+		Expect(onWSL).To(ContainSubstring("WSL"))
+		Expect(elsewhere).NotTo(ContainSubstring("WSL"))
 	})
 
 	// A hint that names a file fft does not read is worse than no hint: the user
 	// edits it, nothing changes, and the setting looks broken.
 	It("names the config file fft would actually read, not a hardcoded path", func() {
+		// given
 		dir := GinkgoT().TempDir()
 		GinkgoT().Setenv("XDG_CONFIG_HOME", dir)
 
-		Expect(keyringHint(false, hintConfigPath())).To(ContainSubstring(dir))
+		// when
+		hint := keyringHint(false, hintConfigPath())
+
+		// then
+		Expect(hint).To(ContainSubstring(dir))
 	})
 })
 
 var _ = Describe("classifying what a sweep came back with", func() {
 	DescribeTable("weighing a join of one error per kind",
 		func(err error, want bool) {
-			Expect(onlyUnavailable(err)).To(Equal(want))
+			// when
+			unavailable := onlyUnavailable(err)
+
+			// then
+			Expect(unavailable).To(Equal(want))
 		},
 		Entry("every kind unreachable",
 			errors.Join(
@@ -169,10 +185,13 @@ var _ = Describe("classifying what a sweep came back with", func() {
 
 var _ = Describe("report", func() {
 	It("turns an unreachable keychain into exit 3 and a way out", func() {
+		// given
 		var stderr bytes.Buffer
 
+		// when
 		code := report(&stderr, fmt.Errorf("store the password: %w", secrets.ErrKeyringUnavailable))
 
+		// then
 		// Not exit 4: nobody refused our credentials, and re-authenticating cannot
 		// help. This is a fact about the machine, which is what exit 3 means.
 		Expect(code).To(Equal(exitcode.Config))
@@ -181,67 +200,87 @@ var _ = Describe("report", func() {
 	})
 
 	It("leaves every other error exactly as it was", func() {
+		// given
 		var stderr bytes.Buffer
 
+		// when
 		code := report(&stderr, errors.New("something else went wrong"))
 
+		// then
 		Expect(code).To(Equal(exitcode.General))
 		Expect(stderr.String()).To(ContainSubstring("something else went wrong"))
 		Expect(stderr.String()).NotTo(ContainSubstring("--no-keyring"))
 	})
 
 	It("says nothing at all when nothing went wrong", func() {
+		// given
 		var stderr bytes.Buffer
 
-		Expect(report(&stderr, nil)).To(Equal(exitcode.OK))
+		// when
+		code := report(&stderr, nil)
+
+		// then
+		Expect(code).To(Equal(exitcode.OK))
 		Expect(stderr.String()).To(BeEmpty())
 	})
 })
 
 var _ = Describe("choosing the credential store", func() {
-	var c *cli
+	var harness *cli
 
 	// seedConfig writes a config file with the given settings block and no
 	// projects, which is enough to exercise the store choice.
 	seedConfig := func(settings string) {
-		Expect(os.WriteFile(c.configPath, []byte("version: 2\nsettings:\n"+settings), 0o600)).To(Succeed())
+		Expect(os.WriteFile(harness.configPath, []byte("version: 2\nsettings:\n"+settings), 0o600)).To(Succeed())
 	}
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 		// Left unset so the spec exercises fft's own choice rather than one handed
 		// to it.
-		c.deps.Secrets = nil
-		Expect(os.MkdirAll(filepath.Dir(c.configPath), 0o700)).To(Succeed())
+		harness.deps.Secrets = nil
+		Expect(os.MkdirAll(filepath.Dir(harness.configPath), 0o700)).To(Succeed())
 	})
 
 	It("uses the keychain by default", func() {
+		// given
 		seedConfig("    output: table\n")
 
-		Expect(c.run("project", "list")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "list")
 
-		Expect(c.deps.Secrets.Kind()).To(Equal("keyring"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.deps.Secrets.Kind()).To(Equal("keyring"))
 	})
 
 	It("uses the file store when the config says so, so nobody has to keep typing the flag", func() {
+		// given
 		seedConfig("    output: table\n    noKeyring: true\n")
 
-		Expect(c.run("project", "list")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "list")
 
-		Expect(c.deps.Secrets.Kind()).To(Equal("file"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.deps.Secrets.Kind()).To(Equal("file"))
 	})
 
 	DescribeTable("but the flag and the variable still win over the file",
 		func(setup func(), args ...string) {
+			// given
 			seedConfig("    output: table\n    noKeyring: true\n")
 			setup()
 
-			Expect(c.run(append([]string{"project", "list"}, args...)...)).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run(append([]string{"project", "list"}, args...)...)
 
-			Expect(c.deps.Secrets.Kind()).To(Equal("keyring"))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.deps.Secrets.Kind()).To(Equal("keyring"))
 		},
 		Entry("--no-keyring=false", func() {}, "--no-keyring=false"),
-		Entry("FFT_NO_KEYRING=0", func() { c.setenv("FFT_NO_KEYRING", "0") }),
+		Entry("FFT_NO_KEYRING=0", func() { harness.setenv("FFT_NO_KEYRING", "0") }),
 	)
 
 	// The setting travels in a file this repo tells people is safe to commit to a
@@ -249,27 +288,35 @@ var _ = Describe("choosing the credential store", func() {
 	// file store is open before the first command runs — so the run says what it is
 	// doing rather than leaving the CREDENTIAL column as the only sign.
 	It("says when the config, and not the user, chose cleartext", func() {
+		// given
 		seedConfig("    output: table\n    noKeyring: true\n")
 
-		Expect(c.run("project", "list")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "list")
 
-		Expect(c.errOut()).To(ContainSubstring("cleartext"))
-		Expect(c.errOut()).To(ContainSubstring("settings.noKeyring"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring("cleartext"))
+		Expect(harness.errOut()).To(ContainSubstring("settings.noKeyring"))
 	})
 
 	DescribeTable("but stays quiet when the user said so for this run",
 		func(setup func(), args ...string) {
+			// given
 			seedConfig("    output: table\n    noKeyring: true\n")
 			setup()
 
-			Expect(c.run(append([]string{"project", "list"}, args...)...)).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run(append([]string{"project", "list"}, args...)...)
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			// Repeating an answer back to the person who just gave it is noise — and it
 			// is the way out for anyone who wants the file store on this machine.
-			Expect(c.errOut()).NotTo(ContainSubstring("settings.noKeyring"))
+			Expect(harness.errOut()).NotTo(ContainSubstring("settings.noKeyring"))
 		},
 		Entry("--no-keyring", func() {}, "--no-keyring"),
-		Entry("FFT_NO_KEYRING=1", func() { c.setenv("FFT_NO_KEYRING", "1") }),
+		Entry("FFT_NO_KEYRING=1", func() { harness.setenv("FFT_NO_KEYRING", "1") }),
 	)
 
 	// An answer given on one run must not go on answering for the next. Deps is
@@ -277,49 +324,63 @@ var _ = Describe("choosing the credential store", func() {
 	// an earlier run would silently suppress the warning here — and these are the
 	// specs the rest of this feature leans on for its own correctness.
 	It("does not let one run's flag speak for the next", func() {
+		// given
 		seedConfig("    output: table\n    noKeyring: true\n")
 
-		Expect(c.run("project", "list", "--no-keyring")).To(Equal(exitcode.OK))
-		Expect(c.errOut()).NotTo(ContainSubstring("settings.noKeyring"))
+		// when / then
+		Expect(harness.run("project", "list", "--no-keyring")).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).NotTo(ContainSubstring("settings.noKeyring"))
 
 		// The store is re-opened, as a second process would. What must not carry over
 		// is the *answer*: production gets a fresh Deps per command and the harness
 		// does not, so this is where a field that is only ever set true shows up.
-		c.deps.Secrets = nil
+		harness.deps.Secrets = nil
 
-		Expect(c.run("project", "list")).To(Equal(exitcode.OK))
+		Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
 
-		Expect(c.errOut()).To(ContainSubstring("settings.noKeyring"))
+		Expect(harness.errOut()).To(ContainSubstring("settings.noKeyring"))
 	})
 
 	// Viper ignores an empty env value and falls through to the default, so an
 	// exported-but-empty FFT_NO_KEYRING leaves the config's cleartext choice
 	// standing. Counting it as an answer would silence the one warning about it.
 	It("does not treat an empty FFT_NO_KEYRING as an answer", func() {
+		// given
 		seedConfig("    output: table\n    noKeyring: true\n")
-		c.setenv("FFT_NO_KEYRING", "")
+		harness.setenv("FFT_NO_KEYRING", "")
 
-		Expect(c.run("project", "list")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "list")
 
-		Expect(c.deps.Secrets.Kind()).To(Equal("file"))
-		Expect(c.errOut()).To(ContainSubstring("settings.noKeyring"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.deps.Secrets.Kind()).To(Equal("file"))
+		Expect(harness.errOut()).To(ContainSubstring("settings.noKeyring"))
 	})
 
 	It("says nothing at all when the keychain is in use", func() {
+		// given
 		seedConfig("    output: table\n")
 
-		Expect(c.run("project", "list")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "list")
 
-		Expect(c.errOut()).NotTo(ContainSubstring("cleartext"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).NotTo(ContainSubstring("cleartext"))
 	})
 
 	It("is overridden by headless mode, which touches neither", func() {
+		// given
 		seedConfig("    output: table\n    noKeyring: true\n")
-		c.headless()
+		harness.headless()
 
-		Expect(c.run("project", "current")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "current")
 
-		Expect(c.deps.Secrets.Kind()).To(Equal("env"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.deps.Secrets.Kind()).To(Equal("env"))
 	})
 })
 
@@ -329,11 +390,11 @@ var _ = Describe("choosing the credential store", func() {
 // having removed credentials it never looked at, and they sit in a store no fft
 // command opens again.
 var _ = Describe("fft project remove after the machine switched stores", func() {
-	var c *cli
+	var harness *cli
 
 	BeforeEach(func() {
-		c = newCLI()
-		Expect(addStaging(c, "s3cret")).To(Equal(exitcode.OK))
+		harness = newCLI()
+		Expect(addStaging(harness, "s3cret")).To(Equal(exitcode.OK))
 	})
 
 	// The pairing itself: which store is "the other one" is decided by the kind of
@@ -341,10 +402,13 @@ var _ = Describe("fft project remove after the machine switched stores", func() 
 	// to rely on.
 	DescribeTable("pairs the store in use with the one that is not",
 		func(inUse secrets.Store, want string) {
+			// given
 			deps := &Deps{Secrets: inUse}
 
+			// when
 			other, err := deps.unusedSecrets()
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			if want == "" {
 				Expect(other).To(BeNil())
@@ -365,29 +429,36 @@ var _ = Describe("fft project remove after the machine switched stores", func() 
 	// answers, and folding them together is how a removal claims to have cleared a
 	// store nobody looked in.
 	It("reports a second store it cannot even locate, rather than pretending there is none", func() {
+		// given
 		// No home to resolve the credentials file against.
 		for _, name := range []string{"HOME", "USERPROFILE", "XDG_STATE_HOME"} {
 			GinkgoT().Setenv(name, "")
 		}
 		deps := &Deps{Secrets: secrets.NewKeyring()}
 
+		// when
 		other, err := deps.unusedSecrets()
 
+		// then
 		Expect(err).To(HaveOccurred())
 		Expect(other).To(BeNil())
 	})
 
 	It("empties the store this machine is not using either", func() {
+		// given
 		// The keychain the project was configured against, before the switch. It is
 		// what unusedSecrets resolves to once the file store is the one in use.
 		keychain := secrets.NewMem()
 		Expect(keychain.Set(secrets.Key("staging", secrets.KindPassword), "s3cret")).To(Succeed())
-		c.deps.unused = keychain
+		harness.deps.unused = keychain
 
-		Expect(c.run("project", "remove", "staging", "--yes")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "remove", "staging", "--yes")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(keychain.Snapshot()).To(BeEmpty(), "credentials were left in the keychain")
-		Expect(c.errOut()).To(ContainSubstring("and its stored credentials"))
+		Expect(harness.errOut()).To(ContainSubstring("and its stored credentials"))
 	})
 
 	// The sentinel means "fft could not open that store", which is not the same as
@@ -397,13 +468,17 @@ var _ = Describe("fft project remove after the machine switched stores", func() 
 	// desktop login can read. A laptop driven over SSH with no session bus is the
 	// ordinary way to hit it.
 	It("does not claim to have destroyed credentials it could not even look at", func() {
-		c.deps.unused = unreachableKeyring{}
+		// given
+		harness.deps.unused = unreachableKeyring{}
 
-		Expect(c.run("project", "remove", "staging", "--yes")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "remove", "staging", "--yes")
 
-		Expect(c.errOut()).To(ContainSubstring(`Removed project "staging".`))
-		Expect(c.errOut()).NotTo(ContainSubstring("and its stored credentials"))
-		Expect(c.errOut()).To(ContainSubstring("Could not open the keychain"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring(`Removed project "staging".`))
+		Expect(harness.errOut()).NotTo(ContainSubstring("and its stored credentials"))
+		Expect(harness.errOut()).To(ContainSubstring("Could not open the keychain"))
 	})
 
 	// And does not claim the opposite either. fft cannot tell "no session bus right
@@ -413,15 +488,19 @@ var _ = Describe("fft project remove after the machine switched stores", func() 
 	// are "still there" would be as wrong as asserting they were removed, just in
 	// the other direction.
 	It("does not assert that anything is in a store it could not open", func() {
-		c.deps.unused = unreachableKeyring{}
+		// given
+		harness.deps.unused = unreachableKeyring{}
 
-		Expect(c.run("project", "remove", "staging", "--yes")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "remove", "staging", "--yes")
 
-		Expect(c.errOut()).To(ContainSubstring("if it has any"))
-		Expect(c.errOut()).NotTo(ContainSubstring("is still there"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring("if it has any"))
+		Expect(harness.errOut()).NotTo(ContainSubstring("is still there"))
 		// A note, not a warning: on the machines this fires for every time, there is
 		// nothing wrong.
-		Expect(c.errOut()).NotTo(ContainSubstring("Warning: Could not open"))
+		Expect(harness.errOut()).NotTo(ContainSubstring("Warning: Could not open"))
 	})
 
 	// sweep runs against whichever store this machine is not using, so on a machine
@@ -429,34 +508,42 @@ var _ = Describe("fft project remove after the machine switched stores", func() 
 	// to go and look in their keychain would point them away from the password in
 	// ~/.local/state, which is the one that matters.
 	It("names the file, not the keychain, when the file is the store left behind", func() {
+		// given
 		path := filepath.Join(GinkgoT().TempDir(), "state")
-		c.setenv("XDG_STATE_HOME", path)
-		c.deps.unused = refusingFileStore{secrets.NewMem()}
+		harness.setenv("XDG_STATE_HOME", path)
+		harness.deps.unused = refusingFileStore{secrets.NewMem()}
 
-		Expect(c.run("project", "remove", "staging", "--yes")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "remove", "staging", "--yes")
 
-		Expect(c.errOut()).To(ContainSubstring(filepath.Join(path, "fft", "credentials.json")))
-		Expect(c.errOut()).NotTo(ContainSubstring("in the keychain"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring(filepath.Join(path, "fft", "credentials.json")))
+		Expect(harness.errOut()).NotTo(ContainSubstring("in the keychain"))
 	})
 
 	// The same conflation by a different route: a second store that cannot even be
 	// located is not a machine with only one store, and claiming the credentials
 	// were cleared from it would be the round-4 bug again.
 	It("does not claim success when it could not work out where the other store is", func() {
-		c.deps.Secrets = keyringKindStore{c.secrets}
+		// given
+		harness.deps.Secrets = keyringKindStore{harness.secrets}
 		// No home to resolve the credentials file against.
 		for _, name := range []string{"HOME", "USERPROFILE", "XDG_STATE_HOME"} {
-			c.setenv(name, "")
+			harness.setenv(name, "")
 		}
 
-		Expect(c.run("project", "remove", "staging", "--yes")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "remove", "staging", "--yes")
 
-		Expect(c.errOut()).To(ContainSubstring(`Removed project "staging".`))
-		Expect(c.errOut()).NotTo(ContainSubstring("and its stored credentials"))
-		Expect(c.errOut()).To(ContainSubstring("Could not open the other credential store"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring(`Removed project "staging".`))
+		Expect(harness.errOut()).NotTo(ContainSubstring("and its stored credentials"))
+		Expect(harness.errOut()).To(ContainSubstring("Could not open the other credential store"))
 		// And why. "could not open the other credential store" on its own is
 		// something a user can only wonder about.
-		Expect(c.errOut()).To(ContainSubstring("locate the credentials file"))
+		Expect(harness.errOut()).To(ContainSubstring("locate the credentials file"))
 	})
 
 	// DeleteAll joins one error per kind, and errors.Is is satisfied by any single
@@ -464,35 +551,43 @@ var _ = Describe("fft project remove after the machine switched stores", func() 
 	// "go and clear it yourself" message with it. The refusal is the outcome with
 	// something to say, so it wins.
 	It("reports a refusal even when the rest of the loop came back unreachable", func() {
-		c.deps.unused = mixedKeyring{}
+		// given
+		harness.deps.unused = mixedKeyring{}
 
-		Expect(c.run("project", "remove", "staging", "--yes")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "remove", "staging", "--yes")
 
-		Expect(c.errOut()).To(ContainSubstring("the collection is locked"))
-		Expect(c.errOut()).NotTo(ContainSubstring("if it has any"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring("the collection is locked"))
+		Expect(harness.errOut()).NotTo(ContainSubstring("if it has any"))
 	})
 
 	It("does not claim to have removed what it could not reach", func() {
+		// given
 		keychain := &flickeringKeyring{
 			Store:    secrets.NewMem(),
 			refusals: -1,
 			refusal:  errors.New("the collection is locked"),
 		}
-		c.deps.unused = keychain
+		harness.deps.unused = keychain
 
-		Expect(c.run("project", "remove", "staging", "--yes")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "remove", "staging", "--yes")
 
-		Expect(c.errOut()).To(ContainSubstring(`Removed project "staging".`))
-		Expect(c.errOut()).NotTo(ContainSubstring("and its stored credentials"))
-		Expect(c.errOut()).To(ContainSubstring("the collection is locked"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring(`Removed project "staging".`))
+		Expect(harness.errOut()).NotTo(ContainSubstring("and its stored credentials"))
+		Expect(harness.errOut()).To(ContainSubstring("the collection is locked"))
 	})
 })
 
 var _ = Describe("fft project add on a machine with no keychain", func() {
-	var c *cli
+	var harness *cli
 
 	add := func(extra ...string) int {
-		return c.run(append([]string{"project", "add", "wsl",
+		return harness.run(append([]string{"project", "add", "wsl",
 			"--base-url", "https://acme.api.fulfillmenttools.com",
 			"--api-key", "AIzaSyExample",
 			"--project-id", "acme",
@@ -501,21 +596,25 @@ var _ = Describe("fft project add on a machine with no keychain", func() {
 	}
 
 	BeforeEach(func() {
-		c = newCLI()
-		c.deps.Secrets = noKeyringStore{secrets.NewMem()}
+		harness = newCLI()
+		harness.deps.Secrets = noKeyringStore{secrets.NewMem()}
 	})
 
 	When("there is no terminal to ask on", func() {
 		It("refuses with exit 3 and the way out, having written nothing", func() {
-			c.stdin.WriteString("s3cret")
+			// given
+			harness.stdin.WriteString("s3cret")
 
-			Expect(add("--password-stdin")).To(Equal(exitcode.Config))
+			// when
+			exit := add("--password-stdin")
 
-			Expect(c.errOut()).To(ContainSubstring("no OS keychain is available"))
-			Expect(c.errOut()).To(ContainSubstring("--no-keyring"))
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
+			Expect(harness.errOut()).To(ContainSubstring("no OS keychain is available"))
+			Expect(harness.errOut()).To(ContainSubstring("--no-keyring"))
 			// A project in the config file with no credential behind it is a project
 			// every later command fails on.
-			Expect(c.configPath).NotTo(BeAnExistingFile())
+			Expect(harness.configPath).NotTo(BeAnExistingFile())
 		})
 
 	})
@@ -525,38 +624,48 @@ var _ = Describe("fft project add on a machine with no keychain", func() {
 	// already spent, and would stay green if someone wired deps.AssumeYes into
 	// offerFileStore "for consistency" with the other confirmations.
 	It("is not answered by --yes on a terminal, which is consent to the questions a command was always going to ask", func() {
-		c.answer("s3cret", "n")
+		// given
+		harness.answer("s3cret", "n")
 
+		// when
 		// Storing a password in cleartext on the strength of a blanket -y is exactly
 		// the accident the explicit opt-in exists to prevent.
-		Expect(add("--yes")).To(Equal(exitcode.Config))
-		Expect(c.configPath).NotTo(BeAnExistingFile())
+		exit := add("--yes")
+
+		// then
+		Expect(exit).To(Equal(exitcode.Config))
+		Expect(harness.configPath).NotTo(BeAnExistingFile())
 	})
 
 	When("the user is asked and says yes", func() {
 		BeforeEach(func() {
-			c.answer("s3cret", "y")
+			harness.answer("s3cret", "y")
 			Expect(add()).To(Equal(exitcode.OK))
 		})
 
 		It("asks before storing anything in cleartext", func() {
-			Expect(c.errOut()).To(ContainSubstring("Store credentials in a 0600 file"))
+			// when / then
+			Expect(harness.errOut()).To(ContainSubstring("Store credentials in a 0600 file"))
 		})
 
 		It("does not claim a blast radius it does not have, on the first project", func() {
-			Expect(c.errOut()).NotTo(ContainSubstring("machine-wide"))
+			// when / then
+			Expect(harness.errOut()).NotTo(ContainSubstring("machine-wide"))
 		})
 
 		It("remembers the answer, so the next run does not ask again", func() {
-			cfg, err := config.NewStore(c.configPath).Load()
+			// when
+			fileConfig, err := config.NewStore(harness.configPath).Load()
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect(cfg.Settings.NoKeyring).To(BeTrue())
+			Expect(fileConfig.Settings.NoKeyring).To(BeTrue())
 		})
 
 		It("puts the credentials in the file store the setting now points at", func() {
-			Expect(c.deps.Secrets.Kind()).To(Equal("file"))
-			Expect(secrets.Has(c.deps.Secrets, "wsl")).To(BeTrue())
+			// when / then
+			Expect(harness.deps.Secrets.Kind()).To(Equal("file"))
+			Expect(secrets.Has(harness.deps.Secrets, "wsl")).To(BeTrue())
 		})
 	})
 
@@ -575,39 +684,51 @@ var _ = Describe("fft project add on a machine with no keychain", func() {
 			}
 			body += "settings:\n    output: table\n    updateCheck: false\n"
 
-			Expect(os.MkdirAll(filepath.Dir(c.configPath), 0o700)).To(Succeed())
-			Expect(os.WriteFile(c.configPath, []byte(body), 0o600)).To(Succeed())
+			Expect(os.MkdirAll(filepath.Dir(harness.configPath), 0o700)).To(Succeed())
+			Expect(os.WriteFile(harness.configPath, []byte(body), 0o600)).To(Succeed())
 		}
 
 		It("says the answer moves them too", func() {
+			// given
 			seedProjects("prd", "pre")
-			c.answer("s3cret", "n")
+			harness.answer("s3cret", "n")
 
-			Expect(add()).To(Equal(exitcode.Config))
+			// when
+			exit := add()
 
-			Expect(c.errOut()).To(ContainSubstring("machine-wide"))
-			Expect(c.errOut()).To(ContainSubstring("2 projects already configured"))
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
+			Expect(harness.errOut()).To(ContainSubstring("machine-wide"))
+			Expect(harness.errOut()).To(ContainSubstring("2 projects already configured"))
 		})
 
 		// The count is of bystanders, and a --force re-add is not one of them. This
 		// is the rotate-a-password-after-losing-the-keychain path, where getting it
 		// wrong makes the disclosure false in the case it exists for.
 		It("does not count the project being re-added with --force", func() {
+			// given
 			seedProjects("wsl")
-			c.answer("s3cret", "n")
+			harness.answer("s3cret", "n")
 
-			Expect(add("--force")).To(Equal(exitcode.Config))
+			// when
+			exit := add("--force")
 
-			Expect(c.errOut()).NotTo(ContainSubstring("machine-wide"))
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
+			Expect(harness.errOut()).NotTo(ContainSubstring("machine-wide"))
 		})
 
 		It("counts only the bystanders when one of several is re-added", func() {
+			// given
 			seedProjects("wsl", "prd", "pre")
-			c.answer("s3cret", "n")
+			harness.answer("s3cret", "n")
 
-			Expect(add("--force")).To(Equal(exitcode.Config))
+			// when
+			exit := add("--force")
 
-			Expect(c.errOut()).To(ContainSubstring("2 projects already configured"))
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
+			Expect(harness.errOut()).To(ContainSubstring("2 projects already configured"))
 		})
 	})
 
@@ -622,30 +743,37 @@ var _ = Describe("fft project add on a machine with no keychain", func() {
 		BeforeEach(func() {
 			keychain = secrets.NewMem()
 			flickering = &flickeringKeyring{Store: keychain, refusals: len(secrets.AllKinds())}
-			c.deps.Secrets = flickering
-			c.answer("s3cret", "y")
+			harness.deps.Secrets = flickering
+			harness.answer("s3cret", "y")
 		})
 
 		It("sweeps it out of the old store once the new one has the credentials", func() {
-			Expect(add()).To(Equal(exitcode.OK))
+			// when
+			exit := add()
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(secrets.Has(keychain, "wsl")).To(BeFalse(),
 				"the password was left behind in a store fft has stopped looking in")
-			Expect(c.deps.Secrets.Kind()).To(Equal("file"))
-			Expect(secrets.Has(c.deps.Secrets, "wsl")).To(BeTrue())
+			Expect(harness.deps.Secrets.Kind()).To(Equal("file"))
+			Expect(secrets.Has(harness.deps.Secrets, "wsl")).To(BeTrue())
 		})
 
 		// The other half of sweep: a keychain that is *there* and refuses. Nothing
 		// can clear it but the user, so they have to be told — silence would leave a
 		// password sitting in a store no fft command looks in any more.
 		It("says so when the old store refuses to give the credentials up", func() {
+			// given
 			flickering.refusals = -1 // never stops refusing
 			flickering.refusal = errors.New("the collection is locked")
 
-			Expect(add()).To(Equal(exitcode.OK))
+			// when
+			exit := add()
 
-			Expect(c.errOut()).To(ContainSubstring(`Left "wsl"'s credentials in the keychain`))
-			Expect(c.errOut()).To(ContainSubstring("the collection is locked"))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).To(ContainSubstring(`Left "wsl"'s credentials in the keychain`))
+			Expect(harness.errOut()).To(ContainSubstring("the collection is locked"))
 		})
 
 		// The sweep must never run on the strength of a write that has not landed.
@@ -654,14 +782,18 @@ var _ = Describe("fft project add on a machine with no keychain", func() {
 		// leave the credentials in neither store. With --force that is a password the
 		// user still needed and cannot get back.
 		It("deletes nothing when the fallback store cannot be written", func() {
+			// given
 			// A regular file where the credentials directory has to go: the file store
 			// cannot create a directory underneath it.
 			blocked := filepath.Join(GinkgoT().TempDir(), "not-a-directory")
 			Expect(os.WriteFile(blocked, nil, 0o600)).To(Succeed())
-			c.setenv("XDG_STATE_HOME", blocked)
+			harness.setenv("XDG_STATE_HOME", blocked)
 
-			Expect(add()).NotTo(Equal(exitcode.OK))
+			// when
+			exit := add()
 
+			// then
+			Expect(exit).NotTo(Equal(exitcode.OK))
 			Expect(secrets.Has(keychain, "wsl")).To(BeTrue(),
 				"credentials were deleted for a write that never landed")
 		})
@@ -674,33 +806,43 @@ var _ = Describe("fft project add on a machine with no keychain", func() {
 	// prevent. Inverting or deleting that one `if` must not leave the suite green.
 	When("the store fails for a reason that is not a missing keychain", func() {
 		BeforeEach(func() {
-			c.deps.Secrets = failingSetStore{secrets.NewMem()}
-			c.answer("s3cret", "y")
+			harness.deps.Secrets = failingSetStore{secrets.NewMem()}
+			harness.answer("s3cret", "y")
 		})
 
 		It("never offers the cleartext file", func() {
-			Expect(add()).NotTo(Equal(exitcode.OK))
+			// when
+			exit := add()
 
-			Expect(c.errOut()).NotTo(ContainSubstring("0600 file"))
-			Expect(c.errOut()).NotTo(ContainSubstring("no OS keychain"))
+			// then
+			Expect(exit).NotTo(Equal(exitcode.OK))
+			Expect(harness.errOut()).NotTo(ContainSubstring("0600 file"))
+			Expect(harness.errOut()).NotTo(ContainSubstring("no OS keychain"))
 		})
 
 		It("passes the original failure through untouched", func() {
-			Expect(add()).To(Equal(exitcode.General))
+			// when
+			exit := add()
 
-			Expect(c.errOut()).To(ContainSubstring("keychain is locked"))
-			Expect(c.configPath).NotTo(BeAnExistingFile())
+			// then
+			Expect(exit).To(Equal(exitcode.General))
+			Expect(harness.errOut()).To(ContainSubstring("keychain is locked"))
+			Expect(harness.configPath).NotTo(BeAnExistingFile())
 		})
 	})
 
 	When("the user is asked and says no", func() {
 		It("stops, with the same error it would have given without a terminal", func() {
-			c.answer("s3cret", "n")
+			// given
+			harness.answer("s3cret", "n")
 
-			Expect(add()).To(Equal(exitcode.Config))
+			// when
+			exit := add()
 
-			Expect(c.errOut()).To(ContainSubstring("no OS keychain is available"))
-			Expect(c.configPath).NotTo(BeAnExistingFile())
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
+			Expect(harness.errOut()).To(ContainSubstring("no OS keychain is available"))
+			Expect(harness.configPath).NotTo(BeAnExistingFile())
 		})
 	})
 })
@@ -710,28 +852,28 @@ var _ = Describe("fft project add on a machine with no keychain", func() {
 // corrupting under `fft tui`, which draws its screen on stderr: the warning has to
 // arrive where the command's other notices do.
 var _ = Describe("the cleartext store's loose-permissions warning", func() {
-	var c *cli
+	var harness *cli
 
 	BeforeEach(func() {
 		if runtime.GOOS == "windows" {
 			Skip("POSIX mode bits do not apply on Windows")
 		}
 
-		c = newCLI()
+		harness = newCLI()
 		// The real store, so that the file fallback is actually opened.
-		c.deps.Secrets = nil
+		harness.deps.Secrets = nil
 
-		cfg := config.New()
-		cfg.ActiveProject = "staging"
-		cfg.Upsert(config.Project{
+		fileConfig := config.New()
+		fileConfig.ActiveProject = "staging"
+		fileConfig.Upsert(config.Project{
 			Name:    "staging",
 			BaseURL: "https://ocff-acme-staging.api.fulfillmenttools.com",
 			Email:   "bot@ocff-acme-staging.com",
 		})
-		Expect(c.deps.Config.Save(cfg)).To(Succeed())
+		Expect(harness.deps.Config.Save(fileConfig)).To(Succeed())
 
 		stateHome := GinkgoT().TempDir()
-		c.setenv("XDG_STATE_HOME", stateHome)
+		harness.setenv("XDG_STATE_HOME", stateHome)
 		dir := filepath.Join(stateHome, "fft")
 		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(dir, "credentials.json"),
@@ -739,10 +881,13 @@ var _ = Describe("the cleartext store's loose-permissions warning", func() {
 	})
 
 	It("lands on the command's own stderr, and never on stdout", func() {
-		Expect(c.run("auth", "token", "--no-keyring")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("auth", "token", "--no-keyring")
 
-		Expect(c.errOut()).To(ContainSubstring("chmod 600"))
-		Expect(c.out()).NotTo(ContainSubstring("chmod 600"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring("chmod 600"))
+		Expect(harness.out()).NotTo(ContainSubstring("chmod 600"))
 	})
 })
 
@@ -750,20 +895,20 @@ var _ = Describe("the cleartext store's loose-permissions warning", func() {
 // credential store, so a warning that store raised during a run would be drawn
 // straight over the UI; it has to be said before the UI takes the screen.
 var _ = Describe("the loose-permissions warning under fft tui", func() {
-	var c *cli
+	var harness *cli
 
 	BeforeEach(func() {
 		if runtime.GOOS == "windows" {
 			Skip("POSIX mode bits do not apply on Windows")
 		}
 
-		c = newCLI()
-		c.deps.Secrets = nil
-		c.deps.Terminal = ptr(true)
-		c.readOnlyProject(false)
+		harness = newCLI()
+		harness.deps.Secrets = nil
+		harness.deps.Terminal = ptr(true)
+		harness.readOnlyProject(false)
 
 		stateHome := GinkgoT().TempDir()
-		c.setenv("XDG_STATE_HOME", stateHome)
+		harness.setenv("XDG_STATE_HOME", stateHome)
 		dir := filepath.Join(stateHome, "fft")
 		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(dir, "credentials.json"),
@@ -771,19 +916,23 @@ var _ = Describe("the loose-permissions warning under fft tui", func() {
 	})
 
 	It("is printed before the UI starts, and never while it is drawing", func() {
+		// given
 		var beforeUI string
 		var run tui.Result
-		c.deps.StartTUI = func(_ context.Context, opts tui.Options) error {
-			beforeUI = c.errOut()
+		harness.deps.StartTUI = func(_ context.Context, opts tui.Options) error {
+			beforeUI = harness.errOut()
 			id := start(opts.Runner, tui.Invocation{Args: []string{"facility", "list"}})
 			run = awaitDone(opts.Runner, id)[id]
 			return nil
 		}
 
-		Expect(c.run("tui", "--no-keyring")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("tui", "--no-keyring")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(run.ExitCode).To(Equal(exitcode.OK), "stderr: %s", run.Stderr)
 		Expect(beforeUI).To(ContainSubstring("chmod 600"))
-		Expect(c.errOut()).To(Equal(beforeUI), "something was written over the UI")
+		Expect(harness.errOut()).To(Equal(beforeUI), "something was written over the UI")
 	})
 })
