@@ -26,6 +26,7 @@ var secretName = regexp.MustCompile(`(?i)(password|secret|apikey)`)
 
 var _ = Describe("the redactor against the API spec", func() {
 	It("covers every secret-named field the swagger defines", func() {
+		// given
 		data, err := os.ReadFile(specPath)
 		Expect(err).NotTo(HaveOccurred())
 
@@ -33,10 +34,11 @@ var _ = Describe("the redactor against the API spec", func() {
 		Expect(yaml.Unmarshal(data, &root)).To(Succeed())
 
 		covered := map[string]bool{}
-		for _, f := range httplog.SecretJSONFields() {
-			covered[strings.ToLower(f)] = true
+		for _, field := range httplog.SecretJSONFields() {
+			covered[strings.ToLower(field)] = true
 		}
 
+		// when
 		var uncovered []string
 		for name := range propertyNames(&root) {
 			if secretName.MatchString(name) && !covered[strings.ToLower(name)] {
@@ -44,6 +46,7 @@ var _ = Describe("the redactor against the API spec", func() {
 			}
 		}
 
+		// then
 		// If this fails, the spec grew a credential field. Add it to
 		// jsonSecretFields in httplog.go — or, if it is not actually a secret,
 		// tighten secretName so the gate stops matching it.
@@ -54,32 +57,32 @@ var _ = Describe("the redactor against the API spec", func() {
 // propertyNames walks an OpenAPI document and returns the set of names declared
 // under a `properties:` mapping — the JSON fields that ride in a body — as opposed
 // to schema definition names, which are not values and must not be matched.
-func propertyNames(n *yaml.Node) map[string]struct{} {
+func propertyNames(document *yaml.Node) map[string]struct{} {
 	names := map[string]struct{}{}
-	var walk func(node *yaml.Node, underProperties bool)
-	walk = func(node *yaml.Node, underProperties bool) {
-		switch node.Kind {
-		case yaml.DocumentNode:
-			for _, c := range node.Content {
-				walk(c, false)
-			}
-		case yaml.SequenceNode:
-			for _, c := range node.Content {
-				walk(c, false)
-			}
-		case yaml.MappingNode:
-			// Content is key, value, key, value…
-			for i := 0; i+1 < len(node.Content); i += 2 {
-				key, val := node.Content[i], node.Content[i+1]
-				if underProperties {
-					names[key.Value] = struct{}{}
-				}
-				// A `properties:` value is itself a mapping of field name → schema;
-				// its keys are the property names one level down.
-				walk(val, key.Value == "properties" && val.Kind == yaml.MappingNode)
-			}
-		}
-	}
-	walk(n, false)
+	collectPropertyNames(document, false, names)
 	return names
+}
+
+func collectPropertyNames(node *yaml.Node, underProperties bool, names map[string]struct{}) {
+	switch node.Kind {
+	case yaml.DocumentNode, yaml.SequenceNode:
+		for _, child := range node.Content {
+			collectPropertyNames(child, false, names)
+		}
+	case yaml.MappingNode:
+		collectMappingPropertyNames(node, underProperties, names)
+	}
+}
+
+func collectMappingPropertyNames(node *yaml.Node, underProperties bool, names map[string]struct{}) {
+	// Content is key, value, key, value…
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, value := node.Content[i], node.Content[i+1]
+		if underProperties {
+			names[key.Value] = struct{}{}
+		}
+		// A `properties:` value is itself a mapping of field name → schema;
+		// its keys are the property names one level down.
+		collectPropertyNames(value, key.Value == "properties" && value.Kind == yaml.MappingNode, names)
+	}
 }
