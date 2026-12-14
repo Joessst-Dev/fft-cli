@@ -14,8 +14,8 @@ import "strings"
 // escaping it would mangle a blockquote marker. Code is left untouched too — there
 // Markdown already escapes the angle brackets, and escaping again would show the
 // entities raw.
-func EscapeAngles(md string) string {
-	lines := strings.Split(md, "\n")
+func EscapeAngles(markdown string) string {
+	lines := strings.Split(markdown, "\n")
 	inFence := false
 	for i, line := range lines {
 		if IsFenceDelimiter(line) {
@@ -47,35 +47,46 @@ func IsFenceDelimiter(line string) bool {
 // every single backtick would read that opening run as open-then-immediately-
 // close, leaving the content in between unprotected.
 func escapeLine(line string) string {
-	var b strings.Builder
+	var escaped strings.Builder
 	runes := []rune(line)
 	inCode := false
 	codeDelim := 0
 	for i := 0; i < len(runes); {
 		if runes[i] == '`' {
-			j := i
-			for j < len(runes) && runes[j] == '`' {
-				j++
-			}
-			run := j - i
-			b.WriteString(string(runes[i:j]))
-			switch {
-			case !inCode:
-				inCode = true
-				codeDelim = run
-			case run == codeDelim:
-				inCode = false
-				codeDelim = 0
-			}
-			i = j
+			end := backtickRunEnd(runes, i)
+			escaped.WriteString(string(runes[i:end]))
+			inCode, codeDelim = toggleCodeSpan(inCode, codeDelim, end-i)
+			i = end
 			continue
 		}
 		if runes[i] == '<' && !inCode {
-			b.WriteString("&lt;")
+			escaped.WriteString("&lt;")
 		} else {
-			b.WriteRune(runes[i])
+			escaped.WriteRune(runes[i])
 		}
 		i++
 	}
-	return b.String()
+	return escaped.String()
+}
+
+// toggleCodeSpan applies one run of backticks to the code-span state: outside a
+// span any run opens one, inside a span only a run of the opening length closes it.
+func toggleCodeSpan(inCode bool, codeDelim, run int) (bool, int) {
+	switch {
+	case !inCode:
+		return true, run
+	case run == codeDelim:
+		return false, 0
+	}
+	return inCode, codeDelim
+}
+
+// backtickRunEnd returns the index just past the run of backticks starting at
+// start.
+func backtickRunEnd(runes []rune, start int) int {
+	end := start
+	for end < len(runes) && runes[end] == '`' {
+		end++
+	}
+	return end
 }
