@@ -93,15 +93,20 @@ func withoutInstalledComponents(deps *Deps) *Deps {
 // nothing but generated commands.
 func pruneGenerated(root *cobra.Command) {
 	for _, parent := range root.Commands() {
-		for _, child := range parent.Commands() {
-			if child.Annotations[annotationGenerated] == "true" {
-				parent.RemoveCommand(child)
-			}
-		}
+		removeGenerated(parent)
 	}
 	for _, child := range root.Commands() {
 		if child.GroupID == groupResource && len(child.Commands()) == 0 {
 			root.RemoveCommand(child)
+		}
+	}
+}
+
+// removeGenerated removes parent's generated children.
+func removeGenerated(parent *cobra.Command) {
+	for _, child := range parent.Commands() {
+		if child.Annotations[annotationGenerated] == "true" {
+			parent.RemoveCommand(child)
 		}
 	}
 }
@@ -140,16 +145,7 @@ func writeCommandPage(dir string, cmd *cobra.Command) error {
 	}
 
 	if children := documentedChildren(cmd); len(children) > 0 {
-		builder.WriteString("## Subcommands\n\n")
-		for _, child := range children {
-			fmt.Fprintf(&builder, "- [%s](./%s.md)", child.CommandPath(),
-				strings.ReplaceAll(child.CommandPath(), " ", "_"))
-			if child.Short != "" {
-				fmt.Fprintf(&builder, " — %s", child.Short)
-			}
-			builder.WriteString("\n")
-		}
-		builder.WriteString("\n")
+		writeSubcommands(&builder, children)
 	}
 
 	if cmd.HasParent() {
@@ -166,6 +162,20 @@ func writeCommandPage(dir string, cmd *cobra.Command) error {
 	}
 
 	return os.WriteFile(filepath.Join(dir, name+".md"), []byte(docsmd.EscapeAngles(builder.String())), 0o600)
+}
+
+// writeSubcommands writes the page's list of links to its subcommands.
+func writeSubcommands(builder *strings.Builder, children []*cobra.Command) {
+	builder.WriteString("## Subcommands\n\n")
+	for _, child := range children {
+		fmt.Fprintf(builder, "- [%s](./%s.md)", child.CommandPath(),
+			strings.ReplaceAll(child.CommandPath(), " ", "_"))
+		if child.Short != "" {
+			fmt.Fprintf(builder, " — %s", child.Short)
+		}
+		builder.WriteString("\n")
+	}
+	builder.WriteString("\n")
 }
 
 // documentedChildren are the subcommands a page links to, in a stable order: the

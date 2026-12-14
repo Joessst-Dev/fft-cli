@@ -65,16 +65,7 @@ func newCLICatalog(root *cobra.Command) *cliCatalog {
 			continue
 		}
 
-		var also []tui.Command
-		for _, claimant := range claimants {
-			if claimant != sender {
-				also = append(also, describeCommand(claimant, operation, global))
-			}
-		}
-		if sender != nil && viaEscape != nil {
-			also = append(also, viaEscape(operation))
-		}
-
+		also := alsoCommands(operation, claimants, sender, viaEscape, global)
 		byTag[tag] = append(byTag[tag], tui.Operation{
 			ID:          operation.ID,
 			Summary:     operation.Summary,
@@ -106,6 +97,21 @@ func newCLICatalog(root *cobra.Command) *cliCatalog {
 		}
 	}
 	return catalog
+}
+
+// alsoCommands are the other ways to send operation besides sender: every other
+// command that claims it, then `fft api`.
+func alsoCommands(operation api.Operation, claimants []*cobra.Command, sender *cobra.Command, viaEscape func(api.Operation) tui.Command, global map[string]bool) []tui.Command {
+	var also []tui.Command
+	for _, claimant := range claimants {
+		if claimant != sender {
+			also = append(also, describeCommand(claimant, operation, global))
+		}
+	}
+	if sender != nil && viaEscape != nil {
+		also = append(also, viaEscape(operation))
+	}
+	return also
 }
 
 // Groups implements [tui.Catalog].
@@ -306,27 +312,38 @@ func usageSyntax(use string) (args []tui.Arg, requiredFlags map[string]bool) {
 		optional := depth > 0 || strings.HasPrefix(token, "[")
 		depth += strings.Count(token, "[") - strings.Count(token, "]")
 
-		switch {
-		case strings.HasPrefix(strings.TrimLeft(token, "["), "--"):
-			name, _, _ := strings.Cut(strings.TrimLeft(token, "[-"), "=")
-			name = strings.TrimRight(name, "]")
-			if !optional {
-				requiredFlags[name] = true
-			}
-			// The flag's own placeholder is not an argument.
-			if i+1 < len(fields) && strings.HasPrefix(fields[i+1], "<") {
-				i++
-				depth += strings.Count(fields[i], "[") - strings.Count(fields[i], "]")
-			}
-		case strings.HasPrefix(strings.TrimLeft(token, "["), "<"):
-			name := strings.Trim(token, "[]<>.")
-			if head, _, found := strings.Cut(name, ">|<"); found {
-				name = head
-			} else if head, _, found := strings.Cut(name, ">"); found {
-				name = head
-			}
-			args = append(args, tui.Arg{Name: name, Required: !optional})
+		bare := strings.TrimLeft(token, "[")
+		if strings.HasPrefix(bare, "<") {
+			args = append(args, tui.Arg{Name: usageArgName(token), Required: !optional})
+			continue
+		}
+		if !strings.HasPrefix(bare, "--") {
+			continue
+		}
+
+		name, _, _ := strings.Cut(strings.TrimLeft(token, "[-"), "=")
+		name = strings.TrimRight(name, "]")
+		if !optional {
+			requiredFlags[name] = true
+		}
+		// The flag's own placeholder is not an argument.
+		if i+1 < len(fields) && strings.HasPrefix(fields[i+1], "<") {
+			i++
+			depth += strings.Count(fields[i], "[") - strings.Count(fields[i], "]")
 		}
 	}
 	return args, requiredFlags
+}
+
+// usageArgName is the name of the argument a usage token stands for, the first one
+// of "<a>|<b>" alternatives.
+func usageArgName(token string) string {
+	name := strings.Trim(token, "[]<>.")
+	if head, _, found := strings.Cut(name, ">|<"); found {
+		return head
+	}
+	if head, _, found := strings.Cut(name, ">"); found {
+		return head
+	}
+	return name
 }

@@ -112,14 +112,19 @@ func newProjectAddCmd(deps *Deps) *cobra.Command {
 	return cmd
 }
 
-func runProjectAdd(cmd *cobra.Command, deps *Deps, flags *addFlags, name string) error {
+// checkProjectAdd refuses an add that could only fail, before anything is read.
+func checkProjectAdd(deps *Deps, flags *addFlags) error {
 	// Refused before stdin is touched. With the key on stdin there is no line left to
 	// read a password from, and no prompt either, so a run without --password-stdin
 	// could only ever fail — after it had consumed the key.
 	if flags.apiKeyStdin && !flags.passwordStdin {
 		return exitcode.UsageError{Err: errors.New("--api-key-stdin requires --password-stdin")}
 	}
-	if err := deps.requireMutableConfig("add"); err != nil {
+	return deps.requireMutableConfig("add")
+}
+
+func runProjectAdd(cmd *cobra.Command, deps *Deps, flags *addFlags, name string) error {
+	if err := checkProjectAdd(deps, flags); err != nil {
 		return err
 	}
 
@@ -157,18 +162,19 @@ func runProjectAdd(cmd *cobra.Command, deps *Deps, flags *addFlags, name string)
 	// `project read-only --off` asks about, so it asks the same question. Otherwise
 	// the confirmation on that command would be worth nothing — this would be the way
 	// around it.
-	if exists && existing.ReadOnly {
-		if !cmd.Flags().Changed("read-only") {
-			project.ReadOnly = true
-		} else if !project.ReadOnly {
-			confirmed, err := confirmWritable(deps, project.Name)
-			if err != nil {
-				return err
-			}
-			if !confirmed {
-				deps.Printer.Notef("Aborted; %q is unchanged and still read-only.", project.Name)
-				return nil
-			}
+	wasReadOnly := exists && existing.ReadOnly
+	readOnlyGiven := cmd.Flags().Changed("read-only")
+	if wasReadOnly && !readOnlyGiven {
+		project.ReadOnly = true
+	}
+	if wasReadOnly && readOnlyGiven && !project.ReadOnly {
+		confirmed, err := confirmWritable(deps, project.Name)
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			deps.Printer.Notef("Aborted; %q is unchanged and still read-only.", project.Name)
+			return nil
 		}
 	}
 

@@ -48,17 +48,7 @@ edit later. A body that looks like it carries a credential (a password, secret, 
 key, token or Authorization header) is refused outright for --local without --yes.`
 
 func newTemplateSaveCmd(deps *Deps) *cobra.Command {
-	var (
-		scope       scopeFlag
-		file        string
-		data        string
-		from        string
-		description string
-		params      []string
-		required    []string
-		operation   string
-		force       bool
-	)
+	var opts templateSaveOptions
 
 	cmd := &cobra.Command{
 		Use: "save <name>",
@@ -71,148 +61,39 @@ func newTemplateSaveCmd(deps *Deps) *cobra.Command {
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(_ *cobra.Command, args []string) error {
 			name := args[0]
-			if err := template.ValidateName(name); err != nil {
-				return err
-			}
-
-			// Checked before anything is read or written: a template recorded against
-			// an operation that does not exist, or that sends no body, is one no
-			// render can ever deliver anywhere.
-			declaredOp, err := templateOperation(operation)
+			draft, err := draftTemplate(deps, &opts, name)
 			if err != nil {
 				return err
 			}
 
-			store, err := templateStore()
-			if err != nil {
-				return err
-			}
-
-			// Before the body is read, so that refusing an existing name does not
-			// first consume stdin and report what it would have changed.
-			if !force {
-				exists, err := store.Exists(name, scope.scope())
+			if paths := projectCredentialPaths(opts.scope.scope(), draft.body); len(paths) > 0 {
+				ok, err := confirmDestructive(deps, fmt.Sprintf(
+					"%s looks like it may carry a credential in %s. Save it to the committed project scope anyway?",
+					name, quotedNames(paths)))
 				if err != nil {
 					return err
 				}
-				if exists {
-					return exitcode.UsageError{Err: fmt.Errorf(
-						"there is already a %s template named %q: pass --force to replace it",
-						scope.scope(), name)}
+				if !ok {
+					return exitcode.UsageError{Err: fmt.Errorf("cancelled")}
 				}
 			}
 
-			raw, operationID, err := templateSource(deps, file, data, from)
-			if err != nil {
-				return err
-			}
-
-			body, err := decodeDoc(raw, "the request body")
-			if err != nil {
-				return err
-			}
-			body, envelope, err := unwrapShownTemplate(body)
-			if err != nil {
-				return err
-			}
-			if description == "" {
-				description = envelope.Description
-			}
-			if declaredOp != "" {
-				operationID = declaredOp
-			}
-			if operationID == "" {
-				operationID = envelope.OperationID
-			}
-
-			// Before declaredParams, not after: the name-clash check reads the
-			// body's top-level keys, and "version" is not one of them by the time
-			// this template is written. Checking first would refuse
-			// `--param version=order.version` over a field that no longer exists.
-			if _, carried := body["version"]; carried {
-				delete(body, "version")
-				deps.Printer.Notef(
-					"Dropped the top-level \"version\": replaying a saved version is a guaranteed 409. " +
-						"A handful of fulfillmenttools schemas require it instead; re-supply it with " +
-						"--set version=N at render time if this template fails to send with a missing-field error.")
-			}
-
-			declared, err := declaredParams(body, params, required)
-			if err != nil {
-				return err
-			}
-			if len(declared) == 0 && len(envelope.Params) > 0 {
-				for name, param := range envelope.Params {
-					if err := validateParamName(name, param.Path, body); err != nil {
-						return err
-					}
-				}
-				declared = envelope.Params
-			}
-
-			if scope.scope() == template.ScopeProject {
-				if paths := credentialLikePaths(body); len(paths) > 0 {
-					ok, err := confirmDestructive(deps, fmt.Sprintf(
-						"%s looks like it may carry a credential in %s. Save it to the committed project scope anyway?",
-						name, quotedNames(paths)))
-					if err != nil {
-						return err
-					}
-					if !ok {
-						return exitcode.UsageError{Err: fmt.Errorf("cancelled")}
-					}
-				}
-			}
-
-			path, err := store.Write(name, scope.scope(), &template.Template{
-				SchemaVersion: template.Version,
-				Description:   description,
-				OperationID:   operationID,
-				Project:       activeProjectName(deps),
-				Params:        declared,
-				Body:          body,
-			})
-			if err != nil {
-				return err
-			}
-
-			if scope.scope() == template.ScopeProject {
-				deps.Printer.Warnf("%s is meant to be committed. Read it before you do: "+
-					"facility ids, order ids and consumer emails in git history cannot be quietly taken back.",
-					path)
-			}
-			view := templatePathView{Template: name, Path: path}
-			shadow, err := projectShadow(store, name, scope.scope())
-			if err != nil {
-				return err
-			}
-			if shadow != "" {
-				view.ShadowedBy = shadow
-				deps.Printer.Warnf("Saved %s, but the project template %s has the same name, and render and show "+
-					"use that one. Rename one of them to render this one.", name, shadow)
-			} else {
-				deps.Printer.Notef("Saved %s. Render it with 'fft template render %s'.", name, name)
-			}
-
-			return deps.Printer.Render(output.Rows{
-				Headers: []string{"TEMPLATE", "PATH"},
-				Rows:    [][]string{{view.Template, view.Path}},
-			}, view)
+			return writeSavedTemplate(deps, &opts, name, draft)
 		},
 	}
 
 	flags := cmd.Flags()
-	scope.register(cmd, "Write to")
-	flags.StringVar(&file, "file", "", "JSON file holding the request body ('-' for stdin)")
-	flags.StringVar(&data, "data", "", "Request body: inline JSON, @file, or '-' for stdin")
-	flags.StringVar(&from, "from", "", "Seed the body from this operation's example")
-	flags.StringVar(&operation, "operation", "", "Record the operation (an operationId) the body is sent with")
-	flags.StringVar(&description, "description", "", "What this template is for")
-	flags.StringArrayVar(&params, "param", nil,
+	opts.scope.register(cmd, "Write to")
+	flags.StringVar(&opts.file, "file", "", "JSON file holding the request body ('-' for stdin)")
+	flags.StringVar(&opts.data, "data", "", "Request body: inline JSON, @file, or '-' for stdin")
+	flags.StringVar(&opts.from, "from", "", "Seed the body from this operation's example")
+	flags.StringVar(&opts.operation, "operation", "", "Record the operation (an operationId) the body is sent with")
+	flags.StringVar(&opts.description, "description", "", "What this template is for")
+	flags.StringArrayVar(&opts.params, "param", nil,
 		"Declare a parameter: --param name=path[=default] (repeatable)")
-	flags.StringArrayVar(&required, "require", nil,
+	flags.StringArrayVar(&opts.required, "require", nil,
 		"Declare a required parameter: --require name=path (repeatable)")
-	flags.BoolVar(&force, "force", false, "Replace a template of the same name")
+	flags.BoolVar(&opts.force, "force", false, "Replace a template of the same name")
 
 	cmd.MarkFlagsMutuallyExclusive("file", "data")
 	cmd.MarkFlagsMutuallyExclusive("file", "from")
@@ -221,6 +102,183 @@ func newTemplateSaveCmd(deps *Deps) *cobra.Command {
 	cmd.MarkFlagsMutuallyExclusive("operation", "from")
 
 	return cmd
+}
+
+// templateSaveOptions holds the flags of fft template save.
+type templateSaveOptions struct {
+	scope       scopeFlag
+	file        string
+	data        string
+	from        string
+	description string
+	params      []string
+	required    []string
+	operation   string
+	force       bool
+}
+
+// templateDraft is a template that save has read and checked, but not written.
+type templateDraft struct {
+	store       *template.Store
+	body        entityDoc
+	declared    map[string]template.Param
+	operationID string
+}
+
+// draftTemplate reads the body save was given and checks everything about the
+// template that does not need asking.
+func draftTemplate(deps *Deps, opts *templateSaveOptions, name string) (templateDraft, error) {
+	if err := template.ValidateName(name); err != nil {
+		return templateDraft{}, err
+	}
+
+	// Checked before anything is read or written: a template recorded against
+	// an operation that does not exist, or that sends no body, is one no
+	// render can ever deliver anywhere.
+	declaredOp, err := templateOperation(opts.operation)
+	if err != nil {
+		return templateDraft{}, err
+	}
+
+	store, err := templateStore()
+	if err != nil {
+		return templateDraft{}, err
+	}
+
+	// Before the body is read, so that refusing an existing name does not
+	// first consume stdin and report what it would have changed.
+	if err := refuseExistingTemplate(store, name, opts.scope.scope(), opts.force); err != nil {
+		return templateDraft{}, err
+	}
+
+	raw, operationID, err := templateSource(deps, opts.file, opts.data, opts.from)
+	if err != nil {
+		return templateDraft{}, err
+	}
+
+	body, err := decodeDoc(raw, "the request body")
+	if err != nil {
+		return templateDraft{}, err
+	}
+	body, envelope, err := unwrapShownTemplate(body)
+	if err != nil {
+		return templateDraft{}, err
+	}
+	if opts.description == "" {
+		opts.description = envelope.Description
+	}
+	if declaredOp != "" {
+		operationID = declaredOp
+	}
+	if operationID == "" {
+		operationID = envelope.OperationID
+	}
+
+	// Before declaredParams, not after: the name-clash check reads the
+	// body's top-level keys, and "version" is not one of them by the time
+	// this template is written. Checking first would refuse
+	// `--param version=order.version` over a field that no longer exists.
+	dropBodyVersion(deps, body)
+
+	declared, err := templateParams(body, opts, envelope)
+	if err != nil {
+		return templateDraft{}, err
+	}
+	return templateDraft{store: store, body: body, declared: declared, operationID: operationID}, nil
+}
+
+// refuseExistingTemplate refuses to replace a template without --force.
+func refuseExistingTemplate(store *template.Store, name string, scope template.Scope, force bool) error {
+	if force {
+		return nil
+	}
+	exists, err := store.Exists(name, scope)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return exitcode.UsageError{Err: fmt.Errorf(
+			"there is already a %s template named %q: pass --force to replace it",
+			scope, name)}
+	}
+	return nil
+}
+
+// dropBodyVersion takes a top-level "version" out of body, and says so.
+func dropBodyVersion(deps *Deps, body entityDoc) {
+	if _, carried := body["version"]; carried {
+		delete(body, "version")
+		deps.Printer.Notef(
+			"Dropped the top-level \"version\": replaying a saved version is a guaranteed 409. " +
+				"A handful of fulfillmenttools schemas require it instead; re-supply it with " +
+				"--set version=N at render time if this template fails to send with a missing-field error.")
+	}
+}
+
+// templateParams is the parameters the template declares: those of --param and
+// --require, or else the ones a shown template carried in.
+func templateParams(body entityDoc, opts *templateSaveOptions, envelope template.Template) (map[string]template.Param, error) {
+	declared, err := declaredParams(body, opts.params, opts.required)
+	if err != nil {
+		return nil, err
+	}
+	if len(declared) > 0 || len(envelope.Params) == 0 {
+		return declared, nil
+	}
+	for name, param := range envelope.Params {
+		if err := validateParamName(name, param.Path, body); err != nil {
+			return nil, err
+		}
+	}
+	return envelope.Params, nil
+}
+
+// projectCredentialPaths is where a body saved to the committed project scope
+// looks like it carries a credential; nothing for any other scope.
+func projectCredentialPaths(scope template.Scope, body entityDoc) []string {
+	if scope != template.ScopeProject {
+		return nil
+	}
+	return credentialLikePaths(body)
+}
+
+// writeSavedTemplate writes the draft and says where it went.
+func writeSavedTemplate(deps *Deps, opts *templateSaveOptions, name string, draft templateDraft) error {
+	store := draft.store
+	path, err := store.Write(name, opts.scope.scope(), &template.Template{
+		SchemaVersion: template.Version,
+		Description:   opts.description,
+		OperationID:   draft.operationID,
+		Project:       activeProjectName(deps),
+		Params:        draft.declared,
+		Body:          draft.body,
+	})
+	if err != nil {
+		return err
+	}
+
+	if opts.scope.scope() == template.ScopeProject {
+		deps.Printer.Warnf("%s is meant to be committed. Read it before you do: "+
+			"facility ids, order ids and consumer emails in git history cannot be quietly taken back.",
+			path)
+	}
+	view := templatePathView{Template: name, Path: path}
+	shadow, err := projectShadow(store, name, opts.scope.scope())
+	if err != nil {
+		return err
+	}
+	if shadow != "" {
+		view.ShadowedBy = shadow
+		deps.Printer.Warnf("Saved %s, but the project template %s has the same name, and render and show "+
+			"use that one. Rename one of them to render this one.", name, shadow)
+	} else {
+		deps.Printer.Notef("Saved %s. Render it with 'fft template render %s'.", name, name)
+	}
+
+	return deps.Printer.Render(output.Rows{
+		Headers: []string{"TEMPLATE", "PATH"},
+		Rows:    [][]string{{view.Template, view.Path}},
+	}, view)
 }
 
 // templatePathView is what save prints. Where the file landed is the answer to
@@ -418,32 +476,40 @@ func unwrapShownTemplate(body entityDoc) (entityDoc, template.Template, error) {
 // secret from a placeholder, and the point is to put the file in front of the
 // person about to commit it, not to block them.
 func credentialLikePaths(body entityDoc) []string {
-	var out []string
+	var walk credentialWalk
+	walk.node(map[string]any(body), "")
 
-	var walk func(node any, path string)
-	walk = func(node any, path string) {
-		switch typed := node.(type) {
-		case map[string]any:
-			for key, value := range typed {
-				sub := key
-				if path != "" {
-					sub = path + "." + key
-				}
-				if secrets.LooksLikeCredential(key) {
-					out = append(out, sub)
-				}
-				walk(value, sub)
-			}
-		case []any:
-			for i, value := range typed {
-				walk(value, fmt.Sprintf("%s.%d", path, i))
-			}
+	slices.Sort(walk.paths)
+	return walk.paths
+}
+
+// credentialWalk collects the paths [credentialLikePaths] finds.
+type credentialWalk struct {
+	paths []string
+}
+
+func (walk *credentialWalk) node(node any, path string) {
+	switch typed := node.(type) {
+	case map[string]any:
+		walk.object(typed, path)
+	case []any:
+		for i, value := range typed {
+			walk.node(value, fmt.Sprintf("%s.%d", path, i))
 		}
 	}
-	walk(map[string]any(body), "")
+}
 
-	slices.Sort(out)
-	return out
+func (walk *credentialWalk) object(fields map[string]any, path string) {
+	for key, value := range fields {
+		sub := key
+		if path != "" {
+			sub = path + "." + key
+		}
+		if secrets.LooksLikeCredential(key) {
+			walk.paths = append(walk.paths, sub)
+		}
+		walk.node(value, sub)
+	}
 }
 
 // validateParamName keeps the one namespace --set reads unambiguous.

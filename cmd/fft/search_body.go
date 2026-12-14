@@ -199,24 +199,32 @@ func (w keyWalker) object(goType reflect.Type, at string) error {
 		}
 		seen[key] = true
 
-		var child reflect.Type
-		switch {
-		case fields != nil:
-			fieldType, ok := fields[key]
-			if !ok {
-				return misspelled(path, key, fields)
-			}
-			child = knownSchema(fieldType)
-		case goType != nil && goType.Kind() == reflect.Map:
-			child = knownSchema(goType.Elem())
+		child, err := childSchema(goType, fields, path, key)
+		if err != nil {
+			return err
 		}
-
 		if err := w.value(child, path); err != nil {
 			return err
 		}
 	}
 	_, err := w.dec.Token()
 	return err
+}
+
+// childSchema is the schema of the value under key in an object of goType, whose
+// struct fields are fields (nil when goType is not a struct).
+func childSchema(goType reflect.Type, fields map[string]reflect.Type, path, key string) (reflect.Type, error) {
+	switch {
+	case fields != nil:
+		fieldType, ok := fields[key]
+		if !ok {
+			return nil, misspelled(path, key, fields)
+		}
+		return knownSchema(fieldType), nil
+	case goType != nil && goType.Kind() == reflect.Map:
+		return knownSchema(goType.Elem()), nil
+	}
+	return nil, nil
 }
 
 func (w keyWalker) array(elem reflect.Type, at string) error {
@@ -270,11 +278,9 @@ func jsonFields(goType reflect.Type) map[string]reflect.Type {
 		}
 		name, _, _ := strings.Cut(tag, ",")
 
-		if field.Anonymous && name == "" {
-			if inner := knownSchema(field.Type); inner != nil && inner.Kind() == reflect.Struct {
-				maps.Copy(fields, jsonFields(inner))
-				continue
-			}
+		if inner := embeddedStruct(field, name); inner != nil {
+			maps.Copy(fields, jsonFields(inner))
+			continue
 		}
 		if !field.IsExported() {
 			continue
@@ -285,4 +291,16 @@ func jsonFields(goType reflect.Type) map[string]reflect.Type {
 		fields[name] = field.Type
 	}
 	return fields
+}
+
+// embeddedStruct is the struct an untagged embedded field promotes its fields from,
+// or nil when field is not one.
+func embeddedStruct(field reflect.StructField, name string) reflect.Type {
+	if !field.Anonymous || name != "" {
+		return nil
+	}
+	if inner := knownSchema(field.Type); inner != nil && inner.Kind() == reflect.Struct {
+		return inner
+	}
+	return nil
 }

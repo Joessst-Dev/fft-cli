@@ -240,21 +240,26 @@ func runList(cmd *cobra.Command, deps *Deps, build listOpFn, page pageFlags, vie
 	// The total is also how this model knows there is more: there is no hasNextPage to
 	// read, so "did I see all of them?" is a subtraction.
 	if result.Total > len(result.Items) && deps.Printer.Format() == output.Table {
-		if operation.Unpageable {
-			// --all is still the remedy when everything fits in the one page it reads:
-			// it asks for MaxSize at once, where a plain run gets the API's default.
-			// Beyond that no flag helps, only a narrower query.
-			if result.Total <= client.MaxSize {
-				deps.Printer.Notef("There are more %s. Pass --all to read them in one page (the API cannot page past the first page).", view.Noun)
-			} else {
-				deps.Printer.Notef("There are more %s than one page of %d can hold, and the API cannot page past the first page. Narrow with a filter.", view.Noun, client.MaxSize)
-			}
-			return renderList(deps, view, result.Items)
-		}
-		deps.Printer.Notef("There are more %s. Pass --all to fetch them.", view.Noun)
+		noteMoreItems(deps, view.Noun, result.Total, operation.Unpageable)
 	}
 
 	return renderList(deps, view, result.Items)
+}
+
+// noteMoreItems says how to read the items one page left out.
+func noteMoreItems(deps *Deps, noun string, total int, unpageable bool) {
+	if !unpageable {
+		deps.Printer.Notef("There are more %s. Pass --all to fetch them.", noun)
+		return
+	}
+	// --all is still the remedy when everything fits in the one page it reads:
+	// it asks for MaxSize at once, where a plain run gets the API's default.
+	// Beyond that no flag helps, only a narrower query.
+	if total <= client.MaxSize {
+		deps.Printer.Notef("There are more %s. Pass --all to read them in one page (the API cannot page past the first page).", noun)
+	} else {
+		deps.Printer.Notef("There are more %s than one page of %d can hold, and the API cannot page past the first page. Narrow with a filter.", noun, client.MaxSize)
+	}
 }
 
 func renderPage[Q, S any](ctx context.Context, deps *Deps, apiClient *client.Client, operation client.Op[json.RawMessage],

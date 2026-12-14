@@ -121,23 +121,28 @@ func addComponentCommands(deps *Deps, root *cobra.Command) {
 		if installed.Kind != component.KindCommand {
 			continue
 		}
+		addInstalledCommands(deps, root, installed, reserved)
+	}
+}
 
-		for _, spec := range installed.Commands {
-			existing, _, findErr := root.Find([]string{spec.Name})
-			taken := (findErr == nil && existing != nil && existing != root) || reserved[spec.Name]
-			if taken {
-				// Kept rather than printed: this runs while the tree is being built, before
-				// the flags are parsed and before there is a printer to write it with.
-				// [Deps.complete] flushes it once there is. A collision that was silently
-				// dropped would leave the user with an installed component whose command
-				// simply never appears, and nothing anywhere saying why.
-				deps.componentWarnings = append(deps.componentWarnings, fmt.Sprintf(
-					"the %s component declares a command called %q, which fft already has; ignoring it",
-					installed.Name, spec.Name))
-				continue
-			}
-			root.AddCommand(newComponentStub(deps, installed, spec))
+// addInstalledCommands adds a stub for each command the installed component
+// declares whose name is free.
+func addInstalledCommands(deps *Deps, root *cobra.Command, installed component.Component, reserved map[string]bool) {
+	for _, spec := range installed.Commands {
+		existing, _, findErr := root.Find([]string{spec.Name})
+		taken := (findErr == nil && existing != nil && existing != root) || reserved[spec.Name]
+		if taken {
+			// Kept rather than printed: this runs while the tree is being built, before
+			// the flags are parsed and before there is a printer to write it with.
+			// [Deps.complete] flushes it once there is. A collision that was silently
+			// dropped would leave the user with an installed component whose command
+			// simply never appears, and nothing anywhere saying why.
+			deps.componentWarnings = append(deps.componentWarnings, fmt.Sprintf(
+				"the %s component declares a command called %q, which fft already has; ignoring it",
+				installed.Name, spec.Name))
+			continue
 		}
+		root.AddCommand(newComponentStub(deps, installed, spec))
 	}
 }
 
