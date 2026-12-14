@@ -19,8 +19,10 @@ var _ = Describe("pubSubTransport", func() {
 	transport := newPubSubTransport("localhost:8085")
 
 	It("announces what it delivers, and where", func() {
+		// when
 		targets, status, err := transport.Hello()
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(targets).To(Equal([]string{targetGoogleCloudPubSub}))
 
@@ -30,15 +32,21 @@ var _ = Describe("pubSubTransport", func() {
 	})
 
 	It("labels a delivery with the project and the topic", func() {
+		// when
 		label, err := transport.Plan(map[string]any{
 			"type": targetGoogleCloudPubSub, "projectId": "acme", "topicId": "orders",
 		})
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(label).To(Equal("acme/orders"))
 	})
 
 	It("refuses a target that names no project and topic", func() {
+		// when
 		_, err := transport.Plan(map[string]any{"type": targetGoogleCloudPubSub, "projectId": "acme"})
+
+		// then
 		Expect(err).To(MatchError(ContainSubstring("no projectId and topicId")))
 	})
 })
