@@ -78,31 +78,31 @@ type Server struct {
 
 // New builds a server: it registers every operation in the spec, wires the store,
 // and preloads any seed data. It does not listen yet.
-func New(cfg Config) (*Server, error) {
-	ops := api.Operations()
-	store := NewStore(inferCollections(ops))
+func New(config Config) (*Server, error) {
+	operations := api.Operations()
+	store := NewStore(inferCollections(operations))
 
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
-	if cfg.Verbose {
-		app.Use(requestLogger(cfg.Log))
+	if config.Verbose {
+		app.Use(requestLogger(config.Log))
 	}
 	app.Use(permissiveAuth())
 
 	// Building the emitter may start transport child processes. From here on every
 	// error return must close them, or New hands the caller an error and leaves
 	// orphans behind — the caller never got a Server to call Close on.
-	events := newEventEmitter(cfg, store)
-	registerRoutes(app, ops, &handlers{store: store, events: events})
+	events := newEventEmitter(config, store)
+	registerRoutes(app, operations, &handlers{store: store, events: events})
 
-	if cfg.Seed != "" {
-		if err := seed(store, cfg.Seed); err != nil {
+	if config.Seed != "" {
+		if err := seed(store, config.Seed); err != nil {
 			_ = events.Close()
 			return nil, fmt.Errorf("seed the emulator: %w", err)
 		}
 	}
 
-	host := cmp.Or(cfg.Host, defaultHost)
-	return &Server{app: app, addr: net.JoinHostPort(host, strconv.Itoa(cfg.Port)), events: events}, nil
+	host := cmp.Or(config.Host, defaultHost)
+	return &Server{app: app, addr: net.JoinHostPort(host, strconv.Itoa(config.Port)), events: events}, nil
 }
 
 // TargetStatus is what the startup notice says about one subscription target type:
@@ -142,15 +142,15 @@ func (s *Server) Eventing() []TargetStatus {
 
 	out := make([]TargetStatus, 0, len(targets))
 	for _, target := range targets {
-		t, ok := s.events.transports[target]
+		registered, ok := s.events.transports[target]
 		if !ok {
 			out = append(out, TargetStatus{Target: target, Status: s.events.unavailableReason(target)})
 			continue
 		}
 
 		status := "delivering"
-		if d, ok := t.(describer); ok && d.describe() != "" {
-			status = d.describe()
+		if described, ok := registered.(describer); ok && described.describe() != "" {
+			status = described.describe()
 		}
 		out = append(out, TargetStatus{Target: target, Status: status, Live: true})
 	}
@@ -174,7 +174,7 @@ func (s *Server) Listen(ctx context.Context, ready func()) error {
 	// children running after Listen returned its error.
 	defer func() { _ = s.events.Close() }()
 
-	ln, err := net.Listen("tcp", s.addr)
+	listener, err := net.Listen("tcp", s.addr)
 	if err != nil {
 		return err
 	}
@@ -182,13 +182,13 @@ func (s *Server) Listen(ctx context.Context, ready func()) error {
 		ready()
 	}
 
-	errc := make(chan error, 1)
-	go func() { errc <- s.app.Listener(ln) }()
+	served := make(chan error, 1)
+	go func() { served <- s.app.Listener(listener) }()
 
 	select {
 	case <-ctx.Done():
 		return s.app.ShutdownWithTimeout(shutdownGrace)
-	case err := <-errc:
+	case err := <-served:
 		return err
 	}
 }

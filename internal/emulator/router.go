@@ -16,10 +16,10 @@ import (
 // A (method, path) already claimed is skipped rather than doubly registered: the
 // versionless upstream spec can grow two operationIds on one method+path, and the
 // first one registered is the one that answers.
-func registerRoutes(app *fiber.App, ops []api.Operation, h *handlers) {
+func registerRoutes(app *fiber.App, operations []api.Operation, endpoints *handlers) {
 	// The emulator's own admin route, outside /api so it cannot shadow or be shadowed
 	// by any spec operation. It triggers an event that no CRUD mutation would.
-	app.Post("/_emulator/emit", h.emit)
+	app.Post("/_emulator/emit", endpoints.emit)
 
 	seen := map[string]bool{}
 	add := func(method, path string, handler fiber.Handler) {
@@ -33,35 +33,35 @@ func registerRoutes(app *fiber.App, ops []api.Operation, h *handlers) {
 
 	var items []api.Operation
 
-	for _, op := range ops {
-		coll, _, kind := classify(op)
-		path := fiberPath(op.Path)
+	for _, operation := range operations {
+		collection, _, kind := classify(operation)
+		path := fiberPath(operation.Path)
 
 		switch kind {
 		case kindList:
-			add(op.Method, path, h.list(coll))
+			add(operation.Method, path, endpoints.list(collection))
 		case kindCreate:
-			add(op.Method, path, h.create(coll))
+			add(operation.Method, path, endpoints.create(collection))
 		case kindSearch:
-			add(op.Method, path, h.search(coll))
+			add(operation.Method, path, endpoints.search(collection))
 		case kindGet, kindUpdate, kindDelete:
-			items = append(items, op) // deferred to the second pass
+			items = append(items, operation) // deferred to the second pass
 		default:
-			add(op.Method, path, stateless([]byte(op.SampleResponse)))
+			add(operation.Method, path, stateless([]byte(operation.SampleResponse)))
 		}
 	}
 
-	for _, op := range items {
-		coll, idParam, kind := classify(op)
-		path := fiberPath(op.Path)
+	for _, operation := range items {
+		collection, idParam, kind := classify(operation)
+		path := fiberPath(operation.Path)
 
 		switch kind {
 		case kindGet:
-			add(op.Method, path, h.get(coll, idParam))
+			add(operation.Method, path, endpoints.get(collection, idParam))
 		case kindUpdate:
-			add(op.Method, path, h.update(coll, idParam, op.Method == "PATCH"))
+			add(operation.Method, path, endpoints.update(collection, idParam, operation.Method == "PATCH"))
 		case kindDelete:
-			add(op.Method, path, h.remove(coll, idParam))
+			add(operation.Method, path, endpoints.remove(collection, idParam))
 		}
 	}
 }

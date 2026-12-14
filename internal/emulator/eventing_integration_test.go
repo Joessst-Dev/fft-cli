@@ -20,60 +20,75 @@ import (
 
 var _ = Describe("emulator eventing over HTTP", func() {
 	var (
-		baseURL string
-		rec     *recordingTransport
+		baseURL  string
+		recorder *recordingTransport
 	)
 
 	BeforeEach(func() {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		Expect(err).NotTo(HaveOccurred())
 
-		rec = recordingPubSub()
-		srv, err := New(Config{transports: map[string]transport{targetGoogleCloudPubSub: rec}})
+		recorder = recordingPubSub()
+		server, err := New(Config{transports: map[string]transport{targetGoogleCloudPubSub: recorder}})
 		Expect(err).NotTo(HaveOccurred())
 
-		go func() { _ = srv.app.Listener(ln) }()
-		DeferCleanup(func() { _ = srv.app.Shutdown() })
+		go func() { _ = server.app.Listener(listener) }()
+		DeferCleanup(func() { _ = server.app.Shutdown() })
 
-		baseURL = "http://" + ln.Addr().String()
+		baseURL = "http://" + listener.Addr().String()
 		waitReady(baseURL)
 	})
 
 	It("publishes ORDER_CREATED when an order is created and a subscription matches", func() {
+		// given
 		registerPubSubSub(baseURL, "ORDER_CREATED", "local", "orders", nil)
+
+		// when
 		createOrder(baseURL, map[string]any{"tenantOrderId": "t"})
 
-		msgs := rec.messages()
-		Expect(msgs).To(HaveLen(1))
-		Expect(msgs[0].label).To(Equal("local/orders"))
+		// then
+		messages := recorder.messages()
+		Expect(messages).To(HaveLen(1))
+		Expect(messages[0].label).To(Equal("local/orders"))
 
-		var ev webHookEvent
-		Expect(json.Unmarshal(msgs[0].data, &ev)).To(Succeed())
-		Expect(ev.Event).To(Equal("ORDER_CREATED"))
-		Expect(ev.EventID).NotTo(BeEmpty())
+		var event webHookEvent
+		Expect(json.Unmarshal(messages[0].data, &event)).To(Succeed())
+		Expect(event.Event).To(Equal("ORDER_CREATED"))
+		Expect(event.EventID).NotTo(BeEmpty())
 	})
 
 	It("publishes nothing when no subscription is registered", func() {
+		// when
 		createOrder(baseURL, map[string]any{"tenantOrderId": "t"})
-		Expect(rec.count()).To(Equal(0))
+
+		// then
+		Expect(recorder.count()).To(Equal(0))
 	})
 
 	It("skips an event whose contexts the entity does not satisfy", func() {
+		// given
 		registerPubSubSub(baseURL, "ORDER_CREATED", "local", "orders", []any{
 			map[string]any{"type": "FACILITY", "values": []any{"BER-01"}},
 		})
+
+		// when
 		createOrder(baseURL, map[string]any{"tenantOrderId": "t"}) // references no facility
 
-		Expect(rec.count()).To(Equal(0))
+		// then
+		Expect(recorder.count()).To(Equal(0))
 	})
 
 	It("publishes a manually emitted event through /_emulator/emit", func() {
+		// given
 		registerPubSubSub(baseURL, "PICK_JOB_PICKING_COMMENCED", "local", "pick", nil)
 
+		// when
 		status, body := postJSON(baseURL, "/_emulator/emit", map[string]any{
 			"event":   "PICK_JOB_PICKING_COMMENCED",
 			"payload": map[string]any{"id": "pj1"},
 		})
+
+		// then
 		Expect(status).To(Equal(http.StatusOK))
 
 		var result struct {
@@ -84,22 +99,28 @@ var _ = Describe("emulator eventing over HTTP", func() {
 		Expect(result.Published).To(Equal(1))
 		Expect(result.Topics).To(ConsistOf("local/pick"))
 
-		Expect(rec.messages()).To(HaveLen(1))
-		Expect(rec.messages()[0].label).To(Equal("local/pick"))
+		Expect(recorder.messages()).To(HaveLen(1))
+		Expect(recorder.messages()[0].label).To(Equal("local/pick"))
 	})
 
 	It("rejects an emit with no event name", func() {
+		// when
 		status, _ := postJSON(baseURL, "/_emulator/emit", map[string]any{"payload": map[string]any{}})
+
+		// then
 		Expect(status).To(Equal(http.StatusBadRequest))
 	})
 
 	It("rejects an emit whose payload is not a JSON object", func() {
+		// when
 		status, _ := postJSON(baseURL, "/_emulator/emit", map[string]any{
 			"event":   "PICK_JOB_PICKING_COMMENCED",
 			"payload": []any{"not", "an", "object"},
 		})
+
+		// then
 		Expect(status).To(Equal(http.StatusBadRequest))
-		Expect(rec.count()).To(Equal(0))
+		Expect(recorder.count()).To(Equal(0))
 	})
 })
 
@@ -117,16 +138,16 @@ var _ = Describe("emulator webhook delivery", func() {
 	// suite must not make an outbound request. That path is covered in the unit specs.
 	start := func() {
 		GinkgoHelper()
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		Expect(err).NotTo(HaveOccurred())
 
-		srv, err := New(Config{})
+		server, err := New(Config{})
 		Expect(err).NotTo(HaveOccurred())
 
-		go func() { _ = srv.app.Listener(ln) }()
-		DeferCleanup(func() { _ = srv.app.Shutdown() })
+		go func() { _ = server.app.Listener(listener) }()
+		DeferCleanup(func() { _ = server.app.Shutdown() })
 
-		baseURL = "http://" + ln.Addr().String()
+		baseURL = "http://" + listener.Addr().String()
 		waitReady(baseURL)
 	}
 
@@ -138,31 +159,39 @@ var _ = Describe("emulator webhook delivery", func() {
 	})
 
 	It("POSTs the event envelope to a local callbackUrl", func() {
+		// given
 		start()
 		registerWebhookSub(baseURL, "ORDER_CREATED", callbacks.url,
 			[]any{map[string]any{"key": "X-Test", "value": "1"}})
+
+		// when
 		createOrder(baseURL, map[string]any{"tenantOrderId": "t"})
 
+		// then
 		calls := callbacks.calls()
 		Expect(calls).To(HaveLen(1))
 		Expect(calls[0].contentType).To(Equal("application/json"))
 		Expect(calls[0].testHeader).To(Equal("1"))
 
-		var ev webHookEvent
-		Expect(json.Unmarshal(calls[0].body, &ev)).To(Succeed())
-		Expect(ev.Event).To(Equal("ORDER_CREATED"))
-		Expect(ev.EventID).NotTo(BeEmpty())
-		Expect(string(ev.Payload)).To(ContainSubstring(`"tenantOrderId":"t"`))
+		var event webHookEvent
+		Expect(json.Unmarshal(calls[0].body, &event)).To(Succeed())
+		Expect(event.Event).To(Equal("ORDER_CREATED"))
+		Expect(event.EventID).NotTo(BeEmpty())
+		Expect(string(event.Payload)).To(ContainSubstring(`"tenantOrderId":"t"`))
 	})
 
 	It("refuses a callbackUrl outside the local network", func() {
+		// given
 		start()
 		registerWebhookSub(baseURL, "ORDER_CREATED", "https://example.com/hook", nil)
 
+		// when
 		status, body := postJSON(baseURL, "/_emulator/emit", map[string]any{
 			"event":   "ORDER_CREATED",
 			"payload": map[string]any{},
 		})
+
+		// then
 		Expect(status).To(Equal(http.StatusOK))
 
 		var result emitResult
@@ -176,13 +205,17 @@ var _ = Describe("emulator webhook delivery", func() {
 		// subscription→emit→deliver path does, which is what a real SSRF attempt would
 		// drive and what the by-name bypass slipped past.
 		func(callbackURL string) {
+			// given
 			start()
 			registerWebhookSub(baseURL, "ORDER_CREATED", callbackURL, nil)
 
+			// when
 			status, body := postJSON(baseURL, "/_emulator/emit", map[string]any{
 				"event":   "ORDER_CREATED",
 				"payload": map[string]any{},
 			})
+
+			// then
 			Expect(status).To(Equal(http.StatusOK))
 
 			var result emitResult
@@ -246,14 +279,14 @@ func registerWebhookSub(baseURL, event, callbackURL string, headers []any) {
 // own create handler, so the specs exercise the same path a user would.
 func registerPubSubSub(baseURL, event, projectID, topicID string, contexts []any) {
 	GinkgoHelper()
-	sub := map[string]any{
+	subscription := map[string]any{
 		"name":   event,
 		"event":  event,
 		"target": map[string]any{"type": "GOOGLE_CLOUD_PUB_SUB", "projectId": projectID, "topicId": topicID},
 	}
 	if contexts != nil {
-		sub["contexts"] = contexts
+		subscription["contexts"] = contexts
 	}
-	status, _ := postJSON(baseURL, "/api/subscriptions", sub)
+	status, _ := postJSON(baseURL, "/api/subscriptions", subscription)
 	Expect(status).To(Equal(http.StatusCreated))
 }

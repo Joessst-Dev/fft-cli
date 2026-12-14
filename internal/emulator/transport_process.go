@@ -97,13 +97,13 @@ type processTransport struct {
 // than a transport that is registered and fails later: the startup notice has to be
 // able to say whether a target type will be delivered, and "it started but we will
 // find out at the first event" is not an answer.
-func newProcessTransport(c component.Component, extra map[string]string, log io.Writer) (*processTransport, error) {
+func newProcessTransport(installed component.Component, extra map[string]string, log io.Writer) (*processTransport, error) {
 	// os.Environ, not nil: a transport is a headless component like any other and keeps
 	// the machine's environment — PATH, HOME, a proxy, the CA bundle — which a broker
 	// client reaches for. Environ strips the FFT_ namespace and puts back only what the
 	// (none) session allows, so the credential boundary still holds; what survives is
 	// the ambient configuration the in-process transport used to see for free.
-	env, err := component.Environ(os.Environ(), c, component.Command{Session: component.SessionNone}, component.EnvOptions{
+	env, err := component.Environ(os.Environ(), installed, component.Command{Session: component.SessionNone}, component.EnvOptions{
 		Extra: extra,
 	})
 	if err != nil {
@@ -115,42 +115,42 @@ func newProcessTransport(c component.Component, extra map[string]string, log io.
 	// closing its stdin, and this is only the backstop for a child that ignores that.
 	ctx, cancel := context.WithCancel(context.Background())
 
-	cmd := exec.CommandContext(ctx, c.ExecPath()) //nolint:gosec // a validated manifest inside the managed component root
-	cmd.Env = env
+	child := exec.CommandContext(ctx, installed.ExecPath()) //nolint:gosec // a validated manifest inside the managed component root
+	child.Env = env
 
-	// A grandchild that inherited the stdout pipe would otherwise keep cmd.Wait
+	// A grandchild that inherited the stdout pipe would otherwise keep child.Wait
 	// blocked long after the child itself was killed. WaitDelay closes the child's
 	// fds a bounded time after the context is cancelled, so shutdown cannot hang on a
 	// process the transport no longer controls.
-	cmd.WaitDelay = childGrace
+	child.WaitDelay = childGrace
 
-	stdin, err := cmd.StdinPipe()
+	stdin, err := child.StdinPipe()
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdout, err := child.StdoutPipe()
 	if err != nil {
 		cancel()
 		return nil, err
 	}
 	// The child's diagnostics land on the emulator's own stderr, prefixed with which
 	// transport said them. That is the whole of its logging: stdout is the protocol.
-	stderr := prefixWriter(log, c.Name+": ")
-	cmd.Stderr = stderr
+	stderr := prefixWriter(log, installed.Name+": ")
+	child.Stderr = stderr
 
-	if err := cmd.Start(); err != nil {
+	if err := child.Start(); err != nil {
 		cancel()
-		return nil, fmt.Errorf("start the %s transport: %w", c.Name, err)
+		return nil, fmt.Errorf("start the %s transport: %w", installed.Name, err)
 	}
 
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, 64<<10), transportproto.MaxFrame)
 
-	t := &processTransport{
-		name:    c.Name,
+	process := &processTransport{
+		name:    installed.Name,
 		log:     log,
-		cmd:     cmd,
+		cmd:     child,
 		in:      stdin,
 		out:     scanner,
 		enc:     json.NewEncoder(stdin),
@@ -159,32 +159,32 @@ func newProcessTransport(c component.Component, extra map[string]string, log io.
 		timeout: requestTimeout,
 	}
 
-	hello, err := t.do(transportproto.Request{Op: transportproto.OpHello})
+	hello, err := process.do(transportproto.Request{Op: transportproto.OpHello})
 	if err != nil {
-		_ = t.Close()
-		return nil, fmt.Errorf("greet the %s transport: %w", c.Name, err)
+		_ = process.Close()
+		return nil, fmt.Errorf("greet the %s transport: %w", installed.Name, err)
 	}
 	if !hello.OK {
-		_ = t.Close()
-		return nil, fmt.Errorf("the %s transport refused to start: %s", c.Name, hello.Reason)
+		_ = process.Close()
+		return nil, fmt.Errorf("the %s transport refused to start: %s", installed.Name, hello.Reason)
 	}
 
-	t.status, t.targets = hello.Status, hello.Targets
-	return t, nil
+	process.status, process.targets = hello.Status, hello.Targets
+	return process, nil
 }
 
 // plan asks the child to resolve a target.
 func (t *processTransport) plan(target map[string]any) (delivery, error) {
-	res, err := t.do(transportproto.Request{Op: transportproto.OpPlan, Target: target})
+	response, err := t.do(transportproto.Request{Op: transportproto.OpPlan, Target: target})
 	if err != nil {
 		return delivery{}, err
 	}
-	if !res.OK {
-		return delivery{}, errors.New(res.Reason)
+	if !response.OK {
+		return delivery{}, errors.New(response.Reason)
 	}
 
 	return delivery{
-		label: res.Label,
+		label: response.Label,
 		send: func(ctx context.Context, event string, data []byte) error {
 			// Honour the emitter's shared fan-out deadline *before* starting a round trip,
 			// not by killing the child. Deliveries to one target serialize under the
@@ -226,7 +226,7 @@ func (t *processTransport) describe() string { return t.status }
 
 // do sends one request and reads its response, bounded by the transport's own
 // per-request timer.
-func (t *processTransport) do(req transportproto.Request) (transportproto.Response, error) {
+func (t *processTransport) do(request transportproto.Request) (transportproto.Response, error) {
 	// Read before mu, because fail sets it while a wedged do still holds mu — this is
 	// how a delivery to an already-killed child gets errClosed rather than blocking on
 	// a lock the dying call still owns.
@@ -242,7 +242,7 @@ func (t *processTransport) do(req transportproto.Request) (transportproto.Respon
 	}
 
 	t.nextID++
-	req.ID = t.nextID
+	request.ID = t.nextID
 
 	// A child that stops answering must not hold the lock — and with it every other
 	// delivery — for longer than the per-request timer. It closes the pipes, which is
@@ -258,7 +258,7 @@ func (t *processTransport) do(req transportproto.Request) (transportproto.Respon
 		}
 	}()
 
-	if err := t.enc.Encode(req); err != nil {
+	if err := t.enc.Encode(request); err != nil {
 		t.fail(err)
 		return transportproto.Response{}, fmt.Errorf("ask the %s transport: %w", t.name, err)
 	}
@@ -274,18 +274,18 @@ func (t *processTransport) do(req transportproto.Request) (transportproto.Respon
 		return transportproto.Response{}, fmt.Errorf("read from the %s transport: %w", t.name, err)
 	}
 
-	var res transportproto.Response
-	if err := json.Unmarshal(t.out.Bytes(), &res); err != nil {
+	var response transportproto.Response
+	if err := json.Unmarshal(t.out.Bytes(), &response); err != nil {
 		// The stream is out of step and there is no way back to a frame boundary, so the
 		// transport is finished rather than merely unlucky.
 		t.fail(err)
 		return transportproto.Response{}, fmt.Errorf("decode the %s transport's answer: %w", t.name, err)
 	}
-	if res.ID != req.ID {
-		t.fail(fmt.Errorf("answered request %d with %d", req.ID, res.ID))
+	if response.ID != request.ID {
+		t.fail(fmt.Errorf("answered request %d with %d", request.ID, response.ID))
 		return transportproto.Response{}, fmt.Errorf("the %s transport answered the wrong request", t.name)
 	}
-	return res, nil
+	return response, nil
 }
 
 // fail marks a child that has stopped speaking the protocol dead and kills it.
@@ -344,11 +344,11 @@ const maxLogLine = 64 << 10
 
 // prefixWriter tags every line a child logs with which transport wrote it, so one
 // emulator's stderr with three transports on it is still readable.
-func prefixWriter(w io.Writer, prefix string) *linePrefixer {
-	if w == nil {
-		w = io.Discard
+func prefixWriter(out io.Writer, prefix string) *linePrefixer {
+	if out == nil {
+		out = io.Discard
 	}
-	return &linePrefixer{w: w, prefix: prefix}
+	return &linePrefixer{w: out, prefix: prefix}
 }
 
 type linePrefixer struct {
@@ -362,27 +362,34 @@ type linePrefixer struct {
 // than wherever the pipe happened to split. A line longer than [maxLogLine] is
 // flushed without waiting for its newline, so a child logging unbounded output cannot
 // grow the buffer without limit.
-func (p *linePrefixer) Write(b []byte) (int, error) {
+func (p *linePrefixer) Write(data []byte) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	p.buf = append(p.buf, b...)
+	p.buf = append(p.buf, data...)
 	for {
 		i := bytes.IndexByte(p.buf, '\n')
 		if i < 0 {
-			if len(p.buf) >= maxLogLine {
-				if _, err := fmt.Fprintf(p.w, "%s%s\n", p.prefix, p.buf); err != nil {
-					return len(b), err
-				}
-				p.buf = p.buf[:0]
-			}
-			return len(b), nil
+			return len(data), p.flushLong()
 		}
 		if _, err := fmt.Fprintf(p.w, "%s%s\n", p.prefix, p.buf[:i]); err != nil {
-			return len(b), err
+			return len(data), err
 		}
 		p.buf = p.buf[i+1:]
 	}
+}
+
+// flushLong writes out a partial line that has reached [maxLogLine], so the buffer
+// cannot grow without bound. The caller holds mu.
+func (p *linePrefixer) flushLong() error {
+	if len(p.buf) < maxLogLine {
+		return nil
+	}
+	if _, err := fmt.Fprintf(p.w, "%s%s\n", p.prefix, p.buf); err != nil {
+		return err
+	}
+	p.buf = p.buf[:0]
+	return nil
 }
 
 // flush writes whatever partial line is left, prefixed. A child's last log before it

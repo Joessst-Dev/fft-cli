@@ -64,8 +64,8 @@ func paginateCursor(all []entityDoc, after string, size int, withTotal bool) (cu
 		page.endCursor = encodeCursor(end)
 	}
 	if withTotal {
-		t := len(all)
-		page.total = &t
+		total := len(all)
+		page.total = &total
 	}
 	return page, nil
 }
@@ -76,31 +76,36 @@ func paginateCursor(all []entityDoc, after string, size int, withTotal bool) (cu
 func paginateAfterID(all []entityDoc, startAfterID string, size int) []entityDoc {
 	start := 0
 	if startAfterID != "" {
-		for i, doc := range all {
-			if idOf(doc) == startAfterID {
-				start = i + 1
-				break
-			}
-		}
+		start = indexAfter(all, startAfterID)
 	}
 	return all[start:min(start+size, len(all))]
+}
+
+// indexAfter is the index just past the entity with id, or 0 when no entity has it.
+func indexAfter(all []entityDoc, id string) int {
+	for i, doc := range all {
+		if idOf(doc) == id {
+			return i + 1
+		}
+	}
+	return 0
 }
 
 func encodeCursor(offset int) string {
 	return base64.StdEncoding.EncodeToString([]byte(strconv.Itoa(offset)))
 }
 
-func decodeCursor(s string) (int, error) {
-	if s == "" {
+func decodeCursor(cursor string) (int, error) {
+	if cursor == "" {
 		return 0, nil
 	}
-	raw, err := base64.StdEncoding.DecodeString(s)
+	raw, err := base64.StdEncoding.DecodeString(cursor)
 	if err != nil {
-		return 0, fmt.Errorf("undecodable cursor %q", s)
+		return 0, fmt.Errorf("undecodable cursor %q", cursor)
 	}
-	n, err := strconv.Atoi(string(raw))
-	if err != nil || n < 0 {
-		return 0, fmt.Errorf("invalid cursor %q", s)
+	offset, err := strconv.Atoi(string(raw))
+	if err != nil || offset < 0 {
+		return 0, fmt.Errorf("invalid cursor %q", cursor)
 	}
-	return n, nil
+	return offset, nil
 }

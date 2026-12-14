@@ -14,12 +14,13 @@ var _ = Describe("the create handler", func() {
 	// answers Insufficient Storage rather than growing without bound. The store is
 	// filled directly, so it costs no HTTP round trips.
 	It("answers 507 when the collection is at its cap", func() {
+		// given
 		store := NewStore(map[string]collectionMeta{})
-		c := store.collection("orders")
+		collection := store.collection("orders")
 		for i := range maxEntitiesPerCollection {
 			id := synthID(i + 1)
-			c.byID[id] = entityDoc{defaultIDField: id}
-			c.order = append(c.order, id)
+			collection.byID[id] = entityDoc{defaultIDField: id}
+			collection.order = append(collection.order, id)
 		}
 
 		events := newEventEmitter(Config{}, store)
@@ -28,11 +29,14 @@ var _ = Describe("the create handler", func() {
 		app := fiber.New(fiber.Config{DisableStartupMessage: true})
 		app.Post("/api/orders", (&handlers{store: store, events: events}).create("orders"))
 
-		req := httptest.NewRequest("POST", "/api/orders", strings.NewReader(`{"tenantOrderId":"x"}`))
-		req.Header.Set("Content-Type", "application/json")
+		request := httptest.NewRequest("POST", "/api/orders", strings.NewReader(`{"tenantOrderId":"x"}`))
+		request.Header.Set("Content-Type", "application/json")
 
-		resp, err := app.Test(req)
+		// when
+		response, err := app.Test(request)
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(resp.StatusCode).To(Equal(fiber.StatusInsufficientStorage))
+		Expect(response.StatusCode).To(Equal(fiber.StatusInsufficientStorage))
 	})
 })
