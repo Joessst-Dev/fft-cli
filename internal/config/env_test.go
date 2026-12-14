@@ -16,8 +16,8 @@ var _ = Describe("FromEnv", func() {
 	var env map[string]string
 
 	lookup := func(name string) (string, bool) {
-		v, ok := env[name]
-		return v, ok
+		value, ok := env[name]
+		return value, ok
 	}
 
 	// fromEnv is the two-value shape these specs read against: they assert what a
@@ -25,9 +25,9 @@ var _ = Describe("FromEnv", func() {
 	// concern exercised on its own below.
 	fromEnv := func() (config.Project, bool) {
 		GinkgoHelper()
-		p, ok, err := config.FromEnv(lookup)
+		project, ok, err := config.FromEnv(lookup)
 		Expect(err).NotTo(HaveOccurred())
-		return p, ok
+		return project, ok
 	}
 
 	BeforeEach(func() {
@@ -41,41 +41,49 @@ var _ = Describe("FromEnv", func() {
 
 	When("the base URL, API key, email and a password are all set", func() {
 		It("synthesizes an ephemeral project", func() {
-			p, ok := fromEnv()
+			// when
+			project, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeTrue())
-			Expect(p.Name).To(Equal(config.EphemeralName))
-			Expect(p.Ephemeral).To(BeTrue())
-			Expect(p.BaseURL).To(Equal("https://acme.api.fulfillmenttools.com"))
-			Expect(p.FirebaseAPIKey).To(Equal("AIzaSyExample"))
-			Expect(p.Email).To(Equal("bot@ocff-acme-staging.com"))
+			Expect(project.Name).To(Equal(config.EphemeralName))
+			Expect(project.Ephemeral).To(BeTrue())
+			Expect(project.BaseURL).To(Equal("https://acme.api.fulfillmenttools.com"))
+			Expect(project.FirebaseAPIKey).To(Equal("AIzaSyExample"))
+			Expect(project.Email).To(Equal("bot@ocff-acme-staging.com"))
 		})
 
 		It("carries the descriptive fields through when they are set", func() {
+			// given
 			env[config.EnvProjectID] = "acme"
 			env[config.EnvEnvironment] = "staging"
 			env[config.EnvTenant] = "acme-tenant"
 			env[config.EnvUsername] = "bot"
 
-			p, ok := fromEnv()
+			// when
+			project, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeTrue())
-			Expect(p.ProjectID).To(Equal("acme"))
-			Expect(p.Environment).To(Equal("staging"))
-			Expect(p.Tenant).To(Equal("acme-tenant"))
-			Expect(p.Username).To(Equal("bot"))
+			Expect(project.ProjectID).To(Equal("acme"))
+			Expect(project.Environment).To(Equal("staging"))
+			Expect(project.Tenant).To(Equal("acme-tenant"))
+			Expect(project.Username).To(Equal("bot"))
 		})
 	})
 
 	When("an id token is supplied instead of a password", func() {
 		It("still synthesizes a project, because a token is a credential too", func() {
+			// given
 			delete(env, config.EnvPassword)
 			env[config.EnvIDToken] = "eyJhbGciOi..."
 
-			p, ok := fromEnv()
+			// when
+			project, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeTrue())
-			Expect(p.Ephemeral).To(BeTrue())
+			Expect(project.Ephemeral).To(BeTrue())
 		})
 	})
 
@@ -90,28 +98,36 @@ var _ = Describe("FromEnv", func() {
 		})
 
 		It("synthesizes an ephemeral project with no key and no email", func() {
-			p, ok := fromEnv()
+			// when
+			project, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeTrue())
-			Expect(p.Ephemeral).To(BeTrue())
-			Expect(p.BaseURL).To(Equal("https://acme.api.fulfillmenttools.com"))
-			Expect(p.FirebaseAPIKey).To(BeEmpty())
-			Expect(p.Email).To(BeEmpty())
+			Expect(project.Ephemeral).To(BeTrue())
+			Expect(project.BaseURL).To(Equal("https://acme.api.fulfillmenttools.com"))
+			Expect(project.FirebaseAPIKey).To(BeEmpty())
+			Expect(project.Email).To(BeEmpty())
 		})
 
 		It("still refuses a base URL that would send the token in the clear", func() {
+			// given
 			env[config.EnvBaseURL] = "http://acme.api.fulfillmenttools.com"
 
+			// when
 			_, _, err := config.FromEnv(lookup)
 
+			// then
 			Expect(err).To(HaveOccurred())
 		})
 
 		It("is ignored without a base URL", func() {
+			// given
 			delete(env, config.EnvBaseURL)
 
+			// when
 			_, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeFalse())
 		})
 	})
@@ -121,16 +137,19 @@ var _ = Describe("FromEnv", func() {
 		// no password is set: otherwise this set is synthesized as token-only and then
 		// signed in with a blank password, failing on an empty Firebase key.
 		It("is token-only, and the secret store sees no password", func() {
+			// given
 			env = map[string]string{
 				config.EnvBaseURL:  "https://acme.api.fulfillmenttools.com",
 				config.EnvPassword: "  ",
 				config.EnvIDToken:  "eyJhbGciOi...",
 			}
 
+			// when
 			_, ok := fromEnv()
-			Expect(ok).To(BeTrue())
-
 			_, err := secrets.NewEnv(lookup).Get(secrets.Key("env", secrets.KindPassword))
+
+			// then
+			Expect(ok).To(BeTrue())
 			Expect(err).To(MatchError(secrets.ErrNotFound))
 		})
 	})
@@ -147,16 +166,21 @@ var _ = Describe("FromEnv", func() {
 		})
 
 		It("is ignored while the API key and email are missing", func() {
+			// when
 			_, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeFalse())
 		})
 
 		It("is ignored while only the email is missing", func() {
+			// given
 			env[config.EnvFirebaseAPIKey] = "AIzaSyExample"
 
+			// when
 			_, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeFalse())
 		})
 	})
@@ -166,10 +190,13 @@ var _ = Describe("FromEnv", func() {
 		// job ends up running against the wrong tenant. Better to have no project
 		// and fail loudly.
 		func(missing string) {
+			// given
 			delete(env, missing)
 
+			// when
 			_, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeFalse())
 		},
 		Entry("without a base URL", config.EnvBaseURL),
@@ -180,10 +207,13 @@ var _ = Describe("FromEnv", func() {
 
 	When("a required variable is set but empty", func() {
 		It("is treated as absent", func() {
+			// given
 			env[config.EnvEmail] = "   "
 
+			// when
 			_, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeFalse())
 		})
 	})
@@ -200,73 +230,93 @@ var _ = Describe("FromEnv", func() {
 		})
 
 		It("builds the email from them", func() {
+			// given
 			env[config.EnvEnvironment] = "staging"
 
-			p, ok := fromEnv()
+			// when
+			project, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeTrue())
-			Expect(p.Email).To(Equal("bot@ocff-acme-staging.com"))
+			Expect(project.Email).To(Equal("bot@ocff-acme-staging.com"))
 		})
 
 		It("accepts FFT_ENV as the alias of FFT_ENVIRONMENT, matching the --env flag", func() {
+			// given
 			env[config.EnvEnv] = "staging"
 
-			p, ok := fromEnv()
+			// when
+			project, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeTrue())
-			Expect(p.Environment).To(Equal("staging"))
-			Expect(p.Email).To(Equal("bot@ocff-acme-staging.com"))
+			Expect(project.Environment).To(Equal("staging"))
+			Expect(project.Email).To(Equal("bot@ocff-acme-staging.com"))
 		})
 
 		It("prefers the explicit FFT_ENVIRONMENT when both are set", func() {
+			// given
 			env[config.EnvEnvironment] = "prod"
 			env[config.EnvEnv] = "staging"
 
-			p, ok := fromEnv()
+			// when
+			project, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeTrue())
-			Expect(p.Environment).To(Equal("prod"))
+			Expect(project.Environment).To(Equal("prod"))
 		})
 
 		It("still refuses when the environment is missing, rather than inventing an address", func() {
+			// when
 			_, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeFalse())
 		})
 	})
 
 	When("an email is given as well as a username", func() {
 		It("uses the email verbatim: some tenants sign in with a corporate address", func() {
+			// given
 			env[config.EnvEmail] = "someone@acme.com"
 			env[config.EnvUsername] = "bot"
 			env[config.EnvProjectID] = "acme"
 			env[config.EnvEnv] = "staging"
 
-			p, ok := fromEnv()
+			// when
+			project, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeTrue())
-			Expect(p.Email).To(Equal("someone@acme.com"))
+			Expect(project.Email).To(Equal("someone@acme.com"))
 		})
 	})
 
 	When("nothing is set at all", func() {
 		It("reports no ephemeral project", func() {
+			// given
 			env = nil
 
+			// when
 			_, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeFalse())
 		})
 	})
 
 	When("FFT_READ_ONLY is set", func() {
 		It("marks the ephemeral project read-only", func() {
+			// given
 			env[config.EnvReadOnly] = "1"
 
-			p, ok := fromEnv()
+			// when
+			project, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeTrue())
-			Expect(p.ReadOnly).To(BeTrue())
+			Expect(project.ReadOnly).To(BeTrue())
 		})
 
 		// The variable is a policy, not a credential. If it were part of the
@@ -274,29 +324,37 @@ var _ = Describe("FromEnv", func() {
 		// variable would conjure a project with no base URL and no way to sign in —
 		// and fft would stop reading the config file it should have used.
 		It("does not on its own synthesize a project", func() {
+			// given
 			env = map[string]string{config.EnvReadOnly: "1"}
 
+			// when
 			_, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeFalse())
 		})
 	})
 
 	It("leaves a project writable when FFT_READ_ONLY is absent", func() {
-		p, ok := fromEnv()
+		// when
+		project, ok := fromEnv()
 
+		// then
 		Expect(ok).To(BeTrue())
-		Expect(p.ReadOnly).To(BeFalse())
+		Expect(project.ReadOnly).To(BeFalse())
 	})
 
 	When("the base URL is well-formed but not canonical", func() {
 		It("normalizes it, exactly as `fft project add` does", func() {
+			// given
 			env[config.EnvBaseURL] = "acme.api.fulfillmenttools.com/"
 
-			p, ok := fromEnv()
+			// when
+			project, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeTrue())
-			Expect(p.BaseURL).To(Equal("https://acme.api.fulfillmenttools.com"))
+			Expect(project.BaseURL).To(Equal("https://acme.api.fulfillmenttools.com"))
 		})
 	})
 
@@ -304,35 +362,44 @@ var _ = Describe("FromEnv", func() {
 		// The guard `fft project add` applies must apply here too — this is the CI
 		// path, where a mistyped FFT_BASE_URL is exactly how a token leaks.
 		It("refuses plain http to a real tenant with an error, not a silent fall-back", func() {
+			// given
 			env[config.EnvBaseURL] = "http://acme.api.fulfillmenttools.com"
 
-			p, ok, err := config.FromEnv(lookup)
+			// when
+			project, ok, err := config.FromEnv(lookup)
 
+			// then
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(config.EnvBaseURL))
 			Expect(ok).To(BeFalse())
-			Expect(p).To(Equal(config.Project{}))
+			Expect(project).To(Equal(config.Project{}))
 		})
 
 		It("still allows http to localhost, for a mock server", func() {
+			// given
 			env[config.EnvBaseURL] = "http://localhost:8080"
 
-			p, ok := fromEnv()
+			// when
+			project, ok := fromEnv()
 
+			// then
 			Expect(ok).To(BeTrue())
-			Expect(p.BaseURL).To(Equal("http://localhost:8080"))
+			Expect(project.BaseURL).To(Equal("http://localhost:8080"))
 		})
 	})
 
 	When("an incomplete set carries a bad base URL", func() {
 		It("is still just ignored, not turned into an error", func() {
+			// given
 			// A stray FFT_BASE_URL in a shell that was never going to run headless
 			// must not fail a command that would have used the config file.
 			env[config.EnvBaseURL] = "http://acme.api.fulfillmenttools.com"
 			delete(env, config.EnvPassword)
 
+			// when
 			_, ok, err := config.FromEnv(lookup)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeFalse())
 		})
@@ -354,7 +421,11 @@ var _ = Describe("ReadOnlyFromEnv", func() {
 	// switching the guardrail off — means yes.
 	DescribeTable("saying no",
 		func(value string) {
-			Expect(config.ReadOnlyFromEnv(lookup(value))).To(BeFalse())
+			// when
+			readOnly := config.ReadOnlyFromEnv(lookup(value))
+
+			// then
+			Expect(readOnly).To(BeFalse())
 		},
 		Entry("empty", ""),
 		Entry("zero", "0"),
@@ -368,7 +439,11 @@ var _ = Describe("ReadOnlyFromEnv", func() {
 
 	DescribeTable("saying yes",
 		func(value string) {
-			Expect(config.ReadOnlyFromEnv(lookup(value))).To(BeTrue())
+			// when
+			readOnly := config.ReadOnlyFromEnv(lookup(value))
+
+			// then
+			Expect(readOnly).To(BeTrue())
 		},
 		Entry("one", "1"),
 		Entry("true", "true"),
@@ -380,7 +455,11 @@ var _ = Describe("ReadOnlyFromEnv", func() {
 	)
 
 	It("is false when the variable is not set", func() {
-		Expect(config.ReadOnlyFromEnv(func(string) (string, bool) { return "", false })).To(BeFalse())
+		// when
+		readOnly := config.ReadOnlyFromEnv(func(string) (string, bool) { return "", false })
+
+		// then
+		Expect(readOnly).To(BeFalse())
 	})
 })
 
@@ -396,7 +475,10 @@ var _ = Describe("HistoryFromEnv", func() {
 
 	DescribeTable("switching it on",
 		func(value string) {
+			// when
 			enabled, set := config.HistoryFromEnv(lookup(value))
+
+			// then
 			Expect(set).To(BeTrue())
 			Expect(enabled).To(BeTrue())
 		},
@@ -411,7 +493,10 @@ var _ = Describe("HistoryFromEnv", func() {
 	// not a yes is a no.
 	DescribeTable("switching it off",
 		func(value string) {
+			// when
 			enabled, set := config.HistoryFromEnv(lookup(value))
+
+			// then
 			Expect(set).To(BeTrue())
 			Expect(enabled).To(BeFalse())
 		},
@@ -422,10 +507,12 @@ var _ = Describe("HistoryFromEnv", func() {
 	)
 
 	It("leaves the decision to the rest of fft when the variable is unset or empty", func() {
-		_, set := config.HistoryFromEnv(func(string) (string, bool) { return "", false })
-		Expect(set).To(BeFalse())
+		// when
+		_, setWhenUnset := config.HistoryFromEnv(func(string) (string, bool) { return "", false })
+		_, setWhenEmpty := config.HistoryFromEnv(lookup(""))
 
-		_, set = config.HistoryFromEnv(lookup(""))
-		Expect(set).To(BeFalse())
+		// then
+		Expect(setWhenUnset).To(BeFalse())
+		Expect(setWhenEmpty).To(BeFalse())
 	})
 })

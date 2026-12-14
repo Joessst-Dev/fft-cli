@@ -32,44 +32,44 @@ func NormalizeBaseURL(raw string) (string, error) {
 		raw = "https://" + raw
 	}
 
-	u, err := url.Parse(raw)
+	parsed, err := url.Parse(raw)
 	if err != nil {
 		return "", fmt.Errorf("parse the base URL %q: %w", raw, err)
 	}
 
 	// Userinfo (user:pass@host) has no place in an API root, and it is rejected
 	// *first*: a password carried there must not be echoed by the scheme/host/query
-	// errors below, none of which redact — and this error itself uses u.Redacted(),
+	// errors below, none of which redact — and this error itself uses parsed.Redacted(),
 	// which masks the password, so the very check that stops the leak does not cause
 	// one. This path matters here because FromEnv now routes a CI-supplied
 	// FFT_BASE_URL through this function, and config errors reach the terminal
 	// unredacted, unlike internal/auth's.
-	if u.User != nil {
-		return "", fmt.Errorf("the base URL %q carries credentials in user:pass@ form: give the API root without them", u.Redacted())
+	if parsed.User != nil {
+		return "", fmt.Errorf("the base URL %q carries credentials in user:pass@ form: give the API root without them", parsed.Redacted())
 	}
 
-	switch u.Scheme {
+	switch parsed.Scheme {
 	case "https":
 	case "http":
-		if !IsLoopbackHost(u.Hostname()) {
+		if !IsLoopbackHost(parsed.Hostname()) {
 			return "", fmt.Errorf("the base URL %q uses http: fft would send your bearer token in the clear (http is allowed only for localhost)", raw)
 		}
 	default:
-		return "", fmt.Errorf("the base URL %q uses scheme %q: want https", raw, u.Scheme)
+		return "", fmt.Errorf("the base URL %q uses scheme %q: want https", raw, parsed.Scheme)
 	}
 
-	if u.Host == "" {
+	if parsed.Host == "" {
 		return "", fmt.Errorf("the base URL %q has no host", raw)
 	}
 
 	// Query strings and fragments on an API root are always a paste accident,
 	// and silently keeping them would corrupt every request built from it.
-	if u.RawQuery != "" || u.Fragment != "" {
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
 		return "", fmt.Errorf("the base URL %q has a query or fragment: give the API root only, for example https://acme.api.fulfillmenttools.com", raw)
 	}
 
-	u.Path = strings.TrimSuffix(u.Path, "/")
-	return u.String(), nil
+	parsed.Path = strings.TrimSuffix(parsed.Path, "/")
+	return parsed.String(), nil
 }
 
 // IsLoopbackHost reports whether host is this machine: "localhost" or a loopback
