@@ -25,15 +25,15 @@ const (
 )
 
 func excludedSchemas() []string {
-	var cfg struct {
+	var codegenConfig struct {
 		OutputOptions struct {
 			ExcludeSchemas []string `yaml:"exclude-schemas"`
 		} `yaml:"output-options"`
 	}
 	data, err := os.ReadFile(codegenConfigPath)
 	Expect(err).NotTo(HaveOccurred())
-	Expect(yaml.Unmarshal(data, &cfg)).To(Succeed())
-	return cfg.OutputOptions.ExcludeSchemas
+	Expect(yaml.Unmarshal(data, &codegenConfig)).To(Succeed())
+	return codegenConfig.OutputOptions.ExcludeSchemas
 }
 
 var _ = Describe("exclude-schemas", func() {
@@ -41,15 +41,18 @@ var _ = Describe("exclude-schemas", func() {
 	// names are distinct enough that a substring match also catches the inline
 	// enum children a root drags along (AuditedEntityTypeEnumFilter → ...Eq/In/NotEq).
 	It("keeps the excluded schemas out of the generated client", func() {
+		// given
 		schemas := excludedSchemas()
 		Expect(schemas).NotTo(BeEmpty(), "exclude-schemas is empty; this guard would pass vacuously")
 
-		gen, err := os.ReadFile(generatedPath)
-		Expect(err).NotTo(HaveOccurred())
-		src := string(gen)
+		// when
+		generatedBytes, err := os.ReadFile(generatedPath)
+		generated := string(generatedBytes)
 
+		// then
+		Expect(err).NotTo(HaveOccurred())
 		for _, name := range schemas {
-			Expect(src).NotTo(ContainSubstring(name),
+			Expect(generated).NotTo(ContainSubstring(name),
 				"%q is in exclude-schemas but still appears in %s — the prune workaround has "+
 					"stopped working (oapi-codegen upgrade, or the schema was renamed upstream)", name, generatedPath)
 		}
@@ -59,6 +62,7 @@ var _ = Describe("exclude-schemas", func() {
 	// this entry silently no-ops while the *renamed* schema leaks back in unnamed.
 	// Turn that into a failure so the rename is noticed and the list re-checked.
 	It("names only schemas the spec still defines", func() {
+		// given
 		var spec struct {
 			Components struct {
 				Schemas map[string]yaml.Node `yaml:"schemas"`
@@ -68,7 +72,11 @@ var _ = Describe("exclude-schemas", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(yaml.Unmarshal(data, &spec)).To(Succeed())
 
-		for _, name := range excludedSchemas() {
+		// when
+		schemas := excludedSchemas()
+
+		// then
+		for _, name := range schemas {
 			_, ok := spec.Components.Schemas[name]
 			Expect(ok).To(BeTrue(),
 				"exclude-schemas names %q, which the spec no longer defines. It was likely renamed "+
