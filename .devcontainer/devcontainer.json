@@ -12,7 +12,7 @@
   "features": {
     // Must match .nvmrc: changesets (root package.json) and the VitePress docs site
     // (docs/package.json) are both run on that Node in CI.
-    "ghcr.io/devcontainers/features/node:1": {
+    "ghcr.io/devcontainers/features/node:2": {
       "version": "24"
     },
     "ghcr.io/devcontainers/features/github-cli:1": {}
