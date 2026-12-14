@@ -27,31 +27,27 @@ const (
 
 // ReachTo lists every connection from an online source whose target could be
 // the facility at i — it names it, or it is a wildcard of its type — and
-// whether it leads there for p, with the reason. It is the question behind
+// whether it leads there for profile, with the reason. It is the question behind
 // every no-source and peer-coverage finding: which connection should reach this
 // store, and which context entry stops it?
-func (n *Network) ReachTo(i int, p Profile, roles Roles) []ReachRow {
-	f := n.Facility(i)
+func (n *Network) ReachTo(i int, profile Profile, roles Roles) []ReachRow {
+	facility := n.Facility(i)
 	var out []ReachRow
-	for k := range n.snap.Edges {
-		e := &n.snap.Edges[k]
-		src, ok := n.refs[e.Source]
-		if !ok || src == i || e.Target.Type == TypeCustomer {
+	for edgeIndex := range n.snap.Edges {
+		edge := &n.snap.Edges[edgeIndex]
+		source, ok := n.refs[edge.Source]
+		if !ok || source == i || edge.Target.Type == TypeCustomer {
 			continue
 		}
-		kind, ok := roles.kind(src)
+		kind, ok := roles.kind(source)
 		if !ok {
 			continue
 		}
-		if ref := e.Target.FacilityRef; ref != "" {
-			if j, ok := n.refs[ref]; !ok || j != i {
-				continue
-			}
-		} else if e.Target.Type != f.Type {
+		if !n.mayTarget(edge, i, facility.Type) {
 			continue
 		}
 
-		why := n.Explain(e, i, p)
+		why := n.Explain(edge, i, profile)
 		result := ResultExcluded
 		switch {
 		case why.Conditional:
@@ -59,17 +55,27 @@ func (n *Network) ReachTo(i int, p Profile, roles Roles) []ReachRow {
 		case why.Applies:
 			result = ResultApplies
 		}
-		out = append(out, ReachRow{Connection: e.ID, Source: n.Facility(src).Label(), Kind: kind,
-			Result: result, Entry: why.Entry, Reason: why.Why, Transit: e.Transit})
+		out = append(out, ReachRow{Connection: edge.ID, Source: n.Facility(source).Label(), Kind: kind,
+			Result: result, Entry: why.Entry, Reason: why.Why, Transit: edge.Transit})
 	}
 
 	rank := map[string]int{ResultApplies: 0, ResultConditional: 1, ResultExcluded: 2}
 	kinds := map[Kind]int{KindHub: 0, KindSupplier: 1, KindStore: 2}
-	slices.SortFunc(out, func(a, b ReachRow) int {
-		return cmp.Or(cmp.Compare(rank[a.Result], rank[b.Result]), cmp.Compare(kinds[a.Kind], kinds[b.Kind]),
-			strings.Compare(a.Source, b.Source), strings.Compare(a.Connection, b.Connection))
+	slices.SortFunc(out, func(left, right ReachRow) int {
+		return cmp.Or(cmp.Compare(rank[left.Result], rank[right.Result]), cmp.Compare(kinds[left.Kind], kinds[right.Kind]),
+			strings.Compare(left.Source, right.Source), strings.Compare(left.Connection, right.Connection))
 	})
 	return out
+}
+
+// mayTarget reports whether edge's target could be the facility at i, of type
+// facilityType: it names it, or it is a wildcard of its type.
+func (n *Network) mayTarget(edge *Edge, i int, facilityType string) bool {
+	if ref := edge.Target.FacilityRef; ref != "" {
+		j, ok := n.refs[ref]
+		return ok && j == i
+	}
+	return edge.Target.Type == facilityType
 }
 
 // Locate finds a facility by tenant id, platform id or URN.
@@ -123,27 +129,27 @@ type extreme struct {
 	n          int // 0: empty, 1: val only, 2: both
 }
 
-func (x *extreme) add(v float64, src int, better func(a, b float64) bool) {
+func (x *extreme) add(value float64, source int, better func(left, right float64) bool) {
 	switch {
 	case x.n == 0:
-		*x = extreme{src: src, val: v, n: 1}
-	case src == x.src:
-		if better(v, x.val) {
-			x.val = v
+		*x = extreme{src: source, val: value, n: 1}
+	case source == x.src:
+		if better(value, x.val) {
+			x.val = value
 		}
-	case better(v, x.val):
-		x.other, x.val, x.src, x.n = x.val, v, src, 2
-	case x.n == 1 || better(v, x.other):
-		x.other, x.n = v, 2
+	case better(value, x.val):
+		x.other, x.val, x.src, x.n = x.val, value, source, 2
+	case x.n == 1 || better(value, x.other):
+		x.other, x.n = value, 2
 	}
 }
 
-// without is the best value among the sources other than src.
-func (x extreme) without(src int) (float64, bool) {
+// without is the best value among the sources other than source.
+func (x extreme) without(source int) (float64, bool) {
 	switch {
 	case x.n == 0:
 		return 0, false
-	case x.src != src:
+	case x.src != source:
 		return x.val, true
 	case x.n == 2:
 		return x.other, true
@@ -151,8 +157,8 @@ func (x extreme) without(src int) (float64, bool) {
 	return 0, false
 }
 
-func lower(a, b float64) bool  { return a < b }
-func higher(a, b float64) bool { return a > b }
+func lower(left, right float64) bool  { return left < right }
+func higher(left, right float64) bool { return left > right }
 
 // MaxBundleSources is how many sources a bundle names.
 const MaxBundleSources = 20
