@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -89,16 +90,20 @@ func addGeneratedCommands(deps *Deps, root *cobra.Command) {
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(byGroup)) {
-		parent := resourceGroup(root, name)
+		addGroupCommands(deps, resourceGroup(root, name), byGroup[name], reserved)
+	}
+}
 
-		for _, operation := range byGroup[name] {
-			// An operationId is unique, so its kebab form is too — but a curated command
-			// could still have taken the name for itself, and the curated one wins.
-			if child, _, err := parent.Find([]string{commandName(operation)}); err == nil && child != parent {
-				continue
-			}
-			parent.AddCommand(newGeneratedCmd(deps, operation, reserved))
+// addGroupCommands adds a generated command under parent for each operation whose
+// name no command there has already taken.
+func addGroupCommands(deps *Deps, parent *cobra.Command, operations []api.Operation, reserved map[string]bool) {
+	for _, operation := range operations {
+		// An operationId is unique, so its kebab form is too — but a curated command
+		// could still have taken the name for itself, and the curated one wins.
+		if child, _, err := parent.Find([]string{commandName(operation)}); err == nil && child != parent {
+			continue
 		}
+		parent.AddCommand(newGeneratedCmd(deps, operation, reserved))
 	}
 }
 
@@ -308,79 +313,98 @@ func newGeneratedCmd(deps *Deps, operation api.Operation, reserved map[string]bo
 	}
 
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		// --example is answered before anything else: it needs no project, no
-		// credentials and no network, and the user reaching for it usually has none of
-		// the three set up yet.
-		if example {
-			return printExample(cmd, operation)
-		}
-
-		// The deprecation notice is fft's, not cobra's, and that is deliberate: cobra
-		// prints its Deprecated field with c.Printf, which goes to **stdout**. For the
-		// 21 deprecated operations in the spec that would put an English sentence at the
-		// top of `-o json`, and break the pipe into jq for exactly those commands — the
-		// kind of bug that ships because nobody runs the deprecated ones.
-		if operation.Deprecated {
-			deps.Printer.Warnf("%s is deprecated: the API may remove it.", operation.ID)
-		}
-
-		body, err := requestBody(deps, file, data)
-		if err != nil {
-			return err
-		}
-
-		in := opInput{
-			Path:   make(map[string]string),
-			Query:  make(map[string][]string),
-			Header: make(map[string]string),
-			Body:   body,
-		}
-
-		for _, paramFlag := range flags {
-			values := paramFlag.values(cmd.Flags())
-			if len(values) == 0 {
-				continue
-			}
-
-			switch paramFlag.param.In {
-			case api.InPath:
-				in.Path[paramFlag.param.Name] = values[0]
-
-			case api.InHeader:
-				// The spec declares no array header today. If it ever does, the extra values
-				// must not vanish into a map[string]string without a word — that is the
-				// silent-drop class again, and a header fft cannot send is one it must
-				// refuse to send.
-				if len(values) > 1 {
-					return exitcode.UsageError{Err: fmt.Errorf(
-						"--%s takes one value, not %d: fft cannot send a repeated %s header",
-						paramFlag.name, len(values), paramFlag.param.Name)}
-				}
-				in.Header[paramFlag.param.Name] = values[0]
-
-			case api.InQuery:
-				in.Query[paramFlag.param.Name] = values
-			}
-		}
-
-		// Everything is validated before the client is built, so a missing required
-		// parameter exits 2 without signing in and without sending a request.
-		request, err := buildRequest(operation, in, deps.Printer.Warnf)
-		if err != nil {
-			return err
-		}
-		if operation.Paged {
-			if err := checkMaxItems(cmd, page); err != nil {
-				return err
-			}
-			if page.all {
-				return runGeneratedAll(cmd, deps, operation, request, flags, page)
-			}
-		}
-		return runOperation(cmd, deps, operation, request)
+		return runGenerated(cmd, deps, operation, flags, page, generatedBody{file: file, data: data, example: example})
 	}
 
 	return cmd
+}
+
+// generatedBody is the body flags of a generated command, as the user gave them.
+type generatedBody struct {
+	file    string
+	data    string
+	example bool
+}
+
+// runGenerated is a generated command's RunE.
+func runGenerated(cmd *cobra.Command, deps *Deps, operation api.Operation, flags []*opFlag, page pageFlags, body generatedBody) error {
+	// --example is answered before anything else: it needs no project, no
+	// credentials and no network, and the user reaching for it usually has none of
+	// the three set up yet.
+	if body.example {
+		return printExample(cmd, operation)
+	}
+
+	// The deprecation notice is fft's, not cobra's, and that is deliberate: cobra
+	// prints its Deprecated field with c.Printf, which goes to **stdout**. For the
+	// 21 deprecated operations in the spec that would put an English sentence at the
+	// top of `-o json`, and break the pipe into jq for exactly those commands — the
+	// kind of bug that ships because nobody runs the deprecated ones.
+	if operation.Deprecated {
+		deps.Printer.Warnf("%s is deprecated: the API may remove it.", operation.ID)
+	}
+
+	payload, err := requestBody(deps, body.file, body.data)
+	if err != nil {
+		return err
+	}
+
+	in := opInput{
+		Path:   make(map[string]string),
+		Query:  make(map[string][]string),
+		Header: make(map[string]string),
+		Body:   payload,
+	}
+
+	for _, paramFlag := range flags {
+		values := paramFlag.values(cmd.Flags())
+		if len(values) == 0 {
+			continue
+		}
+		if err := setGeneratedParam(&in, paramFlag, values); err != nil {
+			return err
+		}
+	}
+
+	// Everything is validated before the client is built, so a missing required
+	// parameter exits 2 without signing in and without sending a request.
+	request, err := buildRequest(operation, in, deps.Printer.Warnf)
+	if err != nil {
+		return err
+	}
+	if operation.Paged {
+		if err := checkMaxItems(cmd, page); err != nil {
+			return err
+		}
+		if page.all {
+			return runGeneratedAll(cmd, deps, operation, request, flags, page)
+		}
+	}
+	return runOperation(cmd, deps, operation, request)
+}
+
+// setGeneratedParam puts one parameter flag's values where its parameter goes.
+func setGeneratedParam(in *opInput, paramFlag *opFlag, values []string) error {
+	switch paramFlag.param.In {
+	case api.InPath:
+		in.Path[paramFlag.param.Name] = values[0]
+
+	case api.InHeader:
+		// The spec declares no array header today. If it ever does, the extra values
+		// must not vanish into a map[string]string without a word — that is the
+		// silent-drop class again, and a header fft cannot send is one it must
+		// refuse to send.
+		if len(values) > 1 {
+			return exitcode.UsageError{Err: fmt.Errorf(
+				"--%s takes one value, not %d: fft cannot send a repeated %s header",
+				paramFlag.name, len(values), paramFlag.param.Name)}
+		}
+		in.Header[paramFlag.param.Name] = values[0]
+
+	case api.InQuery:
+		in.Query[paramFlag.param.Name] = values
+	}
+	return nil
 }
 
 // registerGeneratedPaging adds --all and --max-items to a paged list. They are only
@@ -409,19 +433,9 @@ func registerGeneratedPaging(cmd *cobra.Command, page *pageFlags, flags []*opFla
 // the API wrapped them in an envelope or not, since the envelope's key and total
 // describe one page and there is no single page here.
 func runGeneratedAll(cmd *cobra.Command, deps *Deps, operation api.Operation, request client.RawRequest, flags []*opFlag, page pageFlags) error {
-	var sizeParam api.Param
-	sizeFlagName := "size"
-	for _, paramFlag := range flags {
-		switch paramFlag.param.Name {
-		case "startAfterId":
-			if cmd.Flags().Changed(paramFlag.name) {
-				return exitcode.UsageError{Err: fmt.Errorf(
-					"--%s and --all cannot be combined: --all pages from the start", paramFlag.name)}
-			}
-		case "size":
-			sizeParam = paramFlag.param
-			sizeFlagName = paramFlag.name
-		}
+	sizeParam, sizeFlagName, err := generatedSizeParam(cmd, flags)
+	if err != nil {
+		return err
 	}
 
 	// The page size is fft's to choose unless the user chose it, and the spec's
@@ -431,32 +445,9 @@ func runGeneratedAll(cmd *cobra.Command, deps *Deps, operation api.Operation, re
 	if sizeParam.Max != 0 && sizeParam.Max < size {
 		size = sizeParam.Max
 	}
-	query := request.Query[:0:0]
-	for _, param := range request.Query {
-		switch param.Name {
-		case "size":
-			requested, err := strconv.Atoi(param.Values[0])
-			if err != nil {
-				// A `type: number` size accepts 2.5 as a flag; a walk pages by whole
-				// items, and dropping the value would page at the default without a word.
-				return exitcode.UsageError{Err: fmt.Errorf(
-					"--%s with --all must be a whole number, not %s", sizeFlagName, param.Values[0])}
-			}
-			// The spec's maximum (checked with the flag, and shown in --help) can
-			// exceed fft's own page ceiling, which client.List enforces on every
-			// page --all fetches. Left to client.List, a size between the two would
-			// be refused with a range that contradicts --help and names no flag, so
-			// refuse it here, naming both.
-			if requested < client.MinSize || requested > client.MaxSize {
-				return exitcode.UsageError{Err: fmt.Errorf(
-					"--%s with --all must be between %d and %d, not %d: fft fetches at most %d items per request",
-					sizeFlagName, client.MinSize, client.MaxSize, requested, client.MaxSize)}
-			}
-			size = requested
-		case "startAfterId":
-		default:
-			query = append(query, param)
-		}
+	query, size, err := generatedAllQuery(request.Query, sizeFlagName, size)
+	if err != nil {
+		return err
 	}
 	request.Query = query
 
@@ -469,18 +460,9 @@ func runGeneratedAll(cmd *cobra.Command, deps *Deps, operation api.Operation, re
 
 	list := client.RawListOp(apiClient, operationName(operation), operation.ItemsKey, request)
 
-	var (
-		items     []json.RawMessage
-		truncated *client.TruncatedError
-	)
-	for item, err := range client.ListAll(ctx, apiClient, list, size, client.MaxItems(page.maxItems)) {
-		if errors.As(err, &truncated) {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		items = append(items, item)
+	items, truncated, err := collectItems(ctx, apiClient, list, size, page.maxItems)
+	if err != nil {
+		return err
 	}
 
 	if truncated != nil {
@@ -495,6 +477,84 @@ func runGeneratedAll(cmd *cobra.Command, deps *Deps, operation api.Operation, re
 		return fmt.Errorf("encode the items: %w", err)
 	}
 	return deps.Printer.RenderDocument(doc)
+}
+
+// generatedSizeParam finds the size parameter of a paged list and refuses a
+// --startAfterId given with --all.
+func generatedSizeParam(cmd *cobra.Command, flags []*opFlag) (sizeParam api.Param, sizeFlagName string, err error) {
+	sizeFlagName = "size"
+	for _, paramFlag := range flags {
+		if paramFlag.param.Name == "startAfterId" && cmd.Flags().Changed(paramFlag.name) {
+			return sizeParam, sizeFlagName, exitcode.UsageError{Err: fmt.Errorf(
+				"--%s and --all cannot be combined: --all pages from the start", paramFlag.name)}
+		}
+		if paramFlag.param.Name == "size" {
+			sizeParam = paramFlag.param
+			sizeFlagName = paramFlag.name
+		}
+	}
+	return sizeParam, sizeFlagName, nil
+}
+
+// generatedAllQuery is the query --all sends on every page: the request's own,
+// less the paging parameters the walk sets itself, and the page size it walks by.
+func generatedAllQuery(params []client.QueryParam, sizeFlagName string, size int) ([]client.QueryParam, int, error) {
+	query := params[:0:0]
+	for _, param := range params {
+		if param.Name == "startAfterId" {
+			continue
+		}
+		if param.Name != "size" {
+			query = append(query, param)
+			continue
+		}
+		requested, err := generatedAllSize(param, sizeFlagName)
+		if err != nil {
+			return nil, 0, err
+		}
+		size = requested
+	}
+	return query, size, nil
+}
+
+// generatedAllSize is the page size the user asked --all to walk by.
+func generatedAllSize(param client.QueryParam, sizeFlagName string) (int, error) {
+	requested, err := strconv.Atoi(param.Values[0])
+	if err != nil {
+		// A `type: number` size accepts 2.5 as a flag; a walk pages by whole
+		// items, and dropping the value would page at the default without a word.
+		return 0, exitcode.UsageError{Err: fmt.Errorf(
+			"--%s with --all must be a whole number, not %s", sizeFlagName, param.Values[0])}
+	}
+	// The spec's maximum (checked with the flag, and shown in --help) can
+	// exceed fft's own page ceiling, which client.List enforces on every
+	// page --all fetches. Left to client.List, a size between the two would
+	// be refused with a range that contradicts --help and names no flag, so
+	// refuse it here, naming both.
+	if requested < client.MinSize || requested > client.MaxSize {
+		return 0, exitcode.UsageError{Err: fmt.Errorf(
+			"--%s with --all must be between %d and %d, not %d: fft fetches at most %d items per request",
+			sizeFlagName, client.MinSize, client.MaxSize, requested, client.MaxSize)}
+	}
+	return requested, nil
+}
+
+// collectItems walks list to the end, or to maxItems.
+func collectItems(ctx context.Context, apiClient *client.Client, list client.ListOp[json.RawMessage], size, maxItems int) ([]json.RawMessage, *client.TruncatedError, error) {
+	var (
+		items     []json.RawMessage
+		truncated *client.TruncatedError
+	)
+	for item, err := range client.ListAll(ctx, apiClient, list, size, client.MaxItems(maxItems)) {
+		if errors.As(err, &truncated) {
+			break
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		items = append(items, item)
+	}
+	return items, truncated, nil
 }
 
 // shortOf is the one-line description in the parent's command list. A deprecated

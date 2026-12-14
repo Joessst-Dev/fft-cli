@@ -533,36 +533,7 @@ func newRootCmd(deps *Deps) *cobra.Command {
 		Version: buildinfo.Version,
 
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			if err := deps.complete(cmd); err != nil {
-				return err
-			}
-			// Cobra checks its own flag groups — but only after this hook, and it
-			// returns the failure straight to the caller rather than through
-			// SetFlagErrorFunc. So `--file` together with `--data` would exit 1, as
-			// though something had gone wrong out in the world, when it is a bad
-			// command line like any other. Caught here, it exits 2 like the rest of
-			// them.
-			//
-			// And before the gate below, because a command line that contradicts
-			// itself is not a request to write. `--file x --data y` against a
-			// read-only project would otherwise exit 10 — sending whoever read that
-			// code, human or agent, to argue about a permission they do not need,
-			// over a command that was never going to be sent either way.
-			if err := cmd.ValidateFlagGroups(); err != nil {
-				return exitcode.UsageError{Err: err}
-			}
-
-			// Before the update check and long before the token: a write refused
-			// against a read-only project must start no goroutine, open no keychain
-			// and sign in to nothing. args is passed for the one command that cannot
-			// find --read-only through the flag set — a component, whose stub turns flag
-			// parsing off, so the flag arrives as a raw argument instead. See guard.
-			if err := deps.guard(cmd, args); err != nil {
-				return err
-			}
-
-			deps.startUpdateCheck(cmd)
-			return nil
+			return prepareRun(deps, cmd, args)
 		},
 
 		// Cobra runs this only when the command succeeded, which is the only time a
@@ -579,25 +550,7 @@ func newRootCmd(deps *Deps) *cobra.Command {
 		return exitcode.UsageError{Err: err}
 	})
 
-	// The flag values are read back through viper, which owns the
-	// flag → env → config → default precedence chain, so nothing binds them to
-	// local variables here.
-	flags := cmd.PersistentFlags()
-	flags.String("project", "", "Project to act on (default: the active project)")
-	flags.StringP("output", "o", string(output.Table),
-		"Output format: "+strings.Join(output.Formats(), ", "))
-	flags.Bool("no-color", false, "Disable coloured output")
-	flags.Bool("debug", false, "Log requests and responses to stderr")
-	flags.Duration("timeout", 30*time.Second, "Timeout for a single command")
-	flags.BoolP("yes", "y", false, "Assume yes for every confirmation prompt")
-	flags.Bool("no-keyring", false, "Store credentials in a 0600 file instead of the OS keychain (settings.noKeyring makes it permanent)")
-	flags.Bool("read-only", false, "Refuse any request that would change data (can only tighten, never loosen)")
-
-	if err := cmd.RegisterFlagCompletionFunc("output", completeOutput); err != nil {
-		// The only way this fails is a typo in the flag name above — a
-		// programming error we would rather find at startup than never.
-		panic(fmt.Sprintf("register --output completion: %v", err))
-	}
+	bindRootFlags(cmd)
 
 	// The groups exist because the tree does not fit on a screen without them: six
 	// hand-written commands and sixty tag-derived ones, in one flat list, would be a
@@ -661,6 +614,64 @@ func newRootCmd(deps *Deps) *cobra.Command {
 	return cmd
 }
 
+// prepareRun is the root's PersistentPreRunE: it completes deps for the command
+// about to run and decides whether it may run at all.
+func prepareRun(deps *Deps, cmd *cobra.Command, args []string) error {
+	if err := deps.complete(cmd); err != nil {
+		return err
+	}
+	// Cobra checks its own flag groups — but only after this hook, and it
+	// returns the failure straight to the caller rather than through
+	// SetFlagErrorFunc. So `--file` together with `--data` would exit 1, as
+	// though something had gone wrong out in the world, when it is a bad
+	// command line like any other. Caught here, it exits 2 like the rest of
+	// them.
+	//
+	// And before the gate below, because a command line that contradicts
+	// itself is not a request to write. `--file x --data y` against a
+	// read-only project would otherwise exit 10 — sending whoever read that
+	// code, human or agent, to argue about a permission they do not need,
+	// over a command that was never going to be sent either way.
+	if err := cmd.ValidateFlagGroups(); err != nil {
+		return exitcode.UsageError{Err: err}
+	}
+
+	// Before the update check and long before the token: a write refused
+	// against a read-only project must start no goroutine, open no keychain
+	// and sign in to nothing. args is passed for the one command that cannot
+	// find --read-only through the flag set — a component, whose stub turns flag
+	// parsing off, so the flag arrives as a raw argument instead. See guard.
+	if err := deps.guard(cmd, args); err != nil {
+		return err
+	}
+
+	deps.startUpdateCheck(cmd)
+	return nil
+}
+
+// bindRootFlags declares the global flags every command inherits.
+func bindRootFlags(cmd *cobra.Command) {
+	// The flag values are read back through viper, which owns the
+	// flag → env → config → default precedence chain, so nothing binds them to
+	// local variables here.
+	flags := cmd.PersistentFlags()
+	flags.String("project", "", "Project to act on (default: the active project)")
+	flags.StringP("output", "o", string(output.Table),
+		"Output format: "+strings.Join(output.Formats(), ", "))
+	flags.Bool("no-color", false, "Disable coloured output")
+	flags.Bool("debug", false, "Log requests and responses to stderr")
+	flags.Duration("timeout", 30*time.Second, "Timeout for a single command")
+	flags.BoolP("yes", "y", false, "Assume yes for every confirmation prompt")
+	flags.Bool("no-keyring", false, "Store credentials in a 0600 file instead of the OS keychain (settings.noKeyring makes it permanent)")
+	flags.Bool("read-only", false, "Refuse any request that would change data (can only tighten, never loosen)")
+
+	if err := cmd.RegisterFlagCompletionFunc("output", completeOutput); err != nil {
+		// The only way this fails is a typo in the flag name above — a
+		// programming error we would rather find at startup than never.
+		panic(fmt.Sprintf("register --output completion: %v", err))
+	}
+}
+
 func completeOutput(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 	return output.Formats(), cobra.ShellCompDirectiveNoFileComp
 }
@@ -706,51 +717,10 @@ func annotateFlag(cmd *cobra.Command, flag, key string, values []string) {
 // complete fills in whatever the caller did not supply. It runs before every
 // subcommand, so a RunE can assume every field is set.
 func (d *Deps) complete(cmd *cobra.Command) error {
-	// Decided first: everything below that reads a variable reads it through here,
-	// and a run the UI pointed elsewhere must not see the process's own for even one
-	// of them.
-	d.lookupEnv = d.env()
-	if d.Clock == nil {
-		d.Clock = time.Now
-	}
-	if d.Verify == nil {
-		d.Verify = verifyCredentials
-	}
-	if d.NewTokenSource == nil {
-		d.NewTokenSource = newTokenSource
-	}
-	if d.NewInstaller == nil {
-		d.NewInstaller = func(root string) *component.Installer { return component.NewInstaller(root) }
-	}
-	if d.In == nil {
-		d.In = cmd.InOrStdin()
-	}
-	if d.Prompt == nil {
-		// Questions go to stderr: a command that asks something must still be
-		// safe to pipe.
-		d.Prompt = prompt.New(d.In, cmd.ErrOrStderr())
-	}
+	d.fillDefaults(cmd)
 
-	if d.Config == nil {
-		path, err := config.DefaultPath()
-		if err != nil {
-			return config.NewError(err, "Set XDG_CONFIG_HOME to a writable directory.")
-		}
-		d.Config = config.NewStore(path)
-	}
-
-	// Headless mode is decided before anything reads the disk, because the whole
-	// point of it is that nothing does.
-	if d.Ephemeral == nil {
-		project, ok, err := config.FromEnv(d.lookupEnv)
-		if err != nil {
-			// A headless set that names an unusable base URL (http to a real
-			// tenant, say) is a hard stop, not a quiet fall-back to the config file.
-			return config.NewError(err, "Fix "+config.EnvBaseURL+", or unset it to use a configured project.")
-		}
-		if ok {
-			d.Ephemeral = &project
-		}
+	if err := d.openConfig(); err != nil {
+		return err
 	}
 
 	settings, err := d.bindFlags(cmd)
@@ -762,22 +732,7 @@ func (d *Deps) complete(cmd *cobra.Command) error {
 		return err
 	}
 
-	d.Project = settings.GetString("project")
-	if d.ui != nil && d.ui.project != "" {
-		d.Project = d.ui.project
-	}
-	if d.ui != nil && d.ui.env != nil {
-		// An environment the UI supplied describes exactly one project — the ephemeral
-		// one above — and nothing else in this process can be reached from it. Cleared
-		// rather than left alone because viper reads FFT_PROJECT from the *process*
-		// ([Deps.bindFlags] cannot be given a lookup), and a configured project named
-		// there would otherwise beat the tenant the UI pointed this run at.
-		d.Project = ""
-	}
-	d.Timeout = settings.GetDuration("timeout")
-	if d.ui != nil && d.ui.timeout != nil && !rootFlagChanged(cmd, "timeout") {
-		d.Timeout = *d.ui.timeout
-	}
+	d.applyRunFlags(cmd, settings)
 	d.AssumeYes = settings.GetBool("yes")
 	if d.ui != nil {
 		// FFT_YES answers a shell's questions in advance. A TUI run's questions are the
@@ -787,39 +742,11 @@ func (d *Deps) complete(cmd *cobra.Command) error {
 			cmd.Root().PersistentFlags().Lookup("yes").Value.String() == "true"
 	}
 
-	// Assigned on every run, absence included: the spec harness reuses one Deps
-	// across commands, and a --read-only left over from the previous run would be a
-	// gate nobody asked for.
-	//
-	// Read off the *root's* persistent set, never cmd.Flags(): `fft project add`
-	// declares a local --read-only, which cobra lets shadow the global one there,
-	// and reading it here would mistake "the project I am configuring is read-only"
-	// for "block writes in this session". And read off the flag rather than viper,
-	// so that FFT_READ_ONLY cannot be talked down to a default — see [Deps.ReadOnlyEnv].
-	d.ReadOnlyFlag = nil
-	if rootFlagChanged(cmd, "read-only") {
-		d.ReadOnlyFlag = ptr(cmd.Root().PersistentFlags().Lookup("read-only").Value.String() == "true")
-	}
-	d.ReadOnlyEnv = config.ReadOnlyFromEnv(d.lookupEnv)
+	d.applyGateFlags(cmd, settings)
 
-	// The trace goes to stderr, never to stdout: `fft facility list -o json --debug
-	// | jq` must still be piping JSON and nothing else.
-	if d.Debug == nil && settings.GetBool("debug") {
-		d.Debug = cmd.ErrOrStderr()
+	if err := d.buildPrinter(cmd, settings); err != nil {
+		return err
 	}
-
-	formatName := settings.GetString("output")
-	if d.ui != nil {
-		formatName = string(output.JSON)
-	}
-	format, err := output.ParseFormat(formatName)
-	if err != nil {
-		return exitcode.UsageError{Err: err}
-	}
-	// The printer is rebuilt from the command's streams on every run, so a spec
-	// that calls cmd.SetOut captures the output without constructing one.
-	out := cmd.OutOrStdout()
-	d.Printer = output.New(out, cmd.ErrOrStderr(), format, d.ui == nil && useColor(settings, out))
 
 	if d.Secrets == nil {
 		if d.Secrets, err = d.openSecrets(settings.GetBool("no-keyring")); err != nil {
@@ -844,6 +771,122 @@ func (d *Deps) complete(cmd *cobra.Command) error {
 			return err
 		}
 	}
+	return nil
+}
+
+// fillDefaults sets every field complete needs that a caller may have left nil.
+func (d *Deps) fillDefaults(cmd *cobra.Command) {
+	// Decided first: everything below that reads a variable reads it through here,
+	// and a run the UI pointed elsewhere must not see the process's own for even one
+	// of them.
+	d.lookupEnv = d.env()
+	if d.Clock == nil {
+		d.Clock = time.Now
+	}
+	if d.Verify == nil {
+		d.Verify = verifyCredentials
+	}
+	if d.NewTokenSource == nil {
+		d.NewTokenSource = newTokenSource
+	}
+	if d.NewInstaller == nil {
+		d.NewInstaller = func(root string) *component.Installer { return component.NewInstaller(root) }
+	}
+	if d.In == nil {
+		d.In = cmd.InOrStdin()
+	}
+	if d.Prompt == nil {
+		// Questions go to stderr: a command that asks something must still be
+		// safe to pipe.
+		d.Prompt = prompt.New(d.In, cmd.ErrOrStderr())
+	}
+}
+
+// openConfig opens the config store and, from the environment, the headless
+// project.
+func (d *Deps) openConfig() error {
+	if d.Config == nil {
+		path, err := config.DefaultPath()
+		if err != nil {
+			return config.NewError(err, "Set XDG_CONFIG_HOME to a writable directory.")
+		}
+		d.Config = config.NewStore(path)
+	}
+
+	// Headless mode is decided before anything reads the disk, because the whole
+	// point of it is that nothing does.
+	if d.Ephemeral == nil {
+		project, ok, err := config.FromEnv(d.lookupEnv)
+		if err != nil {
+			// A headless set that names an unusable base URL (http to a real
+			// tenant, say) is a hard stop, not a quiet fall-back to the config file.
+			return config.NewError(err, "Fix "+config.EnvBaseURL+", or unset it to use a configured project.")
+		}
+		if ok {
+			d.Ephemeral = &project
+		}
+	}
+	return nil
+}
+
+// applyRunFlags reads the project and the timeout this run acts with.
+func (d *Deps) applyRunFlags(cmd *cobra.Command, settings *viper.Viper) {
+	d.Project = settings.GetString("project")
+	if d.ui != nil && d.ui.project != "" {
+		d.Project = d.ui.project
+	}
+	if d.ui != nil && d.ui.env != nil {
+		// An environment the UI supplied describes exactly one project — the ephemeral
+		// one above — and nothing else in this process can be reached from it. Cleared
+		// rather than left alone because viper reads FFT_PROJECT from the *process*
+		// ([Deps.bindFlags] cannot be given a lookup), and a configured project named
+		// there would otherwise beat the tenant the UI pointed this run at.
+		d.Project = ""
+	}
+	d.Timeout = settings.GetDuration("timeout")
+	if d.ui != nil && d.ui.timeout != nil && !rootFlagChanged(cmd, "timeout") {
+		d.Timeout = *d.ui.timeout
+	}
+}
+
+// applyGateFlags reads --read-only and --debug.
+func (d *Deps) applyGateFlags(cmd *cobra.Command, settings *viper.Viper) {
+	// Assigned on every run, absence included: the spec harness reuses one Deps
+	// across commands, and a --read-only left over from the previous run would be a
+	// gate nobody asked for.
+	//
+	// Read off the *root's* persistent set, never cmd.Flags(): `fft project add`
+	// declares a local --read-only, which cobra lets shadow the global one there,
+	// and reading it here would mistake "the project I am configuring is read-only"
+	// for "block writes in this session". And read off the flag rather than viper,
+	// so that FFT_READ_ONLY cannot be talked down to a default — see [Deps.ReadOnlyEnv].
+	d.ReadOnlyFlag = nil
+	if rootFlagChanged(cmd, "read-only") {
+		d.ReadOnlyFlag = ptr(cmd.Root().PersistentFlags().Lookup("read-only").Value.String() == "true")
+	}
+	d.ReadOnlyEnv = config.ReadOnlyFromEnv(d.lookupEnv)
+
+	// The trace goes to stderr, never to stdout: `fft facility list -o json --debug
+	// | jq` must still be piping JSON and nothing else.
+	if d.Debug == nil && settings.GetBool("debug") {
+		d.Debug = cmd.ErrOrStderr()
+	}
+}
+
+// buildPrinter builds the printer for this run's streams and --output.
+func (d *Deps) buildPrinter(cmd *cobra.Command, settings *viper.Viper) error {
+	formatName := settings.GetString("output")
+	if d.ui != nil {
+		formatName = string(output.JSON)
+	}
+	format, err := output.ParseFormat(formatName)
+	if err != nil {
+		return exitcode.UsageError{Err: err}
+	}
+	// The printer is rebuilt from the command's streams on every run, so a spec
+	// that calls cmd.SetOut captures the output without constructing one.
+	out := cmd.OutOrStdout()
+	d.Printer = output.New(out, cmd.ErrOrStderr(), format, d.ui == nil && useColor(settings, out))
 	return nil
 }
 

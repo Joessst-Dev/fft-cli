@@ -72,51 +72,17 @@ func buildRequest(operation api.Operation, in opInput, warn func(format string, 
 	// is the error, and a value for a parameter the spec has never heard of cannot be
 	// placed anywhere at all.
 	for _, param := range operation.Params {
-		switch param.In {
-		case api.InPath:
-			// Trimmed before it is stored, not only before it is checked: a stray space
-			// from a shell variable would otherwise be escaped into the path as %20 and
-			// address an id that does not exist.
-			value := strings.TrimSpace(in.Path[param.Name])
-			if value == "" {
-				missing = append(missing, describeParam(param))
-				continue
-			}
-
-			value, err := checkEnum(param, value)
-			if err != nil {
-				return client.RawRequest{}, err
-			}
-			request.PathParams[param.Name] = value
-
-		case api.InHeader:
-			value := strings.TrimSpace(in.Header[param.Name])
-			if value == "" {
-				if param.Required {
-					missing = append(missing, describeParam(param))
-				}
-				continue
-			}
-
-			value, err := checkEnum(param, value)
-			if err != nil {
-				return client.RawRequest{}, err
-			}
-			request.Header[param.Name] = value
-
-		case api.InQuery:
-			if param.Required && len(in.Query[param.Name]) == 0 {
-				missing = append(missing, describeParam(param))
-			}
+		isMissing, err := placeSpecParam(param, in, request)
+		if err != nil {
+			return client.RawRequest{}, err
+		}
+		if isMissing {
+			missing = append(missing, describeParam(param))
 		}
 	}
 
-	for name := range in.Path {
-		if _, ok := specParam(operation, api.InPath, name); !ok {
-			return client.RawRequest{}, exitcode.UsageError{Err: fmt.Errorf(
-				"%s has no path parameter %q: it takes %s",
-				operation.ID, name, nameList(operation, api.InPath))}
-		}
+	if err := checkPathNames(operation, in.Path); err != nil {
+		return client.RawRequest{}, err
 	}
 
 	// A header the spec does not declare is still a header: it goes where it was
@@ -145,6 +111,55 @@ func buildRequest(operation api.Operation, in opInput, warn func(format string, 
 	return request, nil
 }
 
+// placeSpecParam puts the value given for a path or header parameter into
+// request, and reports whether param is a required one given no value.
+func placeSpecParam(param api.Param, in opInput, request client.RawRequest) (bool, error) {
+	switch param.In {
+	case api.InPath:
+		// Trimmed before it is stored, not only before it is checked: a stray space
+		// from a shell variable would otherwise be escaped into the path as %20 and
+		// address an id that does not exist.
+		value := strings.TrimSpace(in.Path[param.Name])
+		if value == "" {
+			return true, nil
+		}
+
+		value, err := checkEnum(param, value)
+		if err != nil {
+			return false, err
+		}
+		request.PathParams[param.Name] = value
+
+	case api.InHeader:
+		value := strings.TrimSpace(in.Header[param.Name])
+		if value == "" {
+			return param.Required, nil
+		}
+
+		value, err := checkEnum(param, value)
+		if err != nil {
+			return false, err
+		}
+		request.Header[param.Name] = value
+
+	case api.InQuery:
+		return param.Required && len(in.Query[param.Name]) == 0, nil
+	}
+	return false, nil
+}
+
+// checkPathNames refuses a path parameter the operation does not have.
+func checkPathNames(operation api.Operation, path map[string]string) error {
+	for name := range path {
+		if _, ok := specParam(operation, api.InPath, name); !ok {
+			return exitcode.UsageError{Err: fmt.Errorf(
+				"%s has no path parameter %q: it takes %s",
+				operation.ID, name, nameList(operation, api.InPath))}
+		}
+	}
+	return nil
+}
+
 // buildQuery encodes the query string, taking each parameter's `explode` from its
 // own entry in the spec.
 //
@@ -166,52 +181,76 @@ func buildQuery(operation api.Operation, values map[string][]string, warn func(s
 
 		param, known := specParam(operation, api.InQuery, name)
 		if !known {
-			if warn != nil {
-				warn("%s has no query parameter %q. Sending it anyway; the API may ignore it.", operation.ID, name)
-			}
-			// An undeclared parameter has no `explode` to read, and repeating the name is
-			// the OpenAPI default for a query parameter.
-			out = append(out, client.QueryParam{Name: name, Values: given, Explode: true})
+			out = append(out, undeclaredQueryParam(operation, name, given, warn))
 			continue
 		}
 
-		vals := given
-		if param.Type == api.TypeArray {
-			// --status OPEN,CLOSED and --status OPEN --status CLOSED are the same two
-			// values. Splitting here — rather than letting a comma reach the wire as part
-			// of one value — is what makes them behave identically under *both* encodings.
-			vals = splitList(given)
-
-			// An empty value is refused rather than dropped. `--status ""` — which is
-			// what a script writes when its $STATUS is unset — splits to nothing, and a
-			// parameter with no values is not sent at all: the API would answer 200 with
-			// *every* row, and the user would read an unfiltered list as a filtered one.
-			// Too many rows is the harder direction to notice, and this is exactly the
-			// silent-wrong-filter class the whole tier exists to prevent.
-			if len(vals) == 0 {
-				return nil, exitcode.UsageError{Err: fmt.Errorf(
-					"--%s was given no value: it is a list, and an empty one would send no filter at all", name)}
-			}
-		} else if len(given) > 1 {
-			return nil, exitcode.UsageError{Err: fmt.Errorf(
-				"%s takes one --%s, not %d: it is not a list", operation.ID, name, len(given))}
+		listed, err := queryParamValues(operation, param, name, given)
+		if err != nil {
+			return nil, err
 		}
-
-		checked := make([]string, 0, len(vals))
-		for _, raw := range vals {
-			value, err := checkEnum(param, raw)
-			if err != nil {
-				return nil, err
-			}
-			if err := checkBounds(param, value); err != nil {
-				return nil, err
-			}
-			checked = append(checked, value)
+		checked, err := checkQueryValues(param, listed)
+		if err != nil {
+			return nil, err
 		}
 
 		out = append(out, client.QueryParam{Name: name, Values: checked, Explode: param.Explode})
 	}
 	return out, nil
+}
+
+// undeclaredQueryParam is a query parameter the spec does not declare, sent anyway
+// with a warning.
+func undeclaredQueryParam(operation api.Operation, name string, given []string, warn func(string, ...any)) client.QueryParam {
+	if warn != nil {
+		warn("%s has no query parameter %q. Sending it anyway; the API may ignore it.", operation.ID, name)
+	}
+	// An undeclared parameter has no `explode` to read, and repeating the name is
+	// the OpenAPI default for a query parameter.
+	return client.QueryParam{Name: name, Values: given, Explode: true}
+}
+
+// queryParamValues is the values given for a declared query parameter, a list
+// split at its commas.
+func queryParamValues(operation api.Operation, param api.Param, name string, given []string) ([]string, error) {
+	listed := given
+	if param.Type == api.TypeArray {
+		// --status OPEN,CLOSED and --status OPEN --status CLOSED are the same two
+		// values. Splitting here — rather than letting a comma reach the wire as part
+		// of one value — is what makes them behave identically under *both* encodings.
+		listed = splitList(given)
+
+		// An empty value is refused rather than dropped. `--status ""` — which is
+		// what a script writes when its $STATUS is unset — splits to nothing, and a
+		// parameter with no values is not sent at all: the API would answer 200 with
+		// *every* row, and the user would read an unfiltered list as a filtered one.
+		// Too many rows is the harder direction to notice, and this is exactly the
+		// silent-wrong-filter class the whole tier exists to prevent.
+		if len(listed) == 0 {
+			return nil, exitcode.UsageError{Err: fmt.Errorf(
+				"--%s was given no value: it is a list, and an empty one would send no filter at all", name)}
+		}
+	} else if len(given) > 1 {
+		return nil, exitcode.UsageError{Err: fmt.Errorf(
+			"%s takes one --%s, not %d: it is not a list", operation.ID, name, len(given))}
+	}
+	return listed, nil
+}
+
+// checkQueryValues normalises every value of a query parameter, or refuses one.
+func checkQueryValues(param api.Param, listed []string) ([]string, error) {
+	checked := make([]string, 0, len(listed))
+	for _, raw := range listed {
+		value, err := checkEnum(param, raw)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkBounds(param, value); err != nil {
+			return nil, err
+		}
+		checked = append(checked, value)
+	}
+	return checked, nil
 }
 
 // checkBody refuses the two body mistakes the API would answer with a vague 400.
@@ -289,10 +328,16 @@ func boundsText(param api.Param) string {
 func splitList(values []string) []string {
 	out := make([]string, 0, len(values))
 	for _, value := range values {
-		for _, part := range strings.Split(value, ",") {
-			if part = strings.TrimSpace(part); part != "" {
-				out = append(out, part)
-			}
+		out = appendListParts(out, value)
+	}
+	return out
+}
+
+// appendListParts appends the non-empty comma-separated parts of value to out.
+func appendListParts(out []string, value string) []string {
+	for _, part := range strings.Split(value, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
 		}
 	}
 	return out
@@ -439,23 +484,34 @@ func kebab(text string) string {
 		switch {
 		case char == '_' || char == ' ' || char == '.' || char == '/':
 			// A separator the spec already used; do not double it.
-			if builder.Len() > 0 && !strings.HasSuffix(builder.String(), "-") {
-				builder.WriteByte('-')
-			}
+			writeDash(&builder)
 			continue
 
 		case unicode.IsUpper(char):
-			lowerBefore := i > 0 && (unicode.IsLower(runes[i-1]) || unicode.IsDigit(runes[i-1]))
-			lowerAfter := i > 0 && i+1 < len(runes) && unicode.IsLower(runes[i+1])
-
-			if (lowerBefore || lowerAfter) && builder.Len() > 0 && !strings.HasSuffix(builder.String(), "-") {
-				builder.WriteByte('-')
-			}
-			builder.WriteRune(unicode.ToLower(char))
+			writeCapital(&builder, runes, i)
 
 		default:
 			builder.WriteRune(unicode.ToLower(char))
 		}
 	}
 	return strings.Trim(builder.String(), "-")
+}
+
+// writeCapital writes the capital at runes[i] in lower case, ending the word
+// before it where the capital starts a new one.
+func writeCapital(builder *strings.Builder, runes []rune, i int) {
+	lowerBefore := i > 0 && (unicode.IsLower(runes[i-1]) || unicode.IsDigit(runes[i-1]))
+	lowerAfter := i > 0 && i+1 < len(runes) && unicode.IsLower(runes[i+1])
+
+	if lowerBefore || lowerAfter {
+		writeDash(builder)
+	}
+	builder.WriteRune(unicode.ToLower(runes[i]))
+}
+
+// writeDash ends a word, unless there is none yet or one has just ended.
+func writeDash(builder *strings.Builder) {
+	if builder.Len() > 0 && !strings.HasSuffix(builder.String(), "-") {
+		builder.WriteByte('-')
+	}
 }

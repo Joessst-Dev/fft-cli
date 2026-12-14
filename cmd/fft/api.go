@@ -80,25 +80,10 @@ func newAPICmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			path, err := pairs("param", params)
+			in, err := apiInput(deps, params, query, headers, file, data)
 			if err != nil {
 				return err
 			}
-			header, err := pairs("header", headers)
-			if err != nil {
-				return err
-			}
-			values, err := multiPairs("query", query)
-			if err != nil {
-				return err
-			}
-
-			body, err := requestBody(deps, file, data)
-			if err != nil {
-				return err
-			}
-
-			in := opInput{Path: path, Query: values, Header: header, Body: body}
 
 			// The request is built — and every check in it run — before the client is
 			// constructed, so a usage error costs no sign-in and sends no request.
@@ -127,6 +112,30 @@ func newAPICmd(deps *Deps) *cobra.Command {
 
 	cmd.AddCommand(newAPIListCmd(deps), newAPIDescribeCmd(deps))
 	return cmd
+}
+
+// apiInput assembles the request input from the --param, --query and --header
+// pairs and the body flags.
+func apiInput(deps *Deps, params, query, headers []string, file, data string) (opInput, error) {
+	path, err := pairs("param", params)
+	if err != nil {
+		return opInput{}, err
+	}
+	header, err := pairs("header", headers)
+	if err != nil {
+		return opInput{}, err
+	}
+	values, err := multiPairs("query", query)
+	if err != nil {
+		return opInput{}, err
+	}
+
+	body, err := requestBody(deps, file, data)
+	if err != nil {
+		return opInput{}, err
+	}
+
+	return opInput{Path: path, Query: values, Header: header, Body: body}, nil
 }
 
 // findOperation resolves an operationId, or says what the user probably meant.
