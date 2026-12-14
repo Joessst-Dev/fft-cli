@@ -129,16 +129,16 @@ type Baseline struct {
 // than compared: a comparison that quietly calls everything new, or everything
 // resolved, is worse than none.
 func ReadBaseline(path string) (*Baseline, error) {
-	f, err := os.Open(path) // #nosec G304 -- the file the user named with --baseline
+	file, err := os.Open(path) // #nosec G304 -- the file the user named with --baseline
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, refuse(path, errors.New("there is no file there"), "Write one first: fft network check -o json > FILE")
 	}
 	if err != nil {
 		return nil, refuse(path, err, "")
 	}
-	defer func() { _ = f.Close() }()
+	defer func() { _ = file.Close() }()
 
-	raw, err := io.ReadAll(io.LimitReader(f, maxBaseline+1))
+	raw, err := io.ReadAll(io.LimitReader(file, maxBaseline+1))
 	if err != nil {
 		return nil, refuse(path, err, "")
 	}
@@ -203,20 +203,20 @@ func decodeBaseline(path string, raw []byte) ([]Finding, error) {
 // its findings would read as resolved), or lacking the evidence the rule's key
 // needs.
 func validateBaseline(path string, findings []Finding) error {
-	for i, f := range findings {
+	for i, finding := range findings {
 		switch {
-		case f.Rule == "":
+		case finding.Rule == "":
 			return refuse(path, fmt.Errorf("finding %d has no rule", i+1), "")
-		case f.Subject == "":
-			return refuse(path, fmt.Errorf("finding %d (%s) has no subject", i+1, f.Rule), "")
+		case finding.Subject == "":
+			return refuse(path, fmt.Errorf("finding %d (%s) has no subject", i+1, finding.Rule), "")
 		}
-		keys, known := baselineKeys[f.Rule]
+		keys, known := baselineKeys[finding.Rule]
 		if !known {
-			return refuse(path, fmt.Errorf("finding %d is of the rule %q, which this fft does not know", i+1, f.Rule), "")
+			return refuse(path, fmt.Errorf("finding %d is of the rule %q, which this fft does not know", i+1, finding.Rule), "")
 		}
-		if len(keys) > 0 && f.Evidence[keys[0]] == nil {
+		if len(keys) > 0 && finding.Evidence[keys[0]] == nil {
 			return refuse(path, fmt.Errorf("finding %d (%s %s) has no evidence.%s, which fft needs to match it",
-				i+1, f.Rule, f.Subject, keys[0]), "")
+				i+1, finding.Rule, finding.Subject, keys[0]), "")
 		}
 	}
 	return nil
@@ -225,24 +225,24 @@ func validateBaseline(path string, findings []Finding) error {
 // evidenceKey is a piece of evidence as text, the same whether the finding was
 // just made (a []string, an int) or read back from JSON (a []any, a
 // json.Number): the round trip must not change a finding's key.
-func evidenceKey(v any) string {
-	switch v := v.(type) {
+func evidenceKey(value any) string {
+	switch typed := value.(type) {
 	case nil:
 		return ""
 	case string:
-		return v
+		return typed
 	case json.Number:
-		return v.String()
+		return typed.String()
 	case []string:
-		return strings.Join(v, ",")
+		return strings.Join(typed, ",")
 	case []any:
-		parts := make([]string, len(v))
-		for i, e := range v {
-			parts[i] = evidenceKey(e)
+		parts := make([]string, len(typed))
+		for i, element := range typed {
+			parts[i] = evidenceKey(element)
 		}
 		return strings.Join(parts, ",")
 	default:
-		return fmt.Sprint(v)
+		return fmt.Sprint(typed)
 	}
 }
 
@@ -251,24 +251,24 @@ func evidenceKey(v any) string {
 // each. A finding for several profiles has a key for each, so a gap that spreads
 // to another profile is news; a list matched per element (perElement) has one
 // key for each id likewise.
-func keysOf(f Finding) []string {
-	each := perElement[f.Rule]
+func keysOf(finding Finding) []string {
+	each := perElement[finding.Rule]
 	elements := []string{""}
-	disc := make([]string, 0, len(baselineKeys[f.Rule])+1)
+	disc := make([]string, 0, len(baselineKeys[finding.Rule])+1)
 	slot := -1
-	for i, k := range baselineKeys[f.Rule] {
-		if k == each {
-			slot = i
-			// Sorted: the API's list order must not matter either.
-			if parts := evidenceParts(f.Evidence[k]); len(parts) > 0 {
-				elements = slices.Sorted(slices.Values(parts))
-			}
-			disc = append(disc, "")
+	for i, key := range baselineKeys[finding.Rule] {
+		if key != each {
+			disc = append(disc, evidenceKey(finding.Evidence[key]))
 			continue
 		}
-		disc = append(disc, evidenceKey(f.Evidence[k]))
+		slot = i
+		// Sorted: the API's list order must not matter either.
+		if parts := evidenceParts(finding.Evidence[key]); len(parts) > 0 {
+			elements = slices.Sorted(slices.Values(parts))
+		}
+		disc = append(disc, "")
 	}
-	if f.Rule == RuleExpect {
+	if finding.Rule == RuleExpect {
 		// An expectation can fail a facility three ways under one rule, subject,
 		// expectation and profile: its fields (has), too little reach (atLeast) or
 		// too much (atMost). Fixing one must not read as fixing another, and a
@@ -277,30 +277,30 @@ func keysOf(f Finding) []string {
 		// and only the upper bound's carries evidence.max.
 		kind := "atLeast"
 		switch {
-		case f.Evidence["has"] != nil:
+		case finding.Evidence["has"] != nil:
 			kind = "has"
-		case f.Evidence["max"] != nil:
+		case finding.Evidence["max"] != nil:
 			kind = "atMost"
 		}
 		disc = append(disc, kind)
 	}
-	subject := f.Subject
-	if nameSubject[f.Rule] {
+	subject := finding.Subject
+	if nameSubject[finding.Rule] {
 		subject = ""
 	}
-	profiles := f.Profiles
+	profiles := finding.Profiles
 	if len(profiles) == 0 {
 		profiles = []string{""}
 	}
 
 	var keys []string
-	for _, e := range elements {
+	for _, element := range elements {
 		if slot >= 0 {
-			disc[slot] = e
+			disc[slot] = element
 		}
-		prefix := f.Rule + "\x00" + subject + "\x00" + strings.Join(disc, "\x1f") + "\x00"
-		for _, p := range profiles {
-			keys = append(keys, prefix+p)
+		prefix := finding.Rule + "\x00" + subject + "\x00" + strings.Join(disc, "\x1f") + "\x00"
+		for _, profile := range profiles {
+			keys = append(keys, prefix+profile)
 		}
 	}
 	return keys
@@ -308,20 +308,20 @@ func keysOf(f Finding) []string {
 
 // evidenceParts is a list in evidence as its elements, whatever the round trip
 // through JSON made of it.
-func evidenceParts(v any) []string {
-	switch v := v.(type) {
+func evidenceParts(value any) []string {
+	switch typed := value.(type) {
 	case nil:
 		return nil
 	case []string:
-		return slices.Clone(v)
+		return slices.Clone(typed)
 	case []any:
-		out := make([]string, len(v))
-		for i, e := range v {
-			out[i] = evidenceKey(e)
+		out := make([]string, len(typed))
+		for i, element := range typed {
+			out[i] = evidenceKey(element)
 		}
 		return out
 	default:
-		return []string{evidenceKey(v)}
+		return []string{evidenceKey(typed)}
 	}
 }
 
@@ -361,85 +361,85 @@ type Comparison struct {
 // of the network, or the drift rule without a config file would otherwise make
 // every finding of it look fixed. A rule that did not run found nothing, and
 // that is not the same as clean.
-func Compare(r Report, cfg Config, b *Baseline) Comparison {
+func Compare(report Report, config Config, baseline *Baseline) Comparison {
 	held := map[string]bool{}
-	for _, f := range b.Findings {
-		for _, k := range keysOf(f) {
-			held[k] = true
+	for _, finding := range baseline.Findings {
+		for _, key := range keysOf(finding) {
+			held[key] = true
 		}
 	}
 	current := map[string]bool{}
-	for _, f := range r.Findings {
-		for _, k := range keysOf(f) {
-			current[k] = true
+	for _, finding := range report.Findings {
+		for _, key := range keysOf(finding) {
+			current[key] = true
 		}
 	}
 	suppressed := map[string]bool{}
-	for _, f := range r.Suppressed {
-		for _, k := range keysOf(f) {
-			suppressed[k] = true
+	for _, finding := range report.Suppressed {
+		for _, key := range keysOf(finding) {
+			suppressed[key] = true
 		}
 	}
 
-	c := Comparison{Format: BaselineFormat, Findings: make([]ComparedFinding, 0, len(r.Findings)),
+	comparison := Comparison{Format: BaselineFormat, Findings: make([]ComparedFinding, 0, len(report.Findings)),
 		Resolved: make([]Finding, 0)}
-	for _, f := range r.Findings {
+	for _, finding := range report.Findings {
 		status := BaselineUnchanged
-		if !slices.ContainsFunc(keysOf(f), func(k string) bool { return !held[k] }) {
-			c.Counts.Unchanged++
+		if !slices.ContainsFunc(keysOf(finding), func(key string) bool { return !held[key] }) {
+			comparison.Counts.Unchanged++
 		} else {
 			status = BaselineNew
-			c.Counts.New++
+			comparison.Counts.New++
 		}
-		c.Findings = append(c.Findings, ComparedFinding{Finding: f, Baseline: status})
+		comparison.Findings = append(comparison.Findings, ComparedFinding{Finding: finding, Baseline: status})
 	}
 
-	for _, f := range b.Findings {
-		if !ranInFull(f, r, cfg) {
-			c.NotCompared++
+	for _, finding := range baseline.Findings {
+		if !ranInFull(finding, report, config) {
+			comparison.NotCompared++
 			continue
 		}
-		keys := keysOf(f)
+		keys := keysOf(finding)
 		switch {
-		case slices.ContainsFunc(keys, func(k string) bool { return current[k] }):
-		case slices.ContainsFunc(keys, func(k string) bool { return suppressed[k] }):
-			c.NowSuppressed++
+		case slices.ContainsFunc(keys, func(key string) bool { return current[key] }):
+		case slices.ContainsFunc(keys, func(key string) bool { return suppressed[key] }):
+			comparison.NowSuppressed++
 		default:
-			c.Resolved = append(c.Resolved, f)
-			c.Counts.Resolved++
+			comparison.Resolved = append(comparison.Resolved, finding)
+			comparison.Counts.Resolved++
 		}
 	}
-	return c
+	return comparison
 }
 
-// ranInFull reports whether this check could have made f again, had the problem
+// ranInFull reports whether this check could have made finding again, had the problem
 // still been there.
-func ranInFull(f Finding, r Report, cfg Config) bool {
-	if len(cfg.Rules) > 0 && !slices.Contains(cfg.Rules, f.Rule) {
+func ranInFull(finding Finding, report Report, config Config) bool {
+	if len(config.Rules) > 0 && !slices.Contains(config.Rules, finding.Rule) {
 		return false
 	}
-	if f.Rule == RuleConfigDrift && !cfg.FromFile {
+	if finding.Rule == RuleConfigDrift && !config.FromFile {
 		return false
 	}
 	// A strategy this check could not read was judged by none of its tree rules,
 	// whichever rule the stand-in finding is filed under.
-	if slices.Contains(strategyTreeRules, f.Rule) {
-		id := evidenceKey(f.Evidence["strategy"])
-		if slices.ContainsFunc(slices.Concat(r.Findings, r.Suppressed), func(c Finding) bool {
-			unreadable, ok := unreadableStrategy(c)
+	if slices.Contains(strategyTreeRules, finding.Rule) {
+		id := evidenceKey(finding.Evidence["strategy"])
+		if slices.ContainsFunc(slices.Concat(report.Findings, report.Suppressed), func(other Finding) bool {
+			unreadable, ok := unreadableStrategy(other)
 			return ok && unreadable == id
 		}) {
 			return false
 		}
 	}
 	expectation := ""
-	if f.Rule == RuleExpect {
-		expectation = evidenceKey(f.Evidence["expectation"])
+	if finding.Rule == RuleExpect {
+		expectation = evidenceKey(finding.Evidence["expectation"])
 	}
 	// A skip names a rule id, with a qualifier for part of it ("peer-coverage
 	// (hub)"), or an expectation by its name.
-	return !slices.ContainsFunc(r.Skipped, func(s Skipped) bool {
-		return s.Rule == f.Rule || strings.HasPrefix(s.Rule, f.Rule+" (") ||
-			(expectation != "" && s.Rule == expectation)
+	return !slices.ContainsFunc(report.Skipped, func(skipped Skipped) bool {
+		return skipped.Rule == finding.Rule || strings.HasPrefix(skipped.Rule, finding.Rule+" (") ||
+			(expectation != "" && skipped.Rule == expectation)
 	})
 }

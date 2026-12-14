@@ -67,7 +67,7 @@ func (m ProfileMatcher) empty() bool {
 	return len(m.Tags) == 0 && len(m.Categories) == 0 && m.Recipient == nil
 }
 
-// Matches reports whether p carries, for every tag m lists, one of its values,
+// Matches reports whether profile carries, for every tag m lists, one of its values,
 // carries every category m lists, and has the recipient country m names.
 //
 // The tag is matched by id here, unlike a connection's context entry (see
@@ -77,23 +77,23 @@ func (m ProfileMatcher) empty() bool {
 // declares them, so a profile that does not say matches no matcher that names
 // them: guessing it would put the expectation on a profile it was not written
 // for. An empty matcher matches nothing; validation rejects it.
-func (m ProfileMatcher) Matches(p Profile) bool {
+func (m ProfileMatcher) Matches(profile Profile) bool {
 	if m.empty() {
 		return false
 	}
 	for id, values := range m.Tags {
-		if !slices.ContainsFunc(p.Tags, func(t TagValue) bool {
-			return t.ID == id && slices.Contains(values, t.Value)
+		if !slices.ContainsFunc(profile.Tags, func(tag TagValue) bool {
+			return tag.ID == id && slices.Contains(values, tag.Value)
 		}) {
 			return false
 		}
 	}
-	for _, c := range m.Categories {
-		if !slices.Contains(p.Categories, c) {
+	for _, category := range m.Categories {
+		if !slices.Contains(profile.Categories, category) {
 			return false
 		}
 	}
-	if r := m.Recipient; r != nil && (p.Recipient == nil || p.Recipient.Country != r.Country) {
+	if recipient := m.Recipient; recipient != nil && (profile.Recipient == nil || profile.Recipient.Country != recipient.Country) {
 		return false
 	}
 	return true
@@ -140,14 +140,14 @@ func (m *ProfileMatcher) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
-// matcherKeyShape reports whether v has the shape the structured form gives
+// matcherKeyShape reports whether valueNode has the shape the structured form gives
 // the field key, and whether key is a field of that form at all.
-func matcherKeyShape(key string, v *yaml.Node) (shapeOK, known bool) {
+func matcherKeyShape(key string, valueNode *yaml.Node) (shapeOK, known bool) {
 	switch key {
 	case "tags", "recipient":
-		return v.Kind == yaml.MappingNode, true
+		return valueNode.Kind == yaml.MappingNode, true
 	case "categories":
-		return v.Kind == yaml.SequenceNode, true
+		return valueNode.Kind == yaml.SequenceNode, true
 	}
 	return false, false
 }
@@ -188,13 +188,13 @@ func mixedMatcherError(node *yaml.Node) error {
 		return nil
 	}
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		k, v := resolveAlias(node.Content[i]), resolveAlias(node.Content[i+1])
-		ok, known := matcherKeyShape(k.Value, v)
+		keyNode, valueNode := resolveAlias(node.Content[i]), resolveAlias(node.Content[i+1])
+		ok, known := matcherKeyShape(keyNode.Value, valueNode)
 		switch {
 		case !known:
-			return fmt.Errorf("line %d: %s does not belong beside tags, categories and recipient: a profile matcher is either a map of tag id to value, or {tags, categories, recipient}", k.Line, k.Value)
+			return fmt.Errorf("line %d: %s does not belong beside tags, categories and recipient: a profile matcher is either a map of tag id to value, or {tags, categories, recipient}", keyNode.Line, keyNode.Value)
 		case !ok:
-			return fmt.Errorf("line %d: %s must be %s: a profile matcher is either a map of tag id to value, or {tags, categories, recipient}", k.Line, k.Value, matcherKeyWant[k.Value])
+			return fmt.Errorf("line %d: %s must be %s: a profile matcher is either a map of tag id to value, or {tags, categories, recipient}", keyNode.Line, keyNode.Value, matcherKeyWant[keyNode.Value])
 		}
 	}
 	return nil
@@ -235,29 +235,29 @@ type matcherFields struct {
 }
 
 func (m ProfileMatcher) structuredForm() matcherFields {
-	f := matcherFields{Categories: m.Categories, Recipient: m.Recipient}
+	fields := matcherFields{Categories: m.Categories, Recipient: m.Recipient}
 	if len(m.Tags) > 0 || m.Recipient == nil {
-		f.Tags = m.Tags
-		if f.Tags == nil || len(m.Tags) == 0 {
-			f.Tags = map[string]OneOrMany{}
+		fields.Tags = m.Tags
+		if fields.Tags == nil || len(m.Tags) == 0 {
+			fields.Tags = map[string]OneOrMany{}
 		}
 	}
-	return f
+	return fields
 }
 
 // UnmarshalJSON reads either form, by the same shape rule as the YAML.
-func (m *ProfileMatcher) UnmarshalJSON(b []byte) error {
+func (m *ProfileMatcher) UnmarshalJSON(data []byte) error {
 	var keys map[string]json.RawMessage
-	if err := json.Unmarshal(b, &keys); err != nil {
+	if err := json.Unmarshal(data, &keys); err != nil {
 		return err
 	}
 	structured, anchored := len(keys) > 0, false
-	for k, v := range keys {
+	for key, raw := range keys {
 		first := byte(0)
-		if t := bytes.TrimSpace(v); len(t) > 0 {
+		if t := bytes.TrimSpace(raw); len(t) > 0 {
 			first = t[0]
 		}
-		switch k {
+		switch key {
 		case "tags", "recipient":
 			structured = structured && first == '{'
 			anchored = anchored || first == '{'
@@ -269,7 +269,7 @@ func (m *ProfileMatcher) UnmarshalJSON(b []byte) error {
 	}
 	if !structured || !anchored {
 		var tags map[string]OneOrMany
-		if err := json.Unmarshal(b, &tags); err != nil {
+		if err := json.Unmarshal(data, &tags); err != nil {
 			return err
 		}
 		*m = ProfileMatcher{Tags: tags}
@@ -280,7 +280,7 @@ func (m *ProfileMatcher) UnmarshalJSON(b []byte) error {
 		Categories *CategoryList        `json:"categories"`
 		Recipient  *Recipient           `json:"recipient"`
 	}
-	dec := json.NewDecoder(bytes.NewReader(b))
+	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&raw); err != nil {
 		return err
@@ -320,17 +320,17 @@ func (m ProfileMatcher) validate(path string, bad func(path, format string, args
 	if m.Categories != nil && len(m.Categories) == 0 {
 		bad(path+".categories", "is empty: list a category id the profile must carry, or leave categories out")
 	}
-	for i, c := range m.Categories {
-		if msg := categoryProblem(c); msg != "" {
-			bad(fmt.Sprintf("%s.categories[%d]", path, i), "%s", msg)
+	for i, category := range m.Categories {
+		if problem := categoryProblem(category); problem != "" {
+			bad(fmt.Sprintf("%s.categories[%d]", path, i), "%s", problem)
 		}
 	}
-	if r := m.Recipient; r != nil {
+	if recipient := m.Recipient; recipient != nil {
 		switch {
-		case r.Country == "":
+		case recipient.Country == "":
 			bad(path+".recipient", "is empty: give the recipient's country, as recipient.country, or leave recipient out")
-		case !ValidCountry(r.Country):
-			bad(path+".recipient.country", "must be a two-letter upper-case country code such as DE, not %q", r.Country)
+		case !ValidCountry(recipient.Country):
+			bad(path+".recipient.country", "must be a two-letter upper-case country code such as DE, not %q", recipient.Country)
 		}
 	}
 }
@@ -341,18 +341,18 @@ func (m ProfileMatcher) validate(path string, bad func(path, format string, args
 // value that is simply written for a profile that is not there.
 func (m ProfileMatcher) missingFrom(profiles []ProfileCount) string {
 	var parts []string
-	for _, c := range m.Categories {
-		if _, unresolved := tenantCategory(c); unresolved {
+	for _, category := range m.Categories {
+		if _, unresolved := tenantCategory(category); unresolved {
 			continue // ResolveCategories has said why
 		}
-		if !slices.ContainsFunc(profiles, func(pc ProfileCount) bool { return slices.Contains(pc.Profile.Categories, c) }) {
-			parts = append(parts, "category "+c)
+		if !slices.ContainsFunc(profiles, func(counted ProfileCount) bool { return slices.Contains(counted.Profile.Categories, category) }) {
+			parts = append(parts, "category "+category)
 		}
 	}
-	if r := m.Recipient; r != nil && !slices.ContainsFunc(profiles, func(pc ProfileCount) bool {
-		return pc.Profile.Recipient != nil && pc.Profile.Recipient.Country == r.Country
+	if recipient := m.Recipient; recipient != nil && !slices.ContainsFunc(profiles, func(counted ProfileCount) bool {
+		return counted.Profile.Recipient != nil && counted.Profile.Recipient.Country == recipient.Country
 	}) {
-		parts = append(parts, "recipient country "+r.Country)
+		parts = append(parts, "recipient country "+recipient.Country)
 	}
 	if len(parts) == 0 {
 		return ""

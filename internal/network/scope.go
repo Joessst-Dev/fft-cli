@@ -66,8 +66,8 @@ func (n *Network) unreadIn(sets ...Bitset) int { return n.unreadOf(sets...).Coun
 // unreadOf is the members of sets whose connections the crawl did not read.
 func (n *Network) unreadOf(sets ...Bitset) Bitset {
 	all := n.empty()
-	for _, s := range sets {
-		all.Or(s)
+	for _, set := range sets {
+		all.Or(set)
 	}
 	all.And(n.unread)
 	return all
@@ -76,10 +76,10 @@ func (n *Network) unreadOf(sets ...Bitset) Bitset {
 // scopeReason says why a rule could not judge some facilities: the scope that
 // left their connections out, and who they are.
 func (n *Network) scopeReason(unread Bitset) string {
-	var fs []Facility
-	unread.Each(func(i int) { fs = append(fs, *n.Facility(i)) })
+	var facilities []Facility
+	unread.Each(func(i int) { facilities = append(facilities, *n.Facility(i)) })
 	return fmt.Sprintf("the snapshot has --scope %s, and did not read the connections of %s",
-		n.snap.ScopeName(), describeFacilities(fs))
+		n.snap.ScopeName(), describeFacilities(facilities))
 }
 
 // partialReason is the note a partial rule carries: what it did not cover.
@@ -88,54 +88,55 @@ func (n *Network) partialReason() string { return n.scopeReason(n.unread) }
 // typeNouns name a facility type for a person, for [describeFacilities].
 var typeNouns = map[string]string{TypeManaged: "managed facility", TypeSupplier: "supplier"}
 
-// describeFacilities counts fs in the plainest words that fit: "3 suppliers"
+// describeFacilities counts facilities in the plainest words that fit: "3 suppliers"
 // when they are all suppliers, "3 facilities" when they are not of one type.
-func describeFacilities(fs []Facility) string {
+func describeFacilities(facilities []Facility) string {
 	noun := ""
-	for i, f := range fs {
-		this, ok := typeNouns[f.Type]
+	for i, facility := range facilities {
+		this, ok := typeNouns[facility.Type]
 		if !ok || (i > 0 && this != noun) {
-			return plural(len(fs), "facility")
+			return plural(len(facilities), "facility")
 		}
 		noun = this
 	}
 	if noun == "" {
 		noun = "facility"
 	}
-	return plural(len(fs), noun)
+	return plural(len(facilities), noun)
 }
 
 // Unread describes the facilities whose connections the snapshot does not hold,
 // as "3 suppliers"; it is empty for a snapshot that read them all.
 func (s *Snapshot) Unread() string {
-	var fs []Facility
-	for _, f := range s.Facilities {
-		if !s.ConnectionsRead(f) {
-			fs = append(fs, f)
+	var facilities []Facility
+	for _, facility := range s.Facilities {
+		if !s.ConnectionsRead(facility) {
+			facilities = append(facilities, facility)
 		}
 	}
-	if len(fs) == 0 {
+	if len(facilities) == 0 {
 		return ""
 	}
-	return describeFacilities(fs)
+	return describeFacilities(facilities)
 }
 
 // scopeKinds is the source kinds whose members' connections were all read, and
 // the skips for those that were not. Coverage by a kind is only measurable when
 // every source of that kind was read.
-func (n *Network) scopeKinds(r Report, kinds []Kind, run func(string) bool) ([]Kind, []Skipped) {
+func (n *Network) scopeKinds(report Report, kinds []Kind, run func(string) bool) ([]Kind, []Skipped) {
 	var read []Kind
 	var skipped []Skipped
-	for _, k := range kinds {
-		set, _ := r.Roles.set(string(k))
-		if unread := n.unreadOf(set); !unread.Empty() {
-			if run(RulePeerCoverage) {
-				skipped = append(skipped, Skipped{Rule: RulePeerCoverage + " (" + string(k) + ")",
-					Reason: n.scopeReason(unread)})
-			}
+	for _, kind := range kinds {
+		set, _ := report.Roles.set(string(kind))
+		unread := n.unreadOf(set)
+		if unread.Empty() {
+			read = append(read, kind)
 			continue
 		}
-		read = append(read, k)
+		if run(RulePeerCoverage) {
+			skipped = append(skipped, Skipped{Rule: RulePeerCoverage + " (" + string(kind) + ")",
+				Reason: n.scopeReason(unread)})
+		}
 	}
 	return read, skipped
 }
@@ -143,15 +144,15 @@ func (n *Network) scopeKinds(r Report, kinds []Kind, run func(string) bool) ([]K
 // unreadKinds is the source kinds that have a member whose connections were not
 // read, with those members. Rules that compare a connection with the others of
 // its source kind cannot judge such a kind.
-func (n *Network) unreadKinds(r Report) map[Kind]Bitset {
+func (n *Network) unreadKinds(report Report) map[Kind]Bitset {
 	if n.unread.Empty() {
 		return nil
 	}
 	out := map[Kind]Bitset{}
-	for _, k := range []Kind{KindHub, KindStore, KindSupplier} {
-		set, _ := r.Roles.set(string(k))
+	for _, kind := range []Kind{KindHub, KindStore, KindSupplier} {
+		set, _ := report.Roles.set(string(kind))
 		if unread := n.unreadOf(set); !unread.Empty() {
-			out[k] = unread
+			out[kind] = unread
 		}
 	}
 	return out
@@ -161,9 +162,9 @@ func (n *Network) unreadKinds(r Report) map[Kind]Bitset {
 // fixed order.
 func (n *Network) peerSkips(rule string, unread map[Kind]Bitset) []Skipped {
 	var out []Skipped
-	for _, k := range []Kind{KindHub, KindStore, KindSupplier} {
-		if u, ok := unread[k]; ok {
-			out = append(out, Skipped{Rule: rule + " (" + string(k) + ")", Reason: n.scopeReason(u)})
+	for _, kind := range []Kind{KindHub, KindStore, KindSupplier} {
+		if unreadSet, ok := unread[kind]; ok {
+			out = append(out, Skipped{Rule: rule + " (" + string(kind) + ")", Reason: n.scopeReason(unreadSet)})
 		}
 	}
 	return out
@@ -187,12 +188,12 @@ func (n *Network) partialSkips(run func(string) bool) []Skipped {
 // snapshot, "" when it can: some of its sources' connections were not read, so
 // an atLeast would report facilities they do reach, and an atMost would miss the
 // reach that breaks it.
-func (n *Network) cannotJudgeScope(exp Expectation, r Report) string {
+func (n *Network) cannotJudgeScope(exp Expectation, report Report) string {
 	var sources Bitset
 	if sel := exp.reach().selector(); sel != nil {
 		sources = n.Select(sel)
 		sources.And(n.online)
-	} else if set, ok := r.roleSet(exp.reach().Role); ok {
+	} else if set, ok := report.roleSet(exp.reach().Role); ok {
 		sources = set
 	} else {
 		// An undefined role is a finding of its own, whatever the scope.

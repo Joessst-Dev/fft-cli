@@ -20,11 +20,11 @@ var (
 )
 
 func mustAsset(name string) string {
-	b, err := reportAssets.ReadFile(name)
+	data, err := reportAssets.ReadFile(name)
 	if err != nil {
 		panic(err)
 	}
-	return string(b)
+	return string(data)
 }
 
 // ReportCSP is the page's Content-Security-Policy: nothing may load, connect
@@ -41,8 +41,8 @@ func ReportCSP() string {
 		"; img-src data:; base-uri 'none'; form-action 'none'"
 }
 
-func cspHash(s string) string {
-	sum := sha256.Sum256([]byte(s))
+func cspHash(text string) string {
+	sum := sha256.Sum256([]byte(text))
 	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 }
 
@@ -75,51 +75,61 @@ type pageNeighbourhood struct {
 //
 // Distinct is by content, as the bundles encode, and the table is numbered by
 // walking the labels in order, so a View always gives the same page.
-func internSets(v View) (pageView, error) {
-	pv := pageView{View: v, Neighbourhoods: make(map[string]pageNeighbourhood, len(v.Neighbourhoods)), BundleSets: [][]Bundle{}}
-	labels := make([]string, 0, len(v.Neighbourhoods))
-	for l := range v.Neighbourhoods {
-		labels = append(labels, l)
+func internSets(view View) (pageView, error) {
+	page := pageView{View: view, Neighbourhoods: make(map[string]pageNeighbourhood, len(view.Neighbourhoods)), BundleSets: [][]Bundle{}}
+	labels := make([]string, 0, len(view.Neighbourhoods))
+	for label := range view.Neighbourhoods {
+		labels = append(labels, label)
 	}
 	sort.Strings(labels)
 	at := map[string]int{}
-	for _, l := range labels {
-		nb := v.Neighbourhoods[l]
-		var idx []int
-		if nb.Sets != nil {
-			idx = make([]int, len(nb.Sets))
+	for _, label := range labels {
+		neighbourhood := view.Neighbourhoods[label]
+		indices, err := page.intern(neighbourhood.Sets, at)
+		if err != nil {
+			return pageView{}, err
 		}
-		for i, set := range nb.Sets {
-			key, err := json.Marshal(set)
-			if err != nil {
-				return pageView{}, err
-			}
-			k, seen := at[string(key)]
-			if !seen {
-				k = len(pv.BundleSets)
-				at[string(key)] = k
-				pv.BundleSets = append(pv.BundleSets, set)
-			}
-			idx[i] = k
-		}
-		pv.Neighbourhoods[l] = pageNeighbourhood{Neighbourhood: nb, Sets: idx}
+		page.Neighbourhoods[label] = pageNeighbourhood{Neighbourhood: neighbourhood, Sets: indices}
 	}
-	return pv, nil
+	return page, nil
+}
+
+// intern is the index of each of sets in the page's table, adding a set the
+// first time its content is seen; at maps the encoded sets to their indices.
+func (page *pageView) intern(sets [][]Bundle, at map[string]int) ([]int, error) {
+	var indices []int
+	if sets != nil {
+		indices = make([]int, len(sets))
+	}
+	for i, set := range sets {
+		key, err := json.Marshal(set)
+		if err != nil {
+			return nil, err
+		}
+		index, seen := at[string(key)]
+		if !seen {
+			index = len(page.BundleSets)
+			at[string(key)] = index
+			page.BundleSets = append(page.BundleSets, set)
+		}
+		indices[i] = index
+	}
+	return indices, nil
 }
 
 // RenderReport writes the view as one self-contained HTML page: the data, the
 // script that draws it and its styles, inline. It needs no server and makes no
 // request.
-func RenderReport(v View) ([]byte, error) {
-	title := v.Project
+func RenderReport(view View) ([]byte, error) {
+	title := view.Project
 	if title == "" {
 		title = "snapshot"
 	}
-	page, err := internSets(v)
+	page, err := internSets(view)
 	if err != nil {
 		return nil, err
 	}
-	var b bytes.Buffer
+	var buffer bytes.Buffer
 	// The view is handed over as a value, not as encoded text: html/template
 	// then encodes it as JSON for the script element itself, escaping '<', '>'
 	// and '&', so no facility name can close the element and start markup.
@@ -127,16 +137,16 @@ func RenderReport(v View) ([]byte, error) {
 	// The script and styles go in unescaped, which is what they must be to run.
 	// They are fft's own embedded files, fixed at build time, and the CSP admits
 	// exactly them by hash; no tenant text is ever part of them.
-	css := template.CSS(reportCSS) //nolint:gosec // fft's embedded stylesheet, not input
-	js := template.JS(reportJS)    //nolint:gosec // fft's embedded script, not input
-	err = reportTemplate.Execute(&b, struct {
+	css := template.CSS(reportCSS)  //nolint:gosec // fft's embedded stylesheet, not input
+	script := template.JS(reportJS) //nolint:gosec // fft's embedded script, not input
+	err = reportTemplate.Execute(&buffer, struct {
 		CSP, Title string
 		CSS        template.CSS
 		JS         template.JS
 		View       pageView
-	}{CSP: ReportCSP(), Title: title, CSS: css, JS: js, View: page})
+	}{CSP: ReportCSP(), Title: title, CSS: css, JS: script, View: page})
 	if err != nil {
 		return nil, err
 	}
-	return b.Bytes(), nil
+	return buffer.Bytes(), nil
 }

@@ -58,56 +58,56 @@ type journalLine struct {
 }
 
 // openJournal starts a fresh journal at path, or with resume replays the one
-// there into b and returns the facilities it already holds.
+// there into snapshotBuilder and returns the facilities it already holds.
 //
 // A journal from another tenant is refused rather than merged: two networks
 // stitched together would report every gap between them. So is one of another
 // scope, whose snapshot would say it read connections it did not, or the reverse.
-func openJournal(path string, h journalHeader, b *builder, resume bool) (*journal, map[string]bool, error) {
-	h.Journal = journalVersion
+func openJournal(path string, header journalHeader, snapshotBuilder *builder, resume bool) (*journal, map[string]bool, error) {
+	header.Journal = journalVersion
 	done := map[string]bool{}
 	if !resume {
-		return createJournal(path, h, done)
+		return createJournal(path, header, done)
 	}
 
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return createJournal(path, h, done)
+		return createJournal(path, header, done)
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the crawl journal: %w", err)
 	}
 
-	good, err := replay(data, h, b, done)
+	good, err := replay(data, header, snapshotBuilder, done)
 	if err != nil {
 		return nil, nil, fmt.Errorf("resume from %s: %w", path, err)
 	}
 
-	f, err := os.OpenFile(path, os.O_WRONLY, 0o600)
+	file, err := os.OpenFile(path, os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the crawl journal: %w", err)
 	}
 	// A crawl killed mid-write leaves half a line. Cut it off, or the next line
 	// appended would be glued to it and the journal would be unreadable.
-	if err := f.Truncate(good); err != nil {
-		return nil, nil, errors.Join(fmt.Errorf("repair the crawl journal: %w", err), f.Close())
+	if err := file.Truncate(good); err != nil {
+		return nil, nil, errors.Join(fmt.Errorf("repair the crawl journal: %w", err), file.Close())
 	}
-	if _, err := f.Seek(good, io.SeekStart); err != nil {
-		return nil, nil, errors.Join(fmt.Errorf("repair the crawl journal: %w", err), f.Close())
+	if _, err := file.Seek(good, io.SeekStart); err != nil {
+		return nil, nil, errors.Join(fmt.Errorf("repair the crawl journal: %w", err), file.Close())
 	}
-	return &journal{path: path, f: f, w: bufio.NewWriter(f)}, done, nil
+	return &journal{path: path, f: file, w: bufio.NewWriter(file)}, done, nil
 }
 
-func createJournal(path string, h journalHeader, done map[string]bool) (*journal, map[string]bool, error) {
+func createJournal(path string, header journalHeader, done map[string]bool) (*journal, map[string]bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, nil, fmt.Errorf("create the snapshot directory: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create the crawl journal: %w", err)
 	}
-	j := &journal{path: path, f: f, w: bufio.NewWriter(f)}
-	if err := j.write(h); err != nil {
+	j := &journal{path: path, f: file, w: bufio.NewWriter(file)}
+	if err := j.write(header); err != nil {
 		return nil, nil, errors.Join(err, j.close())
 	}
 	if err := j.w.Flush(); err != nil {
@@ -116,26 +116,26 @@ func createJournal(path string, h journalHeader, done map[string]bool) (*journal
 	return j, done, nil
 }
 
-// replay feeds data's lines into b and returns the length of the part that
+// replay feeds data's lines into snapshotBuilder and returns the length of the part that
 // parsed: everything after it is the torn tail of an interrupted write.
-func replay(data []byte, want journalHeader, b *builder, done map[string]bool) (int64, error) {
+func replay(data []byte, want journalHeader, snapshotBuilder *builder, done map[string]bool) (int64, error) {
 	line, rest, ok := bytes.Cut(data, []byte("\n"))
 	if !ok {
 		return 0, errors.New("the journal has no header")
 	}
-	var h journalHeader
-	if err := json.Unmarshal(line, &h); err != nil || h.Journal != journalVersion {
+	var header journalHeader
+	if err := json.Unmarshal(line, &header); err != nil || header.Journal != journalVersion {
 		return 0, errors.New("it is not a journal this fft wrote")
 	}
-	if h.Source != want.Source {
+	if header.Source != want.Source {
 		return 0, fmt.Errorf("it was written for project %q at %s, not %q at %s; "+
 			"run without --resume to start over",
-			h.Source.Project, h.Source.BaseURL, want.Source.Project, want.Source.BaseURL)
+			header.Source.Project, header.Source.BaseURL, want.Source.Project, want.Source.BaseURL)
 	}
-	if h.Scope != want.Scope {
+	if header.Scope != want.Scope {
 		return 0, fmt.Errorf("it was written by a crawl with --scope %s, not --scope %s; "+
 			"resume with --scope %[1]s, or run without --resume to start over",
-			(&Snapshot{Scope: h.Scope}).ScopeName(), (&Snapshot{Scope: want.Scope}).ScopeName())
+			(&Snapshot{Scope: header.Scope}).ScopeName(), (&Snapshot{Scope: want.Scope}).ScopeName())
 	}
 
 	good := int64(len(line) + 1)
@@ -144,35 +144,12 @@ func replay(data []byte, want journalHeader, b *builder, done map[string]bool) (
 		if !complete {
 			break
 		}
-		var l journalLine
-		if err := json.Unmarshal(line, &l); err != nil {
+		var parsed journalLine
+		if err := json.Unmarshal(line, &parsed); err != nil {
 			break
 		}
-		switch {
-		case l.Set != nil:
-			if i, _ := b.intern(l.Values); i != *l.Set {
-				return 0, fmt.Errorf("value set %d is out of order", *l.Set)
-			}
-		case l.Sched != nil:
-			i, _, err := b.internSchedule(l.Schedule)
-			if err != nil || i == nil || *i != *l.Sched {
-				return 0, fmt.Errorf("schedule %d is out of order", *l.Sched)
-			}
-		case l.Facility != "":
-			for _, e := range l.Edges {
-				for _, c := range e.Context {
-					if c.Values >= len(b.snap.ValueSets) {
-						return 0, fmt.Errorf("facility %s points at a value set the journal never wrote", l.Facility)
-					}
-				}
-				for _, i := range []*int{e.Cutoffs, e.NonDelivery, e.Packaging} {
-					if i != nil && *i >= len(b.snap.Schedules) {
-						return 0, fmt.Errorf("facility %s points at a schedule the journal never wrote", l.Facility)
-					}
-				}
-			}
-			b.snap.Edges = append(b.snap.Edges, l.Edges...)
-			done[l.Facility] = true
+		if err := replayLine(&parsed, snapshotBuilder, done); err != nil {
+			return 0, err
 		}
 		good += int64(len(line) + 1)
 		rest = next
@@ -180,16 +157,63 @@ func replay(data []byte, want journalHeader, b *builder, done map[string]bool) (
 	return good, nil
 }
 
+// replayLine feeds one parsed line of the journal into snapshotBuilder.
+func replayLine(parsed *journalLine, snapshotBuilder *builder, done map[string]bool) error {
+	switch {
+	case parsed.Set != nil:
+		if i, _ := snapshotBuilder.intern(parsed.Values); i != *parsed.Set {
+			return fmt.Errorf("value set %d is out of order", *parsed.Set)
+		}
+	case parsed.Sched != nil:
+		i, _, err := snapshotBuilder.internSchedule(parsed.Schedule)
+		if err != nil || i == nil || *i != *parsed.Sched {
+			return fmt.Errorf("schedule %d is out of order", *parsed.Sched)
+		}
+	case parsed.Facility != "":
+		return replayFacility(parsed, snapshotBuilder, done)
+	}
+	return nil
+}
+
+// replayFacility is [replayLine] for the line of one facility's edges.
+func replayFacility(parsed *journalLine, snapshotBuilder *builder, done map[string]bool) error {
+	valueSets, schedules := len(snapshotBuilder.snap.ValueSets), len(snapshotBuilder.snap.Schedules)
+	for i := range parsed.Edges {
+		if missing := unwritten(&parsed.Edges[i], valueSets, schedules); missing != "" {
+			return fmt.Errorf("facility %s points at %s the journal never wrote", parsed.Facility, missing)
+		}
+	}
+	snapshotBuilder.snap.Edges = append(snapshotBuilder.snap.Edges, parsed.Edges...)
+	done[parsed.Facility] = true
+	return nil
+}
+
+// unwritten is what an edge points at that a journal holding valueSets value
+// sets and schedules schedules never wrote, or "" when it wrote all of it.
+func unwritten(edge *Edge, valueSets, schedules int) string {
+	for _, entry := range edge.Context {
+		if entry.Values >= valueSets {
+			return "a value set"
+		}
+	}
+	for _, i := range []*int{edge.Cutoffs, edge.NonDelivery, edge.Packaging} {
+		if i != nil && *i >= schedules {
+			return "a schedule"
+		}
+	}
+	return ""
+}
+
 // record appends one facility's edges, after the value sets they introduced,
 // and flushes: a facility is either in the journal whole or not at all.
-func (j *journal) record(b *builder, facility string, edges []Edge, fresh interned) error {
+func (j *journal) record(snapshotBuilder *builder, facility string, edges []Edge, fresh interned) error {
 	for _, i := range fresh.values {
-		if err := j.write(journalLine{Set: &i, Values: b.snap.ValueSets[i]}); err != nil {
+		if err := j.write(journalLine{Set: &i, Values: snapshotBuilder.snap.ValueSets[i]}); err != nil {
 			return err
 		}
 	}
 	for _, i := range fresh.schedules {
-		if err := j.write(journalLine{Sched: &i, Schedule: b.snap.Schedules[i]}); err != nil {
+		if err := j.write(journalLine{Sched: &i, Schedule: snapshotBuilder.snap.Schedules[i]}); err != nil {
 			return err
 		}
 	}
@@ -202,8 +226,8 @@ func (j *journal) record(b *builder, facility string, edges []Edge, fresh intern
 	return nil
 }
 
-func (j *journal) write(v any) error {
-	line, err := json.Marshal(v)
+func (j *journal) write(value any) error {
+	line, err := json.Marshal(value)
 	if err != nil {
 		return fmt.Errorf("encode the crawl journal: %w", err)
 	}

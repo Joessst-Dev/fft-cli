@@ -54,8 +54,8 @@ func (p *Predicate) UnmarshalYAML(entry *yaml.Node) error {
 		return fmt.Errorf("line %d: write what the field must hold as {equals: …}, {contains: …}, {in: […]}, {exists: true} or {notExists: true}", entry.Line)
 	}
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		if k := node.Content[i]; !slices.Contains(predicateNames, k.Value) {
-			return fmt.Errorf("line %d: unknown predicate %q: want %s", k.Line, k.Value, listOr(predicateNames))
+		if keyNode := node.Content[i]; !slices.Contains(predicateNames, keyNode.Value) {
+			return fmt.Errorf("line %d: unknown predicate %q: want %s", keyNode.Line, keyNode.Value, listOr(predicateNames))
 		}
 	}
 	type plain Predicate
@@ -69,13 +69,13 @@ func listOr(names []string) string {
 
 // count is how many predicates the field names; a valid one names one.
 func (p Predicate) count() int {
-	n := 0
+	count := 0
 	for _, set := range []bool{p.Equals != nil, p.Contains != nil, p.In != nil, p.Exists != nil, p.NotExists != nil} {
 		if set {
-			n++
+			count++
 		}
 	}
-	return n
+	return count
 }
 
 // name is the predicate the field names, "" when it names none.
@@ -112,12 +112,12 @@ func (p Predicate) want() any {
 func (p Predicate) holds(vals []fieldVal) bool {
 	switch {
 	case p.Equals != nil:
-		return len(vals) > 0 && !slices.ContainsFunc(vals, func(v fieldVal) bool { return !v.is(*p.Equals) })
+		return len(vals) > 0 && !slices.ContainsFunc(vals, func(value fieldVal) bool { return !value.is(*p.Equals) })
 	case p.Contains != nil:
-		return slices.ContainsFunc(vals, func(v fieldVal) bool { return v.is(*p.Contains) })
+		return slices.ContainsFunc(vals, func(value fieldVal) bool { return value.is(*p.Contains) })
 	case p.In != nil:
-		return len(vals) > 0 && !slices.ContainsFunc(vals, func(v fieldVal) bool {
-			return !slices.ContainsFunc(p.In, v.is)
+		return len(vals) > 0 && !slices.ContainsFunc(vals, func(value fieldVal) bool {
+			return !slices.ContainsFunc(p.In, value.is)
 		})
 	case p.Exists != nil:
 		return len(vals) > 0
@@ -158,16 +158,16 @@ type fieldVal struct {
 
 // attrValue is a custom attribute as a config value spells it: a string as it
 // is, anything else as its JSON, so `true` and `5` can be written in the file.
-func attrValue(v any) fieldVal {
-	switch t := v.(type) {
+func attrValue(value any) fieldVal {
+	switch t := value.(type) {
 	case string:
 		return fieldVal{text: t}
 	case json.Number, bool:
-		b, _ := json.Marshal(t)
-		return fieldVal{text: string(b), byValue: true}
+		data, _ := json.Marshal(t)
+		return fieldVal{text: string(data), byValue: true}
 	}
-	b, _ := json.Marshal(v)
-	return fieldVal{text: string(b)}
+	encoded, _ := json.Marshal(value)
+	return fieldVal{text: string(encoded)}
 }
 
 // jsonNumber is a number as JSON spells it. It is what decides that a text is
@@ -189,25 +189,25 @@ func (f fieldVal) is(want string) bool {
 	if !f.byValue {
 		return false
 	}
-	a, ok := canonValue(f.text)
+	have, ok := canonValue(f.text)
 	if !ok {
 		return false
 	}
-	b, ok := canonValue(want)
-	return ok && a == b
+	wanted, ok := canonValue(want)
+	return ok && have == wanted
 }
 
 // canonValue is a spelling-independent key for a text that is a number or a
 // boolean, and false for any other text.
-func canonValue(s string) (string, bool) {
+func canonValue(text string) (string, bool) {
 	switch {
-	case strings.EqualFold(s, "true"):
+	case strings.EqualFold(text, "true"):
 		return "bool:true", true
-	case strings.EqualFold(s, "false"):
+	case strings.EqualFold(text, "false"):
 		return "bool:false", true
-	case len(s) <= 64 && jsonNumber.MatchString(s):
-		if r, ok := new(big.Rat).SetString(s); ok {
-			return "num:" + r.String(), true
+	case len(text) <= 64 && jsonNumber.MatchString(text):
+		if number, ok := new(big.Rat).SetString(text); ok {
+			return "num:" + number.String(), true
 		}
 	}
 	return "", false
@@ -236,8 +236,8 @@ func decodeAttrs(raw json.RawMessage) (any, bool) {
 func (n *Network) fieldValues(i int, path string) []fieldVal {
 	attr, ok := strings.CutPrefix(path, "customAttributes.")
 	if !ok {
-		if v := n.field(i, path); v != "" {
-			return []fieldVal{{text: v}}
+		if value := n.field(i, path); value != "" {
+			return []fieldVal{{text: value}}
 		}
 		return nil
 	}
@@ -254,41 +254,56 @@ func (n *Network) fieldValues(i int, path string) []fieldVal {
 	level := []any{root}
 	for seg := range strings.SplitSeq(attr, ".") {
 		key, each := strings.CutSuffix(seg, "[]")
-		var next []any
-		for _, cur := range level {
-			m, ok := cur.(map[string]any)
-			if !ok {
-				continue
-			}
-			v := m[key]
-			if !each {
-				if v != nil {
-					next = append(next, v)
-				}
-				continue
-			}
+		level = stepPath(level, key, each)
+	}
+	return attrValues(level)
+}
+
+// stepPath is what one segment of a `has` path reaches from each value of
+// level: key's value, or with each the elements of its list.
+func stepPath(level []any, key string, each bool) []any {
+	var next []any
+	for _, cur := range level {
+		object, ok := cur.(map[string]any)
+		if !ok {
+			continue
+		}
+		value := object[key]
+		list, isList := value.([]any)
+		switch {
+		case !each && value != nil:
+			next = append(next, value)
+		case each && isList:
 			// [] over something that is not a list gives nothing, rather than
 			// treating the one value as a list of one.
-			if list, ok := v.([]any); ok {
-				next = append(next, list...)
-			}
+			next = append(next, list...)
 		}
-		level = next
 	}
+	return next
+}
+
+// attrValues is the values at the end of a `has` path.
+func attrValues(level []any) []fieldVal {
 	var vals []fieldVal
-	for _, v := range level {
+	for _, value := range level {
 		// A path that ends at a list reads its elements.
-		elems, ok := v.([]any)
+		elems, ok := value.([]any)
 		if !ok {
-			elems = []any{v}
+			elems = []any{value}
 		}
-		for _, e := range elems {
-			if e == nil {
-				continue
-			}
-			if f := attrValue(e); f.text != "" {
-				vals = append(vals, f)
-			}
+		vals = appendAttrValues(vals, elems)
+	}
+	return vals
+}
+
+// appendAttrValues appends the elements of a list that have a value.
+func appendAttrValues(vals []fieldVal, elems []any) []fieldVal {
+	for _, element := range elems {
+		if element == nil {
+			continue
+		}
+		if converted := attrValue(element); converted.text != "" {
+			vals = append(vals, converted)
 		}
 	}
 	return vals
@@ -297,8 +312,8 @@ func (n *Network) fieldValues(i int, path string) []fieldVal {
 // texts is the text of each value, which is what a finding quotes.
 func texts(vals []fieldVal) []string {
 	out := make([]string, len(vals))
-	for i, v := range vals {
-		out[i] = v.text
+	for i, value := range vals {
+		out[i] = value.text
 	}
 	return out
 }
@@ -337,8 +352,8 @@ func (n *Network) expectHas(exp Expectation, targets Bitset) []Finding {
 		var fails []hasFailure
 		for _, path := range paths {
 			vals := n.fieldValues(i, path)
-			if p := exp.Has[path]; !p.holds(vals) {
-				fails = append(fails, hasFailure{field: path, pred: p, values: texts(vals), listy: strings.Contains(path, "[]")})
+			if predicate := exp.Has[path]; !predicate.holds(vals) {
+				fails = append(fails, hasFailure{field: path, pred: predicate, values: texts(vals), listy: strings.Contains(path, "[]")})
 			}
 		}
 		if len(fails) == 0 {
@@ -347,13 +362,13 @@ func (n *Network) expectHas(exp Expectation, targets Bitset) []Finding {
 		label := n.Facility(i).Label()
 		parts := make([]string, len(fails))
 		evidence := make([]map[string]any, len(fails))
-		for j, h := range fails {
-			parts[j] = fmt.Sprintf("%s is %s, and should %s", h.field, h.say(), h.pred.describe())
-			shown := capped(h.values)
+		for j, failure := range fails {
+			parts[j] = fmt.Sprintf("%s is %s, and should %s", failure.field, failure.say(), failure.pred.describe())
+			shown := capped(failure.values)
 			if shown == nil {
 				shown = []string{}
 			}
-			evidence[j] = map[string]any{"field": h.field, "predicate": h.pred.name(), "want": h.pred.want(), "value": shown}
+			evidence[j] = map[string]any{"field": failure.field, "predicate": failure.pred.name(), "want": failure.pred.want(), "value": shown}
 		}
 		// A label with no portable spelling is quoted for display only, so it
 		// must not be offered as a command to paste.
@@ -383,20 +398,20 @@ func (lf *LoadedFile) validateHas(path string, has map[string]Predicate, bad fun
 	}
 	for _, field := range sortedStrings(has) {
 		at := path + "." + field
-		p := has[field]
+		predicate := has[field]
 		if !hasPath.MatchString(field) {
 			bad(at, "unknown field: want address.country, address.postalCode or customAttributes.<key>; dots go into nested objects and [] takes each element of a list")
 		}
-		if p.count() != 1 {
+		if predicate.count() != 1 {
 			bad(at, "name one predicate: %s", listOr(predicateNames))
 			continue
 		}
 		switch {
-		case p.In != nil && len(p.In) == 0:
+		case predicate.In != nil && len(predicate.In) == 0:
 			bad(at, "in is empty: list the values the field may hold")
-		case p.Exists != nil && !*p.Exists:
+		case predicate.Exists != nil && !*predicate.Exists:
 			bad(at, "write exists: true; for a field that must not be set, write notExists: true")
-		case p.NotExists != nil && !*p.NotExists:
+		case predicate.NotExists != nil && !*predicate.NotExists:
 			bad(at, "write notExists: true; for a field that must be set, write exists: true")
 		}
 	}
@@ -405,16 +420,16 @@ func (lf *LoadedFile) validateHas(path string, has map[string]Predicate, bad fun
 // unmatchedHas reports a has field no facility in the snapshot carries: a typo
 // in the path, or a field since renamed. Every facility the expectation is about
 // then fails it, or, for notExists, passes it whatever the data.
-func (lf *LoadedFile) unmatchedHas(n *Network, i int, e Expectation, miss func(path, format string, args ...any)) {
-	for _, field := range sortedStrings(e.Has) {
-		if !hasPath.MatchString(field) || n.anyFacilityHasValues(field) {
+func (lf *LoadedFile) unmatchedHas(network *Network, i int, expectation Expectation, miss func(path, format string, args ...any)) {
+	for _, field := range sortedStrings(expectation.Has) {
+		if !hasPath.MatchString(field) || network.anyFacilityHasValues(field) {
 			continue
 		}
-		msg := "no facility in the snapshot carries %s, so every facility the expectation is about fails it"
-		if e.Has[field].NotExists != nil {
-			msg = "no facility in the snapshot carries %s, so this check always holds"
+		message := "no facility in the snapshot carries %s, so every facility the expectation is about fails it"
+		if expectation.Has[field].NotExists != nil {
+			message = "no facility in the snapshot carries %s, so this check always holds"
 		}
-		miss(fmt.Sprintf("expect[%d].has.%s", i, field), msg, field)
+		miss(fmt.Sprintf("expect[%d].has.%s", i, field), message, field)
 	}
 }
 
