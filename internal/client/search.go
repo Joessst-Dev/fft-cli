@@ -115,18 +115,18 @@ type Op[T any] struct {
 // id must be the spec's operationId, exactly as for [Op.ID]: it is what lets a
 // page that hit a 502 be retried, and an id the spec does not classify as a read
 // gets no retry.
-func RawSearchOp(c *Client, id, name, items, path string) Op[json.RawMessage] {
+func RawSearchOp(client *Client, id, name, items, path string) Op[json.RawMessage] {
 	return Op[json.RawMessage]{
 		Name:  name,
 		ID:    id,
 		Items: items,
 		Do: func(ctx context.Context, _ api.ClientInterface, body []byte) (*http.Response, error) {
-			req := RawRequest{Method: http.MethodPost, Path: path, Body: body}
-			target, err := req.URL(c.baseURL)
+			request := RawRequest{Method: http.MethodPost, Path: path, Body: body}
+			target, err := request.URL(client.baseURL)
 			if err != nil {
 				return nil, err
 			}
-			return c.rawDoer(target, req)(ctx)
+			return client.rawDoer(target, request)(ctx)
 		},
 	}
 }
@@ -147,11 +147,11 @@ type Page[T any] struct {
 }
 
 // Search fetches one page.
-func Search[Q, S, T any](ctx context.Context, c *Client, op Op[T], payload SearchPayload[Q, S]) (Page[T], error) {
+func Search[Q, S, T any](ctx context.Context, client *Client, operation Op[T], payload SearchPayload[Q, S]) (Page[T], error) {
 	var page Page[T]
 
-	if c == nil || op.Do == nil {
-		return page, fmt.Errorf("%s: there is no API client", op.Name)
+	if client == nil || operation.Do == nil {
+		return page, fmt.Errorf("%s: there is no API client", operation.Name)
 	}
 	if err := payload.validate(); err != nil {
 		return page, err
@@ -159,18 +159,18 @@ func Search[Q, S, T any](ctx context.Context, c *Client, op Op[T], payload Searc
 
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return page, fmt.Errorf("%s: encode the search: %w", op.Name, err)
+		return page, fmt.Errorf("%s: encode the search: %w", operation.Name, err)
 	}
 
-	res, err := c.do(ctx, op.Name, func(ctx context.Context) (*http.Response, error) {
-		return op.Do(ctx, c.api, body)
-	}, readOperation(op.ID))
+	result, err := client.do(ctx, operation.Name, func(ctx context.Context) (*http.Response, error) {
+		return operation.Do(ctx, client.api, body)
+	}, readOperation(operation.ID))
 	if err != nil {
 		// Here, not in each command: every curated page, every page of an --all walk
 		// and the network crawl send their searches through this function.
-		return page, ExplainQueryTooComplex(op.Name, err)
+		return page, ExplainQueryTooComplex(operation.Name, err)
 	}
-	return decodePage[T](op, res.Body)
+	return decodePage[T](operation, result.Body)
 }
 
 // SearchAll yields every match, following the cursor from page to page.
@@ -182,10 +182,10 @@ func Search[Q, S, T any](ctx context.Context, c *Client, op Op[T], payload Searc
 //
 // The iteration stops at the first error, which is also yielded. A caller that
 // breaks out early simply stops fetching.
-func SearchAll[Q, S, T any](ctx context.Context, c *Client, op Op[T], payload SearchPayload[Q, S], opts ...AllOption) iter.Seq2[T, error] {
-	o := allOptions{maxItems: DefaultMaxItems}
+func SearchAll[Q, S, T any](ctx context.Context, client *Client, operation Op[T], payload SearchPayload[Q, S], opts ...AllOption) iter.Seq2[T, error] {
+	settings := allOptions{maxItems: DefaultMaxItems}
 	for _, opt := range opts {
-		opt(&o)
+		opt(&settings)
 	}
 
 	return func(yield func(T, error) bool) {
@@ -201,22 +201,15 @@ func SearchAll[Q, S, T any](ctx context.Context, c *Client, op Op[T], payload Se
 		cursor := ""
 
 		for {
-			page, err := Search(ctx, c, op, payload)
+			page, err := Search(ctx, client, operation, payload)
 			if err != nil {
-				yield(zero, walkError(ctx, op.Name, err, pages, seen))
+				yield(zero, walkError(ctx, operation.Name, err, pages, seen))
 				return
 			}
 			pages++
 
-			for _, item := range page.Items {
-				if seen >= o.maxItems {
-					yield(zero, &TruncatedError{MaxItems: o.maxItems, Op: op.Name})
-					return
-				}
-				if !yield(item, nil) {
-					return
-				}
-				seen++
+			if !yieldItems(page.Items, &seen, settings.maxItems, operation.Name, yield) {
+				return
 			}
 
 			if !page.PageInfo.HasNextPage {
@@ -227,7 +220,7 @@ func SearchAll[Q, S, T any](ctx context.Context, c *Client, op Op[T], payload Se
 			// Better to say so than to fetch the same page until the user gives up.
 			next := page.PageInfo.EndCursor
 			if next == "" || next == cursor {
-				yield(zero, fmt.Errorf("%s: the API reports another page but gives no new cursor to it", op.Name))
+				yield(zero, fmt.Errorf("%s: the API reports another page but gives no new cursor to it", operation.Name))
 				return
 			}
 
@@ -264,11 +257,11 @@ func (e *WalkTimeoutError) Unwrap() error { return e.Err }
 
 // count renders "1 page", "2 pages": the message is read by a person, and
 // "after 1 pages" is exactly the case a walk cut off on page two prints.
-func count(n int, noun string) string {
-	if n == 1 {
+func count(quantity int, noun string) string {
+	if quantity == 1 {
 		return fmt.Sprintf("1 %s", noun)
 	}
-	return fmt.Sprintf("%d %ss", n, noun)
+	return fmt.Sprintf("%d %ss", quantity, noun)
 }
 
 // Hint tells the user how to finish the walk.
@@ -284,9 +277,9 @@ func (e *WalkTimeoutError) Hint() string {
 // header timeout also matches [context.DeadlineExceeded] through errors.Is while
 // the walk's context is still live, and blaming --timeout for that — then
 // advising a larger one — would name the wrong cause and discard the real one.
-func walkError(ctx context.Context, op string, err error, pages, items int) error {
+func walkError(ctx context.Context, operation string, err error, pages, items int) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return &WalkTimeoutError{Op: op, Pages: pages, Items: items, Err: err}
+		return &WalkTimeoutError{Op: operation, Pages: pages, Items: items, Err: err}
 	}
 
 	// After the deadline rule, so a timeout is still a timeout. A refusal of the very
@@ -306,10 +299,10 @@ type AllOption func(*allOptions)
 type allOptions struct{ maxItems int }
 
 // MaxItems caps how many items [SearchAll] yields. A value below 1 is ignored.
-func MaxItems(n int) AllOption {
-	return func(o *allOptions) {
-		if n > 0 {
-			o.maxItems = n
+func MaxItems(limit int) AllOption {
+	return func(settings *allOptions) {
+		if limit > 0 {
+			settings.maxItems = limit
 		}
 	}
 }
@@ -331,37 +324,55 @@ func (e *TruncatedError) Hint() string {
 	return "Narrow the search with a filter, or raise --max-items."
 }
 
+// yieldItems hands one page's items to yield, counting each into seen, and reports
+// whether the walk goes on. It stops when the consumer does, or at maxItems with a
+// *[TruncatedError] as the last element.
+func yieldItems[T any](items []T, seen *int, maxItems int, operation string, yield func(T, error) bool) bool {
+	var zero T
+	for _, item := range items {
+		if *seen >= maxItems {
+			yield(zero, &TruncatedError{MaxItems: maxItems, Op: operation})
+			return false
+		}
+		if !yield(item, nil) {
+			return false
+		}
+		*seen++
+	}
+	return true
+}
+
 // decodePage reads the paginated envelope.
 //
 // The envelope is uniform but for the name of the array: facilities, stocks,
 // listings. So the field is looked up by the name the [Op] gives, rather than
 // guessing that it is the one key that is not pageInfo — a rule a future field on
 // the response would quietly break.
-func decodePage[T any](op Op[T], body []byte) (Page[T], error) {
+func decodePage[T any](operation Op[T], body []byte) (Page[T], error) {
 	var page Page[T]
 
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil {
-		return page, fmt.Errorf("%s: decode the search result: %w", op.Name, err)
+		return page, fmt.Errorf("%s: decode the search result: %w", operation.Name, err)
 	}
 
-	items, ok := fields[op.Items]
+	items, ok := fields[operation.Items]
 	if !ok {
-		return page, fmt.Errorf("%s: the search result has no %q field", op.Name, op.Items)
+		return page, fmt.Errorf("%s: the search result has no %q field", operation.Name, operation.Items)
 	}
 	if err := json.Unmarshal(items, &page.Items); err != nil {
-		return page, fmt.Errorf("%s: decode the %s: %w", op.Name, op.Items, err)
+		return page, fmt.Errorf("%s: decode the %s: %w", operation.Name, operation.Items, err)
 	}
 
 	if info, ok := fields["pageInfo"]; ok {
 		if err := json.Unmarshal(info, &page.PageInfo); err != nil {
-			return page, fmt.Errorf("%s: decode the page info: %w", op.Name, err)
+			return page, fmt.Errorf("%s: decode the page info: %w", operation.Name, err)
 		}
 	}
 
 	total, err := decodeTotal(fields["total"])
 	if err != nil {
-		return page, fmt.Errorf("%s: decode the total: %w", op.Name, err)
+		return page, fmt.Errorf("%s: decode the total: %w", operation.Name, err)
 	}
 	page.Total = total
 
@@ -375,17 +386,17 @@ func decodeTotal(raw json.RawMessage) (*int, error) {
 		return nil, nil
 	}
 
-	var n json.Number
-	if err := json.Unmarshal(raw, &n); err != nil {
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err != nil {
 		return nil, err
 	}
 	// The schema types it as a number rather than an integer, so it is read as one
 	// and narrowed here, where a fractional count would be a bug worth reporting.
-	i, err := n.Int64()
+	value, err := number.Int64()
 	if err != nil {
 		return nil, err
 	}
 
-	total := int(i)
+	total := int(value)
 	return &total, nil
 }

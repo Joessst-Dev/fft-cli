@@ -16,30 +16,30 @@ import (
 
 var _ = Describe("observing response statuses", func() {
 	var (
-		mu       sync.Mutex
-		statuses []int
+		statusLock sync.Mutex
+		statuses   []int
 	)
 
 	observe := func(status int) {
-		mu.Lock()
-		defer mu.Unlock()
+		statusLock.Lock()
+		defer statusLock.Unlock()
 		statuses = append(statuses, status)
 	}
 
 	seen := func() []int {
-		mu.Lock()
-		defer mu.Unlock()
+		statusLock.Lock()
+		defer statusLock.Unlock()
 		return append([]int(nil), statuses...)
 	}
 
 	BeforeEach(func() {
-		mu.Lock()
+		statusLock.Lock()
 		statuses = nil
-		mu.Unlock()
+		statusLock.Unlock()
 	})
 
-	get := func(c *client.Client) error {
-		_, err := c.DoRaw(context.Background(), "get the pickjob", client.RawRequest{
+	get := func(apiClient *client.Client) error {
+		_, err := apiClient.DoRaw(context.Background(), "get the pickjob", client.RawRequest{
 			Method: http.MethodGet,
 			Path:   "/api/pickjobs/pj-1",
 		})
@@ -47,25 +47,31 @@ var _ = Describe("observing response statuses", func() {
 	}
 
 	It("reports the status the tenant answered with, error or not", func() {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// given
+		tenantServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`[{"summary":"no such pickjob"}]`))
 		}))
-		DeferCleanup(srv.Close)
+		DeferCleanup(tenantServer.Close)
 
-		c, err := client.New(srv.URL,
+		apiClient, err := client.New(tenantServer.URL,
 			client.WithTokenSource(auth.StaticTokenSource("t")),
 			client.WithObserver(observe))
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(get(c)).To(MatchError(ContainSubstring("no such pickjob")))
+		// when
+		err = get(apiClient)
+
+		// then
+		Expect(err).To(MatchError(ContainSubstring("no such pickjob")))
 		Expect(seen()).To(Equal([]int{http.StatusNotFound}))
 	})
 
 	It("reports every attempt, so the last report is what the call finally got", func() {
+		// given
 		renewer := &idp{}
-		t := newTenant(func(w http.ResponseWriter, _ *http.Request, n int) {
-			if n == 1 {
+		fakeTenant := newTenant(func(w http.ResponseWriter, _ *http.Request, attempt int) {
+			if attempt == 1 {
 				w.WriteHeader(http.StatusUnauthorized)
 				_, _ = w.Write([]byte(`[{"summary":"expired"}]`))
 				return
@@ -74,24 +80,33 @@ var _ = Describe("observing response statuses", func() {
 			_, _ = w.Write([]byte(`{"id":"pj-1"}`))
 		})
 
-		c, err := client.New(t.URL, client.WithTokenSource(renewer), client.WithObserver(observe))
+		apiClient, err := client.New(fakeTenant.URL, client.WithTokenSource(renewer), client.WithObserver(observe))
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(get(c)).To(Succeed())
+		// when
+		err = get(apiClient)
+
+		// then
+		Expect(err).To(Succeed())
 		Expect(seen()).To(Equal([]int{http.StatusUnauthorized, http.StatusOK}))
 	})
 
 	It("reports nothing for a request that never got an answer", func() {
-		srv := httptest.NewServer(http.NotFoundHandler())
-		addr := srv.URL
-		srv.Close()
+		// given
+		tenantServer := httptest.NewServer(http.NotFoundHandler())
+		address := tenantServer.URL
+		tenantServer.Close()
 
-		c, err := client.New(addr,
+		apiClient, err := client.New(address,
 			client.WithRetry(client.Retry{Sleep: func(ctx context.Context, _ time.Duration) error { return ctx.Err() }}),
 			client.WithObserver(observe))
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(get(c)).NotTo(Succeed())
+		// when
+		err = get(apiClient)
+
+		// then
+		Expect(err).NotTo(Succeed())
 		Expect(seen()).To(BeEmpty())
 	})
 })

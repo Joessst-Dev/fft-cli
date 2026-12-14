@@ -55,7 +55,7 @@ func (e *QueryTooComplexError) Hint() string {
 //
 // It matches the message, not the status alone: an unknown enum value gets the same
 // 400, and hinting at a narrower filter for it would send the user the wrong way.
-func ExplainQueryTooComplex(op string, err error) error {
+func ExplainQueryTooComplex(operation string, err error) error {
 	var already *QueryTooComplexError
 	if errors.As(err, &already) {
 		return err
@@ -68,5 +68,5 @@ func ExplainQueryTooComplex(op string, err error) error {
 	if !strings.Contains(strings.ToLower(apiErr.Error()), "query too complex") {
 		return err
 	}
-	return &QueryTooComplexError{Op: op, Err: apiErr}
+	return &QueryTooComplexError{Op: operation, Err: apiErr}
 }

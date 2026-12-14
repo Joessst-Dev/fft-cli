@@ -77,28 +77,28 @@ type options struct {
 	observer func(status int)
 }
 
-// WithTokenSource authenticates every request with src.
+// WithTokenSource authenticates every request with source.
 //
 // Without it the client is unauthenticated, which is exactly what `fft ping`
 // wants: /api/status is the one endpoint that answers without a token, so it can
 // prove connectivity even when the credentials are the thing that is broken.
-func WithTokenSource(src auth.TokenSource) Option {
-	return func(o *options) { o.source = src }
+func WithTokenSource(source auth.TokenSource) Option {
+	return func(settings *options) { settings.source = source }
 }
 
 // WithHTTPClient replaces the underlying HTTP client.
-func WithHTTPClient(hc *http.Client) Option {
-	return func(o *options) { o.hc = hc }
+func WithHTTPClient(httpClient *http.Client) Option {
+	return func(settings *options) { settings.hc = httpClient }
 }
 
-// WithDebug logs every request and response to w, redacted. This is --debug.
-func WithDebug(w io.Writer) Option {
-	return func(o *options) { o.debug = w }
+// WithDebug logs every request and response to out, redacted. This is --debug.
+func WithDebug(out io.Writer) Option {
+	return func(settings *options) { settings.debug = out }
 }
 
 // WithRetry replaces the retry policy. Fields left zero keep their default.
-func WithRetry(r Retry) Option {
-	return func(o *options) { o.retry = r }
+func WithRetry(retry Retry) Option {
+	return func(settings *options) { settings.retry = retry }
 }
 
 // WithObserver reports the HTTP status of every response the tenant sends back.
@@ -111,7 +111,7 @@ func WithRetry(r Retry) Option {
 //
 // observe runs on the goroutine that sent the request and must not block.
 func WithObserver(observe func(status int)) Option {
-	return func(o *options) { o.observer = observe }
+	return func(settings *options) { settings.observer = observe }
 }
 
 // New returns the client for the tenant at baseURL.
@@ -120,52 +120,52 @@ func New(baseURL string, opts ...Option) (*Client, error) {
 		return nil, fmt.Errorf("the project has no base URL")
 	}
 
-	var o options
+	var settings options
 	for _, opt := range opts {
-		opt(&o)
+		opt(&settings)
 	}
 
-	hc := o.hc
-	if hc == nil {
-		hc = &http.Client{Transport: transport()}
+	httpClient := settings.hc
+	if httpClient == nil {
+		httpClient = &http.Client{Transport: transport()}
 	}
 
 	// The layering matters. The logger goes underneath the bearer transport so that
 	// it sees the Authorization header it must redact; the bearer transport goes on
 	// top so that a retried request is signed with the token that was current when
 	// it was retried, not when it was first built.
-	base := hc.Transport
+	base := httpClient.Transport
 	if base == nil {
 		base = transport()
 	}
-	if o.debug != nil {
-		base = httplog.New(o.debug, base)
+	if settings.debug != nil {
+		base = httplog.New(settings.debug, base)
 	}
-	if o.source != nil {
-		base = &auth.Transport{Source: o.source, Base: base}
+	if settings.source != nil {
+		base = &auth.Transport{Source: settings.source, Base: base}
 	}
 	// Outermost, so that what it reports is what the caller's attempt actually got —
 	// after the token was attached, and whatever the layers beneath made of it.
-	if o.observer != nil {
-		base = observingTransport{observe: o.observer, base: base}
+	if settings.observer != nil {
+		base = observingTransport{observe: settings.observer, base: base}
 	}
 
 	signed := &http.Client{
 		Transport:     base,
-		Timeout:       hc.Timeout,
+		Timeout:       httpClient.Timeout,
 		CheckRedirect: pinRedirect,
-		Jar:           hc.Jar,
+		Jar:           httpClient.Jar,
 	}
 
-	c, err := api.NewClientWithResponses(baseURL, api.WithHTTPClient(signed))
+	generated, err := api.NewClientWithResponses(baseURL, api.WithHTTPClient(signed))
 	if err != nil {
 		return nil, fmt.Errorf("build the API client for %s: %w", baseURL, err)
 	}
 
 	return &Client{
-		api:     c,
-		source:  o.source,
-		retry:   o.retry.withDefaults(),
+		api:     generated,
+		source:  settings.source,
+		retry:   settings.retry.withDefaults(),
 		baseURL: baseURL,
 		hc:      signed,
 	}, nil
@@ -189,11 +189,11 @@ func (c *Client) API() *api.ClientWithResponses { return c.api }
 // back the in-flight 3xx as a success. It is not overridable through [WithHTTPClient]:
 // on a token that rides every hop, refusing the off-origin redirect is an invariant,
 // not a policy the caller may relax.
-func pinRedirect(req *http.Request, via []*http.Request) error {
-	orig := via[0].URL
-	if req.URL.Scheme != orig.Scheme || originHost(req.URL) != originHost(orig) {
+func pinRedirect(request *http.Request, via []*http.Request) error {
+	origin := via[0].URL
+	if request.URL.Scheme != origin.Scheme || originHost(request.URL) != originHost(origin) {
 		return fmt.Errorf("refusing cross-origin redirect from %s://%s to %s://%s",
-			orig.Scheme, orig.Host, req.URL.Scheme, req.URL.Host)
+			origin.Scheme, origin.Host, request.URL.Scheme, request.URL.Host)
 	}
 	if len(via) >= 10 {
 		return fmt.Errorf("stopped after %d redirects", len(via))
@@ -205,12 +205,12 @@ func pinRedirect(req *http.Request, via []*http.Request) error {
 // spelling: lower-cased (net/url lower-cases the scheme but not the host), with a
 // scheme-default port dropped so ":443"/":80" compares equal to the implicit form.
 // net.JoinHostPort re-adds IPv6 brackets, so "[::1]:8443" survives a round trip.
-func originHost(u *url.URL) string {
-	host := strings.ToLower(u.Hostname())
-	port := u.Port()
+func originHost(target *url.URL) string {
+	host := strings.ToLower(target.Hostname())
+	port := target.Port()
 	if port == "" ||
-		(u.Scheme == "https" && port == "443") ||
-		(u.Scheme == "http" && port == "80") {
+		(target.Scheme == "https" && port == "443") ||
+		(target.Scheme == "http" && port == "80") {
 		return host
 	}
 	return net.JoinHostPort(host, port)
@@ -222,22 +222,22 @@ type observingTransport struct {
 	base    http.RoundTripper
 }
 
-func (t observingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := t.base.RoundTrip(req)
-	if err == nil && resp != nil {
-		t.observe(resp.StatusCode)
+func (t observingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := t.base.RoundTrip(request)
+	if err == nil && response != nil {
+		t.observe(response.StatusCode)
 	}
-	return resp, err
+	return response, err
 }
 
 // transport is the default transport for tenant traffic: TLS 1.2 as the floor,
 // because the bearer token rides on every request.
 func transport() http.RoundTripper {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-	t.ResponseHeaderTimeout = 60 * time.Second
-	t.OnProxyConnectResponse = refuseConnect
-	return t
+	roundTripper := http.DefaultTransport.(*http.Transport).Clone()
+	roundTripper.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	roundTripper.ResponseHeaderTimeout = 60 * time.Second
+	roundTripper.OnProxyConnectResponse = refuseConnect
+	return roundTripper
 }
 
 // ProxyRefusedError is an explicit proxy (HTTPS_PROXY) declining to open the tunnel
@@ -275,12 +275,12 @@ const intermediaryHint = "The request did not reach the tenant, so this account'
 
 // refuseConnect is Transport.OnProxyConnectResponse: it is called for every CONNECT
 // reply, including the 200 that means success.
-func refuseConnect(_ context.Context, proxyURL *url.URL, _ *http.Request, res *http.Response) error {
-	if res.StatusCode == http.StatusOK {
+func refuseConnect(_ context.Context, proxyURL *url.URL, _ *http.Request, response *http.Response) error {
+	if response.StatusCode == http.StatusOK {
 		return nil
 	}
 	// Host only: a proxy URL may carry user:password, which must not reach a terminal.
-	return &ProxyRefusedError{Status: res.StatusCode, Proxy: proxyURL.Host}
+	return &ProxyRefusedError{Status: response.StatusCode, Proxy: proxyURL.Host}
 }
 
 // APIError is a non-2xx answer from fulfillmenttools.
@@ -310,11 +310,11 @@ func (e *APIError) Error() string {
 	}
 
 	if e.Intermediary() {
-		msg := fmt.Sprintf("a proxy or gateway between fft and the tenant refused the request (HTTP %d)", e.Status)
+		message := fmt.Sprintf("a proxy or gateway between fft and the tenant refused the request (HTTP %d)", e.Status)
 		if e.Body != "" {
-			msg += ": " + e.Body
+			message += ": " + e.Body
 		}
-		return msg
+		return message
 	}
 
 	if len(e.Errors) == 0 {
@@ -448,10 +448,10 @@ func (e *TransportError) ExitCode() int { return exitcode.Unavailable }
 // without claiming the upstream was at fault: a script retrying on 9 would loop on
 // something a retry cannot fix. One that is (Google's token endpoint unreachable)
 // is still a transport failure.
-func RequestError(op string, err error) error {
+func RequestError(operation string, err error) error {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {
-		return fmt.Errorf("%s: %w", op, err)
+		return fmt.Errorf("%s: %w", operation, err)
 	}
 
 	var coded interface{ ExitCode() int }
@@ -465,10 +465,10 @@ func RequestError(op string, err error) error {
 	if errors.As(urlErr.Err, &tokenErr) {
 		var inner *url.Error
 		if !errors.As(tokenErr.Err, &inner) {
-			return fmt.Errorf("%s: %w", op, tokenErr.Err)
+			return fmt.Errorf("%s: %w", operation, tokenErr.Err)
 		}
 	}
-	return &TransportError{Op: op, Err: err}
+	return &TransportError{Op: operation, Err: err}
 }
 
 // maxBody caps how much of an error body is quoted back at the user. A proxy that
@@ -481,20 +481,20 @@ func Check(status int, body []byte) error {
 		return nil
 	}
 
-	e := &APIError{Status: status}
+	apiErr := &APIError{Status: status}
 	// A JSON `null` also unmarshals into a slice without error, so the leading
 	// bracket is what says "array", not the absence of a decode error.
-	e.Envelope = bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) && json.Unmarshal(body, &e.Errors) == nil
-	if !e.Envelope || len(e.Errors) == 0 {
-		e.Errors = nil
-		e.Body = truncate(strings.TrimSpace(string(body)), maxBody)
+	apiErr.Envelope = bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) && json.Unmarshal(body, &apiErr.Errors) == nil
+	if !apiErr.Envelope || len(apiErr.Errors) == 0 {
+		apiErr.Errors = nil
+		apiErr.Body = truncate(strings.TrimSpace(string(body)), maxBody)
 	}
-	return e
+	return apiErr
 }
 
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
+func truncate(text string, limit int) string {
+	if len(text) <= limit {
+		return text
 	}
-	return s[:n] + "…"
+	return text[:limit] + "…"
 }

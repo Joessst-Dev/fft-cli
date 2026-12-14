@@ -60,8 +60,8 @@ type QueryParam struct {
 	Explode bool
 }
 
-// appendTo encodes the parameter into v.
-func (p QueryParam) appendTo(v url.Values) {
+// appendTo encodes the parameter into values.
+func (p QueryParam) appendTo(values url.Values) {
 	switch {
 	case len(p.Values) == 0:
 		// A parameter with no values is one the user did not give. Sending `?status=`
@@ -71,11 +71,11 @@ func (p QueryParam) appendTo(v url.Values) {
 
 	case p.Explode:
 		for _, value := range p.Values {
-			v.Add(p.Name, value)
+			values.Add(p.Name, value)
 		}
 
 	default:
-		v.Set(p.Name, strings.Join(p.Values, ","))
+		values.Set(p.Name, strings.Join(p.Values, ","))
 	}
 }
 
@@ -151,65 +151,65 @@ func (r RawRequest) URL(base string) (string, error) {
 		return "", fmt.Errorf("the path %s has no placeholder for %s", r.Path, strings.Join(unknown, ", "))
 	}
 
-	u, err := url.Parse(strings.TrimSuffix(base, "/") + path)
+	resolved, err := url.Parse(strings.TrimSuffix(base, "/") + path)
 	if err != nil {
 		return "", fmt.Errorf("build the URL for %s: %w", r.Path, err)
 	}
 
 	values := url.Values{}
-	for _, p := range r.Query {
-		p.appendTo(values)
+	for _, param := range r.Query {
+		param.appendTo(values)
 	}
-	u.RawQuery = values.Encode()
+	resolved.RawQuery = values.Encode()
 
-	return u.String(), nil
+	return resolved.String(), nil
 }
 
 // DoRaw issues a request built from spec metadata, through the same [Client.Do] as
 // everything else: the same retry rules, the same 401 refresh, the same error
 // envelope.
 //
-// op names the operation in errors, as it does everywhere else in this package.
-func (c *Client) DoRaw(ctx context.Context, op string, req RawRequest) (*Result, error) {
+// operation names the request in errors, as it does everywhere else in this package.
+func (c *Client) DoRaw(ctx context.Context, operation string, request RawRequest) (*Result, error) {
 	if c == nil {
-		return nil, fmt.Errorf("%s: there is no API client", op)
+		return nil, fmt.Errorf("%s: there is no API client", operation)
 	}
-	if req.Method == "" {
-		return nil, fmt.Errorf("%s: no HTTP method", op)
+	if request.Method == "" {
+		return nil, fmt.Errorf("%s: no HTTP method", operation)
 	}
 
-	target, err := req.URL(c.baseURL)
+	target, err := request.URL(c.baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", op, err)
+		return nil, fmt.Errorf("%s: %w", operation, err)
 	}
 
-	return c.Do(ctx, op, c.rawDoer(target, req))
+	return c.Do(ctx, operation, c.rawDoer(target, request))
 }
 
 // rawDoer is the one attempt [Client.Do] may repeat: the request, built afresh.
-func (c *Client) rawDoer(target string, req RawRequest) Doer {
+func (c *Client) rawDoer(target string, request RawRequest) Doer {
 	return func(ctx context.Context) (*http.Response, error) {
 		// A fresh body reader on every attempt. Do may call this twice, and a Reader
 		// the first attempt consumed would send the second one an empty body — which
 		// for a PUT is a request that erases the entity it meant to update.
 		var body io.Reader
-		if req.Body != nil {
-			body = bytes.NewReader(req.Body)
+		if request.Body != nil {
+			body = bytes.NewReader(request.Body)
 		}
 
-		r, err := http.NewRequestWithContext(ctx, req.Method, target, body)
+		httpRequest, err := http.NewRequestWithContext(ctx, request.Method, target, body)
 		if err != nil {
 			return nil, err
 		}
 
-		r.Header.Set("Accept", contentTypeJSON)
-		if req.Body != nil {
-			r.Header.Set("Content-Type", contentTypeJSON)
+		httpRequest.Header.Set("Accept", contentTypeJSON)
+		if request.Body != nil {
+			httpRequest.Header.Set("Content-Type", contentTypeJSON)
 		}
-		for name, value := range req.Header {
-			r.Header.Set(name, value)
+		for name, value := range request.Header {
+			httpRequest.Header.Set(name, value)
 		}
 
-		return c.hc.Do(r)
+		return c.hc.Do(httpRequest)
 	}
 }
