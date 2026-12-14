@@ -21,6 +21,7 @@ import (
 // open no rename can replace the file, and compaction runs out its whole budget.
 var _ = Describe("a history file another process holds open", func() {
 	It("is left uncompacted by an append, which still records its entry", func() {
+		// given
 		dir := GinkgoT().TempDir()
 		var skipped []error
 		log := history.Log{
@@ -45,16 +46,17 @@ var _ = Describe("a history file another process holds open", func() {
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(held.Close)
 
-		Expect(log.Append(entry("prod", "opLast", 1))).To(Succeed())
+		// when
+		appendErr := log.Append(entry("prod", "opLast", 1))
 
+		// then
+		Expect(appendErr).To(Succeed())
 		info, err := os.Stat(log.Path)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(info.Size()).To(BeNumerically(">", log.MaxBytes), "the file was compacted after all")
-
 		// Silence here would be a history that stops shrinking with nothing to say why.
 		Expect(skipped).To(HaveLen(1))
 		Expect(skipped[0]).To(MatchError(ContainSubstring("held open by another process")))
-
 		read, err := log.Read()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(read[0].OperationID).To(Equal("op000"), "entries were dropped")

@@ -27,8 +27,8 @@ var _ = Describe("a history path that is not a regular file", func() {
 		// goroutine stuck in open(2) for the rest of the suite.
 		DeferCleanup(func() {
 			for _, flag := range []int{os.O_RDONLY, os.O_WRONLY} {
-				if f, err := os.OpenFile(log.Path, flag|unix.O_NONBLOCK, 0); err == nil {
-					_ = f.Close()
+				if end, err := os.OpenFile(log.Path, flag|unix.O_NONBLOCK, 0); err == nil {
+					_ = end.Close()
 				}
 			}
 		})
@@ -46,36 +46,48 @@ var _ = Describe("a history path that is not a regular file", func() {
 	}
 
 	It("is refused by a read, rather than waited on", func() {
+		// when
 		err := within(func() error {
 			_, err := log.Read()
 			return err
 		})
+
+		// then
 		Expect(err).To(MatchError(ContainSubstring("not a regular file")))
 	})
 
 	It("is refused by an append, rather than waited on", func() {
+		// when
 		err := within(func() error { return log.Append(entry("prod", "getFacility", 1)) })
+
+		// then
 		Expect(err).To(MatchError(ContainSubstring("not a regular file")))
 	})
 
 	It("is not written to by an append, even while something reads the pipe", func() {
+		// given
 		reader, err := os.OpenFile(log.Path, os.O_RDONLY|unix.O_NONBLOCK, 0)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(reader.Close)
 
+		// when
 		err = within(func() error { return log.Append(entry("prod", "getFacility", 1)) })
-		Expect(err).To(MatchError(ContainSubstring("not a regular file")))
 
-		buf := make([]byte, 64)
-		n, _ := reader.Read(buf)
-		Expect(buf[:n]).To(BeEmpty(), "no entry went down the pipe")
+		// then
+		Expect(err).To(MatchError(ContainSubstring("not a regular file")))
+		buffer := make([]byte, 64)
+		read, _ := reader.Read(buffer)
+		Expect(buffer[:read]).To(BeEmpty(), "no entry went down the pipe")
 	})
 
 	It("is refused by a clear, which leaves it in place", func() {
+		// when
 		err := within(func() error {
 			_, err := log.Clear()
 			return err
 		})
+
+		// then
 		Expect(err).To(MatchError(ContainSubstring("not a regular file")))
 		Expect(log.Path).To(BeAnExistingFile())
 	})
@@ -96,25 +108,35 @@ var _ = Describe("a history path that is a symlink", func() {
 	})
 
 	It("is refused by an append, which leaves the file it points at alone", func() {
-		Expect(log.Append(entry("prod", "getFacility", 1))).To(MatchError(ContainSubstring("not a regular file")))
+		// when
+		err := log.Append(entry("prod", "getFacility", 1))
+
+		// then
+		Expect(err).To(MatchError(ContainSubstring("not a regular file")))
 		Expect(os.ReadFile(target)).To(BeEquivalentTo("untouched\n"))
 	})
 
 	It("is refused by a read", func() {
+		// when
 		_, err := log.Read()
+
+		// then
 		Expect(err).To(MatchError(ContainSubstring("not a regular file")))
 	})
 })
 
 var _ = Describe("a compaction lock path that is a symlink", func() {
 	It("is refused, rather than creating the file it points at", func() {
+		// given
 		dir := GinkgoT().TempDir()
 		log := history.Log{Path: filepath.Join(dir, "history.jsonl"), MaxBytes: 64}
 		target := filepath.Join(dir, "elsewhere.lock")
 		Expect(os.Symlink(target, log.Path+".lock")).To(Succeed())
 
+		// when
 		err := log.Append(entry("prod", "getFacility", 1))
 
+		// then
 		Expect(err).To(MatchError(ContainSubstring("not a regular file")))
 		Expect(target).NotTo(BeAnExistingFile())
 	})
@@ -122,15 +144,18 @@ var _ = Describe("a compaction lock path that is a symlink", func() {
 
 var _ = Describe("a history directory that is a symlink", func() {
 	It("is refused by an append, rather than chmodding whatever it points at", func() {
+		// given
 		base := GinkgoT().TempDir()
 		target := filepath.Join(base, "elsewhere")
 		Expect(os.MkdirAll(target, 0o755)).To(Succeed())
 		dir := filepath.Join(base, "fft")
 		Expect(os.Symlink(target, dir)).To(Succeed())
-
 		log := history.Log{Path: filepath.Join(dir, "history.jsonl")}
+
+		// when
 		err := log.Append(entry("prod", "getFacility", 1))
 
+		// then
 		Expect(err).To(MatchError(ContainSubstring("not a regular file")))
 		info, statErr := os.Stat(target)
 		Expect(statErr).NotTo(HaveOccurred())
@@ -157,21 +182,29 @@ var _ = Describe("a history that others can read", func() {
 	}
 
 	It("is made private by the next append", func() {
+		// given
 		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
 		Expect(os.WriteFile(log.Path, nil, 0o600)).To(Succeed())
 		Expect(os.Chmod(log.Path, 0o644)).To(Succeed())
 
-		Expect(log.Append(entry("prod", "getFacility", 1))).To(Succeed())
+		// when
+		appendErr := log.Append(entry("prod", "getFacility", 1))
 
+		// then
+		Expect(appendErr).To(Succeed())
 		Expect(mode(log.Path)).To(Equal(os.FileMode(0o600)))
 	})
 
 	It("has its directory made private too", func() {
+		// given
 		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
 		Expect(os.Chmod(dir, 0o755)).To(Succeed())
 
-		Expect(log.Append(entry("prod", "getFacility", 1))).To(Succeed())
+		// when
+		appendErr := log.Append(entry("prod", "getFacility", 1))
 
+		// then
+		Expect(appendErr).To(Succeed())
 		Expect(mode(dir)).To(Equal(os.FileMode(0o700)))
 		Expect(mode(log.Path)).To(Equal(os.FileMode(0o600)))
 	})

@@ -35,16 +35,16 @@ const shareWait = 250 * time.Millisecond
 // it waits on is the sharing violation, which is contention by definition; access
 // denied is left alone, because from an open it means what it says.
 func openFile(path string, flag int) (*os.File, error) {
-	var f *os.File
+	var file *os.File
 	busy, err := retryShared(func() error {
 		var err error
-		f, err = os.OpenFile(path, flag, atomicfile.FileMode) //nolint:gosec // the history path, the user's own file
+		file, err = os.OpenFile(path, flag, atomicfile.FileMode) //nolint:gosec // the history path, the user's own file
 		return err
 	}, windows.ERROR_SHARING_VIOLATION)
 	if busy {
 		return nil, fmt.Errorf("%w: %w", errBusy, err)
 	}
-	return f, err
+	return file, err
 }
 
 // replace is atomicfile.Write, retried while an open handle refuses the rename.
@@ -84,14 +84,15 @@ func tightenDir(string) error { return nil }
 
 func tightenFile(*os.File, fs.FileInfo) error { return nil }
 
-// retryShared runs op until it succeeds or fails for a reason other than one of
-// transient, and reports busy when shareWait passed with op still blocked by one.
+// retryShared runs attempt until it succeeds or fails for a reason other than one
+// of transient, and reports busy when shareWait passed with attempt still blocked
+// by one.
 // Whether being blocked is a failure is the caller's to decide, so the error is
 // handed back as it came and the judgement is left there.
-func retryShared(op func() error, transient ...error) (busy bool, err error) {
+func retryShared(attempt func() error, transient ...error) (busy bool, err error) {
 	deadline := time.Now().Add(shareWait)
 	for {
-		err = op()
+		err = attempt()
 		if err == nil || !isAny(err, transient) {
 			return false, err
 		}
