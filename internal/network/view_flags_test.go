@@ -65,46 +65,57 @@ var _ = Describe("a heatmap cell's flag", func() {
 	const swissRow, germanRow, austrianRow = 0, 1, 2
 
 	It("counts the missing stores only an expectation reports", func() {
+		// when
 		cell := matrixOf(flagView(), network.KindHub).Cells[swissRow][0]
 
+		// then
 		Expect(cell.Have).To(Equal(35))
 		Expect(cell.Flagged).To(Equal(5))
 		Expect(cell.FlaggedBy).To(Equal(map[string]int{network.RuleExpect: 5}))
 	})
 
 	It("counts them in the matrix of a hub the expectation names", func() {
+		// when
 		cell := sourceMatrix(flagView(), "hub:HUB-01").Cells[swissRow][0]
 
+		// then
 		Expect(cell.Missing).To(Equal([]string{"CH-36", "CH-37", "CH-38", "CH-39", "CH-40"}))
 		Expect(cell.Flagged).To(Equal(5))
 		Expect(cell.FlaggedBy).To(Equal(map[string]int{network.RuleExpect: 5}))
 	})
 
 	It("does not count them in the matrix of a hub the expectation does not name", func() {
+		// when
 		cell := sourceMatrix(flagView(), "hub:HUB-02").Cells[swissRow][0]
 
+		// then
 		Expect(cell.Have).To(BeZero(), "HUB-02 reaches no Swiss store")
 		Expect(cell.Flagged).To(BeZero())
 		Expect(cell.FlaggedBy).To(BeEmpty())
 	})
 
 	It("keeps counting a store that only peer-coverage reports", func() {
+		// when
 		cell := matrixOf(flagView(), network.KindHub).Cells[austrianRow][0]
 
+		// then
 		Expect(cell.Missing).To(Equal([]string{"AT-10"}))
 		Expect(cell.Flagged).To(Equal(1))
 		Expect(cell.FlaggedBy).To(Equal(map[string]int{network.RulePeerCoverage: 1}))
 	})
 
 	It("counts a store two rules report once, and names both rules", func() {
+		// when
 		cell := matrixOf(flagView(), network.KindHub).Cells[germanRow][0]
 
+		// then
 		Expect(cell.Missing).To(Equal([]string{"DE-20"}))
 		Expect(cell.Flagged).To(Equal(1))
 		Expect(cell.FlaggedBy).To(Equal(map[string]int{network.RuleExpect: 1, network.RulePeerCoverage: 1}))
 	})
 
 	It("counts the stores an expectation's offline set cannot reach in that set's matrix", func() {
+		// given
 		fixture := newWorld().hub("HUB-01").hub("HUB-02").
 			facility("DC-OFF", network.TypeSupplier, "OFFLINE", "DE").stores("PAR", "FR", 12).
 			edge("h1", "HUB-01", network.Target{Type: network.TypeManaged}).
@@ -113,8 +124,11 @@ var _ = Describe("a heatmap cell's flag", func() {
 		config.Expect = []network.Expectation{{Name: "dc-off",
 			For:           network.ExpectFor{Role: string(network.KindStore)},
 			ReachableFrom: &network.ExpectFrom{Facilities: []string{"DC-OFF"}, AtLeast: 1}}}
+
+		// when
 		view := network.New(&fixture.s).View(config, network.ViewOptions{})
 
+		// then
 		cell := sourceMatrix(view, "expect:dc-off").Cells[0][0]
 		Expect(cell.Have).To(BeZero())
 		Expect(cell.Flagged).To(Equal(12))
@@ -123,6 +137,7 @@ var _ = Describe("a heatmap cell's flag", func() {
 	})
 
 	It("counts each expectation's stores in the one matrix their offline sets share", func() {
+		// given
 		// Both sets are all-offline, so both have the empty set key and merge
 		// into one matrix, "expect:dc-off-fr"; the second is matched by alias only.
 		fixture := newWorld().hub("HUB-01").
@@ -139,19 +154,19 @@ var _ = Describe("a heatmap cell's flag", func() {
 				For:           network.ExpectFor{Role: string(network.KindStore), Where: map[string]string{"address.country": "DE"}},
 				ReachableFrom: &network.ExpectFrom{Facilities: []string{"DC-OFF-2"}, AtLeast: 1}},
 		}
+
+		// when
 		view := network.New(&fixture.s).View(config, network.ViewOptions{})
 
+		// then
 		matrix := sourceMatrix(view, "expect:dc-off-fr")
 		Expect(matrix.Label).To(Equal("dc-off-fr, dc-off-de"))
-		counts := map[string]int{}
-		for groupIndex, peer := range view.Peers {
-			counts[peer.Key] = matrix.Cells[groupIndex][0].Flagged
-		}
-		Expect(counts).To(Equal(map[string]int{"FR": 12, "DE": 8}),
+		Expect(viewFlagsSpecFlaggedByPeer(view, matrix)).To(Equal(map[string]int{"FR": 12, "DE": 8}),
 			"the second expectation's stores are flagged in the shared matrix too")
 	})
 
 	It("counts the stores an all-offline custom role cannot reach in that role's matrix", func() {
+		// given
 		fixture := newWorld().hub("HUB-01").hub("HUB-02").stores("PAR", "FR", 12).
 			facility("WEB-OFF", network.TypeManaged, "OFFLINE", "DE").attrs("WEB-OFF", `{"kind":"online"}`).
 			edge("h1", "HUB-01", network.Target{Type: network.TypeManaged}).
@@ -165,8 +180,11 @@ expect:
     reachableFrom: {role: webshop, atLeast: 1}
 `)
 		Expect(err).NotTo(HaveOccurred())
+
+		// when
 		view := network.New(&fixture.s).View(loaded.Settings(today), network.ViewOptions{})
 
+		// then
 		cell := sourceMatrix(view, "role:webshop").Cells[0][0]
 		Expect(cell.Have).To(BeZero())
 		Expect(cell.Flagged).To(Equal(12))
@@ -175,11 +193,15 @@ expect:
 	})
 
 	It("counts a store no source reaches in every matrix that misses it", func() {
+		// given
 		fixture := newWorld().hub("HUB-01").hub("HUB-02").stores("PAR", "FR", 12).
 			edge("h1", "HUB-01", except(network.TypeManaged, "PAR-12")).
 			edge("h2", "HUB-02", except(network.TypeManaged, "PAR-12"))
+
+		// when
 		view := fixture.view()
 
+		// then
 		for _, source := range []string{"kind:hub", "kind:any", "hub:HUB-01", "hub:HUB-02"} {
 			cell := sourceMatrix(view, source).Cells[0][0]
 			Expect(cell.Missing).To(Equal([]string{"PAR-12"}), source)
@@ -189,6 +211,7 @@ expect:
 	})
 
 	It("keeps apart columns whose flags differ only in the rules that flag them", func() {
+		// given
 		// PAR-12 is missed by both hubs for either kind of order, and
 		// peer-coverage reports it for both; an expectation scoped to bulky
 		// orders reports it for those only. Each column flags one store, by
@@ -212,9 +235,20 @@ expect:
 		hubs := matrixOf(view, network.KindHub)
 		Expect(view.Profiles[1].Name).To(Equal("orderType=bulky"))
 
+		// when / then
 		Expect(hubs.Cells[0][0].FlaggedBy).To(Equal(map[string]int{network.RulePeerCoverage: 1}))
 		Expect(hubs.Cells[0][1].FlaggedBy).To(Equal(map[string]int{network.RuleExpect: 1, network.RulePeerCoverage: 1}))
 		Expect(hubs.Cells[0][0].Flagged).To(Equal(hubs.Cells[0][1].Flagged))
 		Expect(hubs.Folds).To(Equal([][]int{{0}, {1}}))
 	})
 })
+
+// viewFlagsSpecFlaggedByPeer is the flag of a matrix's first column, by peer
+// group.
+func viewFlagsSpecFlaggedByPeer(view network.View, matrix network.CoverageMatrix) map[string]int {
+	counts := map[string]int{}
+	for groupIndex, peer := range view.Peers {
+		counts[peer.Key] = matrix.Cells[groupIndex][0].Flagged
+	}
+	return counts
+}

@@ -38,15 +38,19 @@ func groupedGermany() *world {
 var _ = Describe("facility-ungrouped", func() {
 	Context("when one store is in no group and the rest of its country is", func() {
 		It("reports that store once, beside its peer-coverage finding", func() {
+			// when
 			report := groupedGermany().check()
 
+			// then
 			Expect(subjects(report, network.RuleFacilityUngrouped)).To(Equal([]string{"BER-11"}))
 			Expect(subjects(report, network.RulePeerCoverage)).To(Equal([]string{"BER-11"}))
 		})
 
 		It("says which groups its peers are in, and that it is in none", func() {
+			// when
 			report := groupedGermany().group("GRP-NORTH", "BER-01", "BER-02", "BER-03").check(network.RuleFacilityUngrouped)
 
+			// then
 			issue := finding(report, network.RuleFacilityUngrouped, "BER-11")
 			Expect(issue.Facilities).To(Equal([]string{"BER-11"}))
 			Expect(issue.Detail).To(Equal("it is in no facility group, though 90% of its peers in DE are in one"))
@@ -62,37 +66,52 @@ var _ = Describe("facility-ungrouped", func() {
 		})
 
 		It("judges only online stores: an ungrouped hub, supplier or offline store is not reported", func() {
+			// given
 			fixture := groupedGermany().facility("BER-12", network.TypeManaged, "OFFLINE", "DE")
 
+			// when
+			report := fixture.check()
+
+			// then
 			// HUB-01, HUB-02 and SUP-01 are in no group either.
-			Expect(subjects(fixture.check(), network.RuleFacilityUngrouped)).To(Equal([]string{"BER-11"}))
+			Expect(subjects(report, network.RuleFacilityUngrouped)).To(Equal([]string{"BER-11"}))
 		})
 	})
 
 	Context("when every store of a peer group is ungrouped", func() {
 		It("reports nothing, having nothing to compare with", func() {
+			// when
 			report := germany().check()
 
+			// then
 			Expect(subjects(report, network.RuleFacilityUngrouped)).To(BeEmpty())
 		})
 	})
 
 	Context("when fewer than peers.share of the peer group are in a group", func() {
 		It("reports none of the ungrouped stores", func() {
+			// given
 			fixture := germany().group("GRP-SOME", "BER-01", "BER-02", "BER-03", "BER-04", "BER-05")
 
-			Expect(subjects(fixture.check(), network.RuleFacilityUngrouped)).To(BeEmpty())
+			// when
+			report := fixture.check()
+
+			// then
+			Expect(subjects(report, network.RuleFacilityUngrouped)).To(BeEmpty())
 		})
 	})
 
 	Context("when the peer group is smaller than peers.minSize", func() {
 		It("compares no store", func() {
+			// given
 			fixture := groupedGermany()
 			config := network.DefaultConfig()
 			config.PeerMinSize = 12
 
+			// when
 			report := network.New(&fixture.s).Check(config)
 
+			// then
 			Expect(subjects(report, network.RuleFacilityUngrouped)).To(BeEmpty())
 		})
 	})
@@ -108,16 +127,20 @@ var _ = Describe("facility-ungrouped", func() {
 		}
 
 		It("accepts the finding by the facility's tenant id", func() {
+			// when
 			report := check("    facility: BER-11\n")
 
+			// then
 			Expect(subjects(report, network.RuleFacilityUngrouped)).To(BeEmpty())
 			Expect(report.Suppressed).To(HaveLen(1))
 			Expect(report.Suppressed[0].Rule).To(Equal(network.RuleFacilityUngrouped))
 		})
 
 		It("accepts the finding by where", func() {
+			// when
 			report := check("    where: {address.country: DE}\n")
 
+			// then
 			Expect(subjects(report, network.RuleFacilityUngrouped)).To(BeEmpty())
 			Expect(report.Suppressed).To(HaveLen(1))
 		})

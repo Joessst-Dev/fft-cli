@@ -36,7 +36,7 @@ var _ = Describe("a report page's neighbourhoods", func() {
 		return page
 	}
 
-	// view is n neighbourhoods that share one set and each have a set of
+	// view is count neighbourhoods that share one set and each have a set of
 	// their own, in different local positions.
 	view := func(count int) network.View {
 		built := network.View{Neighbourhoods: map[string]network.Neighbourhood{}}
@@ -54,8 +54,10 @@ var _ = Describe("a report page's neighbourhoods", func() {
 	}
 
 	It("stores a set that neighbourhoods share once, and each neighbourhood names it by index", func() {
+		// when
 		page := pageOf(view(6))
 
+		// then
 		Expect(page.BundleSets).To(HaveLen(1+6), "the shared set, and one of each store's own")
 		for label, neighbourhood := range page.Neighbourhoods {
 			Expect(neighbourhood.Sets).To(HaveLen(2), label)
@@ -67,27 +69,30 @@ var _ = Describe("a report page's neighbourhoods", func() {
 	})
 
 	It("keeps each neighbourhood's own sets in their order, so profiles still index them", func() {
+		// given
 		sample := view(4)
+
+		// when
 		page := pageOf(sample)
 
+		// then
 		for label, want := range sample.Neighbourhoods {
 			got := page.Neighbourhoods[label]
 			Expect(got.Profiles).To(Equal(want.Profiles), label)
-			expanded := make([][]network.Bundle, len(got.Sets))
-			for i, set := range got.Sets {
-				expanded[i] = page.BundleSets[set]
-			}
-			Expect(expanded).To(Equal(want.Sets), "%s with the table put back", label)
+			Expect(reportInternSpecExpand(page.BundleSets, got.Sets)).To(Equal(want.Sets), "%s with the table put back", label)
 		}
 	})
 
 	It("numbers the table the same way every time, so one view gives one page", func() {
+		// when
 		sample := view(8)
 
+		// then
 		Expect(render(sample)).To(Equal(render(sample)))
 	})
 
 	It("tells sets apart by every field of their bundles", func() {
+		// given
 		first, second := shared(), shared()
 		second[1].SourceCount++
 		sample := network.View{Neighbourhoods: map[string]network.Neighbourhood{
@@ -95,18 +100,29 @@ var _ = Describe("a report page's neighbourhoods", func() {
 			"B": {Sets: [][]network.Bundle{second}, Profiles: []int{0}},
 		}}
 
-		Expect(pageOf(sample).BundleSets).To(HaveLen(2))
+		// when
+		page := pageOf(sample)
+
+		// then
+		Expect(page.BundleSets).To(HaveLen(2))
 	})
 
 	It("leaves the view it was given as it was", func() {
+		// given
 		sample := view(3)
+
+		// when
 		render(sample)
 
+		// then
 		Expect(sample.Neighbourhoods["BER-01"].Sets).To(Equal([][]network.Bundle{{bundle("only for store 1", 2)}, shared()}))
 	})
 
 	It("keeps '-o json' expanded: the View marshals with each neighbourhood's sets in full and no table", func() {
+		// when
 		raw, err := json.Marshal(view(2))
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 
 		var got struct {
@@ -121,10 +137,25 @@ var _ = Describe("a report page's neighbourhoods", func() {
 	})
 
 	It("is smaller than the same neighbourhoods stored in full", func() {
+		// given
 		sample := view(60)
 		full, err := json.Marshal(sample)
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(len(viewData.FindStringSubmatch(render(sample))[1])).To(BeNumerically("<", len(full)))
+		// when
+		page := render(sample)
+
+		// then
+		Expect(len(viewData.FindStringSubmatch(page)[1])).To(BeNumerically("<", len(full)))
 	})
 })
+
+// reportInternSpecExpand puts a neighbourhood's sets back from the page's
+// table, by the indexes the neighbourhood holds.
+func reportInternSpecExpand(bundleSets [][]network.Bundle, sets []int) [][]network.Bundle {
+	expanded := make([][]network.Bundle, len(sets))
+	for i, set := range sets {
+		expanded[i] = bundleSets[set]
+	}
+	return expanded
+}

@@ -37,6 +37,7 @@ var _ = Describe("a check on a snapshot of scope managed", func() {
 	}
 
 	It("classifies every rule by what a scope does to it", func() {
+		// when / then
 		for _, id := range network.RuleIDs() {
 			_, ok := network.RuleScope(id)
 			Expect(ok).To(BeTrue(), "rule %s has no entry in ruleScope: decide what a scoped snapshot does to it", id)
@@ -45,19 +46,27 @@ var _ = Describe("a check on a snapshot of scope managed", func() {
 	})
 
 	It("knows which facilities' connections it does not hold", func() {
+		// given
 		graph := network.New(scoped(hubToBer1))
 
-		Expect(labels(graph, graph.Unread())).To(Equal([]string{"SUP-01"}))
+		// when
+		unread := graph.Unread()
+
+		// then
+		Expect(labels(graph, unread)).To(Equal([]string{"SUP-01"}))
 	})
 
 	When("the store reached by nobody may be reached by a supplier", func() {
 		It("skips no-source instead of reporting the store", func() {
+			// given
 			full := network.New(snapshot(hubToBer1)).Check(network.DefaultConfig())
 			Expect(rulesOf(full.Findings)).To(ContainElement(network.RuleNoSource),
 				"the complete snapshot reports BER-02: the spec's premise")
 
+			// when
 			report := network.New(scoped(hubToBer1)).Check(network.DefaultConfig())
 
+			// then
 			Expect(rulesOf(report.Findings)).NotTo(ContainElement(network.RuleNoSource))
 			Expect(report.Skipped).To(ContainElement(SatisfyAll(
 				HaveField("Rule", network.RuleNoSource),
@@ -67,8 +76,10 @@ var _ = Describe("a check on a snapshot of scope managed", func() {
 	})
 
 	It("skips supplier peer-coverage and keeps the hub's, with no supplier coverage line", func() {
+		// when
 		report := network.New(scoped(hubToBer1)).Check(network.DefaultConfig())
 
+		// then
 		Expect(skippedRules(report)).To(ContainElement(network.RulePeerCoverage + " (supplier)"))
 		Expect(skippedRules(report)).NotTo(ContainElement(network.RulePeerCoverage + " (hub)"))
 		for _, coverage := range report.Coverage {
@@ -77,9 +88,13 @@ var _ = Describe("a check on a snapshot of scope managed", func() {
 	})
 
 	It("still finds a problem in a connection it read, and says what it did not read", func() {
+		// given
 		const gone = "00000000-0000-4000-8000-000000000000"
+
+		// when
 		report := network.New(scoped(spec{target: to(gone)})).Check(network.DefaultConfig())
 
+		// then
 		Expect(rulesOf(report.Findings)).To(ContainElement(network.RuleDanglingRef))
 		Expect(report.Skipped).To(ContainElement(SatisfyAll(
 			HaveField("Rule", network.RuleDanglingRef),
@@ -106,10 +121,13 @@ var _ = Describe("a check on a snapshot of scope managed", func() {
 		}
 
 		It("judges neither connection-no-cutoff nor connection-cost-outlier on that peer group, and says so", func() {
+			// given
 			graph, config := mixedHubs()
 
+			// when
 			report := graph.Check(config)
 
+			// then
 			Expect(report.Findings).To(BeEmpty())
 			for _, rule := range []string{network.RuleConnectionNoCutoff, network.RuleConnectionCostOutlier} {
 				Expect(report.Skipped).To(ContainElement(SatisfyAll(
@@ -120,9 +138,14 @@ var _ = Describe("a check on a snapshot of scope managed", func() {
 		})
 
 		It("judges them again once the unread supplier is not among the hubs", func() {
+			// given
 			graph, config := mixedHubs()
 			config.Hub = nil
+
+			// when
 			full := graph.Check(config)
+
+			// then
 			Expect(rulesOf(full.Findings)).To(ConsistOf(network.RuleConnectionNoCutoff, network.RuleConnectionCostOutlier),
 				"the spec's premise: HUB-01's connections are findings once its peer group is whole")
 		})
@@ -130,12 +153,15 @@ var _ = Describe("a check on a snapshot of scope managed", func() {
 
 	DescribeTable("an expectation",
 		func(from network.ExpectFrom, skipped bool) {
+			// given
 			config := network.DefaultConfig()
 			config.Expect = []network.Expectation{{Name: "reached",
 				For: network.ExpectFor{Role: string(network.KindStore)}, ReachableFrom: &from}}
 
+			// when
 			report := network.New(scoped(hubToBer1)).Check(config)
 
+			// then
 			if skipped {
 				Expect(skippedRules(report)).To(ContainElement("reached"))
 				Expect(rulesOf(report.Findings)).NotTo(ContainElement(network.RuleExpect))
@@ -153,12 +179,15 @@ var _ = Describe("a check on a snapshot of scope managed", func() {
 	)
 
 	It("skips config-drift's verdict on a pinned hub whose connections it did not read", func() {
+		// given
 		config := network.DefaultConfig()
 		config.FromFile = true
 		config.Hub = &network.Selector{Facilities: []string{"HUB-01", "SUP-01"}}
 
+		// when
 		report := network.New(scoped(hubToBer1)).Check(config)
 
+		// then
 		for _, issue := range report.Findings {
 			if issue.Rule == network.RuleConfigDrift {
 				Expect(issue.Subject).NotTo(Equal("SUP-01"), "it reaches nobody only because it was not read")
@@ -169,6 +198,8 @@ var _ = Describe("a check on a snapshot of scope managed", func() {
 
 	DescribeTable("never lets a rule report clean on connections it did not read",
 		func(id string) {
+			// given
+			effect, _ := network.RuleScope(id)
 			config := network.DefaultConfig()
 			config.Rules = []string{id}
 			config.FromFile = true
@@ -181,13 +212,11 @@ var _ = Describe("a check on a snapshot of scope managed", func() {
 				For:           network.ExpectFor{Role: string(network.KindStore)},
 				ReachableFrom: &network.ExpectFrom{Role: string(network.KindSupplier), AtLeast: 1}}}
 
+			// when
 			report := network.New(scoped(hubToBer1)).Check(config)
 
-			effect, _ := network.RuleScope(id)
-			named := false
-			for _, skipped := range report.Skipped {
-				named = named || strings.HasPrefix(skipped.Rule, id) || (id == network.RuleExpect && skipped.Rule == "from-suppliers")
-			}
+			// then
+			named := scopeSpecSkipsRule(report.Skipped, id)
 			if effect == network.ScopeUnaffected {
 				Expect(named).To(BeFalse(), "%s reads no connections, and has nothing to skip", id)
 			} else {
@@ -198,16 +227,20 @@ var _ = Describe("a check on a snapshot of scope managed", func() {
 	)
 
 	It("says nothing about scope on a complete snapshot", func() {
+		// when
 		report := network.New(snapshot(hubToBer1)).Check(network.DefaultConfig())
 
+		// then
 		for _, skipped := range report.Skipped {
 			Expect(skipped.Reason).NotTo(ContainSubstring("--scope"))
 		}
 	})
 
 	It("draws no supplier and no any-source column in the report", func() {
+		// when
 		view := network.New(scoped(hubToBer1)).View(network.DefaultConfig(), network.ViewOptions{})
 
+		// then
 		Expect(view.Scope).To(Equal(network.ScopeManaged))
 		for _, matrix := range view.Coverage {
 			Expect(matrix.Kind).To(Equal(network.KindHub))
@@ -221,4 +254,14 @@ func ruleEntries() []TableEntry {
 		out = append(out, Entry(id, id))
 	}
 	return out
+}
+
+// scopeSpecSkipsRule reports whether a check says it skipped the rule, or for
+// expect the specs' from-suppliers expectation.
+func scopeSpecSkipsRule(skips []network.Skipped, id string) bool {
+	named := false
+	for _, skipped := range skips {
+		named = named || strings.HasPrefix(skipped.Rule, id) || (id == network.RuleExpect && skipped.Rule == "from-suppliers")
+	}
+	return named
 }

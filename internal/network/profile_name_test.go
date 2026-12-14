@@ -18,8 +18,10 @@ var _ = Describe("a declared profile with a name", func() {
 	}
 
 	It("reads the name beside the structured form's other keys", func() {
+		// when
 		profiles := declared("    - name: Hazmat restock\n      tags: {orderType: restock}\n      categories: [HAZMAT]\n")
 
+		// then
 		Expect(profiles).To(HaveLen(1))
 		Expect(profiles[0].Name).To(HaveValue(Equal("Hazmat restock")))
 		Expect(profiles[0].Tags).To(Equal(map[string]string{"orderType": "restock"}))
@@ -27,16 +29,20 @@ var _ = Describe("a declared profile with a name", func() {
 	})
 
 	It("carries the name as the profile's alias, and leaves the profile string as it was", func() {
+		// when
 		orderProfile := declared("    - name: Restock\n      tags: {orderType: restock}\n")[0].Profile()
 
+		// then
 		Expect(orderProfile.Alias).To(Equal("Restock"))
 		Expect(orderProfile.String()).To(Equal("orderType=restock"), "findings and suppressions name the profile by this")
 		Expect(orderProfile.TagKey()).To(Equal("orderType=restock"))
 	})
 
 	It("names a profile without tags when it is given an empty tag map", func() {
+		// when
 		orderProfile := declared("    - {name: Anything, tags: {}}\n")[0].Profile()
 
+		// then
 		Expect(orderProfile.Alias).To(Equal("Anything"))
 		Expect(orderProfile.String()).To(Equal("(no tags)"))
 	})
@@ -44,8 +50,10 @@ var _ = Describe("a declared profile with a name", func() {
 	// The shape rule must not change what a plain-form file already means.
 	DescribeTable("reads a plain map whose tag is named name",
 		func(entry string, want map[string]string) {
+			// when
 			profiles := declared("    - " + entry + "\n")
 
+			// then
 			Expect(profiles[0].Name).To(BeNil())
 			Expect(profiles[0].Tags).To(Equal(want))
 			Expect(profiles[0].Profile().Alias).To(BeEmpty())
@@ -57,9 +65,13 @@ var _ = Describe("a declared profile with a name", func() {
 
 	DescribeTable("round-trips through JSON in the form it was written",
 		func(text string) {
+			// given
 			profiles := declared(text)
 
+			// when
 			encoded, err := json.Marshal(profiles)
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			var back []network.DeclaredProfile
 			Expect(json.Unmarshal(encoded, &back)).To(Succeed())
@@ -73,7 +85,10 @@ var _ = Describe("a declared profile with a name", func() {
 	)
 
 	It("writes the name into the structured form", func() {
+		// when
 		encoded, err := json.Marshal(declared("    - {name: Restock, tags: {orderType: restock}}\n"))
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(string(encoded)).To(Equal(`[{"name":"Restock","tags":{"orderType":"restock"}}]`))
@@ -81,8 +96,10 @@ var _ = Describe("a declared profile with a name", func() {
 
 	DescribeTable("is refused when the name cannot label a column",
 		func(entry, path, message string) {
+			// when
 			_, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n" + entry)
 
+			// then
 			Expect(problems(err)).To(ConsistOf(And(
 				HaveField("Path", path), HaveField("Message", ContainSubstring(message)),
 				HaveField("Line", BeNumerically(">", 0)))))
@@ -100,13 +117,16 @@ var _ = Describe("a declared profile with a name", func() {
 	)
 
 	It("shows the name in the report's column and keeps the profile string beside it", func() {
+		// given
 		fixture := crossDock(in(network.ContextTag, "restock"))
 		loaded, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n" +
 			"    - {name: Restock, tags: {orderType: restock}}\n    - {orderType: sale}\n")
 		Expect(err).NotTo(HaveOccurred())
 
+		// when
 		view := network.New(&fixture.s).View(loaded.Settings(today), network.ViewOptions{})
 
+		// then
 		Expect(view.Profiles).To(HaveLen(2))
 		Expect(view.Profiles[0].Alias).To(Equal("Restock"))
 		Expect(view.Profiles[0].Name).To(Equal("orderType=restock"))
@@ -115,11 +135,15 @@ var _ = Describe("a declared profile with a name", func() {
 	})
 
 	It("does not change which findings a check reports, nor how they name the profile", func() {
+		// given
 		fixture := crossDock(in(network.ContextTag, "restock"))
 
 		named := checkDeclared(fixture, "    - {name: Sale, tags: {orderType: sale}}\n", network.RuleNoSource)
+
+		// when
 		plain := checkDeclared(fixture, "    - {orderType: sale}\n", network.RuleNoSource)
 
+		// then
 		Expect(named.Findings).To(Equal(plain.Findings))
 		Expect(named.Findings).NotTo(BeEmpty())
 		Expect(named.Findings[0].Profiles).To(Equal([]string{"orderType=sale"}))
@@ -128,8 +152,13 @@ var _ = Describe("a declared profile with a name", func() {
 	Describe("its JSON Schema", func() {
 		DescribeTable("accepts what the decoder accepts",
 			func(entry string) {
+				// given
 				text := "version: 1\nprofiles:\n  from: declared\n  declared:\n" + entry
+
+				// when
 				_, parseErr := parse(text)
+
+				// then
 				Expect(parseErr).NotTo(HaveOccurred())
 				Expect(schemaValidates(text)).To(Succeed())
 			},
@@ -141,8 +170,13 @@ var _ = Describe("a declared profile with a name", func() {
 
 		DescribeTable("refuses what Validate refuses",
 			func(entry string) {
+				// given
 				text := "version: 1\nprofiles:\n  from: declared\n  declared:\n" + entry
+
+				// when
 				_, parseErr := parse(text)
+
+				// then
 				Expect(parseErr).To(HaveOccurred())
 				Expect(schemaValidates(text)).NotTo(Succeed())
 			},

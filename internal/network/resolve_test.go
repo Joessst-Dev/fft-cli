@@ -10,10 +10,13 @@ import (
 var _ = Describe("resolving a connection for an order profile", func() {
 	DescribeTable("leads where the router would send the order",
 		func(edgeSpec spec, orderProfile network.Profile, verdict network.Verdict, want []string) {
+			// given
 			graph := network.New(snapshot(edgeSpec))
 
+			// when
 			reach := graph.Reach(&graph.Snapshot().Edges[0], orderProfile)
 
+			// then
 			Expect(reach.Verdict).To(Equal(verdict))
 			if verdict != network.Excluded {
 				Expect(labels(graph, reach.Targets)).To(Equal(want))
@@ -76,32 +79,42 @@ var _ = Describe("resolving a connection for an order profile", func() {
 	)
 
 	It("leads to no facility when the target is the customer", func() {
+		// given
 		graph := network.New(snapshot(spec{target: wildcard(network.TypeCustomer)}))
 
+		// when
 		reach := graph.Reach(&graph.Snapshot().Edges[0], profile())
 
+		// then
 		Expect(reach.Verdict).To(Equal(network.Applies))
 		Expect(reach.Targets).To(BeNil())
 	})
 
 	It("names the entry that excluded the profile", func() {
+		// given
 		graph := network.New(snapshot(spec{target: wildcard(network.TypeManaged), context: []entry{
 			in(network.ContextFacility, ber1ID), in(network.ContextTag, "express"),
 		}}))
 
+		// when
 		reach := graph.Reach(&graph.Snapshot().Edges[0], profile("bulky"))
 
+		// then
 		Expect(reach.Verdict).To(Equal(network.Excluded))
 		Expect(reach.Entry).To(Equal(1))
 	})
 
 	It("does not reuse a memoised set across value lists", func() {
+		// given
 		graph := network.New(snapshot(
 			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextFacility, ber1ID)}},
 			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextFacility, ber2ID)}},
 		))
+
+		// when
 		edges := graph.Snapshot().Edges
 
+		// then
 		Expect(labels(graph, graph.Reach(&edges[0], profile()).Targets)).To(Equal([]string{"BER-01"}))
 		Expect(labels(graph, graph.Reach(&edges[1], profile()).Targets)).To(Equal([]string{"BER-02"}))
 		Expect(labels(graph, graph.Reach(&edges[0], profile()).Targets)).To(Equal([]string{"BER-01"}))
@@ -117,10 +130,13 @@ var _ = Describe("explaining a connection for one facility", func() {
 
 	DescribeTable("names the first thing that rules the facility out",
 		func(edgeSpec spec, orderProfile network.Profile, facility string, applies bool, entry int, why string) {
+			// given
 			graph := network.New(snapshot(edgeSpec))
 
+			// when
 			reason := graph.Explain(&graph.Snapshot().Edges[0], ber(graph, facility), orderProfile)
 
+			// then
 			Expect(reason.Applies).To(Equal(applies))
 			Expect(reason.Entry).To(Equal(entry))
 			Expect(reason.Why).To(ContainSubstring(why))

@@ -83,6 +83,7 @@ var _ = Describe("a view's transit filter", func() {
 	}
 
 	It("offers the default limits and every maxTransitDays the expectations use", func() {
+		// when / then
 		Expect(view.TransitLimits).To(Equal([]float64{1, 2, 3, 4, 5}))
 		Expect(view.TransitLimitsLeftOut).To(BeEmpty())
 		for _, matrix := range view.Coverage {
@@ -91,58 +92,46 @@ var _ = Describe("a view's transit filter", func() {
 	})
 
 	It("keeps the expectations' limits first when there are more than it offers, and names the ones left out", func() {
+		// when
 		view := graph.View(promiseConfig(12, 0.5, 4, 6, 7, 8, 9, 10, 11), network.ViewOptions{})
 
+		// then
 		Expect(view.TransitLimits).To(Equal([]float64{0.5, 4, 6, 7, 8, 9, 10, 11}))
 		Expect(view.TransitLimitsLeftOut).To(Equal([]float64{12}))
 	})
 
 	It("fills the limits up with the defaults as far as there is room", func() {
+		// when
 		view := graph.View(promiseConfig(4, 6, 7, 8, 9, 10), network.ViewOptions{})
 
+		// then
 		Expect(view.TransitLimits).To(Equal([]float64{1, 2, 4, 6, 7, 8, 9, 10}))
 	})
 
 	It("offers no limit when no connection has a transit time", func() {
+		// when
 		view := perHub().view()
 
+		// then
 		Expect(view.TransitLimits).To(BeNil())
 		for _, matrix := range view.Coverage {
 			Expect(matrix.Within).To(BeNil(), matrix.Source)
-			for _, row := range matrix.Cells {
-				for _, cell := range row {
-					Expect(cell.Transit).To(BeNil())
-					Expect(cell.Beyond).To(BeNil())
-				}
-			}
+			viewTransitSpecExpectUntimed(matrix)
 		}
 	})
 
 	It("counts each hub at each limit as 'fft network coverage --max-transit-days' does, cell for cell", func() {
+		// when / then
 		for _, hub := range []string{"HUB-01", "HUB-02"} {
 			matrix := sourceMatrix(view, "hub:"+hub)
 			for limitIndex, transitLimit := range view.TransitLimits {
-				table, err := graph.MeasureCoverage(config, network.CoverageQuery{
-					From: network.ConnectionEnd{Facilities: []string{hub}}, MaxTransitDays: days(transitLimit), Missing: true})
-				Expect(err).NotTo(HaveOccurred())
-				Expect(table.Rows).To(HaveLen(len(view.Peers) * len(view.Profiles)))
-				for _, row := range table.Rows {
-					groupIndex, profileIndex := indexOfPeer(view, row.Group), indexOfProfile(view, row.Profile)
-					at := fmt.Sprintf("%s within %g, %s %s", hub, transitLimit, row.Group, row.Profile)
-					cell := matrix.Cells[groupIndex][profileIndex]
-					Expect(matrix.Within[limitIndex].Have[groupIndex][profileIndex]).To(Equal(row.Reached), at)
-					// Not reached within the limit: not reached at all, reached
-					// only through untimed connections, or only beyond it. The
-					// untimed ones are counted, not named.
-					named := append(slices.Clone(cell.Missing), beyondStores(cell, matrix.Within[limitIndex].Have[groupIndex][profileIndex])...)
-					Expect(row.Missing).To(ContainElements(named), at)
-					Expect(row.Missing).To(HaveLen(len(named)+cell.Untimed), at)
-				}
+				viewTransitSpecExpectWithin(graph, config, view, matrix, hub, limitIndex, transitLimit)
 			}
 		}
 	})
 
 	It("counts the hubs' matrix at a limit as the hubs' coverage rows add up: a store some hub reaches within it", func() {
+		// when / then
 		matrix := matrixOf(view, network.KindHub)
 		for limitIndex, transitLimit := range view.TransitLimits {
 			table, err := graph.MeasureCoverage(config, network.CoverageQuery{
@@ -162,6 +151,7 @@ var _ = Describe("a view's transit filter", func() {
 	})
 
 	It("gives each cell the transit range and untimed count 'fft network coverage' gives the row", func() {
+		// when / then
 		for _, hub := range []string{"HUB-01", "HUB-02"} {
 			table, err := graph.MeasureCoverage(config, network.CoverageQuery{From: network.ConnectionEnd{Facilities: []string{hub}}})
 			Expect(err).NotTo(HaveOccurred())
@@ -177,6 +167,7 @@ var _ = Describe("a view's transit filter", func() {
 	})
 
 	It("lists the stores reached only beyond a limit apart from the ones not reached, slowest first", func() {
+		// when / then
 		hub1 := sourceMatrix(view, "hub:HUB-01")
 		at, std := indexOfPeer(view, "AT"), indexOfProfile(view, "orderType=standard")
 		cell := hub1.Cells[at][std]
@@ -206,6 +197,7 @@ var _ = Describe("a view's transit filter", func() {
 	})
 
 	It("flags no store a limit drops, even one an expectation with that maxTransitDays reports", func() {
+		// given
 		reported := []string{}
 		for _, issue := range graph.Check(config).Findings {
 			if issue.Rule == network.RuleExpect && issue.Subject == "VIE-02" {
@@ -214,6 +206,7 @@ var _ = Describe("a view's transit filter", func() {
 		}
 		Expect(reported).NotTo(BeEmpty(), "the 4-day expectation reports a store only reached beyond 4 days")
 
+		// when / then
 		hubs := matrixOf(view, network.KindHub)
 		at, std := indexOfPeer(view, "AT"), indexOfProfile(view, "orderType=standard")
 		cell := hubs.Cells[at][std]
@@ -222,6 +215,7 @@ var _ = Describe("a view's transit filter", func() {
 	})
 
 	It("drops none of a cell's stores at a count above what it reaches at all", func() {
+		// when / then
 		cell := network.Cell{Have: 2, Beyond: []network.BeyondStore{{Store: "VIE-02", Days: 5}}}
 
 		Expect(cell.BeyondAt(0)).To(HaveLen(1))
@@ -229,6 +223,7 @@ var _ = Describe("a view's transit filter", func() {
 	})
 
 	It("lists no store whose transit is within every limit", func() {
+		// when / then
 		ber := sourceMatrix(view, "hub:HUB-01").Cells[indexOfPeer(view, "DE")][0]
 
 		Expect(ber.Have).To(Equal(5))
@@ -242,6 +237,7 @@ var _ = Describe("a view's transit filter", func() {
 	})
 
 	It("folds the columns at a limit only where the stores reached within it and their transit agree", func() {
+		// when / then
 		hub1 := sourceMatrix(view, "hub:HUB-01")
 
 		Expect(hub1.Folds).To(Equal([][]int{{0, 1}}), "the same stores, in the same 4 to 5 days")
@@ -252,6 +248,7 @@ var _ = Describe("a view's transit filter", func() {
 	})
 
 	It("does not fold at a limit columns that differ in stores the capped list leaves out", func() {
+		// given
 		// 25 stores reached in four days but one in a day, a different one for
 		// each kind of order: the slowest MaxBeyond are the same 20.
 		fixture := newWorld().hub("HUB-01").stores("BER", "DE", network.MaxBeyond+5).
@@ -261,9 +258,12 @@ var _ = Describe("a view's transit filter", func() {
 			edge("b-fast", "HUB-01", to(id("BER-24")), onlyFor("bulky"))
 		fixture.timed("s", 4).timed("s-fast", 1).timed("b", 4).timed("b-fast", 1)
 		fixture.s.OrderProfiles = promise().s.OrderProfiles
-		view := fixture.view()
-		matrix := matrixOf(view, network.KindHub)
 
+		// when
+		view := fixture.view()
+
+		// then
+		matrix := matrixOf(view, network.KindHub)
 		Expect(matrix.Cells[0][0].Beyond).To(HaveLen(network.MaxBeyond))
 		Expect(matrix.Cells[0][0].Beyond).To(Equal(matrix.Cells[0][1].Beyond))
 		Expect(matrix.Folds).To(Equal([][]int{{0, 1}}))
@@ -276,6 +276,7 @@ var _ = Describe("a view's transit filter", func() {
 	// of Berlin in a day: the same stores, in the same 4 to 5 days.
 	DescribeTable("does not fold at a limit columns whose slow stores differ",
 		func(standard, bulky [3]float64, why string) {
+			// given
 			fixture := newWorld().hub("HUB-01").stores("BER", "DE", 5).
 				edge("rest", "HUB-01", except(network.TypeManaged, "BER-01", "BER-02", "BER-03"))
 			fixture.timed("rest", 1)
@@ -288,6 +289,7 @@ var _ = Describe("a view's transit filter", func() {
 			view := fixture.view()
 			matrix := matrixOf(view, network.KindHub)
 
+			// when / then
 			Expect(matrix.Folds).To(Equal([][]int{{0, 1}}))
 			Expect(matrix.Within[slices.Index(view.TransitLimits, 2)].Folds).To(Equal([][]int{{0}, {1}}), why)
 			Expect(matrix.Within[slices.Index(view.TransitLimits, 5)].Folds).To(Equal([][]int{{0, 1}}))
@@ -300,6 +302,7 @@ var _ = Describe("a view's transit filter", func() {
 
 	DescribeTable("does not fold columns that reach the same stores in different times",
 		func(bulkyDays *float64, why string) {
+			// given
 			fixture := newWorld().hub("HUB-01").stores("BER", "DE", 5).
 				edge("one", "HUB-01", except(network.TypeManaged, "BER-02")).
 				edge("s-two", "HUB-01", to(id("BER-02")), onlyFor("standard")).
@@ -310,7 +313,10 @@ var _ = Describe("a view's transit filter", func() {
 			}
 			fixture.s.OrderProfiles = promise().s.OrderProfiles
 
+			// when
 			matrix := matrixOf(fixture.view(), network.KindHub)
+
+			// then
 			Expect(matrix.Cells[0][0].Have).To(Equal(matrix.Cells[0][1].Have), "the same stores")
 			Expect(matrix.Folds).To(Equal([][]int{{0}, {1}}), why)
 		},
@@ -321,9 +327,13 @@ var _ = Describe("a view's transit filter", func() {
 
 var _ = Describe("a rendered report's transit filter", func() {
 	It("carries the limits and each matrix's counts at them to the page", func() {
+		// given
 		page := render(promise().with(promiseConfig(4)))
+
+		// when
 		data := viewData.FindStringSubmatch(page)[1]
 
+		// then
 		Expect(data).To(ContainSubstring(`"transitLimits":[1,2,3,4,5]`))
 		Expect(data).To(ContainSubstring(`"within":[{"have":`))
 		Expect(page).To(ContainSubstring(`"Reached within"`))
@@ -332,4 +342,39 @@ var _ = Describe("a rendered report's transit filter", func() {
 
 func (w *world) with(config network.Config) network.View {
 	return network.New(&w.s).View(config, network.ViewOptions{})
+}
+
+// viewTransitSpecExpectWithin holds one hub's matrix at one limit to the rows
+// 'fft network coverage --max-transit-days' gives at that limit.
+func viewTransitSpecExpectWithin(graph *network.Network, config network.Config, view network.View,
+	matrix network.CoverageMatrix, hub string, limitIndex int, transitLimit float64) {
+	GinkgoHelper()
+	table, err := graph.MeasureCoverage(config, network.CoverageQuery{
+		From: network.ConnectionEnd{Facilities: []string{hub}}, MaxTransitDays: days(transitLimit), Missing: true})
+	Expect(err).NotTo(HaveOccurred())
+	Expect(table.Rows).To(HaveLen(len(view.Peers) * len(view.Profiles)))
+	for _, row := range table.Rows {
+		groupIndex, profileIndex := indexOfPeer(view, row.Group), indexOfProfile(view, row.Profile)
+		at := fmt.Sprintf("%s within %g, %s %s", hub, transitLimit, row.Group, row.Profile)
+		cell := matrix.Cells[groupIndex][profileIndex]
+		Expect(matrix.Within[limitIndex].Have[groupIndex][profileIndex]).To(Equal(row.Reached), at)
+		// Not reached within the limit: not reached at all, reached
+		// only through untimed connections, or only beyond it. The
+		// untimed ones are counted, not named.
+		named := append(slices.Clone(cell.Missing), beyondStores(cell, matrix.Within[limitIndex].Have[groupIndex][profileIndex])...)
+		Expect(row.Missing).To(ContainElements(named), at)
+		Expect(row.Missing).To(HaveLen(len(named)+cell.Untimed), at)
+	}
+}
+
+// viewTransitSpecExpectUntimed holds every cell of a matrix to having no
+// transit range and no store beyond a limit.
+func viewTransitSpecExpectUntimed(matrix network.CoverageMatrix) {
+	GinkgoHelper()
+	for _, row := range matrix.Cells {
+		for _, cell := range row {
+			Expect(cell.Transit).To(BeNil())
+			Expect(cell.Beyond).To(BeNil())
+		}
+	}
 }

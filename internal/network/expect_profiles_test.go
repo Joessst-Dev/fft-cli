@@ -47,7 +47,10 @@ func tagged(id string, values ...string) network.ProfileMatcher {
 var _ = Describe("scoping an expectation to some order profiles", func() {
 	Describe("the file format", func() {
 		It("reads a value written as a scalar and as a list", func() {
+			// when
 			loaded, err := parse(oneDay("    profiles:\n      - {orderType: restock}\n      - {orderType: [online, transfer], channel: web}\n"))
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(loaded.Expect[0].Profiles).To(Equal([]network.ProfileMatcher{
@@ -57,6 +60,7 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 		})
 
 		It("writes the two forms back, as YAML and as JSON", func() {
+			// given
 			loaded, err := parse(oneDay("    profiles:\n      - {orderType: [restock], channel: [web, app]}\n"))
 			Expect(err).NotTo(HaveOccurred())
 
@@ -64,15 +68,20 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(asJSON).To(MatchJSON(`[{"orderType":"restock","channel":["web","app"]}]`))
 
+			// when
 			asYAML, err := yaml.Marshal(loaded.Expect[0].Profiles)
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(asYAML)).To(Equal("- channel:\n    - web\n    - app\n  orderType: restock\n"))
 		})
 
 		DescribeTable("refuses a value that is not a string or a list of strings, naming the line",
 			func(value, message string) {
+				// when
 				_, err := parse(oneDay("    profiles:\n      - {orderType: " + value + "}\n"))
 
+				// then
 				Expect(err).To(HaveOccurred())
 				Expect(problems(err)).To(ConsistOf(HaveField("Message", ContainSubstring(message))))
 				Expect(problems(err)[0].Line).To(Equal(9))
@@ -86,7 +95,13 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 		restock := network.NewProfile([]network.TagValue{{ID: "orderType", Value: "restock"}, {ID: "channel", Value: "web"}})
 
 		DescribeTable("a matcher",
-			func(matcher network.ProfileMatcher, want bool) { Expect(matcher.Matches(restock)).To(Equal(want)) },
+			func(matcher network.ProfileMatcher, want bool) {
+				// when
+				matches := matcher.Matches(restock)
+
+				// then
+				Expect(matches).To(Equal(want))
+			},
 			Entry("carrying the one value", tagged("orderType", "restock"), true),
 			Entry("carrying any listed value", tagged("orderType", "online", "restock"), true),
 			Entry("carrying none of the listed values", tagged("orderType", "online", "transfer"), false),
@@ -98,7 +113,10 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 		)
 
 		It("combines the entries of an expectation with OR, and matches everything without any", func() {
+			// when
 			loaded, err := parse(oneDay("    profiles:\n      - {orderType: online}\n      - {channel: web}\n"))
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
 
 			// restock is not online, but it carries channel=web.
@@ -110,14 +128,18 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 
 	Describe("the check", func() {
 		It("finds nothing when the expectation is scoped to the profile that meets it", func() {
+			// when
 			report := checkWith(scopedWorld(), oneDay("    profiles:\n      - {orderType: restock}\n"))
 
+			// then
 			Expect(subjects(report, network.RuleExpect)).To(BeEmpty())
 		})
 
 		It("finds the store, for the online profile only, when the expectation is not scoped", func() {
+			// when
 			report := checkWith(scopedWorld(), oneDay(""))
 
+			// then
 			issue := finding(report, network.RuleExpect, "STO-01")
 			Expect(issue.Profiles).To(Equal([]string{"orderType=online"}))
 			Expect(issue.Evidence).To(HaveKeyWithValue("profiles", 1))
@@ -125,43 +147,55 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 		})
 
 		It("counts in 'of' only the profiles the expectation is scoped to", func() {
+			// when
 			report := checkWith(scopedWorld(), oneDay("    profiles:\n      - {orderType: online}\n"))
 
+			// then
 			issue := finding(report, network.RuleExpect, "STO-01")
 			Expect(issue.Profiles).To(Equal([]string{"orderType=online"}))
 			Expect(issue.Evidence).To(HaveKeyWithValue("of", 1), "one profile was evaluated, and the store failed it")
 		})
 
 		It("evaluates the profiles of every matching entry", func() {
+			// when
 			report := checkWith(scopedWorld(), oneDay("    profiles:\n      - {orderType: restock}\n      - {orderType: [online]}\n"))
 
+			// then
 			Expect(finding(report, network.RuleExpect, "STO-01").Profiles).To(Equal([]string{"orderType=online"}))
 		})
 
 		It("yields no finding when no profile matches, rather than failing every store", func() {
+			// when
 			report := checkWith(scopedWorld(), oneDay("    profiles:\n      - {orderType: transfer}\n"))
 
+			// then
 			Expect(subjects(report, network.RuleExpect)).To(BeEmpty())
 		})
 
 		It("leaves another expectation of the same file unscoped", func() {
+			// given
 			text := oneDay("    profiles:\n      - {orderType: restock}\n") +
 				"  - name: also-one-day\n    for: {role: store}\n    reachableFrom: {role: hub, atLeast: 1, maxTransitDays: 1}\n"
 
+			// when
 			report := checkWith(scopedWorld(), text)
 
+			// then
 			Expect(subjects(report, network.RuleExpect)).To(HaveLen(1))
 			Expect(finding(report, network.RuleExpect, "STO-01").Evidence).To(HaveKeyWithValue("expectation", "also-one-day"))
 		})
 
 		It("scopes to the profiles a config declares", func() {
+			// given
 			text := "version: 1\nroles:\n  hub:\n    facilities: [HUB-01]\n" +
 				"profiles:\n  from: declared\n  declared:\n    - {orderType: restock}\n    - {orderType: online}\n" +
 				"expect:\n  - name: one-day\n    for: {role: store}\n    profiles: [{orderType: online}]\n" +
 				"    reachableFrom: {role: hub, atLeast: 1, maxTransitDays: 1}\n"
 
+			// when
 			issue := finding(checkWith(scopedWorld(), text), network.RuleExpect, "STO-01")
 
+			// then
 			Expect(issue.Profiles).To(Equal([]string{"orderType=online"}))
 			Expect(issue.Evidence).To(HaveKeyWithValue("of", 1))
 		})
@@ -170,8 +204,10 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 	Describe("validating", func() {
 		DescribeTable("rejects what would undo the scoping or can never match",
 			func(profiles, path, message string, line int) {
+				// when
 				_, err := parse(oneDay(profiles))
 
+				// then
 				Expect(err).To(HaveOccurred())
 				Expect(problems(err)).To(ConsistOf(network.Problem{Line: line, Path: path, Message: message}))
 			},
@@ -187,13 +223,18 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 		)
 
 		It("does not check tag ids without a snapshot, which is where the tags are known", func() {
+			// when
 			_, err := parse(oneDay("    profiles:\n      - {noSuchTag: x}\n"))
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 		})
 
 		It("accepts what the JSON Schema accepts, and refuses what it refuses", func() {
+			// when
 			accepted := oneDay("    profiles:\n      - {orderType: [restock, transfer]}\n      - {channel: web}\n")
+
+			// then
 			Expect(schemaValidates(accepted)).To(Succeed())
 
 			for _, bad := range []string{
@@ -211,22 +252,28 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 
 	Describe("against a snapshot", func() {
 		It("reports a dead entry alone when another entry still selects a profile", func() {
+			// given
 			loaded, err := parse(oneDay("    profiles:\n      - {orderType: restock}\n      - {orderType: transfer}\n"))
 			Expect(err).NotTo(HaveOccurred())
 
+			// when
 			got := loaded.Unmatched(network.New(&scopedWorld().s))
 
+			// then
 			// restock is routed, so the expectation still runs for it.
 			Expect(got).To(ConsistOf(network.Problem{Line: 10, Path: "expect[0].profiles[1]",
 				Message: "matches none of the snapshot's profiles"}))
 		})
 
 		It("says the expectation never runs only when every entry is dead", func() {
+			// given
 			loaded, err := parse(oneDay("    profiles:\n      - {orderType: transfer}\n      - {orderType: express}\n"))
 			Expect(err).NotTo(HaveOccurred())
 
+			// when
 			got := loaded.Unmatched(network.New(&scopedWorld().s))
 
+			// then
 			Expect(got).To(ConsistOf(
 				HaveField("Message", "matches none of the snapshot's profiles, so this expectation never runs"),
 				HaveField("Message", "matches none of the snapshot's profiles, so this expectation never runs")))
@@ -236,23 +283,31 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 		})
 
 		It("judges an entry against the declared profiles when the file declares them", func() {
+			// given
 			text := pinnedHub + "profiles:\n  from: declared\n  declared:\n    - {orderType: express}\n" +
 				"expect:\n  - name: one-day\n    for: {role: store}\n    profiles: [{orderType: restock}]\n" +
 				"    reachableFrom: {role: hub, atLeast: 1}\n"
 			loaded, err := parse(text)
 			Expect(err).NotTo(HaveOccurred())
 
+			// when
 			// restock is routed in the snapshot, but the file replaced its profiles.
-			Expect(loaded.Unmatched(network.New(&scopedWorld().s))).To(ConsistOf(
-				HaveField("Path", "expect[0].profiles[0]")))
+			unresolved := loaded.Unmatched(network.New(&scopedWorld().s))
+
+			// then
+			Expect(unresolved).To(ConsistOf(HaveField("Path", "expect[0].profiles[0]")))
 		})
 
 		It("says nothing about an entry that matches, or an expectation that has none", func() {
+			// given
 			loaded, err := parse(oneDay("    profiles:\n      - {orderType: [transfer, online]}\n"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(loaded.Unmatched(network.New(&scopedWorld().s))).To(BeEmpty())
 
+			// when
 			loaded, err = parse(oneDay(""))
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(loaded.Unmatched(network.New(&scopedWorld().s))).To(BeEmpty())
 		})
@@ -264,12 +319,15 @@ var _ = Describe("an upper bound on an expectation scoped to some order profiles
 	// be judged over the same list: the report's full list is longer and would
 	// read past the end of the counts, or another profile's row.
 	It("judges atMost over the scoped profiles, naming the one that breaks it", func() {
+		// given
 		text := pinnedHub + "expect:\n  - name: online-stays-out\n    for: {role: store}\n" +
 			"    profiles:\n      - {orderType: online}\n" +
 			"    reachableFrom: {role: hub, atMost: 0}\n"
 
+		// when
 		report := checkWith(scopedWorld(), text)
 
+		// then
 		issue := finding(report, network.RuleExpect, "STO-01")
 		Expect(issue.Profiles).To(Equal([]string{"orderType=online"}))
 		Expect(issue.Evidence).To(HaveKeyWithValue("of", 1))
@@ -277,6 +335,7 @@ var _ = Describe("an upper bound on an expectation scoped to some order profiles
 	})
 
 	It("finds nothing when the scoped profile keeps within the bound", func() {
+		// when / then
 		text := pinnedHub + "expect:\n  - name: transfer-stays-out\n    for: {role: store}\n" +
 			"    profiles:\n      - {orderType: transfer}\n" +
 			"    reachableFrom: {role: hub, atMost: 0}\n"

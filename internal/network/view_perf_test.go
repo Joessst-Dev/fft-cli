@@ -32,83 +32,63 @@ var _ = Describe("a large network's view", func() {
 	}
 
 	It("is the same bytes whether its work is spread over many goroutines or done by one", func() {
+		// given
 		DeferCleanup(network.SetWorkers(1))
 		_, _, serial := viewOf(midShape)
 		restore := network.SetWorkers(max(4, runtime.GOMAXPROCS(0)))
 		DeferCleanup(restore)
+
+		// when
 		_, _, parallel := viewOf(midShape)
 
+		// then
 		Expect(serial.Neighbourhoods).NotTo(BeEmpty())
 		Expect(digest(parallel)).To(Equal(digest(serial)))
 	})
 
 	It("is the same bytes when the transit walks run in batches smaller than the transit times", func() {
+		// given
 		DeferCleanup(network.SetWorkers(1))
 		_, _, serial := viewOf(midShape)
 		// Two at a time: the walks at the transit times need several batches,
 		// each folded before the next, so a batch boundary must not show.
 		restore := network.SetWorkers(2)
 		DeferCleanup(restore)
+
+		// when
 		_, _, batched := viewOf(midShape)
 
+		// then
 		Expect(digest(batched)).To(Equal(digest(serial)))
 	})
 
 	It("is the same bytes every time", func() {
+		// given
 		_, _, first := viewOf(midShape)
+
+		// when
 		_, _, second := viewOf(midShape)
 
+		// then
 		Expect(digest(second)).To(Equal(digest(first)))
 	})
 
 	It("adds up to what reach lists for every neighbourhood and kind of order, however connections exclude", func() {
+		// given
 		dimensions := largeShape{suppliers: 250, hubs: 2, stores: 40, profiles: 9, patterns: 12}
+
+		// when
 		graph, config, view := viewOf(dimensions)
 		report := graph.Check(config)
 
-		type key struct {
-			kind           network.Kind
-			result, reason string
-		}
-		type tally struct {
-			count   int
-			sources map[string]bool
-			transit *network.Transit
-		}
+		// then
 		Expect(view.Neighbourhoods).NotTo(BeEmpty())
 		for label := range view.Neighbourhoods {
 			i, ok := graph.Locate(label)
 			Expect(ok).To(BeTrue())
 			for profileIndex, counted := range report.Profiles {
-				want := map[key]*tally{}
-				for _, row := range graph.ReachTo(i, counted.Profile, report.Roles) {
-					bundleKey := key{row.Kind, row.Result, network.BundleReason(row.Reason)}
-					expected := want[bundleKey]
-					if expected == nil {
-						expected = &tally{sources: map[string]bool{}}
-						want[bundleKey] = expected
-					}
-					expected.count++
-					expected.sources[row.Source] = true
-					if row.Transit != nil {
-						if expected.transit == nil {
-							expected.transit = &network.Transit{Min: row.Transit.Min, Max: row.Transit.Max}
-						}
-						expected.transit.Min = min(expected.transit.Min, row.Transit.Min)
-						expected.transit.Max = max(expected.transit.Max, row.Transit.Max)
-					}
-				}
-				got := map[key]network.Bundle{}
-				for _, bundle := range view.Neighbourhoods[label].Bundles(profileIndex) {
-					got[key{bundle.Kind, bundle.Result, bundle.Reason}] = bundle
-				}
-				Expect(got).To(HaveLen(len(want)), "%s for %s", label, counted.Profile)
-				for bundleKey, expected := range want {
-					Expect(got).To(HaveKey(bundleKey), "%s for %s", label, counted.Profile)
-					Expect(got[bundleKey].Count).To(Equal(expected.count), "%s for %s: %v", label, counted.Profile, bundleKey)
-					Expect(got[bundleKey].SourceCount).To(Equal(len(expected.sources)), "%s for %s: %v", label, counted.Profile, bundleKey)
-					Expect(got[bundleKey].Transit).To(Equal(expected.transit), "%s for %s: %v", label, counted.Profile, bundleKey)
-				}
+				want := viewPerfSpecReached(graph, report, i, counted.Profile)
+				viewPerfSpecExpectBundles(view, label, profileIndex, counted.Profile, want)
 			}
 		}
 	})
@@ -119,7 +99,11 @@ var _ = Describe("a bundle's reason", func() {
 
 	DescribeTable("drops the position of the context entry it is about, and nothing else",
 		func(why string) {
-			Expect(network.BundleReason(why)).To(Equal(position.ReplaceAllString(why, "")))
+			// when
+			reason := network.BundleReason(why)
+
+			// then
+			Expect(reason).To(Equal(position.ReplaceAllString(why, "")))
 		},
 		Entry("an entry", "context[0] TAG_REFERENCE NOT: the order carries bulky"),
 		Entry("a late entry", "context[12] CATEGORY: the order line is in category HAZMAT"),
@@ -133,3 +117,64 @@ var _ = Describe("a bundle's reason", func() {
 		Entry("only the position", "context[3] "),
 	)
 })
+
+// viewPerfSpecKey tells a neighbourhood's bundles apart.
+type viewPerfSpecKey struct {
+	kind           network.Kind
+	result, reason string
+}
+
+// viewPerfSpecTally is what reach lists under one bundle's key.
+type viewPerfSpecTally struct {
+	count   int
+	sources map[string]bool
+	transit *network.Transit
+}
+
+// viewPerfSpecReached is what reach lists into one facility for one kind of
+// order, added up by the key the view bundles it under.
+func viewPerfSpecReached(graph *network.Network, report network.Report, facility int, orderProfile network.Profile) map[viewPerfSpecKey]*viewPerfSpecTally {
+	want := map[viewPerfSpecKey]*viewPerfSpecTally{}
+	for _, row := range graph.ReachTo(facility, orderProfile, report.Roles) {
+		bundleKey := viewPerfSpecKey{row.Kind, row.Result, network.BundleReason(row.Reason)}
+		expected := want[bundleKey]
+		if expected == nil {
+			expected = &viewPerfSpecTally{sources: map[string]bool{}}
+			want[bundleKey] = expected
+		}
+		expected.count++
+		expected.sources[row.Source] = true
+		viewPerfSpecWiden(expected, row.Transit)
+	}
+	return want
+}
+
+// viewPerfSpecWiden stretches a tally's transit range to take in a row's.
+func viewPerfSpecWiden(expected *viewPerfSpecTally, transit *network.Transit) {
+	if transit == nil {
+		return
+	}
+	if expected.transit == nil {
+		expected.transit = &network.Transit{Min: transit.Min, Max: transit.Max}
+	}
+	expected.transit.Min = min(expected.transit.Min, transit.Min)
+	expected.transit.Max = max(expected.transit.Max, transit.Max)
+}
+
+// viewPerfSpecExpectBundles holds one neighbourhood's bundles for one kind of
+// order to what reach lists.
+func viewPerfSpecExpectBundles(view network.View, label string, profileIndex int, orderProfile network.Profile,
+	want map[viewPerfSpecKey]*viewPerfSpecTally) {
+	GinkgoHelper()
+	got := map[viewPerfSpecKey]network.Bundle{}
+	for _, bundle := range view.Neighbourhoods[label].Bundles(profileIndex) {
+		got[viewPerfSpecKey{bundle.Kind, bundle.Result, bundle.Reason}] = bundle
+	}
+	Expect(got).To(HaveLen(len(want)), "%s for %s", label, orderProfile)
+	for bundleKey, expected := range want {
+		Expect(got).To(HaveKey(bundleKey), "%s for %s", label, orderProfile)
+		Expect(got[bundleKey].Count).To(Equal(expected.count), "%s for %s: %v", label, orderProfile, bundleKey)
+		Expect(got[bundleKey].SourceCount).To(Equal(len(expected.sources)), "%s for %s: %v", label, orderProfile, bundleKey)
+		Expect(got[bundleKey].Transit).To(Equal(expected.transit), "%s for %s: %v", label, orderProfile, bundleKey)
+	}
+}

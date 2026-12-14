@@ -20,6 +20,7 @@ var _ = Describe("the page's quoting of a typed id", func() {
 	quoteSource := regexp.MustCompile(`(?s)// BEGIN shellQuote\n(.*?)// END shellQuote`)
 
 	It("spells every value as shellquote.Quote does, and marks the same ones unportable", func() {
+		// given
 		node, err := exec.LookPath("node")
 		if err != nil {
 			Skip("node is not installed; the page's quoting is checked where it is, as in CI")
@@ -39,7 +40,11 @@ var _ = Describe("the page's quoting of a typed id", func() {
 		input, err := json.Marshal(values)
 		Expect(err).NotTo(HaveOccurred())
 		run := string(quoted[1]) + "process.stdout.write(JSON.stringify(JSON.parse(process.argv[1]).map(shellQuote)));"
+
+		// when
 		out, err := exec.Command(node, "-e", run, string(input)).Output()
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 
 		var got []struct {

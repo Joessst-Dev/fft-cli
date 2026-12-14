@@ -85,38 +85,48 @@ func statuses(comparison network.Comparison) []string {
 
 var _ = Describe("ReadBaseline", func() {
 	It("reads the array fft network check -o json prints", func() {
+		// given
 		report := baselineWorld().check()
 		Expect(report.Findings).NotTo(BeEmpty())
 
+		// when
 		baseline, err := network.ReadBaseline(writeBaseline(marshal(report.Findings)))
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(baseline.Findings).To(HaveLen(len(report.Findings)))
 	})
 
 	It("reads the array of a check that found nothing", func() {
+		// when
 		baseline, err := network.ReadBaseline(writeBaseline("[]"))
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(baseline.Findings).To(BeEmpty())
 	})
 
 	It("reads the document check --baseline -o json prints, so a comparison can be the next baseline", func() {
+		// given
 		report := baselineWorld().check()
 		first := network.Compare(report, network.DefaultConfig(), held())
 		Expect(first.Counts.New).To(Equal(len(report.Findings)), "the spec's premise: against nothing, all is new")
 
+		// when
 		baseline, err := network.ReadBaseline(writeBaseline(marshal(first)))
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(baseline.Findings).To(HaveLen(len(report.Findings)))
-		again := network.Compare(report, network.DefaultConfig(), baseline)
-		Expect(again.Counts).To(Equal(network.BaselineCounts{Unchanged: len(report.Findings)}))
+		Expect(network.Compare(report, network.DefaultConfig(), baseline).Counts).
+			To(Equal(network.BaselineCounts{Unchanged: len(report.Findings)}))
 	})
 
 	It("says there is no such file, and how to write one", func() {
+		// when
 		_, err := network.ReadBaseline(filepath.Join(GinkgoT().TempDir(), "missing.json"))
 
+		// then
 		var baselineErr *network.BaselineError
 		Expect(errors.As(err, &baselineErr)).To(BeTrue())
 		Expect(baselineErr.ExitCode()).To(Equal(exitcode.Config))
@@ -125,8 +135,10 @@ var _ = Describe("ReadBaseline", func() {
 
 	DescribeTable("refuses a file it cannot match, with exit 3 and a hint to run the check again",
 		func(content string) {
+			// when
 			_, err := network.ReadBaseline(writeBaseline(content))
 
+			// then
 			var baselineErr *network.BaselineError
 			Expect(errors.As(err, &baselineErr)).To(BeTrue(), "got %v", err)
 			Expect(baselineErr.ExitCode()).To(Equal(exitcode.Config))
@@ -150,8 +162,10 @@ var _ = Describe("ReadBaseline", func() {
 
 	DescribeTable("refuses a finding that lacks the evidence its rule is matched by",
 		func(rule string) {
+			// when
 			_, err := network.ReadBaseline(writeBaseline(`[{"rule":"` + rule + `","subject":"x","evidence":{"unrelated":1}}]`))
 
+			// then
 			var baselineErr *network.BaselineError
 			Expect(errors.As(err, &baselineErr)).To(BeTrue(), "got %v", err)
 			Expect(baselineErr.Error()).To(ContainSubstring("evidence."))
@@ -169,6 +183,7 @@ var _ = Describe("ReadBaseline", func() {
 
 var _ = Describe("Compare", func() {
 	It("decides the key of every rule", func() {
+		// when / then
 		for _, id := range network.RuleIDs() {
 			Expect(network.BaselineKeyed(id)).To(BeTrue(),
 				"rule %s has no entry in baselineKeys: decide what tells its findings apart", id)
@@ -177,6 +192,7 @@ var _ = Describe("Compare", func() {
 	})
 
 	It("finds every finding of a report unchanged against that report's own -o json", func() {
+		// given
 		config := baselineConfig()
 		report := network.New(&baselineWorld().s).Check(config)
 		// The premise: the world has a finding of each kind whose key is more than
@@ -193,8 +209,11 @@ var _ = Describe("Compare", func() {
 
 		baseline, err := network.ReadBaseline(writeBaseline(marshal(report.Findings)))
 		Expect(err).NotTo(HaveOccurred())
+
+		// when
 		comparison := network.Compare(report, config, baseline)
 
+		// then
 		Expect(comparison.Counts).To(Equal(network.BaselineCounts{Unchanged: len(report.Findings)}))
 		Expect(comparison.Resolved).To(BeEmpty())
 		Expect(comparison.NotCompared).To(BeZero())
@@ -204,48 +223,61 @@ var _ = Describe("Compare", func() {
 	})
 
 	It("marks a finding new when the baseline does not hold it for one of its profiles", func() {
+		// given
 		current := network.Report{Findings: []network.Finding{peerGap("BER-11", "a", "b")}}
 
+		// when
 		comparison := network.Compare(current, network.DefaultConfig(), held(peerGap("BER-11", "a")))
 
+		// then
 		Expect(statuses(comparison)).To(Equal([]string{"new peer-coverage BER-11"}))
 		Expect(comparison.Counts).To(Equal(network.BaselineCounts{New: 1}))
 	})
 
 	It("keeps a finding unchanged when it now holds for fewer profiles, and calls nothing resolved", func() {
+		// given
 		current := network.Report{Findings: []network.Finding{peerGap("BER-11", "a")}}
 
+		// when
 		comparison := network.Compare(current, network.DefaultConfig(), held(peerGap("BER-11", "a", "b")))
 
+		// then
 		Expect(statuses(comparison)).To(Equal([]string{"unchanged peer-coverage BER-11"}))
 		Expect(comparison.Resolved).To(BeEmpty())
 	})
 
 	It("keeps a finding unchanged when only its detail or evidence counts changed", func() {
+		// given
 		before := network.Finding{Rule: network.RuleOfflineRef, Subject: "OLD-01", Detail: "1 connection leads to it",
 			Evidence: map[string]any{"status": "OFFLINE", "connections": []string{"o1"}}}
 		after := before
 		after.Detail = "2 connections lead to it"
 		after.Evidence = map[string]any{"status": "OFFLINE", "connections": []string{"o1", "o2"}}
 
+		// when
 		comparison := network.Compare(network.Report{Findings: []network.Finding{after}}, network.DefaultConfig(), held(before))
 
+		// then
 		Expect(comparison.Counts).To(Equal(network.BaselineCounts{Unchanged: 1}))
 	})
 
 	It("tells two connection findings of one source apart by their connection", func() {
+		// given
 		fixture := baselineWorld()
 		report := fixture.check(network.RuleConnectionNeverDelivers)
 		Expect(report.Findings).To(HaveLen(2), "the spec's premise: both are findings about BER-02")
 		first := report.Findings[:1]
 
+		// when
 		comparison := network.Compare(report, network.DefaultConfig(), held(first...))
 
+		// then
 		Expect(comparison.Counts.Unchanged).To(Equal(1))
 		Expect(comparison.Counts.New).To(Equal(1))
 	})
 
 	It("tells two expectations about one facility apart by name", func() {
+		// given
 		config := baselineConfig()
 		report := network.New(&baselineWorld().s).Check(config)
 		var expects []network.Finding
@@ -262,13 +294,16 @@ var _ = Describe("Compare", func() {
 			}
 		}
 
+		// when
 		comparison := network.Compare(network.Report{Findings: expects}, config, onlyOne)
 
+		// then
 		Expect(comparison.Counts.New).To(Equal(len(expects)-len(onlyOne.Findings)), "three-hubs was not in the baseline")
 		Expect(comparison.Counts.New).NotTo(BeZero())
 	})
 
 	It("tells an expectation's under-reach from its over-reach of the same facility", func() {
+		// given
 		// atLeast 1, atMost 1: the same expectation, subject and profile can fail
 		// from either side, and a store that went from 0 hubs to 2 is not unchanged.
 		one := 1
@@ -298,13 +333,16 @@ var _ = Describe("Compare", func() {
 		baseline, err := network.ReadBaseline(writeBaseline(marshal([]network.Finding{under})))
 		Expect(err).NotTo(HaveOccurred())
 
+		// when
 		comparison := network.Compare(network.Report{Findings: []network.Finding{over}}, config, baseline)
 
+		// then
 		Expect(statuses(comparison)).To(Equal([]string{"new expect BER-01"}))
 		Expect(comparison.Resolved).To(HaveLen(1), "the under-reach is gone")
 	})
 
 	It("keeps the kind of an expectation's finding in its key even when both carry the same profiles", func() {
+		// given
 		// Today a has finding has no profile and a reach finding has one, so the
 		// profile already parts them; the kind must not depend on that.
 		reach := network.Finding{Rule: network.RuleExpect, Subject: "BER-01",
@@ -312,8 +350,10 @@ var _ = Describe("Compare", func() {
 		has := network.Finding{Rule: network.RuleExpect, Subject: "BER-01",
 			Evidence: map[string]any{"expectation": "dual", "has": []any{map[string]any{"field": "customAttributes.tier"}}}}
 
+		// when
 		comparison := network.Compare(network.Report{Findings: []network.Finding{reach}}, network.DefaultConfig(), held(reach, has))
 
+		// then
 		Expect(comparison.Resolved).To(Equal([]network.Finding{has}))
 		Expect(statuses(comparison)).To(Equal([]string{"unchanged expect BER-01"}))
 	})
@@ -323,6 +363,7 @@ var _ = Describe("Compare", func() {
 	// only by the evidence each carries, so this is built from real checks.
 	DescribeTable("tells an expectation's has finding from its reach finding about one facility",
 		func(fixHas bool) {
+			// given
 			gold := "gold"
 			expectation := func(atLeast int) network.Config {
 				config := network.DefaultConfig()
@@ -345,6 +386,15 @@ var _ = Describe("Compare", func() {
 				var out []network.Finding
 				for _, issue := range report.Findings {
 					if issue.Rule == network.RuleExpect && issue.Subject == "BER-01" && issue.Evidence[key] != nil {
+						out = append(out, issue)
+					}
+				}
+				return out
+			}
+			atBER1 := func(findings []network.Finding) []network.Finding {
+				var out []network.Finding
+				for _, issue := range findings {
+					if issue.Rule == network.RuleExpect && issue.Subject == "BER-01" {
 						out = append(out, issue)
 					}
 				}
@@ -374,15 +424,12 @@ var _ = Describe("Compare", func() {
 			Expect(about(after, fixed)).To(BeEmpty(), "the spec's premise: the %s finding is gone", fixed)
 			Expect(about(after, kept)).To(HaveLen(1))
 
+			// when
 			comparison := network.Compare(after, config, baseline)
 
+			// then
 			// The reach fix applies to every store, so look at BER-01 alone.
-			var resolved []network.Finding
-			for _, issue := range comparison.Resolved {
-				if issue.Rule == network.RuleExpect && issue.Subject == "BER-01" {
-					resolved = append(resolved, issue)
-				}
-			}
+			resolved := atBER1(comparison.Resolved)
 			Expect(resolved).To(HaveLen(1))
 			Expect(resolved[0].Evidence).To(HaveKey(fixed))
 			Expect(comparison.Counts.New).To(BeZero())
@@ -398,10 +445,13 @@ var _ = Describe("Compare", func() {
 	)
 
 	It("lists a baseline finding nothing matches any more as resolved", func() {
+		// given
 		gone := network.Finding{Rule: network.RuleOfflineRef, Subject: "OLD-01", Detail: "it is offline"}
 
+		// when
 		comparison := network.Compare(network.Report{}, network.DefaultConfig(), held(gone))
 
+		// then
 		Expect(comparison.Resolved).To(Equal([]network.Finding{gone}))
 		Expect(comparison.Counts).To(Equal(network.BaselineCounts{Resolved: 1}))
 		Expect(comparison.Findings).NotTo(BeNil(), "an empty list is [] in JSON, not null")
@@ -411,29 +461,36 @@ var _ = Describe("Compare", func() {
 		offline := network.Finding{Rule: network.RuleOfflineRef, Subject: "OLD-01"}
 
 		It("does not call its baseline findings resolved when --rule left it out", func() {
+			// given
 			config := network.DefaultConfig()
 			config.Rules = []string{network.RuleNoSource}
 
+			// when
 			comparison := network.Compare(network.Report{}, config, held(offline))
 
+			// then
 			Expect(comparison.Resolved).To(BeEmpty())
 			Expect(comparison.NotCompared).To(Equal(1))
 		})
 
 		It("does not call connection findings resolved on a snapshot that predates what they read", func() {
+			// given
 			fixture := baselineWorld()
 			before := fixture.check()
 			fixture.s.SchemaVersion = 1
 			report := fixture.check()
 			Expect(report.Skipped).NotTo(BeEmpty(), "the spec's premise: the old snapshot skips the connection rules")
 
+			// when
 			comparison := network.Compare(report, network.DefaultConfig(), held(before.Findings...))
 
+			// then
 			Expect(comparison.Resolved).To(BeEmpty())
 			Expect(comparison.NotCompared).To(Equal(2), "the two dead connections of BER-02")
 		})
 
 		It("does not call findings resolved that a scoped snapshot could not judge", func() {
+			// given
 			scoped := func() *network.Snapshot {
 				captured := snapshot(spec{target: to(ber1ID)})
 				captured.Scope = network.ScopeManaged
@@ -444,37 +501,48 @@ var _ = Describe("Compare", func() {
 				"the spec's premise: BER-02 is a gap on the complete snapshot")
 
 			report := network.New(scoped()).Check(network.DefaultConfig())
+
+			// when
 			comparison := network.Compare(report, network.DefaultConfig(), held(full.Findings...))
 
+			// then
 			Expect(comparison.Resolved).To(BeEmpty(), "no-source was skipped: it found nothing because it did not look")
 			Expect(comparison.NotCompared).To(BeNumerically(">=", 1))
 		})
 
 		It("does not call an expectation resolved that the check skipped", func() {
+			// given
 			report := network.Report{Skipped: []network.Skipped{{Rule: "two-hubs", Reason: "unread"}}}
 			issue := network.Finding{Rule: network.RuleExpect, Subject: "BER-01",
 				Evidence: map[string]any{"expectation": "two-hubs"}}
 			other := network.Finding{Rule: network.RuleExpect, Subject: "BER-01",
 				Evidence: map[string]any{"expectation": "three-hubs"}}
 
+			// when
 			comparison := network.Compare(report, network.DefaultConfig(), held(issue, other))
 
+			// then
 			Expect(comparison.NotCompared).To(Equal(1))
 			Expect(comparison.Resolved).To(Equal([]network.Finding{other}), "only the expectation that ran is resolved")
 		})
 
 		It("does not call a rule resolved that ran on part of a peer group", func() {
+			// given
 			report := network.Report{Skipped: []network.Skipped{{Rule: network.RulePeerCoverage + " (hub)", Reason: "unread"}}}
 
+			// when
 			comparison := network.Compare(report, network.DefaultConfig(), held(peerGap("BER-11")))
 
+			// then
 			Expect(comparison.Resolved).To(BeEmpty())
 			Expect(comparison.NotCompared).To(Equal(1))
 		})
 
 		It("does not call config-drift resolved when there is no config file to drift from", func() {
+			// given
 			drift := network.Finding{Rule: network.RuleConfigDrift, Subject: "HUB-01"}
 
+			// when / then
 			comparison := network.Compare(network.Report{}, network.DefaultConfig(), held(drift))
 			Expect(comparison.Resolved).To(BeEmpty())
 			Expect(comparison.NotCompared).To(Equal(1))
@@ -496,26 +564,33 @@ var _ = Describe("Compare", func() {
 		}
 
 		It("stays unchanged, and resolves nothing, when one copy is deleted and the others remain", func() {
+			// when
 			comparison := compare(dup("a", "b"), dup("a", "b", "c"))
 
+			// then
 			Expect(comparison.Counts).To(Equal(network.BaselineCounts{Unchanged: 1}))
 			Expect(comparison.Resolved).To(BeEmpty())
 		})
 
 		It("is new only because of the copy that was added", func() {
+			// when
 			comparison := compare(dup("a", "b", "c"), dup("a", "b"))
 
+			// then
 			Expect(comparison.Counts).To(Equal(network.BaselineCounts{New: 1}))
 			Expect(comparison.Resolved).To(BeEmpty())
 		})
 
 		It("does not mind the order the API listed the ids in", func() {
+			// when
 			comparison := compare(dup("c", "a", "b"), dup([]any{"b", "c", "a"}...))
 
+			// then
 			Expect(comparison.Counts).To(Equal(network.BaselineCounts{Unchanged: 1}))
 		})
 
 		It("stays unchanged when a group larger than the evidence cap loses its first copy", func() {
+			// given
 			group := func(skip int) network.Finding {
 				fixture := germany()
 				for i := range 12 {
@@ -529,34 +604,42 @@ var _ = Describe("Compare", func() {
 			before, now := group(-1), group(0)
 			Expect(before.Evidence["connections"]).To(HaveLen(12), "the premise: the group is bigger than the cap")
 
+			// when
 			comparison := compare(now, before)
 
+			// then
 			Expect(comparison.Counts).To(Equal(network.BaselineCounts{Unchanged: 1}))
 			Expect(comparison.Resolved).To(BeEmpty())
 		})
 
 		It("is resolved once no copy of the old group is left", func() {
+			// when
 			comparison := network.Compare(network.Report{}, network.DefaultConfig(), held(dup("a", "b")))
 
+			// then
 			Expect(comparison.Counts).To(Equal(network.BaselineCounts{Resolved: 1}))
 		})
 	})
 
 	It("keeps a strategy finding unchanged when the strategy and its node are renamed", func() {
+		// given
 		finding := func(subject string) network.Finding {
 			return network.Finding{Rule: network.RuleStrategyFallback, Subject: subject,
 				Evidence: map[string]any{"strategy": "s1", "node": "n1", "facility": "OLD-01"}}
 		}
 
+		// when
 		comparison := network.Compare(network.Report{Findings: []network.Finding{finding("Winter › Fallback")}},
 			network.DefaultConfig(), held(finding("Summer › Backup")))
 
+		// then
 		// The ids name the same node as before: only its label moved.
 		Expect(comparison.Counts).To(Equal(network.BaselineCounts{Unchanged: 1}))
 		Expect(comparison.Resolved).To(BeEmpty())
 	})
 
 	It("does not call a strategy's baseline findings resolved when its tree cannot be read now", func() {
+		// given
 		before := network.Finding{Rule: network.RuleStrategyInactive, Subject: "Live › Branch",
 			Evidence: map[string]any{"strategy": "s1", "node": "n1", "nodes": 2}}
 		standIn := network.Finding{Rule: network.RuleStrategyCategory, Subject: "Live",
@@ -565,18 +648,23 @@ var _ = Describe("Compare", func() {
 		elsewhere := network.Finding{Rule: network.RuleStrategyInactive, Subject: "Draft › Branch",
 			Evidence: map[string]any{"strategy": "s2", "node": "n9", "nodes": 1}}
 
+		// when
 		comparison := network.Compare(network.Report{Findings: []network.Finding{standIn}}, network.DefaultConfig(),
 			held(before, elsewhere))
 
+		// then
 		Expect(comparison.NotCompared).To(Equal(1), "the unreadable strategy's finding was not looked at")
 		Expect(comparison.Resolved).To(Equal([]network.Finding{elsewhere}), "another strategy was read, and is clean")
 	})
 
 	It("does not call a finding the config now suppresses resolved", func() {
+		// given
 		gap := peerGap("BER-11")
 
+		// when
 		comparison := network.Compare(network.Report{Suppressed: []network.Finding{gap}}, network.DefaultConfig(), held(gap))
 
+		// then
 		Expect(comparison.Resolved).To(BeEmpty())
 		Expect(comparison.NowSuppressed).To(Equal(1))
 	})

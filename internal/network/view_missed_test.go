@@ -62,6 +62,7 @@ func reachSays(graph *network.Network, report network.Report, label string, prof
 
 var _ = Describe("why a view's cells miss a store", func() {
 	It("says, for each source of a hub's matrix, why it does not reach the store, as reach does", func() {
+		// given
 		fixture := unreached()
 		graph := network.New(&fixture.s)
 		config := network.DefaultConfig()
@@ -69,7 +70,10 @@ var _ = Describe("why a view's cells miss a store", func() {
 		neighbourhood := graph.View(config, network.ViewOptions{}).Neighbourhoods["BER-11"]
 		set := neighbourhood.Profiles[0]
 
+		// when
 		reach := reachSays(graph, report, "BER-11", 0)
+
+		// then
 		Expect(reach).To(Equal(map[string][]string{"HUB-02": {"excluded: FACILITY NOT lists it"}}))
 
 		Expect(neighbourhood.Missed["kind:hub"]).To(Equal(network.MissedBy{Sources: []string{"HUB-01", "HUB-02"}}))
@@ -81,34 +85,24 @@ var _ = Describe("why a view's cells miss a store", func() {
 	})
 
 	It("agrees with reach for every source a matrix names on a line of its own", func() {
+		// given
 		fixture := perHub()
 		graph := network.New(&fixture.s)
 		config := laneConfig()
 		report := graph.Check(config)
+
+		// when
 		view := graph.View(config, network.ViewOptions{})
 
-		checked := 0
-		for label, neighbourhood := range view.Neighbourhoods {
-			for profileIndex := range report.Profiles {
-				reach := reachSays(graph, report, label, profileIndex)
-				set := neighbourhood.Profiles[profileIndex]
-				for _, by := range neighbourhood.Missed {
-					for _, source := range by.Sources {
-						if neighbourhood.BySource[source][set] == nil {
-							continue
-						}
-						Expect(reasonsOf(neighbourhood, source, set)).To(ConsistOf(reach[source]), "%s for %s", source, label)
-						checked++
-					}
-				}
-			}
-		}
-		Expect(checked).To(BeNumerically(">", 10))
+		// then
+		Expect(viewMissedSpecAgreeWithReach(graph, report, view)).To(BeNumerically(">", 10))
 	})
 
 	It("explains a store only for the matrices whose cells name it", func() {
+		// when
 		view := unreached().view()
 
+		// then
 		Expect(view.Neighbourhoods["BER-11"].Missed).To(HaveLen(4))
 		Expect(view.Neighbourhoods["BER-11"].Missed).To(HaveKey("kind:any"))
 		// VIE-01 is reached by HUB-01 and HUB-02 alike: no cell names it.
@@ -116,7 +110,10 @@ var _ = Describe("why a view's cells miss a store", func() {
 	})
 
 	It("bundles the sources of a large matrix by what their connections do, largest bundle first", func() {
+		// when
 		neighbourhood := unreached().view().Neighbourhoods["BER-11"]
+
+		// then
 		set := neighbourhood.Profiles[0]
 
 		// Any source is two hubs and twenty-one stores, too many for a line each.
@@ -136,6 +133,7 @@ var _ = Describe("why a view's cells miss a store", func() {
 	})
 
 	It("shows at most MaxMissedLines bundles of a large matrix, and counts the sources of the rest", func() {
+		// given
 		fixture := unreached()
 		// Seven stores each try BER-11 directly, each stopped by a tag of its
 		// own: seven bundles of one source apiece, besides the hubs'.
@@ -143,31 +141,35 @@ var _ = Describe("why a view's cells miss a store", func() {
 			source := fmt.Sprintf("VIE-%02d", number)
 			fixture.edge("v"+source, source, to(id("BER-11")), in(network.ContextTag, fmt.Sprintf("lane-%d", number)))
 		}
+
+		// when
 		neighbourhood := fixture.view().Neighbourhoods["BER-11"]
 
+		// then
 		lines := neighbourhood.Missed["kind:any"].Bundled[neighbourhood.Profiles[0]]
 		Expect(lines.Lines).To(HaveLen(network.MaxMissedLines))
 		Expect(lines.Lines[0].Count).To(Equal(14))
-		total := lines.More
-		for _, line := range lines.Lines {
-			total += line.Count
-		}
-		Expect(total).To(Equal(22), "every source but BER-11, once")
+		Expect(viewMissedSpecSources(lines)).To(Equal(22), "every source but BER-11, once")
 		Expect(lines.More).To(Equal(4))
 	})
 
 	It("says a set's own member is not its own source", func() {
+		// given
 		fixture := unreached()
 		config := network.DefaultConfig()
 		stores := network.ExpectFor{Role: string(network.KindStore)}
 		config.Expect = []network.Expectation{{Name: "berlin-pair", For: stores,
 			ReachableFrom: &network.ExpectFrom{Facilities: []string{"HUB-01", "BER-11"}, AtLeast: 1}}}
+
+		// when
 		neighbourhood := network.New(&fixture.s).View(config, network.ViewOptions{}).Neighbourhoods["BER-11"]
 
+		// then
 		Expect(neighbourhood.Missed["expect:berlin-pair"]).To(Equal(network.MissedBy{Sources: []string{"HUB-01"}, Itself: true}))
 	})
 
 	It("keeps an itself-only matrix named on the wire, so the page words it", func() {
+		// given
 		fixture := unreached()
 		config := network.DefaultConfig()
 		stores := network.ExpectFor{Role: string(network.KindStore)}
@@ -183,16 +185,67 @@ var _ = Describe("why a view's cells miss a store", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(raw)).To(MatchJSON(`{"sources":[],"itself":true}`))
 
+		// when
 		bundled, err := json.Marshal(network.MissedBy{Bundled: []*network.MissedLines{nil}})
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(bundled)).To(MatchJSON(`{"bundled":[null]}`))
 	})
 
 	It("keeps a source's reasons once, however many matrices name it", func() {
+		// when
 		neighbourhood := unreached().view().Neighbourhoods["BER-11"]
 
+		// then
 		// HUB-02 is in the hubs' matrix and in its own: one entry.
 		Expect(neighbourhood.BySource).To(HaveLen(2))
 		Expect(neighbourhood.BySource).To(HaveKey("HUB-02"))
 	})
 })
+
+// viewMissedSpecAgreeWithReach holds every source a matrix names on a line of
+// its own to what reach says of it, and counts the sources it held.
+func viewMissedSpecAgreeWithReach(graph *network.Network, report network.Report, view network.View) int {
+	GinkgoHelper()
+	checked := 0
+	for label, neighbourhood := range view.Neighbourhoods {
+		for profileIndex := range report.Profiles {
+			reach := reachSays(graph, report, label, profileIndex)
+			checked += viewMissedSpecAgreeForSet(neighbourhood, neighbourhood.Profiles[profileIndex], label, reach)
+		}
+	}
+	return checked
+}
+
+func viewMissedSpecAgreeForSet(neighbourhood network.Neighbourhood, set int, label string, reach map[string][]string) int {
+	GinkgoHelper()
+	checked := 0
+	for _, by := range neighbourhood.Missed {
+		checked += viewMissedSpecAgreeForSources(neighbourhood, by.Sources, set, label, reach)
+	}
+	return checked
+}
+
+func viewMissedSpecAgreeForSources(neighbourhood network.Neighbourhood, sources []string, set int, label string, reach map[string][]string) int {
+	GinkgoHelper()
+	checked := 0
+	for _, source := range sources {
+		if neighbourhood.BySource[source][set] == nil {
+			continue
+		}
+		Expect(reasonsOf(neighbourhood, source, set)).To(ConsistOf(reach[source]), "%s for %s", source, label)
+		checked++
+	}
+	return checked
+}
+
+// viewMissedSpecSources is how many sources a matrix's missed lines stand
+// for, the ones it shows and the ones it only counts.
+func viewMissedSpecSources(lines *network.MissedLines) int {
+	total := lines.More
+	for _, line := range lines.Lines {
+		total += line.Count
+	}
+	return total
+}
