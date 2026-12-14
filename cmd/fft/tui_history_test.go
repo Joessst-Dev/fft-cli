@@ -35,6 +35,7 @@ var _ = Describe("the TUI's request history", func() {
 		})
 
 		It("reads what the runs recorded, and says recording is on", func() {
+			// given
 			runner := harness.newRunner()
 			entries, off := read(runner)
 			Expect(entries).To(BeEmpty())
@@ -43,7 +44,10 @@ var _ = Describe("the TUI's request history", func() {
 			id := start(runner, tui.Invocation{Args: []string{"facility", "list", "--status", "ONLINE"}})
 			Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
 
+			// when
 			entries, _ = read(runner)
+
+			// then
 			Expect(entries).To(ConsistOf(And(
 				HaveField("Project", "prod"),
 				HaveField("OperationID", "searchFacility"),
@@ -54,47 +58,67 @@ var _ = Describe("the TUI's request history", func() {
 		})
 
 		It("says why nothing is recorded when FFT_HISTORY is off, and still reads what was", func() {
+			// given
 			runner := harness.newRunner()
 			id := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
 			Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
 
 			harness.setenv(config.EnvHistory, "off")
+
+			// when
 			entries, off := read(runner)
+
+			// then
 			Expect(off).To(Equal("FFT_HISTORY is off"))
 			Expect(entries).To(HaveLen(1))
 		})
 
 		It("says why nothing is recorded when the config file switches it off", func() {
+			// given
 			fftConfig, err := harness.deps.Config.Load()
 			Expect(err).NotTo(HaveOccurred())
 			fftConfig.Settings.NoHistory = true
 			Expect(harness.deps.Config.Save(fftConfig)).To(Succeed())
 
+			// when
 			_, off := read(harness.newRunner())
+
+			// then
 			Expect(off).To(ContainSubstring("settings.noHistory"))
 		})
 
 		It("reports a history file it cannot read", func() {
+			// given
 			Expect(os.MkdirAll(harness.deps.HistoryPath, 0o700)).To(Succeed())
 
+			// when
 			_, _, err := harness.newRunner().History().Read()
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring(filepath.Base(harness.deps.HistoryPath))))
 		})
 	})
 
 	It("says recording is off by default in headless mode", func() {
+		// given
 		harness.headless()
+
+		// when
 		_, off := read(harness.newRunner())
+
+		// then
 		Expect(off).To(ContainSubstring("running from the environment"))
 		Expect(off).To(ContainSubstring(config.EnvHistory + "=on"))
 	})
 
 	It("clears through the runner, asking first, and reads nothing after", func() {
+		// given
 		harness.historyTenant()
 		runner := harness.newRunner()
 		id := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
 		Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
 
+		// when / then
 		clear := start(runner, tui.Invocation{Args: []string{"history", "clear"}})
 		var event tui.RunEvent
 		for event.Question == nil {

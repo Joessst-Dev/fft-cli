@@ -253,7 +253,7 @@ var _ = Describe("the read-only gate's coverage of the command tree", func() {
 func (c *cli) readOnlyProject(readOnly bool) *tenant {
 	fakeAPI := &tenant{}
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		Expect(err).NotTo(HaveOccurred())
 
@@ -262,13 +262,13 @@ func (c *cli) readOnlyProject(readOnly bool) *tenant {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"facilities":[],"total":0}`))
 	}))
-	DeferCleanup(srv.Close)
+	DeferCleanup(server.Close)
 
 	fftConfig := config.New()
 	fftConfig.ActiveProject = "prod"
 	fftConfig.Upsert(config.Project{
 		Name:           "prod",
-		BaseURL:        srv.URL,
+		BaseURL:        server.URL,
 		FirebaseAPIKey: "AIzaSyExample",
 		Email:          "bot@ocff-acme-prod.com",
 		ReadOnly:       readOnly,

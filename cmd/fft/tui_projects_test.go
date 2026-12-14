@@ -26,15 +26,15 @@ var _ = Describe("the commands behind the TUI's Projects screen", func() {
 		runner = harness.newRunner()
 	})
 
-	run := func(inv tui.Invocation) tui.Result {
+	run := func(invocation tui.Invocation) tui.Result {
 		GinkgoHelper()
-		id := start(runner, inv)
+		id := start(runner, invocation)
 		return awaitDone(runner, id)[id]
 	}
 
-	succeeds := func(inv tui.Invocation) map[string]any {
+	succeeds := func(invocation tui.Invocation) map[string]any {
 		GinkgoHelper()
-		result := run(inv)
+		result := run(invocation)
 		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 		var doc map[string]any
 		Expect(json.Unmarshal(result.Stdout, &doc)).To(Succeed(), "stdout: %s", result.Stdout)
@@ -54,8 +54,10 @@ var _ = Describe("the commands behind the TUI's Projects screen", func() {
 	}
 
 	It("adds a project from the form's stdin, and says whether it became the active one", func() {
+		// when
 		doc := succeeds(add("qa"))
 
+		// then
 		Expect(doc).To(HaveKeyWithValue("name", "qa"))
 		Expect(doc).To(HaveKeyWithValue("active", true))
 		Expect(harness.secrets.Snapshot()).To(Equal(map[string]string{
@@ -73,7 +75,10 @@ var _ = Describe("the commands behind the TUI's Projects screen", func() {
 		})
 
 		It("lists them with the fields the table and the badge read", func() {
+			// when
 			result := run(tui.Invocation{Args: []string{"project", "list"}})
+
+			// then
 			Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 
 			var rows []map[string]any
@@ -85,9 +90,13 @@ var _ = Describe("the commands behind the TUI's Projects screen", func() {
 		})
 
 		It("reports the selected project's credential state with the fields the status bar reads", func() {
+			// given
 			runner.SetProject("prod")
+
+			// when
 			doc := succeeds(tui.Invocation{Args: []string{"auth", "status"}})
 
+			// then
 			Expect(doc).To(HaveKeyWithValue("project", "prod"))
 			for _, key := range []string{"store", "signIn", "token", "expired"} {
 				Expect(doc).To(HaveKey(key))
@@ -95,6 +104,7 @@ var _ = Describe("the commands behind the TUI's Projects screen", func() {
 		})
 
 		It("switches, protects, re-arms and removes a project without a terminal to ask on", func() {
+			// when / then
 			for _, args := range [][]string{
 				{"project", "use", "prod"},
 				{"project", "read-only", "prod"},
@@ -120,7 +130,10 @@ var _ = Describe("the commands behind the TUI's Projects screen", func() {
 		})
 
 		It("lists the environment's project as ephemeral, which is how the screen knows", func() {
+			// when
 			result := run(tui.Invocation{Args: []string{"project", "list"}})
+
+			// then
 			Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 
 			var rows []map[string]any
@@ -129,8 +142,10 @@ var _ = Describe("the commands behind the TUI's Projects screen", func() {
 		})
 
 		It("refuses the changes the screen refuses before sending them", func() {
+			// when
 			result := run(tui.Invocation{Args: []string{"project", "use", "env"}, Exclusive: true})
 
+			// then
 			Expect(result.ExitCode).To(Equal(exitcode.Config))
 			Expect(string(result.Stderr)).To(ContainSubstring("running from the environment"))
 		})

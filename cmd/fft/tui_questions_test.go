@@ -55,6 +55,7 @@ var _ = Describe("a question a command asks in the TUI", func() {
 	}
 
 	It("is the command's own question, asked in the UI, with the word it must be answered with", func() {
+		// given
 		id := start(runner, deleteFacility)
 		question := awaitQuestion(runner, id)
 
@@ -63,46 +64,60 @@ var _ = Describe("a question a command asks in the TUI", func() {
 		Expect(api.recorded()).To(BeEmpty(), "the facility was deleted before anyone answered")
 
 		runner.Answer(id, question.ID, true)
+
+		// when
 		result := awaitDone(runner, id)[id]
 
+		// then
 		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 		Expect(deletes()).To(HaveLen(1))
 		Expect(string(result.Stderr)).To(ContainSubstring("This cannot be undone. [y/N]: y"))
 	})
 
 	It("is asked even when FFT_YES answers every question in the shell", func() {
+		// given
 		harness.setenv("FFT_YES", "true")
 
 		id := start(runner, deleteFacility)
 		question := awaitQuestion(runner, id)
 		Expect(api.recorded()).To(BeEmpty(), "the facility was deleted before anyone answered")
 
+		// when
 		runner.Answer(id, question.ID, false)
+
+		// then
 		Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
 		Expect(deletes()).To(BeEmpty())
 	})
 
 	It("is not asked when the UI passed --yes after asking itself", func() {
+		// when
 		id := start(runner, tui.Invocation{Args: []string{"facility", "delete", "BER-01", "--yes"}})
 		result := awaitDone(runner, id)[id]
 
+		// then
 		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 		Expect(deletes()).To(HaveLen(1))
 	})
 
 	It("sends nothing on no", func() {
+		// given
 		id := start(runner, deleteFacility)
 		question := awaitQuestion(runner, id)
 
 		runner.Answer(id, question.ID, false)
+
+		// when
 		result := awaitDone(runner, id)[id]
 
+		// then
 		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 		Expect(string(result.Stderr)).To(ContainSubstring("Aborted"))
 		Expect(api.recorded()).To(BeEmpty())
 	})
 
 	It("takes no answer meant for another question, or for another run", func() {
+		// given
 		id := start(runner, deleteFacility)
 		question := awaitQuestion(runner, id)
 
@@ -110,42 +125,56 @@ var _ = Describe("a question a command asks in the TUI", func() {
 		runner.Answer(id+1, question.ID, true)
 		Consistently(api.recorded).WithTimeout(100 * time.Millisecond).Should(BeEmpty())
 
+		// when
 		runner.Answer(id, question.ID, false)
+
+		// then
 		Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
 		Expect(api.recorded()).To(BeEmpty())
 	})
 
 	It("is answered no when the run is cancelled, whatever is answered after", func() {
+		// given
 		id := start(runner, deleteFacility)
 		question := awaitQuestion(runner, id)
 
 		runner.Cancel(id)
 		runner.Answer(id, question.ID, true)
+
+		// when
 		result := awaitDone(runner, id)[id]
 
+		// then
 		Expect(result.ExitCode).To(Equal(exitcode.Interrupted), "stderr: %s", result.Stderr)
 		Expect(api.recorded()).To(BeEmpty())
 	})
 
 	It("does not keep the runner from shutting down", func() {
+		// given
 		runner := newCLIRunner(context.Background(), harness.deps, uiRun{})
 		id := start(runner, deleteFacility)
 		awaitQuestion(runner, id)
 
 		closed := make(chan struct{})
+
+		// when
 		go func() {
 			defer close(closed)
 			runner.Close()
 		}()
+
+		// then
 		Eventually(closed).WithTimeout(runTimeout).Should(BeClosed())
 		Expect(api.recorded()).To(BeEmpty())
 	})
 
 	It("is answered with a y when what it asks about can be undone", func() {
+		// given
 		harness = newCLI()
 		harness.configuredTenant(func(http.ResponseWriter, *http.Request) {})
 		runner = harness.newRunner()
 
+		// when / then
 		id := start(runner, tui.Invocation{Args: []string{"project", "remove", "other"}})
 		question := awaitQuestion(runner, id)
 		Expect(question.Text).To(ContainSubstring(`Remove project "other"`))
@@ -159,17 +188,21 @@ var _ = Describe("a question a command asks in the TUI", func() {
 	})
 
 	It("is not asked of a command given --yes on its own command line", func() {
+		// when
 		id := start(runner, tui.Invocation{Args: []string{"facility", "delete", "BER-01", "--yes"}})
 		result := awaitDone(runner, id)[id]
 
+		// then
 		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 		Expect(deletes()).To(HaveLen(1))
 	})
 
 	It("still leaves every other prompt without a terminal to ask on", func() {
+		// when
 		id := start(runner, tui.Invocation{Args: []string{"template", "render"}})
 		result := awaitDone(runner, id)[id]
 
+		// then
 		Expect(result.ExitCode).To(Equal(exitcode.Usage), "stderr: %s", result.Stderr)
 	})
 })

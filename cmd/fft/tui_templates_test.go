@@ -85,6 +85,7 @@ var _ = Describe("templates in the TUI", func() {
 	}
 
 	It("renders a saved template, and its output is what the operation's command sends", func() {
+		// given
 		api := harness.configuredTenant(func(w http.ResponseWriter, _ *http.Request) {
 			answerJSON(w, `{"id":"order-1"}`)
 		})
@@ -96,7 +97,10 @@ var _ = Describe("templates in the TUI", func() {
 		result := render(runner, "prod", "--set", "order.consumer.email=a@b.de")
 		Expect(result.Stderr).To(BeEmpty(), "a template rendered for the project it was saved under warns about nothing")
 
+		// when
 		sent := sendWith(runner, "prod", result.Stdout)
+
+		// then
 		Expect(sent.ExitCode).To(Equal(exitcode.OK), "stderr: %s", sent.Stderr)
 
 		calls := api.recorded()
@@ -106,6 +110,7 @@ var _ = Describe("templates in the TUI", func() {
 	})
 
 	It("carries the body to the tenant exactly, 64-bit ids and all", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			answerJSON(w, `{"id":"order-1"}`)
 		})
@@ -113,7 +118,11 @@ var _ = Describe("templates in the TUI", func() {
 		saveRush(runner, "")
 
 		result := render(runner, "", "--set", "order.consumer.email=a@b.de")
+
+		// when
 		sent := sendWith(runner, "", result.Stdout)
+
+		// then
 		Expect(sent.ExitCode).To(Equal(exitcode.OK), "stderr: %s", sent.Stderr)
 
 		call := api.only()
@@ -121,6 +130,7 @@ var _ = Describe("templates in the TUI", func() {
 	})
 
 	It("renders only the template show printed, once it has been decoded again as the UI does", func() {
+		// given
 		runner := harness.newRunner()
 		saveRush(runner, "")
 
@@ -136,33 +146,45 @@ var _ = Describe("templates in the TUI", func() {
 
 		Expect(os.WriteFile(userPath("rush"),
 			[]byte(`{"schemaVersion":1,"operationId":"deleteFacility","body":{"a":1}}`), 0o600)).To(Succeed())
+
+		// when
 		id = start(runner, tui.Invocation{Args: []string{"template", "render", "rush", "--if-digest", digest}})
 		changed := awaitDone(runner, id)[id]
+
+		// then
 		Expect(changed.ExitCode).To(Equal(exitcode.Conflict))
 		Expect(changed.Stdout).To(BeEmpty())
 	})
 
 	It("warns when the template is rendered for a project other than the one it was saved under", func() {
+		// given
 		api := harness.configuredTenant(func(w http.ResponseWriter, _ *http.Request) {
 			answerJSON(w, `{}`)
 		})
 		runner := harness.newRunner()
 		saveRush(runner, "prod")
 
+		// when
 		result := render(runner, "other")
+
+		// then
 		Expect(string(result.Stderr)).To(ContainSubstring(`rush was saved under project "prod", and the active project is "other"`))
 		Expect(api.recorded()).To(BeEmpty(), "rendering reaches nothing")
 	})
 
 	It("refuses to send a rendered write to a read-only project, and sends nothing", func() {
+		// given
 		api := harness.readOnlyProject(true)
 		runner := harness.newRunner()
 		runner.SetProject("prod")
 		saveRush(runner, "prod")
 
 		result := render(runner, "prod")
+
+		// when
 		sent := sendWith(runner, "prod", result.Stdout)
 
+		// then
 		Expect(sent.ExitCode).To(Equal(exitcode.ReadOnly))
 		Expect(sent.Status).To(BeZero())
 		Expect(string(sent.Stderr)).To(ContainSubstring(`project "prod" is read-only`))
@@ -170,22 +192,28 @@ var _ = Describe("templates in the TUI", func() {
 	})
 
 	It("records the operation, refusing one this fft does not know", func() {
+		// given
 		runner := harness.newRunner()
+
+		// when
 		id := start(runner, tui.Invocation{
 			Args:  []string{"template", "save", "--operation", "noSuchOperation", "--file", "-", "rush"},
 			Stdin: []byte(body),
 		})
 		result := awaitDone(runner, id)[id]
 
+		// then
 		Expect(result.ExitCode).To(Equal(exitcode.Usage))
 		Expect(string(result.Stderr)).To(ContainSubstring(`there is no operation "noSuchOperation"`))
 		Expect(userPath("rush")).NotTo(BeAnExistingFile())
 	})
 
 	It("removes a template only once its question is answered, alone", func() {
+		// given
 		runner := harness.newRunner()
 		saveRush(runner, "")
 
+		// when / then
 		id := start(runner, tui.Invocation{Args: []string{"template", "remove", "rush"}})
 		question := awaitQuestion(runner, id)
 		Expect(question.Text).To(ContainSubstring("Remove the template rush"))
@@ -200,9 +228,11 @@ var _ = Describe("templates in the TUI", func() {
 	})
 
 	It("keeps a template when its removal is declined", func() {
+		// given
 		runner := harness.newRunner()
 		saveRush(runner, "")
 
+		// when / then
 		id := start(runner, tui.Invocation{Args: []string{"template", "remove", "rush"}})
 		question := awaitQuestion(runner, id)
 		runner.Answer(id, question.ID, false)

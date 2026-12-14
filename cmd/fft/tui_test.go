@@ -39,8 +39,11 @@ var _ = Describe("fft tui", func() {
 		})
 
 		It("refuses as a usage error, sending nothing and printing no data", func() {
-			Expect(harness.run("tui")).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("tui")
 
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("needs a terminal"))
 			Expect(harness.out()).To(BeEmpty())
 			Expect(api.recorded()).To(BeEmpty())
@@ -54,8 +57,11 @@ var _ = Describe("fft tui", func() {
 		})
 
 		It("hands the UI a runner, its catalog and the stderr stream to draw on", func() {
-			Expect(harness.run("tui")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("tui")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(started).To(HaveLen(1))
 			Expect(started[0].Runner).NotTo(BeNil())
 			Expect(started[0].Catalog).NotTo(BeNil())
@@ -66,13 +72,17 @@ var _ = Describe("fft tui", func() {
 		})
 
 		It("gives the UI a runner that is shut down once the UI returns", func() {
-			Expect(harness.run("tui")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("tui")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			_, err := started[0].Runner.Start(tui.Invocation{Args: []string{"version"}})
 			Expect(err).To(MatchError(errRunnerClosed))
 		})
 
 		It("reports the UI's failure with the exit code it means", func() {
+			// given
 			harness.deps.StartTUI = func(context.Context, tui.Options) error {
 				return context.Canceled
 			}
@@ -81,15 +91,25 @@ var _ = Describe("fft tui", func() {
 			harness.deps.StartTUI = func(context.Context, tui.Options) error {
 				return errors.New("the terminal went away")
 			}
-			Expect(harness.run("tui")).To(Equal(exitcode.General))
+
+			// when
+			exit := harness.run("tui")
+
+			// then
+			Expect(exit).To(Equal(exitcode.General))
 			Expect(harness.errOut()).To(ContainSubstring("the terminal went away"))
 		})
 
 		DescribeTable("tells the UI what the session was started with",
 			func(setup func(), args []string, want tui.Options) {
+				// given
 				setup()
-				Expect(harness.run(append([]string{"tui"}, args...)...)).To(Equal(exitcode.OK), harness.errOut())
 
+				// when
+				exit := harness.run(append([]string{"tui"}, args...)...)
+
+				// then
+				Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 				Expect(started).To(HaveLen(1))
 				Expect(started[0].Project).To(Equal(want.Project))
 				Expect(started[0].ReadOnly).To(Equal(want.ReadOnly))
@@ -107,19 +127,29 @@ var _ = Describe("fft tui", func() {
 		)
 
 		It("tells the UI it runs from the environment before the UI has listed anything", func() {
-			Expect(harness.run("tui")).To(Equal(exitcode.OK), harness.errOut())
+			// when
+			exit := harness.run("tui")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			Expect(started[0].Headless).To(BeTrue())
 		})
 
 		It("tells the UI a session on the config file may change it", func() {
+			// given
 			harness.setenv(config.EnvBaseURL, "")
 			harness.configuredTenant(func(http.ResponseWriter, *http.Request) {})
 
-			Expect(harness.run("tui")).To(Equal(exitcode.OK), harness.errOut())
+			// when
+			exit := harness.run("tui")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			Expect(started[0].Headless).To(BeFalse())
 		})
 
 		It("cancels what is still running when the UI returns, and reports how it ended", func() {
+			// given
 			blocking := harness.fakeTenant(func(_ http.ResponseWriter, r *http.Request, _ []byte) {
 				<-r.Context().Done()
 			})
@@ -133,7 +163,11 @@ var _ = Describe("fft tui", func() {
 				return nil
 			}
 
-			Expect(harness.run("tui")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("tui")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 
 			// Close has already waited for the run, so its last event is buffered.
 			var last tui.RunEvent
@@ -146,7 +180,11 @@ var _ = Describe("fft tui", func() {
 		})
 
 		It("takes no arguments", func() {
-			Expect(harness.run("tui", "facility")).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("tui", "facility")
+
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(started).To(BeEmpty())
 		})
 	})
@@ -168,8 +206,8 @@ var _ = Describe("fft tui's session flags", func() {
 	session := func(flags []string, invocations ...tui.Invocation) int {
 		GinkgoHelper()
 		harness.deps.StartTUI = func(_ context.Context, opts tui.Options) error {
-			for _, inv := range invocations {
-				id := start(opts.Runner, inv)
+			for _, invocation := range invocations {
+				id := start(opts.Runner, invocation)
 				results = append(results, awaitDone(opts.Runner, id)[id])
 			}
 			return nil
@@ -193,8 +231,11 @@ var _ = Describe("fft tui's session flags", func() {
 
 	When("the session was started with --read-only", func() {
 		It("refuses a write, sending nothing", func() {
-			Expect(session([]string{"--read-only"}, pickJob())).To(Equal(exitcode.OK))
+			// when
+			exit := session([]string{"--read-only"}, pickJob())
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(results).To(HaveLen(1))
 			Expect(results[0].ExitCode).To(Equal(exitcode.ReadOnly), "stderr: %s", results[0].Stderr)
 			Expect(string(results[0].Stderr)).To(ContainSubstring("fft tui"))
@@ -202,8 +243,11 @@ var _ = Describe("fft tui's session flags", func() {
 		})
 
 		It("refuses a run's own --read-only=false rather than letting it loosen the session", func() {
-			Expect(session([]string{"--read-only"}, pickJob("--read-only=false"))).To(Equal(exitcode.OK))
+			// when
+			exit := session([]string{"--read-only"}, pickJob("--read-only=false"))
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(results).To(HaveLen(1))
 			Expect(results[0].ExitCode).To(Equal(exitcode.Usage), "stderr: %s", results[0].Stderr)
 			Expect(string(results[0].Stderr)).To(ContainSubstring("cannot loosen"))
@@ -211,8 +255,11 @@ var _ = Describe("fft tui's session flags", func() {
 		})
 
 		It("still lets a read through", func() {
-			Expect(session([]string{"--read-only"}, tui.Invocation{Args: []string{"facility", "list"}})).To(Equal(exitcode.OK))
+			// when
+			exit := session([]string{"--read-only"}, tui.Invocation{Args: []string{"facility", "list"}})
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(results[0].ExitCode).To(Equal(exitcode.OK), "stderr: %s", results[0].Stderr)
 			Expect(api.recorded()).To(HaveLen(1))
 		})
@@ -220,30 +267,42 @@ var _ = Describe("fft tui's session flags", func() {
 
 	When("the session was started without it", func() {
 		It("sends the write", func() {
-			Expect(session(nil, pickJob())).To(Equal(exitcode.OK))
+			// when
+			exit := session(nil, pickJob())
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(results[0].ExitCode).To(Equal(exitcode.OK), "stderr: %s", results[0].Stderr)
 			Expect(api.recorded()).To(HaveLen(1))
 		})
 
 		It("leaves no read-only session behind for the next command in the shell", func() {
+			// given
 			Expect(session([]string{"--read-only"})).To(Equal(exitcode.OK))
 
-			Expect(harness.run("picking", "add-pick-job", "--data", `{"pickLineItems":[]}`)).To(Equal(exitcode.OK), harness.errOut())
+			// when
+			exit := harness.run("picking", "add-pick-job", "--data", `{"pickLineItems":[]}`)
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			Expect(api.recorded()).To(HaveLen(1))
 		})
 	})
 
 	When("the session was started with --timeout", func() {
 		It("bounds every run that does not give its own", func() {
+			// given
 			harness.fakeTenant(func(_ http.ResponseWriter, r *http.Request, _ []byte) {
 				<-r.Context().Done()
 			})
 
-			Expect(session([]string{"--timeout", "50ms"},
+			// when
+			exit := session([]string{"--timeout", "50ms"},
 				tui.Invocation{Args: []string{"picking", "get-pick-job", "--pick-job-id", "pj-1"}},
-			)).To(Equal(exitcode.OK))
+			)
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(results[0].ExitCode).NotTo(Equal(exitcode.OK))
 			Expect(string(results[0].Stderr)).To(ContainSubstring("deadline exceeded"))
 		})

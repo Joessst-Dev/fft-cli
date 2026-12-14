@@ -60,7 +60,10 @@ var _ = Describe("the TUI's catalog of operations", func() {
 	})
 
 	It("lists every operation once, under the tag its command is grouped by", func() {
+		// given
 		seen := make(map[string]bool)
+
+		// when / then
 		for _, group := range cat.Groups() {
 			Expect(group.Operations).NotTo(BeEmpty(), "group %q", group.Tag)
 			for _, operation := range group.Operations {
@@ -73,15 +76,23 @@ var _ = Describe("the TUI's catalog of operations", func() {
 	})
 
 	It("lists the groups in tag order", func() {
+		// given
 		tags := make([]string, 0, len(cat.Groups()))
+
+		// when
 		for _, group := range cat.Groups() {
 			tags = append(tags, group.Tag)
 		}
+
+		// then
 		Expect(slices.IsSorted(tags)).To(BeTrue(), "%v", tags)
 	})
 
 	It("resolves every operation to the one command that sends it, or else to fft api", func() {
+		// given
 		claims := operationCommands(root)
+
+		// when / then
 		for _, operation := range api.Operations() {
 			got := ops[operation.ID]
 			if len(claims[operation.ID]) > 1 {
@@ -112,16 +123,20 @@ var _ = Describe("the TUI's catalog of operations", func() {
 		}
 
 		It("sends each through the command the census names", func() {
+			// when
 			shared := make(map[string][]string)
 			for id, claimants := range operationCommands(root) {
 				if len(claimants) > 1 {
 					shared[id] = ops[id].Command.Path
 				}
 			}
+
+			// then
 			Expect(shared).To(Equal(sharedSenders))
 		})
 
 		It("sends none that writes through one of its claimants", func() {
+			// when / then
 			for id, claimants := range operationCommands(root) {
 				operation, ok := api.LookupOperation(id)
 				Expect(ok).To(BeTrue(), id)
@@ -141,10 +156,12 @@ var _ = Describe("the TUI's catalog of operations", func() {
 		})
 
 		It("sends a write through fft api, body and all, rather than through one of them", func() {
+			// given
 			claims := operationCommands(root)
 			Expect(claims["orderAction"]).To(HaveLen(2), "the spec needs an operation two curated commands send")
 			Expect(claims["facilityAction"]).To(HaveLen(2))
 
+			// when / then
 			for _, id := range []string{"orderAction", "facilityAction"} {
 				operation, ok := api.LookupOperation(id)
 				Expect(ok).To(BeTrue())
@@ -165,6 +182,7 @@ var _ = Describe("the TUI's catalog of operations", func() {
 		})
 
 		It("marks only commands that send a read with a body as able to stand for it", func() {
+			// given
 			var marked []string
 			var walk func(*cobra.Command)
 			walk = func(cmd *cobra.Command) {
@@ -182,15 +200,23 @@ var _ = Describe("the TUI's catalog of operations", func() {
 					walk(child)
 				}
 			}
+
+			// when
 			walk(root)
+
+			// then
 			Expect(marked).To(ConsistOf("fft facility search", "fft listing search", "fft stock search"))
 		})
 
 		It("sends a read through the claimant marked to stand for it, with its table", func() {
+			// given
 			claims := operationCommands(root)
 			Expect(claims["searchFacility"]).To(HaveLen(2), "the spec needs a read two curated commands send")
 
+			// when
 			operation, ok := api.LookupOperation("searchFacility")
+
+			// then
 			Expect(ok).To(BeTrue())
 			Expect(operation.Mutates()).To(BeFalse())
 
@@ -234,7 +260,10 @@ var _ = Describe("the TUI's catalog of operations", func() {
 		}
 
 		It("knows every command that shares its operation with another", func() {
+			// given
 			shared := make(map[string][]string)
+
+			// when
 			for id, claimants := range operationCommands(root) {
 				if len(claimants) < 2 {
 					continue
@@ -243,6 +272,8 @@ var _ = Describe("the TUI's catalog of operations", func() {
 					shared[id] = append(shared[id], cmd.CommandPath())
 				}
 			}
+
+			// then
 			Expect(shared).To(HaveLen(len(sharedClaimants)))
 			for id, paths := range sharedClaimants {
 				Expect(shared).To(HaveKeyWithValue(id, ConsistOf(paths)), id)
@@ -257,6 +288,7 @@ var _ = Describe("the TUI's catalog of operations", func() {
 		}
 		DescribeTable("finds the form of the command it was sent through, among those sharing its operation",
 			func(id, command string) {
+				// given
 				operation, ok := api.LookupOperation(id)
 				Expect(ok).To(BeTrue())
 				path := strings.Fields(command)[1:]
@@ -265,17 +297,21 @@ var _ = Describe("the TUI's catalog of operations", func() {
 				Expect(rest).To(BeEmpty())
 				Expect(sender.Annotations).To(HaveKeyWithValue(annotationOperationID, id))
 
-				form, found := formFor(id, path)
-				Expect(found).To(BeTrue(), "a request sent as %q would reopen in the form of %v", command, ops[id].Command.Path)
-
 				global := make(map[string]bool)
 				root.PersistentFlags().VisitAll(func(flag *pflag.Flag) { global[flag.Name] = true })
+
+				// when
+				form, found := formFor(id, path)
+
+				// then
+				Expect(found).To(BeTrue(), "a request sent as %q would reopen in the form of %v", command, ops[id].Command.Path)
 				Expect(form).To(Equal(describeCommand(sender, operation, global)))
 			},
 			entries,
 		)
 
 		It("finds the fft api form for every operation, for a request sent through fft api", func() {
+			// when / then
 			for _, operation := range api.Operations() {
 				// Not split at spaces: an operation id may hold one, and history keeps
 				// the id as the one argument it was given as.
@@ -290,6 +326,7 @@ var _ = Describe("the TUI's catalog of operations", func() {
 		})
 
 		It("offers each command once", func() {
+			// when / then
 			for id, operation := range ops {
 				paths := []string{strings.Join(operation.Command.Path, " ")}
 				for _, cmd := range operation.Also {
@@ -302,12 +339,16 @@ var _ = Describe("the TUI's catalog of operations", func() {
 
 	When("an installed component claims the operation", func() {
 		It("sends it through fft api", func() {
+			// given
 			harness := newCLI()
 			manifest := fakeManifest("pickjob")
 			manifest.Commands[0].Claims = []string{"getPickJob"}
 			harness.installFake(manifest)
 
+			// when
 			got := catalogOps(newCLICatalog(newRootCmd(harness.deps)))["getPickJob"].Command
+
+			// then
 			Expect(got.Path).To(Equal([]string{"api", "getPickJob"}))
 			Expect(got.Curated).To(BeFalse())
 			Expect(got.Example).To(BeFalse())
@@ -317,13 +358,17 @@ var _ = Describe("the TUI's catalog of operations", func() {
 	})
 
 	It("tells a write from a read exactly as the read-only gate does", func() {
+		// when / then
 		for _, operation := range api.Operations() {
 			Expect(ops[operation.ID].Mutates).To(Equal(operation.Mutates()), operation.ID)
 		}
 	})
 
 	It("carries what the spec says about each operation", func() {
+		// when
 		operation, ok := api.LookupOperation("deleteFacility")
+
+		// then
 		Expect(ok).To(BeTrue())
 
 		got := ops["deleteFacility"]
@@ -335,6 +380,7 @@ var _ = Describe("the TUI's catalog of operations", func() {
 
 	When("a curated command covers an operation", func() {
 		It("names the curated command, whose generated twin does not exist", func() {
+			// given
 			get, _, err := root.Find([]string{"facility", "get"})
 			Expect(err).NotTo(HaveOccurred())
 			opID := get.Annotations[annotationOperationID]
@@ -345,12 +391,16 @@ var _ = Describe("the TUI's catalog of operations", func() {
 			Expect(got.Curated).To(BeTrue())
 			Expect(got.Table).To(BeTrue())
 
+			// when
 			twin := commandName(api.Operation{ID: opID})
+
+			// then
 			Expect(get.Parent().Commands()).NotTo(ContainElement(HaveField("Use", twin)),
 				"the generated twin was registered")
 		})
 
 		It("reads its positional arguments and the flags it needs off its usage line", func() {
+			// when / then
 			get := ops["getFacilityConnection"].Command
 			Expect(get.Path).To(Equal([]string{"connection", "get"}))
 			Expect(get.Args).To(Equal([]tui.Arg{{Name: "id", Required: true}}))
@@ -363,6 +413,7 @@ var _ = Describe("the TUI's catalog of operations", func() {
 		})
 
 		It("says whether it needs a body, and whether it prints an example of its own", func() {
+			// when / then
 			update := ops["replaceFacility"].Command
 			Expect(update.Body).To(BeTrue())
 			Expect(update.BodyRequired).To(BeTrue())
@@ -378,6 +429,7 @@ var _ = Describe("the TUI's catalog of operations", func() {
 		})
 
 		It("knows which flags may shape the example it prints", func() {
+			// when / then
 			create := ops["createConnectionToFacility"].Command
 			Expect(flagNamed(create, "type").WithExample).To(BeTrue())
 			Expect(flagNamed(create, "type").Default).NotTo(BeEmpty())
@@ -392,6 +444,7 @@ var _ = Describe("the TUI's catalog of operations", func() {
 		})
 
 		It("says whether it asks before it acts", func() {
+			// when / then
 			Expect(ops["deleteFacility"].Command.Confirms).To(BeTrue())
 			Expect(ops["getFacility"].Command.Confirms).To(BeFalse())
 		})
@@ -399,6 +452,7 @@ var _ = Describe("the TUI's catalog of operations", func() {
 
 	When("the command is generated", func() {
 		It("offers a flag per parameter, marking the required ones and their values", func() {
+			// given
 			// Built here rather than found by scanning the live spec for a required,
 			// enum-constrained parameter: that made the assertion depend on an
 			// upstream spec property (that such a parameter exists somewhere) rather
@@ -418,13 +472,19 @@ var _ = Describe("the TUI's catalog of operations", func() {
 			Expect(cmd.Curated).To(BeFalse())
 			Expect(cmd.Args).To(BeEmpty())
 
+			// when
 			flag := flagNamed(cmd, kebab(operation.Params[0].Name))
+
+			// then
 			Expect(flag.Required).To(BeTrue())
 			Expect(flag.Enum).To(Equal(operation.Params[0].Enum))
 		})
 
 		It("takes the body's requirement from the spec, and its example from the spec's sample", func() {
+			// when
 			operation, ok := api.LookupOperation("addPickJob")
+
+			// then
 			Expect(ok).To(BeTrue())
 
 			got := ops["addPickJob"]
@@ -435,6 +495,7 @@ var _ = Describe("the TUI's catalog of operations", func() {
 		})
 
 		It("types its flags", func() {
+			// when / then
 			for _, operation := range api.Operations() {
 				cmd := ops[operation.ID].Command
 				if cmd.Curated || cmd.Path[0] == "api" {
@@ -459,6 +520,7 @@ var _ = Describe("the TUI's catalog of operations", func() {
 	})
 
 	It("never offers a flag the UI decides, or one that carries the body", func() {
+		// when / then
 		for _, operation := range ops {
 			names := flagNames(operation.Command)
 			for _, taken := range append(slices.Clone(uiOwnedFlags), "file", "data", "example", "help", "yes", "read-only") {
@@ -468,12 +530,16 @@ var _ = Describe("the TUI's catalog of operations", func() {
 	})
 
 	It("reads cobra's own record of flags that exclude each other", func() {
+		// when
 		cmd, _, err := root.Find([]string{"stock", "create"})
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cmd.Flags().Lookup("file").Annotations).To(HaveKey(cobraMutuallyExclusive))
 	})
 
 	It("names every flag a curated usage line requires as a flag of its command", func() {
+		// given
 		var walk func(*cobra.Command)
 		walk = func(cmd *cobra.Command) {
 			if cmd.Annotations[annotationOperationID] != "" && cmd.Annotations[annotationGenerated] == "" {
@@ -486,12 +552,17 @@ var _ = Describe("the TUI's catalog of operations", func() {
 				walk(child)
 			}
 		}
+
+		// when / then
 		walk(root)
 	})
 
 	DescribeTable("reading a usage line",
 		func(use string, args []tui.Arg, flags []string) {
+			// when
 			gotArgs, gotFlags := usageSyntax(use)
+
+			// then
 			Expect(gotArgs).To(Equal(args))
 			Expect(gotFlags).To(HaveLen(len(flags)))
 			for _, wantFlag := range flags {
@@ -522,7 +593,10 @@ var _ = Describe("the TUI's table of a curated command", func() {
 	})
 
 	It("is offered only for curated commands that exist", func() {
+		// given
 		root := newRootCmd(harness.deps)
+
+		// when / then
 		for path := range commandTables {
 			cmd, rest, err := root.Find(strings.Fields(path))
 			Expect(err).NotTo(HaveOccurred(), path)
@@ -533,7 +607,10 @@ var _ = Describe("the TUI's table of a curated command", func() {
 	})
 
 	It("is offered for exactly the commands in the registry", func() {
+		// when
 		cat := newCLICatalog(newRootCmd(harness.deps))
+
+		// then
 		for _, operation := range catalogOps(cat) {
 			_, registered := commandTables[strings.Join(operation.Command.Path, " ")]
 			Expect(operation.Command.Table).To(Equal(registered), operation.ID)
@@ -542,6 +619,7 @@ var _ = Describe("the TUI's table of a curated command", func() {
 
 	DescribeTable("is the table the command prints in a shell",
 		func(path []string, answer string, rest ...string) {
+			// given
 			harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 				writeJSON(w, http.StatusOK, answer)
 			})
@@ -551,7 +629,11 @@ var _ = Describe("the TUI's table of a curated command", func() {
 			shell := harness.out()
 			Expect(shell).NotTo(BeEmpty())
 
-			Expect(harness.run(append(slices.Clone(args), "-o", "json")...)).To(Equal(exitcode.OK), harness.errOut())
+			// when
+			exit := harness.run(append(slices.Clone(args), "-o", "json")...)
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			table, err := renderTable(path, []byte(harness.out()))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(table).To(Equal(shell))
@@ -569,22 +651,32 @@ var _ = Describe("the TUI's table of a curated command", func() {
 	)
 
 	It("does not write into the document it reads", func() {
+		// given
 		document := []byte(`[` + fixture("listing.json") + `]`)
 		before := slices.Clone(document)
 
+		// when
 		_, err := renderTable([]string{"listing", "list"}, document)
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(document).To(Equal(before))
 	})
 
 	It("has no rows for an empty list, as the command prints none", func() {
+		// when
 		table, err := renderTable([]string{"facility", "list"}, []byte(`[]`))
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(table).To(BeEmpty())
 	})
 
 	It("refuses a command it has no table for", func() {
+		// when
 		_, err := renderTable([]string{"picking", "get-pick-job"}, []byte(`{}`))
+
+		// then
 		Expect(err).To(MatchError(ContainSubstring("no table")))
 	})
 })
@@ -611,6 +703,7 @@ var _ = Describe("operationSender", func() {
 
 	DescribeTable("picks the command the request form runs",
 		func(operation api.Operation, claimants []*cobra.Command, want *cobra.Command) {
+			// when / then
 			Expect(operation.Mutates()).To(Equal(operation.ID == write.ID), "the operations must be what they claim")
 			Expect(operationSender(operation, claimants)).To(BeIdenticalTo(want))
 		},

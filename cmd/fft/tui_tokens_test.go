@@ -122,13 +122,18 @@ var _ = Describe("the TUI session's tokens", func() {
 		})
 
 		It("signs in once for runs started side by side, and signs every one of them with that token", func() {
+			// given
 			runner := harness.newRunner()
 
 			const runs = 3 * runnerSlots
 			ids := make([]tui.RunID, runs)
+
+			// when
 			for i := range ids {
 				ids[i] = start(runner, tui.Invocation{Args: []string{"facility", "list"}})
 			}
+
+			// then
 			for id, result := range awaitDone(runner, ids...) {
 				Expect(result.ExitCode).To(Equal(exitcode.OK), "run %d: %s", id, result.Stderr)
 			}
@@ -140,24 +145,34 @@ var _ = Describe("the TUI session's tokens", func() {
 		})
 
 		It("signs in again for a command typed in a shell, which is a session of its own", func() {
-			Expect(harness.run("facility", "list")).To(Equal(exitcode.OK), harness.errOut())
+			// given
 			Expect(harness.run("facility", "list")).To(Equal(exitcode.OK), harness.errOut())
 
+			// when
+			exit := harness.run("facility", "list")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			Expect(counts.mints.Load()).To(BeEquivalentTo(2))
 		})
 
 		It("builds a source of its own for a run that traces its requests", func() {
+			// given
 			runner := harness.newRunner()
 
 			runOK(runner, "facility", "list", "--debug")
 			runOK(runner, "facility", "list", "--debug")
+
+			// when
 			runOK(runner, "facility", "list")
 
+			// then
 			Expect(counts.builds.Load()).To(BeEquivalentTo(3))
 		})
 	})
 
 	It("renews the shared token after a 401, and the runs after it use the new one", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
 			bearer := r.Header.Get("Authorization")
 			seen.add(bearer)
@@ -170,8 +185,11 @@ var _ = Describe("the TUI session's tokens", func() {
 		runner := harness.newRunner()
 
 		runOK(runner, "facility", "list")
+
+		// when
 		runOK(runner, "facility", "list")
 
+		// then
 		Expect(seen.all()).To(Equal([]string{"Bearer token-1", "Bearer token-2", "Bearer token-2"}))
 		Expect(counts.mints.Load()).To(BeEquivalentTo(2))
 	})
@@ -189,45 +207,65 @@ var _ = Describe("the TUI session's tokens", func() {
 		})
 
 		It("keeps one source per project for as long as nothing changes", func() {
-			runOK(runner, "facility", "list")
+			// given
 			runOK(runner, "facility", "list")
 
+			// when
+			runOK(runner, "facility", "list")
+
+			// then
 			Expect(counts.builds.Load()).To(BeEquivalentTo(1))
 		})
 
 		It("forgets every token when the UI selects a project", func() {
+			// given
 			runOK(runner, "facility", "list")
 			runner.SetProject("prod")
+
+			// when
 			runOK(runner, "facility", "list")
 
+			// then
 			Expect(counts.builds.Load()).To(BeEquivalentTo(2))
 			Expect(seen.all()).To(Equal([]string{"Bearer token-1", "Bearer token-2"}))
 		})
 
 		It("forgets every token after a command that rewrites the config file", func() {
+			// given
 			runOK(runner, "facility", "list")
 			runOK(runner, "project", "use", "prod")
+
+			// when
 			runOK(runner, "facility", "list")
 
+			// then
 			Expect(counts.builds.Load()).To(BeEquivalentTo(2))
 		})
 
 		It("keeps the token of a run the UI asked to run alone", func() {
+			// given
 			id := start(runner, tui.Invocation{Args: []string{"facility", "list"}, Exclusive: true})
 			Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
+
+			// when
 			runOK(runner, "facility", "list")
 
+			// then
 			Expect(counts.builds.Load()).To(BeEquivalentTo(1))
 			Expect(counts.mints.Load()).To(BeEquivalentTo(1))
 		})
 
 		It("signs the runs after a refresh with the refreshed token", func() {
+			// given
 			runOK(runner, "facility", "list")
 			// Alone, as the Projects screen starts it.
 			id := start(runner, tui.Invocation{Args: []string{"auth", "refresh"}, Exclusive: true})
 			Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
+
+			// when
 			runOK(runner, "facility", "list")
 
+			// then
 			Expect(counts.builds.Load()).To(BeEquivalentTo(1))
 			Expect(seen.all()).To(Equal([]string{"Bearer token-1", "Bearer token-2"}))
 		})
@@ -257,6 +295,7 @@ var _ = Describe("the TUI session's tokens", func() {
 			})
 
 			It("still lets the UI switch project and start other runs", func() {
+				// given
 				first := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
 				Eventually(building).WithTimeout(runTimeout).Should(Receive())
 
@@ -272,17 +311,24 @@ var _ = Describe("the TUI session's tokens", func() {
 				Eventually(switched).WithTimeout(runTimeout).Should(Receive(&second))
 				Expect(awaitDone(runner, second)[second].ExitCode).To(Equal(exitcode.OK))
 
+				// when
 				release()
+
+				// then
 				Expect(awaitDone(runner, first)[first].ExitCode).To(Equal(exitcode.OK))
 			})
 
 			It("builds once for the runs that ask meanwhile", func() {
+				// given
 				first := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
 				Eventually(building).WithTimeout(runTimeout).Should(Receive())
 				second := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
 				awaitState(runner, second, tui.RunRunning)
 
+				// when
 				release()
+
+				// then
 				for id, result := range awaitDone(runner, first, second) {
 					Expect(result.ExitCode).To(Equal(exitcode.OK), "run %d: %s", id, result.Stderr)
 				}
@@ -290,6 +336,7 @@ var _ = Describe("the TUI session's tokens", func() {
 			})
 
 			It("does not keep a source whose build began before a switch", func() {
+				// given
 				first := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
 				Eventually(building).WithTimeout(runTimeout).Should(Receive())
 
@@ -302,12 +349,17 @@ var _ = Describe("the TUI session's tokens", func() {
 
 				release()
 				Expect(awaitDone(runner, first)[first].ExitCode).To(Equal(exitcode.OK))
+
+				// when
 				runOK(runner, "facility", "list")
+
+				// then
 				Expect(counts.builds.Load()).To(BeEquivalentTo(2), "a source built before the switch was kept after it")
 			})
 		})
 
 		It("does not hand a project changed outside the session the token of the account it was", func() {
+			// given
 			runOK(runner, "facility", "list")
 
 			fftConfig, err := harness.deps.Config.Load()
@@ -318,8 +370,10 @@ var _ = Describe("the TUI session's tokens", func() {
 			fftConfig.Upsert(project)
 			Expect(harness.deps.Config.Save(fftConfig)).To(Succeed())
 
+			// when
 			runOK(runner, "facility", "list")
 
+			// then
 			Expect(counts.builds.Load()).To(BeEquivalentTo(2))
 			Expect(seen.all()).To(Equal([]string{"Bearer token-1", "Bearer token-2"}))
 		})
