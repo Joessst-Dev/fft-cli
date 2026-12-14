@@ -93,12 +93,12 @@ func (t *serviceBusTransport) send(ctx context.Context, entity, event string, da
 	}
 
 	contentType := "application/json"
-	msg := &azservicebus.Message{
+	message := &azservicebus.Message{
 		Body:                  data,
 		ContentType:           &contentType,
 		ApplicationProperties: map[string]any{"event": event},
 	}
-	if err := sender.SendMessage(ctx, msg, nil); err != nil {
+	if err := sender.SendMessage(ctx, message, nil); err != nil {
 		// The emulator serves only the queues and topics its config file declares and
 		// cannot create one on demand, so a missing entity is the likeliest cause here
 		// and worth naming rather than leaving to a bare AMQP error.
@@ -119,8 +119,8 @@ func (t *serviceBusTransport) sender(entity string) (*azservicebus.Sender, error
 	if t.closed {
 		return nil, errors.New("the Service Bus transport is closed")
 	}
-	if s, ok := t.senders[entity]; ok {
-		return s, nil
+	if cached, ok := t.senders[entity]; ok {
+		return cached, nil
 	}
 
 	if t.client == nil {
@@ -138,12 +138,12 @@ func (t *serviceBusTransport) sender(entity string) (*azservicebus.Sender, error
 		t.client = client
 	}
 
-	s, err := t.client.NewSender(entity, nil)
+	sender, err := t.client.NewSender(entity, nil)
 	if err != nil {
 		return nil, fmt.Errorf("open a sender for %q: %w", entity, err)
 	}
-	t.senders[entity] = s
-	return s, nil
+	t.senders[entity] = sender
+	return sender, nil
 }
 
 // closeGrace bounds the AMQP shutdown handshake, so a shutdown is not held up by a
@@ -161,8 +161,8 @@ func (t *serviceBusTransport) Close() error {
 	defer cancel()
 
 	var errs []error
-	for _, s := range t.senders {
-		errs = append(errs, s.Close(ctx))
+	for _, sender := range t.senders {
+		errs = append(errs, sender.Close(ctx))
 	}
 	clear(t.senders)
 
