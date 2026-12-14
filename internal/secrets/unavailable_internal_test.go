@@ -22,7 +22,11 @@ func dbusErr(name string) error {
 var _ = Describe("classifying an unreachable keychain", func() {
 	DescribeTable("there is no keychain here",
 		func(err error, goos string) {
-			Expect(unavailableOn(err, goos)).To(BeTrue())
+			// when
+			absent := unavailableOn(err, goos)
+
+			// then
+			Expect(absent).To(BeTrue())
 		},
 		Entry("no backend for this platform", keyring.ErrUnsupportedPlatform, "linux"),
 		Entry("nothing owns the secrets name", dbusErr(dbusServiceUnknown), "linux"),
@@ -52,7 +56,11 @@ var _ = Describe("classifying an unreachable keychain", func() {
 
 	DescribeTable("the keychain is there and said no",
 		func(err error, goos string) {
-			Expect(unavailableOn(err, goos)).To(BeFalse())
+			// when
+			absent := unavailableOn(err, goos)
+
+			// then
+			Expect(absent).To(BeFalse())
 		},
 		Entry("nothing went wrong", nil, "linux"),
 		Entry("the secret is simply absent", keyring.ErrNotFound, "linux"),
@@ -103,21 +111,29 @@ var _ = Describe("the shape of an unavailable-store error", func() {
 	err := error(&unavailableError{cause})
 
 	It("carries the sentinel", func() {
+		// when / then
 		Expect(err).To(MatchError(ErrKeyringUnavailable))
 	})
 
 	It("keeps the cause reachable, for a developer reading the message", func() {
+		// when
+		message := err.Error()
+
+		// then
 		Expect(err).To(MatchError(cause))
-		Expect(err.Error()).To(ContainSubstring("session bus"))
+		Expect(message).To(ContainSubstring("session bus"))
 	})
 
 	It("does not answer for a sentinel it is not", func() {
+		// when / then
 		Expect(err).NotTo(MatchError(ErrNotFound))
 	})
 
 	It("does not present itself as a list of independent failures", func() {
+		// when
 		_, isList := err.(interface{ Unwrap() []error })
 
+		// then
 		Expect(isList).To(BeFalse(), "an errors.Join of this would be indistinguishable from it")
 	})
 })
@@ -136,8 +152,10 @@ var _ = Describe("the keychain store, with no keychain behind it", func() {
 
 	DescribeTable("reports the sentinel, whichever way it was asked",
 		func(call func() error) {
+			// when
 			err := call()
 
+			// then
 			Expect(err).To(MatchError(ErrKeyringUnavailable))
 			// The backend's own account survives, so a developer can still see what
 			// the keychain actually said.
@@ -151,19 +169,25 @@ var _ = Describe("the keychain store, with no keychain behind it", func() {
 	)
 
 	It("still reports an absent secret as absent", func() {
+		// given
 		store := keyringStore{get: func(string, string) (string, error) { return "", keyring.ErrNotFound }}
 
+		// when
 		_, err := store.Get("fft:prd:password")
 
+		// then
 		Expect(err).To(MatchError(ErrNotFound))
 		Expect(err).NotTo(MatchError(ErrKeyringUnavailable))
 	})
 
 	It("leaves an unclassified failure wrapped in the operation that hit it", func() {
+		// given
 		store := keyringStore{set: func(string, string, string) error { return errors.New("boom") }}
 
+		// when
 		err := store.Set("fft:prd:password", "s3cret")
 
+		// then
 		Expect(err).To(MatchError(ContainSubstring(`write "fft:prd:password" to the keychain`)))
 		Expect(err).NotTo(MatchError(ErrKeyringUnavailable))
 	})

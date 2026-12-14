@@ -42,14 +42,14 @@ func (s envStore) Get(key string) (string, error) {
 	if !ok {
 		return "", ErrNotFound
 	}
-	val, ok := s.lookup(name)
+	value, ok := s.lookup(name)
 	// A whitespace-only value is absent, as config.FromEnv already reads it: the two
 	// must agree on whether a password is set, or a {base URL, token} set synthesized
 	// as token-only would still be signed in with a password nobody meant to give.
-	if !ok || strings.TrimSpace(val) == "" {
+	if !ok || strings.TrimSpace(value) == "" {
 		return "", ErrNotFound
 	}
-	return val, nil
+	return value, nil
 }
 
 // Exists implements [Checker].

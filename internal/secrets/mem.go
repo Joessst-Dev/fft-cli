@@ -31,11 +31,11 @@ func (s *MemStore) Get(key string) (string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	val, ok := s.values[key]
+	value, ok := s.values[key]
 	if !ok {
 		return "", ErrNotFound
 	}
-	return val, nil
+	return value, nil
 }
 
 // Exists implements [Checker].
@@ -47,11 +47,11 @@ func (s *MemStore) Exists(key string) (bool, error) {
 }
 
 // Set implements [Store].
-func (s *MemStore) Set(key, val string) error {
+func (s *MemStore) Set(key, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.values[key] = val
+	s.values[key] = value
 	return nil
 }
 

@@ -53,18 +53,18 @@ type Option func(*fileStore)
 // The process's stderr is not always where a notice can be read. Under `fft tui`
 // it is the screen the UI is drawing, and a line written past the renderer lands
 // in the middle of a frame; the caller owns its streams and so it owns this.
-func WithWarn(warn func(msg string)) Option {
-	return func(s *fileStore) { s.warn = warn }
+func WithWarn(warn func(message string)) Option {
+	return func(store *fileStore) { store.warn = warn }
 }
 
 // NewFile returns a Store backed by the JSON file at path. The file and its
 // parent directory are created on first write, with modes 0600 and 0700.
 func NewFile(path string, opts ...Option) Store {
-	s := &fileStore{path: path}
+	store := &fileStore{path: path}
 	for _, opt := range opts {
-		opt(s)
+		opt(store)
 	}
-	return s
+	return store
 }
 
 // DefaultFilePath is the credentials file fft falls back to when the keychain is
@@ -85,11 +85,11 @@ func (s *fileStore) Get(key string) (string, error) {
 		return "", err
 	}
 
-	val, ok := values[key]
+	value, ok := values[key]
 	if !ok {
 		return "", ErrNotFound
 	}
-	return val, nil
+	return value, nil
 }
 
 // Exists implements [Checker]. The file is read whole either way; what this
@@ -105,9 +105,9 @@ func (s *fileStore) Exists(key string) (bool, error) {
 	return values[key] != "", nil
 }
 
-func (s *fileStore) Set(key, val string) error {
+func (s *fileStore) Set(key, value string) error {
 	return s.update(func(values map[string]string) bool {
-		values[key] = val
+		values[key] = value
 		return true
 	})
 }
@@ -194,12 +194,12 @@ func (s *fileStore) warnIfLoose() {
 // belong, so a --debug-free `-o json | jq` is never contaminated by it. fix is the
 // concrete command that closes the hole (chmod 600 for the file, 700 for the dir).
 func (s *fileStore) emitWarning(problem, fix string) {
-	msg := "warning: " + problem + "; your credentials are stored there in cleartext — run " + fix + " on it"
+	message := "warning: " + problem + "; your credentials are stored there in cleartext — run " + fix + " on it"
 	if s.warn != nil {
-		s.warn(msg)
+		s.warn(message)
 		return
 	}
-	fmt.Fprintln(os.Stderr, msg)
+	fmt.Fprintln(os.Stderr, message)
 }
 
 func (s *fileStore) save(values map[string]string) error {

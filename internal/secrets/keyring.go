@@ -30,7 +30,7 @@ func NewKeyring() Store { return keyringStore{keyring.Get, keyring.Set, keyring.
 func (keyringStore) Kind() string { return "keyring" }
 
 func (s keyringStore) Get(key string) (string, error) {
-	val, err := s.get(service, key)
+	value, err := s.get(service, key)
 	switch {
 	case errors.Is(err, keyring.ErrNotFound):
 		return "", ErrNotFound
@@ -39,11 +39,11 @@ func (s keyringStore) Get(key string) (string, error) {
 	case err != nil:
 		return "", fmt.Errorf("read %q from the keychain: %w", key, err)
 	}
-	return val, nil
+	return value, nil
 }
 
-func (s keyringStore) Set(key, val string) error {
-	err := s.set(service, key, val)
+func (s keyringStore) Set(key, value string) error {
+	err := s.set(service, key, value)
 	switch {
 	case err == nil:
 		return nil

@@ -28,8 +28,8 @@ var ErrReadOnly = errors.New("secret store is read-only")
 type Store interface {
 	// Get returns the secret at key, or ErrNotFound if there is none.
 	Get(key string) (string, error)
-	// Set writes val to key, replacing any previous value.
-	Set(key, val string) error
+	// Set writes value to key, replacing any previous value.
+	Set(key, value string) error
 	// Delete removes key. Deleting a key that holds no secret is not an error.
 	Delete(key string) error
 	// Kind names the backing store for display: "keyring", "env", "file" or
@@ -92,22 +92,22 @@ func ValidateProjectName(name string) error {
 	if strings.ContainsRune(name, ':') {
 		return fmt.Errorf("the project name %q contains a colon, which fft uses to separate the parts of a stored secret key", name)
 	}
-	for _, r := range name {
+	for _, char := range name {
 		switch {
-		case unicode.IsControl(r):
+		case unicode.IsControl(char):
 			return fmt.Errorf("the project name %q contains a control character", name)
-		case isBidiControl(r):
+		case isBidiControl(char):
 			return fmt.Errorf("the project name %q contains a character that reorders how text is displayed", name)
 		}
 	}
 	return nil
 }
 
-// isBidiControl reports whether r is an explicit bidirectional embedding,
+// isBidiControl reports whether char is an explicit bidirectional embedding,
 // override or isolate. It matches output.IsBidiControl, which this package does
 // not import: a credential store has no business depending on the renderer.
-func isBidiControl(r rune) bool {
-	return (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069)
+func isBidiControl(char rune) bool {
+	return (char >= 0x202a && char <= 0x202e) || (char >= 0x2066 && char <= 0x2069)
 }
 
 // ParseKey splits a key produced by [Key] back into its parts.
@@ -126,10 +126,10 @@ func ParseKey(key string) (project, kind string, ok bool) {
 // DeleteAll removes every secret belonging to project. It keeps going after a
 // failure so that one unreadable entry cannot strand the rest, and reports all
 // the failures together.
-func DeleteAll(s Store, project string) error {
+func DeleteAll(store Store, project string) error {
 	var errs []error
 	for _, kind := range AllKinds() {
-		if err := s.Delete(Key(project, kind)); err != nil && !errors.Is(err, ErrNotFound) {
+		if err := store.Delete(Key(project, kind)); err != nil && !errors.Is(err, ErrNotFound) {
 			errs = append(errs, fmt.Errorf("delete %s: %w", kind, err))
 		}
 	}
@@ -143,30 +143,30 @@ type Checker interface {
 	Exists(key string) (bool, error)
 }
 
-// Exists reports whether key holds a non-empty secret in s, which is how fft
+// Exists reports whether key holds a non-empty secret in store, which is how fft
 // decides that a credential is there. A store that implements [Checker] answers
 // without returning the secret. The OS keychain cannot: its API has no such
 // question, so it is asked for the secret, which is dropped at once — a keychain
 // prompt, if the system raises one, is the same either way.
-func Exists(s Store, key string) (bool, error) {
-	if c, ok := s.(Checker); ok {
-		return c.Exists(key)
+func Exists(store Store, key string) (bool, error) {
+	if checker, ok := store.(Checker); ok {
+		return checker.Exists(key)
 	}
-	v, err := s.Get(key)
+	secret, err := store.Get(key)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return false, nil
 	case err != nil:
 		return false, err
 	}
-	return v != "", nil
+	return secret != "", nil
 }
 
 // Has reports whether the project has any credential at all in the store — a
 // password to sign in with, or an id token to use directly.
-func Has(s Store, project string) bool {
+func Has(store Store, project string) bool {
 	for _, kind := range []string{KindPassword, KindIDToken} {
-		if ok, err := Exists(s, Key(project, kind)); err == nil && ok {
+		if ok, err := Exists(store, Key(project, kind)); err == nil && ok {
 			return true
 		}
 	}
