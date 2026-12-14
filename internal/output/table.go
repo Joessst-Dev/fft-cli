@@ -41,24 +41,24 @@ func width(cell string) int {
 // table writes the header and rows, each column padded to its widest cell. The
 // last column is never padded: trailing whitespace is invisible, survives a copy
 // and paste, and shows up in a diff.
-func (p *Printer) table(t Rows) error {
+func (p *Printer) table(rows Rows) error {
 	// A lone header row over an empty result is noise a script has to filter out.
 	// stdout stays genuinely empty; [Printer.Empty] says so on stderr instead.
-	if len(t.Rows) == 0 {
+	if len(rows.Rows) == 0 {
 		return nil
 	}
 
 	style := p.Style()
 
-	lines := make([][]string, 0, len(t.Rows))
-	if len(t.Headers) > 0 {
-		header := make([]string, len(t.Headers))
-		for i, h := range t.Headers {
-			header[i] = style.Bold(p.safeCell(h))
+	lines := make([][]string, 0, len(rows.Rows))
+	if len(rows.Headers) > 0 {
+		header := make([]string, len(rows.Headers))
+		for i, heading := range rows.Headers {
+			header[i] = style.Bold(p.safeCell(heading))
 		}
 		lines = append(lines, header)
 	}
-	for _, row := range t.Rows {
+	for _, row := range rows.Rows {
 		safe := make([]string, len(row))
 		for i, cell := range row {
 			safe[i] = p.safeCell(cell)
@@ -68,23 +68,29 @@ func (p *Printer) table(t Rows) error {
 
 	widths := columnWidths(lines)
 
-	var b strings.Builder
+	var rendered strings.Builder
 	for _, line := range lines {
-		for i, cell := range line {
-			if i == len(line)-1 {
-				b.WriteString(cell)
-				break
-			}
-			b.WriteString(cell)
-			b.WriteString(strings.Repeat(" ", widths[i]-width(cell)+gap))
-		}
-		b.WriteByte('\n')
+		writeLine(&rendered, line, widths)
 	}
 
-	if _, err := fmt.Fprint(p.out, b.String()); err != nil {
+	if _, err := fmt.Fprint(p.out, rendered.String()); err != nil {
 		return fmt.Errorf("render the table: %w", err)
 	}
 	return nil
+}
+
+// writeLine writes one row of the table, every column but the last padded to its
+// width.
+func writeLine(rendered *strings.Builder, line []string, widths []int) {
+	for i, cell := range line {
+		if i == len(line)-1 {
+			rendered.WriteString(cell)
+			break
+		}
+		rendered.WriteString(cell)
+		rendered.WriteString(strings.Repeat(" ", widths[i]-width(cell)+gap))
+	}
+	rendered.WriteByte('\n')
 }
 
 // safeCell keeps a cell on its own row and away from the terminal's controls,
@@ -101,22 +107,22 @@ func (p *Printer) safeCell(cell string) string {
 	if !p.color {
 		return SanitizeCell(cell)
 	}
-	var b strings.Builder
+	var safe strings.Builder
 	last := 0
 	open := false
 	for _, loc := range sgr.FindAllStringIndex(cell, -1) {
-		b.WriteString(SanitizeCell(cell[last:loc[0]]))
+		safe.WriteString(SanitizeCell(cell[last:loc[0]]))
 		if seq := cell[loc[0]:loc[1]]; styleSGR[seq] {
-			b.WriteString(seq)
+			safe.WriteString(seq)
 			open = seq != sgrReset
 		}
 		last = loc[1]
 	}
-	b.WriteString(SanitizeCell(cell[last:]))
+	safe.WriteString(SanitizeCell(cell[last:]))
 	if open {
-		b.WriteString(sgrReset)
+		safe.WriteString(sgrReset)
 	}
-	return b.String()
+	return safe.String()
 }
 
 // sgrReset turns every attribute off.
@@ -142,12 +148,17 @@ func columnWidths(lines [][]string) []int {
 	var widths []int
 
 	for _, line := range lines {
-		for i, cell := range line {
-			if i >= len(widths) {
-				widths = append(widths, 0)
-			}
-			widths[i] = max(widths[i], width(cell))
+		widths = widenColumns(widths, line)
+	}
+	return widths
+}
+
+func widenColumns(widths []int, line []string) []int {
+	for i, cell := range line {
+		if i >= len(widths) {
+			widths = append(widths, 0)
 		}
+		widths[i] = max(widths[i], width(cell))
 	}
 	return widths
 }

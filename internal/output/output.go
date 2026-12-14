@@ -53,12 +53,12 @@ func Formats() []string {
 }
 
 // ParseFormat validates a -o value.
-func ParseFormat(s string) (Format, error) {
-	switch f := Format(strings.ToLower(strings.TrimSpace(s))); f {
+func ParseFormat(value string) (Format, error) {
+	switch format := Format(strings.ToLower(strings.TrimSpace(value))); format {
 	case Table, JSON, YAML:
-		return f, nil
+		return format, nil
 	default:
-		return "", fmt.Errorf("unknown output format %q: want one of %s", s, strings.Join(Formats(), ", "))
+		return "", fmt.Errorf("unknown output format %q: want one of %s", value, strings.Join(Formats(), ", "))
 	}
 }
 
@@ -203,13 +203,13 @@ func (p *Printer) writeYAML(data any) error {
 // reaches jq exactly as the API wrote it — which a round trip through
 // map[string]any would not guarantee.
 func (p *Printer) writeRawJSON(raw []byte) error {
-	var buf bytes.Buffer
-	if err := json.Indent(&buf, raw, "", "  "); err != nil {
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, raw, "", "  "); err != nil {
 		return fmt.Errorf("render JSON: %w", err)
 	}
-	buf.WriteByte('\n')
+	indented.WriteByte('\n')
 
-	if _, err := p.out.Write(buf.Bytes()); err != nil {
+	if _, err := p.out.Write(indented.Bytes()); err != nil {
 		return fmt.Errorf("render JSON: %w", err)
 	}
 	return nil
@@ -235,30 +235,30 @@ func (p *Printer) writeRawYAML(raw []byte) error {
 // rounding it. But json.Number is a string type, and yaml.v3 would faithfully
 // emit `version: "42"` — a quoted string where the API sent a number. So the
 // exactness is preserved through the decode and spent here.
-func numbers(v any) any {
-	switch v := v.(type) {
+func numbers(value any) any {
+	switch typed := value.(type) {
 	case json.Number:
-		if i, err := v.Int64(); err == nil {
-			return i
+		if integer, err := typed.Int64(); err == nil {
+			return integer
 		}
-		if f, err := v.Float64(); err == nil {
-			return f
+		if float, err := typed.Float64(); err == nil {
+			return float
 		}
-		return v.String()
+		return typed.String()
 
 	case map[string]any:
-		for key, val := range v {
-			v[key] = numbers(val)
+		for key, element := range typed {
+			typed[key] = numbers(element)
 		}
-		return v
+		return typed
 
 	case []any:
-		for i, val := range v {
-			v[i] = numbers(val)
+		for i, element := range typed {
+			typed[i] = numbers(element)
 		}
-		return v
+		return typed
 
 	default:
-		return v
+		return typed
 	}
 }

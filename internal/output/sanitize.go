@@ -19,28 +19,28 @@ import "strings"
 // on the terminal, but they reorder what it draws after them, so a value can
 // display as something it does not say — a name that reads as another, a
 // command whose arguments appear in a different order.
-func Sanitize(s string) string {
-	return strings.Map(func(r rune) rune {
+func Sanitize(text string) string {
+	return strings.Map(func(char rune) rune {
 		switch {
-		case r == '\t' || r == '\n':
-			return r
-		case r < 0x20 || r == 0x7f:
+		case char == '\t' || char == '\n':
+			return char
+		case char < 0x20 || char == 0x7f:
 			return -1
-		case r >= 0x80 && r <= 0x9f:
+		case char >= 0x80 && char <= 0x9f:
 			return -1
-		case IsBidiControl(r):
+		case IsBidiControl(char):
 			return -1
 		default:
-			return r
+			return char
 		}
-	}, s)
+	}, text)
 }
 
-// IsBidiControl reports whether r is an explicit bidirectional embedding,
+// IsBidiControl reports whether char is an explicit bidirectional embedding,
 // override or isolate (U+202A–U+202E, U+2066–U+2069): a character that changes
 // the order in which the text after it is displayed.
-func IsBidiControl(r rune) bool {
-	return (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069)
+func IsBidiControl(char rune) bool {
+	return (char >= 0x202a && char <= 0x202e) || (char >= 0x2066 && char <= 0x2069)
 }
 
 // SanitizeCell is [Sanitize] for a string going into one cell of a table or one
@@ -52,11 +52,11 @@ func IsBidiControl(r rune) bool {
 // crafted description forges a table row on a stdout that is supposed to be
 // only data. A tab is the column separator itself. Both fold to a space, so the
 // value stays inside the cell it was printed in.
-func SanitizeCell(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\t' || r == '\n' {
+func SanitizeCell(text string) string {
+	return strings.Map(func(char rune) rune {
+		if char == '\t' || char == '\n' {
 			return ' '
 		}
-		return r
-	}, Sanitize(s))
+		return char
+	}, Sanitize(text))
 }

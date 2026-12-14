@@ -22,24 +22,24 @@ type Style struct{ enabled bool }
 func (s Style) Enabled() bool { return s.enabled }
 
 // Bold is for table headers.
-func (s Style) Bold(v string) string { return s.paint(v, color.Bold) }
+func (s Style) Bold(text string) string { return s.paint(text, color.Bold) }
 
 // Faint is for values a reader should skim past — an absent field, a hint.
-func (s Style) Faint(v string) string { return s.paint(v, color.Faint) }
+func (s Style) Faint(text string) string { return s.paint(text, color.Faint) }
 
 // Green, Yellow and Red carry meaning, not decoration: healthy, degraded,
 // stopped. Choosing which is the caller's job, because what counts as healthy is
 // the domain's business and not this package's.
-func (s Style) Green(v string) string  { return s.paint(v, color.FgGreen) }
-func (s Style) Yellow(v string) string { return s.paint(v, color.FgYellow) }
-func (s Style) Red(v string) string    { return s.paint(v, color.FgRed) }
+func (s Style) Green(text string) string  { return s.paint(text, color.FgGreen) }
+func (s Style) Yellow(text string) string { return s.paint(text, color.FgYellow) }
+func (s Style) Red(text string) string    { return s.paint(text, color.FgRed) }
 
-func (s Style) paint(v string, attrs ...color.Attribute) string {
-	if !s.enabled || v == "" {
-		return v
+func (s Style) paint(text string, attrs ...color.Attribute) string {
+	if !s.enabled || text == "" {
+		return text
 	}
 
-	c := color.New(attrs...)
-	c.EnableColor()
-	return c.Sprint(v)
+	painter := color.New(attrs...)
+	painter.EnableColor()
+	return painter.Sprint(text)
 }
