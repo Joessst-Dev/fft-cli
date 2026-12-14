@@ -44,19 +44,19 @@ func (e *TokenError) Error() string { return e.Err.Error() }
 func (e *TokenError) Unwrap() error { return e.Err }
 
 // RoundTrip implements http.RoundTripper.
-func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *Transport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if t.Source == nil {
 		return nil, &TokenError{Err: fmt.Errorf("auth: the transport has no token source")}
 	}
 
-	token, err := t.Source.Token(req.Context())
+	token, err := t.Source.Token(request.Context())
 	if err != nil {
 		return nil, &TokenError{Err: err}
 	}
 
 	// A RoundTripper must not modify the request it is given: the caller may still
 	// hold it, and http.Client documents the contract explicitly.
-	clone := req.Clone(req.Context())
+	clone := request.Clone(request.Context())
 	clone.Header.Set("Authorization", "Bearer "+token)
 
 	return t.base().RoundTrip(clone)

@@ -19,30 +19,32 @@ func (s failingSource) Token(context.Context) (string, error) { return "", s.err
 
 var _ = Describe("the fulfillmenttools transport", func() {
 	var (
-		tenant  *httptest.Server
-		gotReqs []*http.Request
-		hc      *http.Client
+		tenant           *httptest.Server
+		receivedRequests []*http.Request
+		httpClient       *http.Client
 	)
 
 	BeforeEach(func() {
-		gotReqs = nil
+		receivedRequests = nil
 
 		tenant = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			gotReqs = append(gotReqs, r.Clone(r.Context()))
+			receivedRequests = append(receivedRequests, r.Clone(r.Context()))
 			w.WriteHeader(http.StatusOK)
 		}))
 		DeferCleanup(tenant.Close)
 
-		hc = &http.Client{Transport: &Transport{Source: StaticTokenSource("the-id-token")}}
+		httpClient = &http.Client{Transport: &Transport{Source: StaticTokenSource("the-id-token")}}
 	})
 
 	It("presents the id token as a bearer credential", func() {
-		res, err := hc.Get(tenant.URL + "/api/facilities")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.Body.Close()).To(Succeed())
+		// when
+		response, err := httpClient.Get(tenant.URL + "/api/facilities")
 
-		Expect(gotReqs).To(HaveLen(1))
-		Expect(gotReqs[0].Header.Get("Authorization")).To(Equal("Bearer the-id-token"))
+		// then
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.Body.Close()).To(Succeed())
+		Expect(receivedRequests).To(HaveLen(1))
+		Expect(receivedRequests[0].Header.Get("Authorization")).To(Equal("Bearer the-id-token"))
 	})
 
 	// This is the invariant the whole package is arranged around. The Firebase Web
@@ -50,53 +52,63 @@ var _ = Describe("the fulfillmenttools transport", func() {
 	// tenant has no business receiving it. Assert it at the wire, not at the call
 	// site: the wire is what actually leaves the machine.
 	It("sends no API key to the tenant — not as a parameter, not as a header", func() {
-		res, err := hc.Get(tenant.URL + "/api/facilities?status=ACTIVE")
+		// when
+		response, err := httpClient.Get(tenant.URL + "/api/facilities?status=ACTIVE")
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(res.Body.Close()).To(Succeed())
-
-		req := gotReqs[0]
-
-		Expect(req.URL.Query()).NotTo(HaveKey("key"))
-		Expect(req.URL.RawQuery).NotTo(ContainSubstring("key="))
+		Expect(response.Body.Close()).To(Succeed())
+		request := receivedRequests[0]
+		Expect(request.URL.Query()).NotTo(HaveKey("key"))
+		Expect(request.URL.RawQuery).NotTo(ContainSubstring("key="))
 		for _, header := range []string{"X-Goog-Api-Key", "X-Api-Key", "Api-Key"} {
-			Expect(req.Header.Get(header)).To(BeEmpty())
+			Expect(request.Header.Get(header)).To(BeEmpty())
 		}
-		for name, values := range req.Header {
+		for name, values := range request.Header {
 			Expect(strings.Join(values, " ")).NotTo(ContainSubstring(testAPIKey),
 				"header %s carries the Firebase API key", name)
 		}
 	})
 
 	It("leaves the caller's request untouched, as an http.RoundTripper must", func() {
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, tenant.URL, nil)
+		// given
+		request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, tenant.URL, nil)
 		Expect(err).NotTo(HaveOccurred())
 
-		res, err := hc.Do(req)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.Body.Close()).To(Succeed())
+		// when
+		response, err := httpClient.Do(request)
 
-		Expect(req.Header).NotTo(HaveKey("Authorization"))
+		// then
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.Body.Close()).To(Succeed())
+		Expect(request.Header).NotTo(HaveKey("Authorization"))
 	})
 
 	When("no token can be minted", func() {
 		It("never sends the request, so the tenant sees no anonymous call", func() {
-			hc = &http.Client{Transport: &Transport{Source: failingSource{err: ErrReauthRequired}}}
+			// given
+			httpClient = &http.Client{Transport: &Transport{Source: failingSource{err: ErrReauthRequired}}}
 
-			_, err := hc.Get(tenant.URL + "/api/facilities")
+			// when
+			_, err := httpClient.Get(tenant.URL + "/api/facilities")
 
+			// then
 			Expect(err).To(MatchError(ErrReauthRequired))
-			Expect(gotReqs).To(BeEmpty())
+			Expect(receivedRequests).To(BeEmpty())
 		})
 	})
 
 	When("it has no token source at all", func() {
 		It("fails rather than sending an unauthenticated request", func() {
-			hc = &http.Client{Transport: &Transport{}}
+			// given
+			httpClient = &http.Client{Transport: &Transport{}}
 
-			_, err := hc.Get(tenant.URL + "/api/facilities")
+			// when
+			_, err := httpClient.Get(tenant.URL + "/api/facilities")
 
+			// then
 			Expect(err).To(MatchError(ContainSubstring("no token source")))
-			Expect(gotReqs).To(BeEmpty())
+			Expect(receivedRequests).To(BeEmpty())
 		})
 	})
 })
@@ -106,34 +118,42 @@ var _ = Describe("an authenticated request driven by a real Firebase source", fu
 	// carried to a fake tenant. The key goes to Google; the tenant gets a bearer
 	// token and nothing more.
 	It("takes the key to Google and only the bearer token to the tenant", func() {
-		g, clk := newGoogle(), newClock()
-		src := NewFirebaseTokenSource(g.client(clk.Now), testProjectConfig(), storeWithPassword(testPassword), clk.Now)
+		// given
+		fakeGoogle, fakeClock := newGoogle(), newClock()
+		source := NewFirebaseTokenSource(fakeGoogle.client(fakeClock.Now), testProjectConfig(), storeWithPassword(testPassword), fakeClock.Now)
 
-		var tenantReq *http.Request
+		var tenantRequest *http.Request
 		tenant := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			tenantReq = r.Clone(r.Context())
+			tenantRequest = r.Clone(r.Context())
 			w.WriteHeader(http.StatusOK)
 		}))
 		DeferCleanup(tenant.Close)
 
-		hc := &http.Client{Transport: &Transport{Source: src}}
-		res, err := hc.Get(tenant.URL + "/api/status")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.Body.Close()).To(Succeed())
+		httpClient := &http.Client{Transport: &Transport{Source: source}}
 
-		Expect(g.receivedKeys()).To(ConsistOf(testAPIKey))
-		Expect(tenantReq.Header.Get("Authorization")).To(Equal("Bearer id-from-signin-1"))
-		Expect(tenantReq.URL.RawQuery).To(BeEmpty())
+		// when
+		response, err := httpClient.Get(tenant.URL + "/api/status")
+
+		// then
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.Body.Close()).To(Succeed())
+		Expect(fakeGoogle.receivedKeys()).To(ConsistOf(testAPIKey))
+		Expect(tenantRequest.Header.Get("Authorization")).To(Equal("Bearer id-from-signin-1"))
+		Expect(tenantRequest.URL.RawQuery).To(BeEmpty())
 	})
 
 	It("refuses the request when authentication has run out of options", func() {
-		g, clk := newGoogle(), newClock()
-		g.failSignIn(http.StatusBadRequest, "INVALID_LOGIN_CREDENTIALS")
-		src := NewFirebaseTokenSource(g.client(clk.Now), testProjectConfig(), storeWithPassword("stale"), clk.Now)
+		// given
+		fakeGoogle, fakeClock := newGoogle(), newClock()
+		fakeGoogle.failSignIn(http.StatusBadRequest, "INVALID_LOGIN_CREDENTIALS")
+		source := NewFirebaseTokenSource(fakeGoogle.client(fakeClock.Now), testProjectConfig(), storeWithPassword("stale"), fakeClock.Now)
 
-		hc := &http.Client{Transport: &Transport{Source: src}}
-		_, err := hc.Get("https://acme.api.fulfillmenttools.com/api/status")
+		httpClient := &http.Client{Transport: &Transport{Source: source}}
 
+		// when
+		_, err := httpClient.Get("https://acme.api.fulfillmenttools.com/api/status")
+
+		// then
 		Expect(errors.Is(err, ErrReauthRequired)).To(BeTrue())
 	})
 })

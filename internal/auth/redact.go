@@ -7,13 +7,13 @@ import (
 // redacted is what a secret is replaced with.
 const redacted = httplog.Redacted
 
-// redactString removes the API key from s, along with any of the extra secrets
+// redactString removes the API key from text, along with any of the extra secrets
 // given (a token, a password) that appear in it verbatim.
 //
 // The rules live in httplog, which is also where --debug's dump is redacted:
 // there is one set of them, and adding a secret to it protects both paths at once.
-func redactString(s string, extra ...string) string {
-	return httplog.Redact(s, extra...)
+func redactString(text string, extra ...string) string {
+	return httplog.Redact(text, extra...)
 }
 
 // redactedError hides secrets in an error's message while leaving the chain
