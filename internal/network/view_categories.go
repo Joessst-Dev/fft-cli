@@ -25,36 +25,28 @@ type viewCategories map[string]ViewCategory
 func (n *Network) viewCategories() viewCategories {
 	out := viewCategories{}
 	byTenant := n.itemCategoriesByTenantID()
-	for _, c := range n.snap.ItemCategories {
-		vc := ViewCategory{ID: c.ID, Ref: c.ID, Name: categoryName(c.Names)}
-		if c.TenantID != "" && len(byTenant[c.TenantID]) == 1 {
-			vc.Ref = TenantCategoryPrefix + c.TenantID
+	for _, itemCategory := range n.snap.ItemCategories {
+		viewed := ViewCategory{ID: itemCategory.ID, Ref: itemCategory.ID, Name: categoryName(itemCategory.Names)}
+		if itemCategory.TenantID != "" && len(byTenant[itemCategory.TenantID]) == 1 {
+			viewed.Ref = TenantCategoryPrefix + itemCategory.TenantID
 		}
-		out[c.ID] = vc
+		out[itemCategory.ID] = viewed
 	}
 	return out
 }
 
-// written is p as a config file writes it, and its categories as a reader
+// written is profile as a config file writes it, and its categories as a reader
 // knows them. A category the snapshot does not know keeps its platform id: it
 // is the only name fft has for it.
-func (vc viewCategories) written(p Profile) (string, []ViewCategory) {
-	if len(p.Categories) == 0 {
-		return p.String(), nil
+func (vc viewCategories) written(profile Profile) (string, []ViewCategory) {
+	if len(profile.Categories) == 0 {
+		return profile.String(), nil
 	}
-	refs := make([]ViewCategory, len(p.Categories))
-	spelled := make([]string, len(p.Categories))
-	for i, id := range p.Categories {
-		c, ok := vc[id]
-		if !ok {
-			c = ViewCategory{ID: id, Ref: id}
-		}
-		refs[i], spelled[i] = c, c.Ref
-	}
+	refs, spelled := vc.spell(profile.Categories)
 	// Categories is replaced, never written in place: its backing array is the
-	// check's, while p itself is this call's own copy.
-	p.Categories = spelled
-	return p.String(), refs
+	// check's, while profile itself is this call's own copy.
+	profile.Categories = spelled
+	return profile.String(), refs
 }
 
 // categoryName picks one name from a category's localized names. The page is
@@ -64,23 +56,39 @@ func categoryName(names map[string]string) string {
 	if len(names) == 0 {
 		return ""
 	}
-	if s := names["en_US"]; s != "" {
-		return s
+	if name := names["en_US"]; name != "" {
+		return name
 	}
 	locales := make([]string, 0, len(names))
-	for l, s := range names {
-		if s != "" {
-			locales = append(locales, l)
+	for locale, name := range names {
+		if name != "" {
+			locales = append(locales, locale)
 		}
 	}
 	slices.Sort(locales)
-	for _, l := range locales {
-		if strings.HasPrefix(l, "en") {
-			return names[l]
+	for _, locale := range locales {
+		if strings.HasPrefix(locale, "en") {
+			return names[locale]
 		}
 	}
 	if len(locales) == 0 {
 		return ""
 	}
 	return names[locales[0]]
+}
+
+// spell is each of ids as a reader knows it, and as the config spells it. A
+// category the snapshot does not know keeps its id: it is the only name fft
+// has for it.
+func (vc viewCategories) spell(ids []string) (refs []ViewCategory, spelled []string) {
+	refs = make([]ViewCategory, len(ids))
+	spelled = make([]string, len(ids))
+	for i, id := range ids {
+		viewCategory, ok := vc[id]
+		if !ok {
+			viewCategory = ViewCategory{ID: id, Ref: id}
+		}
+		refs[i], spelled[i] = viewCategory, viewCategory.Ref
+	}
+	return refs, spelled
 }

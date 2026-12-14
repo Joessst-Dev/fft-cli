@@ -46,11 +46,11 @@ type BeyondStore struct {
 // maxTransitDays the expectations use, ascending. Past MaxTransitLimits the
 // expectations' own come first, since a team wrote them down; the left-out
 // ones are the expectations' that did not fit.
-func transitLimits(cfg Config) (offered, leftOut []float64) {
+func transitLimits(config Config) (offered, leftOut []float64) {
 	var named []float64
-	for _, exp := range cfg.Expect {
-		if d := exp.reach().MaxTransitDays; d != nil {
-			named = append(named, *d)
+	for _, exp := range config.Expect {
+		if days := exp.reach().MaxTransitDays; days != nil {
+			named = append(named, *days)
 		}
 	}
 	slices.Sort(named)
@@ -59,9 +59,9 @@ func transitLimits(cfg Config) (offered, leftOut []float64) {
 		named, leftOut = named[:MaxTransitLimits], named[MaxTransitLimits:]
 	}
 	offered = slices.Clone(named)
-	for _, d := range defaultTransitLimits {
-		if len(offered) < MaxTransitLimits && !slices.Contains(offered, d) {
-			offered = append(offered, d)
+	for _, limit := range defaultTransitLimits {
+		if len(offered) < MaxTransitLimits && !slices.Contains(offered, limit) {
+			offered = append(offered, limit)
 		}
 	}
 	slices.Sort(offered)
@@ -86,81 +86,43 @@ type withinSets [][][]Bitset
 //
 // kindReach is the kinds' matrices' reach at any transit time, by kind and
 // profile, as View worked it out; members are the per-source matrices' sources.
-func (n *Network) transitFilter(v *View, cfg Config, r Report, kindReach [][]Bitset, members map[string]Bitset) withinSets {
-	if len(v.Coverage) == 0 {
+func (n *Network) transitFilter(view *View, config Config, report Report, kindReach [][]Bitset, members map[string]Bitset) withinSets {
+	if len(view.Coverage) == 0 {
 		return nil
 	}
-	every := r.Roles.Hubs.Clone()
-	every.Or(r.Roles.Stores)
-	every.Or(r.Roles.Suppliers)
-	byKind := map[Kind]Bitset{KindHub: r.Roles.Hubs, KindSupplier: r.Roles.Suppliers, KindAny: every}
-
-	sets := make([]Bitset, len(v.Coverage))
-	union := n.empty()
-	for mi, m := range v.Coverage {
-		if m.Kind != "" {
-			sets[mi] = byKind[m.Kind]
-		} else {
-			sets[mi] = members[m.Source]
-		}
-		union.Or(sets[mi])
-	}
+	sets, union := n.matrixSources(view.Coverage, report.Roles, members)
 	ceilings := n.transitCeilings(union, nil)
 	if len(ceilings) == 0 {
 		// No connection has a transit time: every limit would count nothing.
 		return nil
 	}
-	limits, leftOut := transitLimits(cfg)
-	v.TransitLimits, v.TransitLimitsLeftOut = limits, leftOut
+	limits, leftOut := transitLimits(config)
+	view.TransitLimits, view.TransitLimitsLeftOut = limits, leftOut
 
 	// anyReach is each matrix's reach at any transit time, the cells' Have: a
 	// store a limit drops was reached, and Have-Within.Have counts them.
-	anyReach := make([][]Bitset, len(v.Coverage))
+	anyReach := make([][]Bitset, len(view.Coverage))
 	var perSource []Bitset
 	var perSourceAt []int
-	for mi, m := range v.Coverage {
-		if m.Kind != "" {
-			anyReach[mi] = kindReach[mi]
+	for matrixIndex, matrix := range view.Coverage {
+		if matrix.Kind != "" {
+			anyReach[matrixIndex] = kindReach[matrixIndex]
 			continue
 		}
-		perSource = append(perSource, sets[mi])
-		perSourceAt = append(perSourceAt, mi)
+		perSource = append(perSource, sets[matrixIndex])
+		perSourceAt = append(perSourceAt, matrixIndex)
 	}
-	for k, got := range n.setsReach(perSource, r.Roles.Stores, r.Profiles, nil) {
-		anyReach[perSourceAt[k]] = got
+	for position, got := range n.setsReach(perSource, report.Roles.Stores, report.Profiles, nil) {
+		anyReach[perSourceAt[position]] = got
 	}
 
-	stores := n.peerStores(r.Peers)
+	stores := n.peerStores(report.Peers)
 	// Every store the walk meets is in a peer group: InferPeers groups them all.
 	groupOf := make([]int, n.Len())
-	for g, pg := range r.Peers {
-		pg.members.Each(func(i int) { groupOf[i] = g })
+	for groupIndex, peerGroup := range report.Peers {
+		peerGroup.members.Each(func(i int) { groupOf[i] = groupIndex })
 	}
-
-	type slow struct {
-		i    int
-		days float64
-	}
-	// slower[mi][g][p] are the reached stores whose fastest transit is above
-	// the smallest limit: the only ones with a transit time a limit can drop.
-	slower := make([][][][]slow, len(v.Coverage))
-	within := make(withinSets, len(v.Coverage))
-	for mi := range v.Coverage {
-		m := &v.Coverage[mi]
-		slower[mi] = make([][][]slow, len(r.Peers))
-		for g := range slower[mi] {
-			slower[mi][g] = make([][]slow, len(r.Profiles))
-		}
-		within[mi] = make([][]Bitset, len(limits))
-		m.Within = make([]WithinLimit, len(limits))
-		for li := range limits {
-			have := make([][]int, len(r.Peers))
-			for g := range have {
-				have[g] = make([]int, len(r.Profiles))
-			}
-			m.Within[li] = WithinLimit{Have: have}
-		}
-	}
+	walk := n.newTransitWalk(view, report, limits, groupOf)
 
 	// Reach only grows with the ceiling, and changes only at one, so walking
 	// the ceilings upwards meets every store at its fastest transit, as
@@ -169,129 +131,245 @@ func (n *Network) transitFilter(v *View, cfg Config, r Report, kindReach [][]Bit
 	points := slices.Concat(ceilings, limits)
 	slices.Sort(points)
 	points = slices.Compact(points)
-	prev := make([][]Bitset, len(v.Coverage))
-	for mi := range prev {
-		prev[mi] = make([]Bitset, len(r.Profiles))
-		for p := range prev[mi] {
-			prev[mi][p] = n.empty()
-		}
-	}
 	// The walks at the points are independent; their results are folded in
 	// ascending order, as each fold needs the one before. They run a batch of
 	// workers(0) at a time and each batch is folded before the next is walked,
 	// so only that many results are alive at once, as the serial loop held one:
 	// a tenant with hour-grained transit times has hundreds of points.
 	batch := max(1, workers(0))
-	for lo := 0; lo < len(points); lo += batch {
-		hi := min(lo+batch, len(points))
-		reachedAt := make([][][]Bitset, hi-lo)
-		forEach(hi-lo, func(k int) {
-			reachedAt[k] = n.setsReach(sets, r.Roles.Stores, r.Profiles, &points[lo+k])
+	for batchStart := 0; batchStart < len(points); batchStart += batch {
+		batchEnd := min(batchStart+batch, len(points))
+		reachedAt := make([][][]Bitset, batchEnd-batchStart)
+		forEach(batchEnd-batchStart, func(offset int) {
+			reachedAt[offset] = n.setsReach(sets, report.Roles.Stores, report.Profiles, &points[batchStart+offset])
 		})
-		for k, reached := range reachedAt {
-			d := points[lo+k]
-			reachedAt[k] = nil
-			li := slices.Index(limits, d)
-			for mi := range v.Coverage {
-				for p := range r.Profiles {
-					// Never more than anyReach: a limit only drops connections, a
-					// kind's sources are the ones reachFor files under it (the roles
-					// do not overlap), and the targets are the stores, every one of
-					// them in a peer group.
-					got := reached[mi][p]
-					fresh := got.Clone()
-					fresh.AndNot(prev[mi][p])
-					fresh.Each(func(i int) {
-						g := groupOf[i]
-						c := &v.Coverage[mi].Cells[g][p]
-						if c.Transit == nil {
-							c.Transit = &Transit{Min: d}
-						}
-						c.Transit.Max = d
-						if d > limits[0] {
-							slower[mi][g][p] = append(slower[mi][g][p], slow{i, d})
-						}
-					})
-					prev[mi][p] = got
-					if li >= 0 {
-						within[mi][li] = append(within[mi][li], got)
-						for g, pg := range r.Peers {
-							in := pg.members.Clone()
-							in.And(got)
-							v.Coverage[mi].Within[li].Have[g][p] = in.Count()
-						}
-					}
-				}
-			}
+		for offset, reached := range reachedAt {
+			days := points[batchStart+offset]
+			reachedAt[offset] = nil
+			walk.fold(reached, days)
 		}
 	}
 
-	for mi := range v.Coverage {
-		for p := range r.Profiles {
-			// What no timed connection reaches, an untimed one did. Every
-			// limit drops them, but they are counted, not named: a catch-all
-			// connection without a transit time would otherwise name MaxBeyond
-			// stores in every cell of every matrix.
-			untimed := anyReach[mi][p].Clone()
-			untimed.And(stores)
-			untimed.AndNot(prev[mi][p])
-			untimed.Each(func(i int) { v.Coverage[mi].Cells[groupOf[i]][p].Untimed++ })
+	for matrixIndex := range view.Coverage {
+		walk.countUntimed(matrixIndex, anyReach[matrixIndex], stores)
+		walk.listBeyond(matrixIndex)
+	}
+	return walk.within
+}
+
+// matrixSources is, by matrix, its sources (a kind's matrix: the hubs, the
+// suppliers, or all three roles), and the union of them all.
+func (n *Network) matrixSources(coverage []CoverageMatrix, roles Roles, members map[string]Bitset) (sets []Bitset, union Bitset) {
+	every := roles.Hubs.Clone()
+	every.Or(roles.Stores)
+	every.Or(roles.Suppliers)
+	byKind := map[Kind]Bitset{KindHub: roles.Hubs, KindSupplier: roles.Suppliers, KindAny: every}
+
+	sets = make([]Bitset, len(coverage))
+	union = n.empty()
+	for matrixIndex, matrix := range coverage {
+		if matrix.Kind != "" {
+			sets[matrixIndex] = byKind[matrix.Kind]
+		} else {
+			sets[matrixIndex] = members[matrix.Source]
 		}
-		for g, row := range slower[mi] {
-			for p, slows := range row {
-				// Slowest first, so the stores a limit drops are always the
-				// first of the list; as slow as each other, by id.
-				slices.SortFunc(slows, func(a, b slow) int {
-					return cmp.Or(cmp.Compare(b.days, a.days),
-						strings.Compare(n.Facility(a.i).Label(), n.Facility(b.i).Label()))
-				})
-				c := &v.Coverage[mi].Cells[g][p]
-				for _, s := range slows[:min(len(slows), MaxBeyond)] {
-					c.Beyond = append(c.Beyond, BeyondStore{Store: v.describe(n, s.i), Days: s.days})
-				}
-			}
+		union.Or(sets[matrixIndex])
+	}
+	return sets, union
+}
+
+// slowStore is a reached store, the facility at i, and its fastest transit.
+type slowStore struct {
+	i    int
+	days float64
+}
+
+// transitWalk is transitFilter's state while it walks the transit points
+// upwards and folds each point's reach into the view.
+type transitWalk struct {
+	network  *Network
+	view     *View
+	peers    []PeerGroup
+	profiles int
+	limits   []float64
+	// groupOf[i] is the peer group of the store at i.
+	groupOf []int
+	// slower[matrix][group][profile] are the reached stores whose fastest
+	// transit is above the smallest limit: the only ones with a transit time a
+	// limit can drop.
+	slower [][][][]slowStore
+	within withinSets
+	// prev[matrix][profile] is what the matrix reached at the point before.
+	prev [][]Bitset
+}
+
+func (n *Network) newTransitWalk(view *View, report Report, limits []float64, groupOf []int) *transitWalk {
+	walk := &transitWalk{network: n, view: view, peers: report.Peers, profiles: len(report.Profiles), limits: limits, groupOf: groupOf,
+		slower: make([][][][]slowStore, len(view.Coverage)), within: make(withinSets, len(view.Coverage))}
+	for matrixIndex := range view.Coverage {
+		matrix := &view.Coverage[matrixIndex]
+		walk.slower[matrixIndex] = make([][][]slowStore, len(report.Peers))
+		for groupIndex := range walk.slower[matrixIndex] {
+			walk.slower[matrixIndex][groupIndex] = make([][]slowStore, len(report.Profiles))
+		}
+		walk.within[matrixIndex] = make([][]Bitset, len(limits))
+		matrix.Within = make([]WithinLimit, len(limits))
+		for limitIndex := range limits {
+			matrix.Within[limitIndex] = newWithinLimit(len(report.Peers), len(report.Profiles))
 		}
 	}
-	return within
+	walk.prev = make([][]Bitset, len(view.Coverage))
+	for matrixIndex := range walk.prev {
+		walk.prev[matrixIndex] = make([]Bitset, len(report.Profiles))
+		for profileIndex := range walk.prev[matrixIndex] {
+			walk.prev[matrixIndex][profileIndex] = n.empty()
+		}
+	}
+	return walk
+}
+
+// newWithinLimit is a limit's counts, zero for every peer group and profile.
+func newWithinLimit(peers, profiles int) WithinLimit {
+	have := make([][]int, peers)
+	for groupIndex := range have {
+		have[groupIndex] = make([]int, profiles)
+	}
+	return WithinLimit{Have: have}
+}
+
+// fold folds the reach at the point days, reached[matrix][profile], into
+// every matrix's cells.
+func (walk *transitWalk) fold(reached [][]Bitset, days float64) {
+	limitIndex := slices.Index(walk.limits, days)
+	for matrixIndex := range walk.view.Coverage {
+		for profileIndex := range walk.profiles {
+			walk.foldCell(matrixIndex, profileIndex, reached[matrixIndex][profileIndex], days, limitIndex)
+		}
+	}
+}
+
+// foldCell folds got, what a matrix reaches for a profile at the point days,
+// into its column; limitIndex is the limit days is, or -1.
+func (walk *transitWalk) foldCell(matrixIndex, profileIndex int, got Bitset, days float64, limitIndex int) {
+	// Never more than anyReach: a limit only drops connections, a kind's
+	// sources are the ones reachFor files under it (the roles do not overlap),
+	// and the targets are the stores, every one of them in a peer group.
+	fresh := got.Clone()
+	fresh.AndNot(walk.prev[matrixIndex][profileIndex])
+	fresh.Each(func(i int) {
+		groupIndex := walk.groupOf[i]
+		cell := &walk.view.Coverage[matrixIndex].Cells[groupIndex][profileIndex]
+		if cell.Transit == nil {
+			cell.Transit = &Transit{Min: days}
+		}
+		cell.Transit.Max = days
+		if days > walk.limits[0] {
+			walk.slower[matrixIndex][groupIndex][profileIndex] = append(walk.slower[matrixIndex][groupIndex][profileIndex], slowStore{i, days})
+		}
+	})
+	walk.prev[matrixIndex][profileIndex] = got
+	if limitIndex < 0 {
+		return
+	}
+	walk.within[matrixIndex][limitIndex] = append(walk.within[matrixIndex][limitIndex], got)
+	for groupIndex, peerGroup := range walk.peers {
+		in := peerGroup.members.Clone()
+		in.And(got)
+		walk.view.Coverage[matrixIndex].Within[limitIndex].Have[groupIndex][profileIndex] = in.Count()
+	}
+}
+
+// countUntimed counts in a matrix's cells the stores of stores that only an
+// untimed connection reaches, anyReach[p] being what it reaches for profile p
+// at any transit time.
+//
+// What no timed connection reaches, an untimed one did. Every limit drops
+// them, but they are counted, not named: a catch-all connection without a
+// transit time would otherwise name MaxBeyond stores in every cell of every
+// matrix.
+func (walk *transitWalk) countUntimed(matrixIndex int, anyReach []Bitset, stores Bitset) {
+	cells := walk.view.Coverage[matrixIndex].Cells
+	for profileIndex := range walk.profiles {
+		untimed := anyReach[profileIndex].Clone()
+		untimed.And(stores)
+		untimed.AndNot(walk.prev[matrixIndex][profileIndex])
+		untimed.Each(func(i int) { cells[walk.groupOf[i]][profileIndex].Untimed++ })
+	}
+}
+
+// listBeyond names in each of a matrix's cells the first of the stores it
+// reaches only slowly.
+func (walk *transitWalk) listBeyond(matrixIndex int) {
+	for groupIndex, row := range walk.slower[matrixIndex] {
+		for profileIndex, slows := range row {
+			walk.network.addBeyond(walk.view, &walk.view.Coverage[matrixIndex].Cells[groupIndex][profileIndex], slows)
+		}
+	}
+}
+
+// addBeyond names in cell the first MaxBeyond of slows.
+func (n *Network) addBeyond(view *View, cell *Cell, slows []slowStore) {
+	// Slowest first, so the stores a limit drops are always the first of the
+	// list; as slow as each other, by id.
+	slices.SortFunc(slows, func(left, right slowStore) int {
+		return cmp.Or(cmp.Compare(right.days, left.days),
+			strings.Compare(n.Facility(left.i).Label(), n.Facility(right.i).Label()))
+	})
+	for _, store := range slows[:min(len(slows), MaxBeyond)] {
+		cell.Beyond = append(cell.Beyond, BeyondStore{Store: view.describe(n, store.i), Days: store.days})
+	}
 }
 
 // foldWithin folds each matrix's columns at each transit limit: a fold of any
 // transit time, split where its columns reach different stores within the
 // limit, or list different stores beyond it. It runs on the finished folds,
 // after foldColumns.
-func foldWithin(v *View, within withinSets) {
-	for mi := range v.Coverage {
-		m := &v.Coverage[mi]
-		for li := range m.Within {
-			w := &m.Within[li]
-			var out [][]int
-			for _, fold := range m.Folds {
-				var split [][]int
-				for _, p := range fold {
-					k := slices.IndexFunc(split, func(s []int) bool {
-						return slices.Equal(within[mi][li][s[0]], within[mi][li][p]) && sameWithin(m.Cells, w.Have, s[0], p)
-					})
-					if k < 0 {
-						split = append(split, []int{p})
-						continue
-					}
-					split[k] = append(split[k], p)
-				}
-				out = append(out, split...)
-			}
-			slices.SortFunc(out, func(a, b []int) int { return a[0] - b[0] })
-			w.Folds = out
+func foldWithin(view *View, within withinSets) {
+	for matrixIndex := range view.Coverage {
+		matrix := &view.Coverage[matrixIndex]
+		for limitIndex := range matrix.Within {
+			limit := &matrix.Within[limitIndex]
+			limit.Folds = foldsWithin(matrix, limit.Have, within[matrixIndex][limitIndex])
 		}
 	}
 }
 
-// sameWithin says columns a and b list the same stores beyond a limit, with
-// the same transit, in every group: foldWithin compared what they reach within
-// it, so the counts agree already, but not the days a slow store takes.
-func sameWithin(cells [][]Cell, have [][]int, a, b int) bool {
-	for g, row := range cells {
-		x, y := row[a], row[b]
-		if !slices.Equal(x.BeyondAt(have[g][a]), y.BeyondAt(have[g][b])) {
+// foldsWithin is matrix's folds at one limit, have being the limit's counts
+// and reached[p] what column p reaches within it.
+func foldsWithin(matrix *CoverageMatrix, have [][]int, reached []Bitset) [][]int {
+	var out [][]int
+	for _, fold := range matrix.Folds {
+		out = append(out, splitWithin(matrix.Cells, have, reached, fold)...)
+	}
+	slices.SortFunc(out, func(left, right []int) int { return left[0] - right[0] })
+	return out
+}
+
+// splitWithin splits fold into the groups of its columns that reach the same
+// stores within a limit, reached[p] being what column p reaches within it, and
+// list the same beyond it, in order of each group's first.
+func splitWithin(cells [][]Cell, have [][]int, reached []Bitset, fold []int) [][]int {
+	var split [][]int
+	for _, profileIndex := range fold {
+		found := slices.IndexFunc(split, func(group []int) bool {
+			return slices.Equal(reached[group[0]], reached[profileIndex]) && sameWithin(cells, have, group[0], profileIndex)
+		})
+		if found < 0 {
+			split = append(split, []int{profileIndex})
+			continue
+		}
+		split[found] = append(split[found], profileIndex)
+	}
+	return split
+}
+
+// sameWithin says columns left and right list the same stores beyond a limit,
+// with the same transit, in every group: foldWithin compared what they reach
+// within it, so the counts agree already, but not the days a slow store takes.
+func sameWithin(cells [][]Cell, have [][]int, left, right int) bool {
+	for groupIndex, row := range cells {
+		leftCell, rightCell := row[left], row[right]
+		if !slices.Equal(leftCell.BeyondAt(have[groupIndex][left]), rightCell.BeyondAt(have[groupIndex][right])) {
 			return false
 		}
 	}

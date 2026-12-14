@@ -33,73 +33,93 @@ type ViewBaseline struct {
 // resolved ones listed apart, and each expectation's share of the counts. It
 // runs no second check: a report and 'check --baseline' cannot disagree on
 // what is new when they compare the same Report.
-func (n *Network) viewBaseline(v *View, cfg Config, r Report, opts ViewOptions, describe func(string)) {
+func (n *Network) viewBaseline(view *View, config Config, report Report, opts ViewOptions, describe func(string)) {
 	if opts.Baseline == nil {
 		return
 	}
-	c := Compare(r, cfg, opts.Baseline)
-	vb := &ViewBaseline{Source: opts.BaselineSource, Counts: c.Counts,
-		NotCompared: c.NotCompared, NowSuppressed: c.NowSuppressed, Resolved: []ViewFinding{}}
+	comparison := Compare(report, config, opts.Baseline)
+	result := &ViewBaseline{Source: opts.BaselineSource, Counts: comparison.Counts,
+		NotCompared: comparison.NotCompared, NowSuppressed: comparison.NowSuppressed, Resolved: []ViewFinding{}}
 
 	// Compare keeps the report's order, and FindingList is that order too.
-	for i, f := range c.Findings {
-		v.FindingList[i].Baseline = f.Baseline
+	for i, finding := range comparison.Findings {
+		view.FindingList[i].Baseline = finding.Baseline
 	}
 
+	result.addResolved(comparison.Resolved, describe)
+	view.Baseline = result
+
+	byExp := countsByExpectation(comparison)
+	for index := range view.Expectations {
+		counts := byExp[view.Expectations[index].Name]
+		if counts == nil {
+			counts = &BaselineCounts{}
+		}
+		view.Expectations[index].Baseline = counts
+	}
+}
+
+// addResolved lists the resolved findings, up to MaxResolvedPerRule of each
+// rule, and counts the rest.
+func (vb *ViewBaseline) addResolved(resolved []Finding, describe func(string)) {
 	kept := map[string]int{}
-	for _, f := range c.Resolved {
-		if kept[f.Rule] == MaxResolvedPerRule {
-			if vb.ResolvedCut == nil {
-				vb.ResolvedCut = map[string]int{}
-			}
-			vb.ResolvedCut[f.Rule]++
+	for _, finding := range resolved {
+		if kept[finding.Rule] == MaxResolvedPerRule {
+			vb.cutResolved(finding.Rule)
 			continue
 		}
-		kept[f.Rule]++
-		vb.Resolved = append(vb.Resolved, viewFinding(f))
+		kept[finding.Rule]++
+		vb.Resolved = append(vb.Resolved, viewFinding(finding))
 		// A facility the snapshot still has gets its name on the page, as a
 		// current finding's does.
-		describe(f.Subject)
-		for _, label := range f.Facilities {
+		describe(finding.Subject)
+		for _, label := range finding.Facilities {
 			describe(label)
 		}
 	}
-	v.Baseline = vb
+}
 
+// countsByExpectation is the comparison's counts, split by the expectation
+// each finding is about.
+func countsByExpectation(comparison Comparison) map[string]*BaselineCounts {
 	byExp := map[string]*BaselineCounts{}
-	count := func(f Finding) *BaselineCounts {
-		name, ok := expectationOf(f)
+	count := func(finding Finding) *BaselineCounts {
+		name, ok := expectationOf(finding)
 		if !ok {
 			return nil
 		}
-		bc, ok := byExp[name]
+		counts, ok := byExp[name]
 		if !ok {
-			bc = &BaselineCounts{}
-			byExp[name] = bc
+			counts = &BaselineCounts{}
+			byExp[name] = counts
 		}
-		return bc
+		return counts
 	}
-	for _, f := range c.Findings {
-		if bc := count(f.Finding); bc != nil {
-			if f.Baseline == BaselineNew {
-				bc.New++
-			} else {
-				bc.Unchanged++
-			}
+	for _, finding := range comparison.Findings {
+		counts := count(finding.Finding)
+		if counts == nil {
+			continue
+		}
+		if finding.Baseline == BaselineNew {
+			counts.New++
+		} else {
+			counts.Unchanged++
 		}
 	}
 	// Every resolved one, not only the ones Resolved kept: the counts are the
 	// comparison's.
-	for _, f := range c.Resolved {
-		if bc := count(f); bc != nil {
-			bc.Resolved++
+	for _, finding := range comparison.Resolved {
+		if counts := count(finding); counts != nil {
+			counts.Resolved++
 		}
 	}
-	for k := range v.Expectations {
-		bc := byExp[v.Expectations[k].Name]
-		if bc == nil {
-			bc = &BaselineCounts{}
-		}
-		v.Expectations[k].Baseline = bc
+	return byExp
+}
+
+// cutResolved counts a resolved finding of rule that Resolved has no room for.
+func (vb *ViewBaseline) cutResolved(rule string) {
+	if vb.ResolvedCut == nil {
+		vb.ResolvedCut = map[string]int{}
 	}
+	vb.ResolvedCut[rule]++
 }

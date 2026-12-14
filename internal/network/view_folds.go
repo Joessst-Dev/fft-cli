@@ -9,8 +9,8 @@ import (
 // are about.
 func (n *Network) peerStores(peers []PeerGroup) Bitset {
 	all := n.empty()
-	for _, pg := range peers {
-		all.Or(pg.members)
+	for _, peerGroup := range peers {
+		all.Or(peerGroup.members)
 	}
 	return all
 }
@@ -22,17 +22,17 @@ func (n *Network) peerStores(peers []PeerGroup) Bitset {
 func foldByReach(reach []Bitset, stores Bitset) [][]int {
 	var folds [][]int
 	var seen []Bitset
-	for p, got := range reach {
+	for profileIndex, got := range reach {
 		// From the stores, so a nil reach compares as the empty set it is.
-		r := stores.Clone()
-		r.And(got)
-		k := slices.IndexFunc(seen, func(s Bitset) bool { return slices.Equal(s, r) })
-		if k < 0 {
-			folds = append(folds, []int{p})
-			seen = append(seen, r)
+		reachedStores := stores.Clone()
+		reachedStores.And(got)
+		found := slices.IndexFunc(seen, func(seenSet Bitset) bool { return slices.Equal(seenSet, reachedStores) })
+		if found < 0 {
+			folds = append(folds, []int{profileIndex})
+			seen = append(seen, reachedStores)
 			continue
 		}
-		folds[k] = append(folds[k], p)
+		folds[found] = append(folds[found], profileIndex)
 	}
 	return folds
 }
@@ -46,37 +46,43 @@ func foldByReach(reach []Bitset, stores Bitset) [][]int {
 // cmd/fft/network_coverage.go): the same stores reached and missed, the same
 // counts beside them, and the same transit. What a transit limit drops is
 // folded per limit, by foldWithin.
-func foldColumns(v *View) {
-	for mi := range v.Coverage {
-		m := &v.Coverage[mi]
+func foldColumns(view *View) {
+	for matrixIndex := range view.Coverage {
+		matrix := &view.Coverage[matrixIndex]
 		var out [][]int
-		for _, fold := range m.Folds {
-			var split [][]int
-			for _, p := range fold {
-				k := slices.IndexFunc(split, func(s []int) bool { return sameColumn(m.Cells, s[0], p) })
-				if k < 0 {
-					split = append(split, []int{p})
-					continue
-				}
-				split[k] = append(split[k], p)
-			}
-			out = append(out, split...)
+		for _, fold := range matrix.Folds {
+			out = append(out, splitByColumn(matrix.Cells, fold)...)
 		}
 		// Each fold in order of its first column, so the page's columns keep
 		// the profiles' order.
-		slices.SortFunc(out, func(a, b []int) int { return a[0] - b[0] })
-		m.Folds = out
+		slices.SortFunc(out, func(left, right []int) int { return left[0] - right[0] })
+		matrix.Folds = out
 	}
 }
 
-func sameColumn(cells [][]Cell, a, b int) bool {
+// splitByColumn splits fold into the groups of its columns whose cells agree,
+// in order of each group's first.
+func splitByColumn(cells [][]Cell, fold []int) [][]int {
+	var split [][]int
+	for _, profileIndex := range fold {
+		found := slices.IndexFunc(split, func(group []int) bool { return sameColumn(cells, group[0], profileIndex) })
+		if found < 0 {
+			split = append(split, []int{profileIndex})
+			continue
+		}
+		split[found] = append(split[found], profileIndex)
+	}
+	return split
+}
+
+func sameColumn(cells [][]Cell, left, right int) bool {
 	for _, row := range cells {
-		x, y := row[a], row[b]
+		leftCell, rightCell := row[left], row[right]
 		// FlaggedBy too: the same count can come from different rules, and a
 		// folded column shows one cell's split for all of them.
-		if x.Have != y.Have || x.Conditional != y.Conditional || x.Flagged != y.Flagged ||
-			!maps.Equal(x.FlaggedBy, y.FlaggedBy) || x.More != y.More || !slices.Equal(x.Missing, y.Missing) ||
-			x.Untimed != y.Untimed || (x.Transit == nil) != (y.Transit == nil) || (x.Transit != nil && *x.Transit != *y.Transit) {
+		if leftCell.Have != rightCell.Have || leftCell.Conditional != rightCell.Conditional || leftCell.Flagged != rightCell.Flagged ||
+			!maps.Equal(leftCell.FlaggedBy, rightCell.FlaggedBy) || leftCell.More != rightCell.More || !slices.Equal(leftCell.Missing, rightCell.Missing) ||
+			leftCell.Untimed != rightCell.Untimed || (leftCell.Transit == nil) != (rightCell.Transit == nil) || (leftCell.Transit != nil && *leftCell.Transit != *rightCell.Transit) {
 			return false
 		}
 	}

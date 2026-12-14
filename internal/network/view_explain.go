@@ -22,8 +22,8 @@ type ViewExplained struct {
 // through the same coverageSources, and refuses what that refuses with the same
 // error, which wraps [ErrBadQuery]. Unlike a source, an offline facility counts:
 // connections that lead to one in vain are worth explaining too.
-func (n *Network) Selected(cfg Config, end ConnectionEnd) ([]int, error) {
-	online, offline, err := n.coverageSources(end, n.InferRoles(cfg))
+func (n *Network) Selected(config Config, end ConnectionEnd) ([]int, error) {
+	online, offline, err := n.coverageSources(end, n.InferRoles(config))
 	if err != nil {
 		return nil, err
 	}
