@@ -45,20 +45,20 @@ suppress:
   - {rule: in-austria, where: {address.country: DE}, reason: German stores are known, until: 2027-01-15}
 `
 
-func drawExpectations(config string) (network.View, network.Report) {
+func drawExpectations(configText string) (network.View, network.Report) {
 	GinkgoHelper()
-	lf, err := parse(config)
+	loaded, err := parse(configText)
 	Expect(err).NotTo(HaveOccurred())
-	cfg := lf.Settings(today)
-	w := europe()
-	return network.New(&w.s).View(cfg, network.ViewOptions{}), network.New(&w.s).Check(cfg)
+	config := loaded.Settings(today)
+	fixture := europe()
+	return network.New(&fixture.s).View(config, network.ViewOptions{}), network.New(&fixture.s).Check(config)
 }
 
-func expectationNamed(v network.View, name string) network.ViewExpectation {
+func expectationNamed(view network.View, name string) network.ViewExpectation {
 	GinkgoHelper()
-	for _, e := range v.Expectations {
-		if e.Name == name {
-			return e
+	for _, expectation := range view.Expectations {
+		if expectation.Name == name {
+			return expectation
 		}
 	}
 	Fail("no expectation " + name)
@@ -69,9 +69,9 @@ func expectationNamed(v network.View, name string) network.ViewExpectation {
 // expectation, as 'fft network check' reports them.
 func subjectsOf(findings []network.Finding, name string) map[string]bool {
 	out := map[string]bool{}
-	for _, f := range findings {
-		if f.Rule == network.RuleExpect && f.Evidence["expectation"] == name {
-			out[f.Subject] = true
+	for _, issue := range findings {
+		if issue.Rule == network.RuleExpect && issue.Evidence["expectation"] == name {
+			out[issue.Subject] = true
 		}
 	}
 	return out
@@ -79,41 +79,41 @@ func subjectsOf(findings []network.Finding, name string) map[string]bool {
 
 var _ = Describe("a view's expectations", func() {
 	It("lists every expectation in force once, in the file's order", func() {
-		v, _ := drawExpectations(expectations)
+		view, _ := drawExpectations(expectations)
 
 		var names []string
-		for _, e := range v.Expectations {
-			names = append(names, e.Name)
+		for _, expectation := range view.Expectations {
+			names = append(names, expectation.Name)
 		}
 		Expect(names).To(Equal([]string{"one-hub", "supplied", "hub-02-de", "no-supplier-at", "in-austria",
 			"one-hub-bulky", "fast-hubs", "cheap-hubs"}))
 	})
 
 	It("counts the fails and the suppressed as the check's expect findings do, and the holds from the same stores", func() {
-		v, r := drawExpectations(expectations)
+		view, report := drawExpectations(expectations)
 
-		for _, e := range v.Expectations {
-			failing := subjectsOf(r.Findings, e.Name)
-			suppressed := subjectsOf(r.Suppressed, e.Name)
-			for s := range failing {
-				delete(suppressed, s)
+		for _, expectation := range view.Expectations {
+			failing := subjectsOf(report.Findings, expectation.Name)
+			suppressed := subjectsOf(report.Suppressed, expectation.Name)
+			for name := range failing {
+				delete(suppressed, name)
 			}
-			Expect(e.Fails).To(Equal(len(failing)), e.Name)
-			Expect(e.Suppressed).To(Equal(len(suppressed)), e.Name)
-			if e.Skipped == "" {
-				Expect(e.Holds).To(Equal(e.Targets-e.Fails-e.Suppressed), e.Name)
+			Expect(expectation.Fails).To(Equal(len(failing)), expectation.Name)
+			Expect(expectation.Suppressed).To(Equal(len(suppressed)), expectation.Name)
+			if expectation.Skipped == "" {
+				Expect(expectation.Holds).To(Equal(expectation.Targets-expectation.Fails-expectation.Suppressed), expectation.Name)
 			}
 		}
 	})
 
 	DescribeTable("words each kind of expectation and counts what the check found of it",
 		func(name, forWords string, requires []string, targets, holds, fails, suppressed int) {
-			v, _ := drawExpectations(expectations)
-			e := expectationNamed(v, name)
+			view, _ := drawExpectations(expectations)
+			expectation := expectationNamed(view, name)
 
-			Expect(e.For).To(Equal(forWords))
-			Expect(e.Requires).To(Equal(requires))
-			Expect([]int{e.Targets, e.Holds, e.Fails, e.Suppressed}).To(Equal([]int{targets, holds, fails, suppressed}))
+			Expect(expectation.For).To(Equal(forWords))
+			Expect(expectation.Requires).To(Equal(requires))
+			Expect([]int{expectation.Targets, expectation.Holds, expectation.Fails, expectation.Suppressed}).To(Equal([]int{targets, holds, fails, suppressed}))
 		},
 		Entry("a role's lower bound, its one failure suppressed", "one-hub", "role:store",
 			[]string{"reachable from at least 1 hub"}, 21, 20, 0, 1),
@@ -130,7 +130,7 @@ var _ = Describe("a view's expectations", func() {
 	)
 
 	It("words both bounds, a cost ceiling, a custom role and several fields as the findings word them", func() {
-		lf, err := parse(`version: 1
+		loaded, err := parse(`version: 1
 roles:
   webshop: {where: {customAttributes.kind: webshop}}
 expect:
@@ -149,12 +149,12 @@ expect:
     has: {customAttributes.kind: {exists: true}, address.country: {in: [DE, AT]}}
 `)
 		Expect(err).NotTo(HaveOccurred())
-		v := network.New(&europe().s).View(lf.Settings(today), network.ViewOptions{})
+		view := network.New(&europe().s).View(loaded.Settings(today), network.ViewOptions{})
 
-		Expect(expectationNamed(v, "bounded").Requires).To(Equal([]string{"reachable from at least 1 and at most 2 hubs"}))
-		Expect(expectationNamed(v, "cheap").Requires).To(Equal([]string{"reachable from at least 1 hub at a cost of at most 4.5"}))
-		Expect(expectationNamed(v, "shop").Requires).To(Equal([]string{`reachable from at least 2 facilities in role "webshop"`}))
-		Expect(expectationNamed(v, "fields").Requires).To(Equal([]string{
+		Expect(expectationNamed(view, "bounded").Requires).To(Equal([]string{"reachable from at least 1 and at most 2 hubs"}))
+		Expect(expectationNamed(view, "cheap").Requires).To(Equal([]string{"reachable from at least 1 hub at a cost of at most 4.5"}))
+		Expect(expectationNamed(view, "shop").Requires).To(Equal([]string{`reachable from at least 2 facilities in role "webshop"`}))
+		Expect(expectationNamed(view, "fields").Requires).To(Equal([]string{
 			"reachable from at least 2 of facilities HUB-01, HUB-02",
 			"address.country should be one of [DE, AT]",
 			"customAttributes.kind should be set",
@@ -162,31 +162,31 @@ expect:
 	})
 
 	It("lists the failing stores with their findings by index, so the page shows the check's own detail", func() {
-		v, _ := drawExpectations(expectations)
-		e := expectationNamed(v, "hub-02-de")
+		view, _ := drawExpectations(expectations)
+		expectation := expectationNamed(view, "hub-02-de")
 
-		Expect(e.Stores).To(HaveLen(1))
-		Expect(e.Stores[0].Store).To(Equal("BER-11"))
-		Expect(e.Stores[0].Findings).To(HaveLen(1))
-		f := v.FindingList[e.Stores[0].Findings[0]]
-		Expect(f.Subject).To(Equal("BER-11"))
-		Expect(f.Detail).To(Equal("hub-02-de: HUB-02 does not reach it, and at least 1 of HUB-02 should"))
+		Expect(expectation.Stores).To(HaveLen(1))
+		Expect(expectation.Stores[0].Store).To(Equal("BER-11"))
+		Expect(expectation.Stores[0].Findings).To(HaveLen(1))
+		issue := view.FindingList[expectation.Stores[0].Findings[0]]
+		Expect(issue.Subject).To(Equal("BER-11"))
+		Expect(issue.Detail).To(Equal("hub-02-de: HUB-02 does not reach it, and at least 1 of HUB-02 should"))
 	})
 
 	It("shows a suppressed failure as such, with the suppression that accepted it", func() {
-		v, _ := drawExpectations(expectations)
-		e := expectationNamed(v, "one-hub")
+		view, _ := drawExpectations(expectations)
+		expectation := expectationNamed(view, "one-hub")
 
-		Expect(e.Stores).To(Equal([]network.ViewExpectStore{{Store: "BER-11", Suppressed: []network.ViewSuppressedFinding{{
+		Expect(expectation.Stores).To(Equal([]network.ViewExpectStore{{Store: "BER-11", Suppressed: []network.ViewSuppressedFinding{{
 			Detail:   "one-hub: 0 hubs reach it, and at least 1 should",
 			Profiles: []string{"orderType=bulky"},
 			By:       0,
 		}}}}))
-		Expect(v.Suppressions[e.Stores[0].Suppressed[0].By].Reason).To(Equal("second hub at go-live"))
+		Expect(view.Suppressions[expectation.Stores[0].Suppressed[0].By].Reason).To(Equal("second hub at go-live"))
 	})
 
 	It("lists the unsuppressed failures before the suppressed ones, each by store", func() {
-		v, _ := drawExpectations(`version: 1
+		view, _ := drawExpectations(`version: 1
 expect:
   - name: two-hubs
     for: {role: store}
@@ -194,20 +194,20 @@ expect:
 suppress:
   - {rule: two-hubs, facility: BER-01, reason: known, until: 2027-01-15}
 `)
-		e := expectationNamed(v, "two-hubs")
+		expectation := expectationNamed(view, "two-hubs")
 
-		Expect(e.Fails).To(Equal(20))
-		Expect(e.Suppressed).To(Equal(1))
-		Expect(e.Stores[0].Store).To(Equal("BER-02"))
-		Expect(e.Stores[len(e.Stores)-1].Store).To(Equal("BER-01"))
-		Expect(e.Stores[len(e.Stores)-1].Findings).To(BeEmpty())
+		Expect(expectation.Fails).To(Equal(20))
+		Expect(expectation.Suppressed).To(Equal(1))
+		Expect(expectation.Stores[0].Store).To(Equal("BER-02"))
+		Expect(expectation.Stores[len(expectation.Stores)-1].Store).To(Equal("BER-01"))
+		Expect(expectation.Stores[len(expectation.Stores)-1].Findings).To(BeEmpty())
 	})
 
 	It("lists the suppressed stores by label, whatever order the snapshot holds them in", func() {
-		w := newWorld().hub("HUB-01").
+		fixture := newWorld().hub("HUB-01").
 			facility("STORE-B", network.TypeManaged, network.StatusOnline, "DE").
 			facility("STORE-A", network.TypeManaged, network.StatusOnline, "DE")
-		lf, err := parse(`version: 1
+		loaded, err := parse(`version: 1
 expect:
   - name: reached
     for: {role: store}
@@ -216,154 +216,154 @@ suppress:
   - {rule: reached, where: {address.country: DE}, reason: no supplier yet, until: 2027-01-15}
 `)
 		Expect(err).NotTo(HaveOccurred())
-		v := network.New(&w.s).View(lf.Settings(today), network.ViewOptions{})
-		e := expectationNamed(v, "reached")
+		view := network.New(&fixture.s).View(loaded.Settings(today), network.ViewOptions{})
+		expectation := expectationNamed(view, "reached")
 
 		var stores []string
-		for _, st := range e.Stores {
-			stores = append(stores, st.Store)
+		for _, store := range expectation.Stores {
+			stores = append(stores, store.Store)
 		}
 		Expect(stores).To(Equal([]string{"HUB-01", "STORE-A", "STORE-B"}))
-		Expect(e.Suppressed).To(Equal(3))
+		Expect(expectation.Suppressed).To(Equal(3))
 	})
 
 	It("links no matrix the view does not draw: a network without suppliers has no suppliers' matrix", func() {
-		w := newWorld().hub("HUB-01").stores("BER", "DE", 3)
-		lf, err := parse(`version: 1
+		fixture := newWorld().hub("HUB-01").stores("BER", "DE", 3)
+		loaded, err := parse(`version: 1
 expect:
   - name: supplied
     for: {role: store}
     reachableFrom: {role: supplier, atLeast: 1}
 `)
 		Expect(err).NotTo(HaveOccurred())
-		v := network.New(&w.s).View(lf.Settings(today), network.ViewOptions{})
+		view := network.New(&fixture.s).View(loaded.Settings(today), network.ViewOptions{})
 
-		Expect(expectationNamed(v, "supplied").Source).To(BeEmpty())
+		Expect(expectationNamed(view, "supplied").Source).To(BeEmpty())
 	})
 
 	It("names at most MaxExpectationStores failing stores and counts the rest", func() {
-		w := newWorld().hub("HUB-01").stores("BER", "DE", network.MaxExpectationStores+5)
-		lf, err := parse(`version: 1
+		fixture := newWorld().hub("HUB-01").stores("BER", "DE", network.MaxExpectationStores+5)
+		loaded, err := parse(`version: 1
 expect:
   - name: reached
     for: {role: store}
     reachableFrom: {role: hub, atLeast: 1}
 `)
 		Expect(err).NotTo(HaveOccurred())
-		v := network.New(&w.s).View(lf.Settings(today), network.ViewOptions{})
-		e := expectationNamed(v, "reached")
+		view := network.New(&fixture.s).View(loaded.Settings(today), network.ViewOptions{})
+		expectation := expectationNamed(view, "reached")
 
 		// No connection at all, so nothing is a hub and every facility a store.
-		Expect(e.Fails).To(Equal(network.MaxExpectationStores + 6))
-		Expect(e.Stores).To(HaveLen(network.MaxExpectationStores))
-		Expect(e.More).To(Equal(6))
+		Expect(expectation.Fails).To(Equal(network.MaxExpectationStores + 6))
+		Expect(expectation.Stores).To(HaveLen(network.MaxExpectationStores))
+		Expect(expectation.More).To(Equal(6))
 	})
 
 	It("carries the kinds of order an expectation with profiles covers, by index in the view's", func() {
-		v, _ := drawExpectations(expectations)
+		view, _ := drawExpectations(expectations)
 
-		scoped := expectationNamed(v, "one-hub-bulky")
+		scoped := expectationNamed(view, "one-hub-bulky")
 		Expect(scoped.Scoped).To(BeTrue())
 		Expect(scoped.Profiles).To(Equal([]int{1}))
-		Expect(v.Profiles[1].Name).To(Equal("orderType=bulky"))
+		Expect(view.Profiles[1].Name).To(Equal("orderType=bulky"))
 
-		Expect(expectationNamed(v, "one-hub").Scoped).To(BeFalse())
-		Expect(expectationNamed(v, "one-hub").Profiles).To(BeEmpty())
+		Expect(expectationNamed(view, "one-hub").Scoped).To(BeFalse())
+		Expect(expectationNamed(view, "one-hub").Profiles).To(BeEmpty())
 	})
 
 	It("shows an expectation whose profiles match no kind of order as not checked, not as holding", func() {
-		v, _ := drawExpectations(`version: 1
+		view, _ := drawExpectations(`version: 1
 expect:
   - name: express
     for: {role: store}
     profiles: [{orderType: express}]
     reachableFrom: {role: hub, atLeast: 1}
 `)
-		e := expectationNamed(v, "express")
+		expectation := expectationNamed(view, "express")
 
-		Expect(e.Scoped).To(BeTrue())
-		Expect(e.Profiles).To(BeEmpty())
-		Expect(e.Skipped).To(Equal("its profiles match none of the snapshot's kinds of order"))
-		Expect(e.Holds).To(BeZero())
+		Expect(expectation.Scoped).To(BeTrue())
+		Expect(expectation.Profiles).To(BeEmpty())
+		Expect(expectation.Skipped).To(Equal("its profiles match none of the snapshot's kinds of order"))
+		Expect(expectation.Holds).To(BeZero())
 	})
 
 	It("shows an expectation the check could not judge as skipped, with no store counted as holding", func() {
-		v, r := drawExpectations(expectations)
-		e := expectationNamed(v, "cheap-hubs")
+		view, report := drawExpectations(expectations)
+		expectation := expectationNamed(view, "cheap-hubs")
 
-		Expect(r.Skipped).To(ContainElement(HaveField("Rule", "cheap-hubs")))
-		Expect(e.Skipped).To(ContainSubstring("maxCost needs costs"))
-		Expect(e.Holds).To(BeZero())
-		Expect(e.Targets).To(Equal(21))
+		Expect(report.Skipped).To(ContainElement(HaveField("Rule", "cheap-hubs")))
+		Expect(expectation.Skipped).To(ContainSubstring("maxCost needs costs"))
+		Expect(expectation.Holds).To(BeZero())
+		Expect(expectation.Targets).To(Equal(21))
 	})
 
 	It("shows every expectation as skipped when the config's rules leave expect out", func() {
-		v, _ := drawExpectations("version: 1\nrules: [no-source]\n" + expectations[len("version: 1\n"):])
+		view, _ := drawExpectations("version: 1\nrules: [no-source]\n" + expectations[len("version: 1\n"):])
 
-		for _, e := range v.Expectations {
-			Expect(e.Skipped).To(Equal("the config's rules leave out expect"), e.Name)
-			Expect(e.Holds).To(BeZero(), e.Name)
+		for _, expectation := range view.Expectations {
+			Expect(expectation.Skipped).To(Equal("the config's rules leave out expect"), expectation.Name)
+			Expect(expectation.Holds).To(BeZero(), expectation.Name)
 		}
 	})
 
 	It("judges no store when the check could not resolve the role an expectation names", func() {
-		w := europe()
-		cfg := network.DefaultConfig()
-		cfg.Expect = []network.Expectation{{Name: "ghost", For: network.ExpectFor{Role: "store"},
+		fixture := europe()
+		config := network.DefaultConfig()
+		config.Expect = []network.Expectation{{Name: "ghost", For: network.ExpectFor{Role: "store"},
 			ReachableFrom: &network.ExpectFrom{Role: "ghost", AtLeast: 1}}}
-		v := network.New(&w.s).View(cfg, network.ViewOptions{})
-		e := expectationNamed(v, "ghost")
+		view := network.New(&fixture.s).View(config, network.ViewOptions{})
+		expectation := expectationNamed(view, "ghost")
 
 		// The finding names the expectation, not a store: it is the reason, and
 		// no store of the network is "ghost".
-		Expect(e.Skipped).To(ContainSubstring(`the role "ghost" is neither a built-in role nor defined under roles`))
-		Expect(e.Fails).To(BeZero())
-		Expect(e.Stores).To(BeEmpty())
-		Expect(e.Holds).To(BeZero())
-		Expect(e.Targets).To(Equal(21))
+		Expect(expectation.Skipped).To(ContainSubstring(`the role "ghost" is neither a built-in role nor defined under roles`))
+		Expect(expectation.Fails).To(BeZero())
+		Expect(expectation.Stores).To(BeEmpty())
+		Expect(expectation.Holds).To(BeZero())
+		Expect(expectation.Targets).To(Equal(21))
 	})
 
 	It("judges no store when the role an expectation is about is undefined", func() {
-		w := europe()
-		cfg := network.DefaultConfig()
-		cfg.Expect = []network.Expectation{{Name: "ghost-for", For: network.ExpectFor{Role: "ghost"},
+		fixture := europe()
+		config := network.DefaultConfig()
+		config.Expect = []network.Expectation{{Name: "ghost-for", For: network.ExpectFor{Role: "ghost"},
 			ReachableFrom: &network.ExpectFrom{Role: "hub", AtLeast: 1}}}
-		v := network.New(&w.s).View(cfg, network.ViewOptions{})
-		e := expectationNamed(v, "ghost-for")
+		view := network.New(&fixture.s).View(config, network.ViewOptions{})
+		expectation := expectationNamed(view, "ghost-for")
 
-		Expect(e.Skipped).To(ContainSubstring(`the role "ghost" is neither a built-in role nor defined under roles`))
-		Expect(e.Targets).To(BeZero())
-		Expect(e.Fails).To(BeZero())
-		Expect(e.Holds).To(BeZero())
-		Expect(e.Stores).To(BeEmpty())
+		Expect(expectation.Skipped).To(ContainSubstring(`the role "ghost" is neither a built-in role nor defined under roles`))
+		Expect(expectation.Targets).To(BeZero())
+		Expect(expectation.Fails).To(BeZero())
+		Expect(expectation.Holds).To(BeZero())
+		Expect(expectation.Stores).To(BeEmpty())
 	})
 
 	It("counts only the stores that fail a has when the role its reach names is undefined", func() {
-		w := europe()
-		cfg := network.DefaultConfig()
-		cfg.Expect = []network.Expectation{{Name: "ghost-and-has", For: network.ExpectFor{Role: "store"},
+		fixture := europe()
+		config := network.DefaultConfig()
+		config.Expect = []network.Expectation{{Name: "ghost-and-has", For: network.ExpectFor{Role: "store"},
 			Has:           map[string]network.Predicate{"address.country": {In: []string{"XX"}}},
 			ReachableFrom: &network.ExpectFrom{Role: "ghost", AtLeast: 1}}}
-		v := network.New(&w.s).View(cfg, network.ViewOptions{})
-		e := expectationNamed(v, "ghost-and-has")
+		view := network.New(&fixture.s).View(config, network.ViewOptions{})
+		expectation := expectationNamed(view, "ghost-and-has")
 
-		Expect(e.Skipped).NotTo(BeEmpty())
-		Expect(e.Fails).To(Equal(e.Targets), "every store fails the has, and the expectation is no store")
-		Expect(e.Stores).NotTo(ContainElement(HaveField("Store", "ghost-and-has")))
-		Expect(e.Holds).To(BeZero())
+		Expect(expectation.Skipped).NotTo(BeEmpty())
+		Expect(expectation.Fails).To(Equal(expectation.Targets), "every store fails the has, and the expectation is no store")
+		Expect(expectation.Stores).NotTo(ContainElement(HaveField("Store", "ghost-and-has")))
+		Expect(expectation.Holds).To(BeZero())
 	})
 
 	It("links an expectation to the matrix of the sources it names, where the view draws one", func() {
-		v, _ := drawExpectations(expectations)
+		view, _ := drawExpectations(expectations)
 
-		Expect(expectationNamed(v, "hub-02-de").Source).To(Equal("expect:hub-02-de"))
-		Expect(expectationNamed(v, "one-hub").Source).To(Equal("kind:hub"))
-		Expect(expectationNamed(v, "supplied").Source).To(Equal("kind:supplier"))
-		Expect(expectationNamed(v, "in-austria").Source).To(BeEmpty(), "a has names no sources")
+		Expect(expectationNamed(view, "hub-02-de").Source).To(Equal("expect:hub-02-de"))
+		Expect(expectationNamed(view, "one-hub").Source).To(Equal("kind:hub"))
+		Expect(expectationNamed(view, "supplied").Source).To(Equal("kind:supplier"))
+		Expect(expectationNamed(view, "in-austria").Source).To(BeEmpty(), "a has names no sources")
 	})
 
 	It("links an expectation to the matrix it shares with another naming the same set", func() {
-		v, _ := drawExpectations(`version: 1
+		view, _ := drawExpectations(`version: 1
 expect:
   - name: first
     for: {role: store}
@@ -372,12 +372,12 @@ expect:
     for: {role: store, where: {address.country: AT}}
     reachableFrom: {facilities: [HUB-02], atLeast: 1}
 `)
-		Expect(expectationNamed(v, "second").Source).To(Equal("expect:first"))
+		Expect(expectationNamed(view, "second").Source).To(Equal("expect:first"))
 	})
 
 	It("links a custom role's expectation to the role's matrix, and a store role's to none", func() {
-		w := europe().attrs("BER-01", `{"kind":"webshop"}`)
-		lf, err := parse(`version: 1
+		fixture := europe().attrs("BER-01", `{"kind":"webshop"}`)
+		loaded, err := parse(`version: 1
 roles:
   webshop: {where: {customAttributes.kind: webshop}}
 expect:
@@ -389,35 +389,35 @@ expect:
     reachableFrom: {role: store, atLeast: 1}
 `)
 		Expect(err).NotTo(HaveOccurred())
-		v := network.New(&w.s).View(lf.Settings(today), network.ViewOptions{})
+		view := network.New(&fixture.s).View(loaded.Settings(today), network.ViewOptions{})
 
-		Expect(expectationNamed(v, "shop").Source).To(Equal("role:webshop"))
-		Expect(expectationNamed(v, "peers").Source).To(BeEmpty())
+		Expect(expectationNamed(view, "shop").Source).To(Equal("role:webshop"))
+		Expect(expectationNamed(view, "peers").Source).To(BeEmpty())
 	})
 
 	It("lists the expectations a base file holds, before the ones the file appends", func() {
 		dir := layered(map[string]string{"base.yaml": sharedBase,
 			"tenant.yaml": "version: 1\nextends: base.yaml\nexpectAppend:\n  - name: local\n    for: {role: store}\n    reachableFrom: {role: hub, atLeast: 2}\n"})
-		lf, err := network.ReadConfig(filepath.Join(dir, "tenant.yaml"))
+		loaded, err := network.ReadConfig(filepath.Join(dir, "tenant.yaml"))
 		Expect(err).NotTo(HaveOccurred())
-		w := europe()
-		cfg := lf.Settings(today)
-		v := network.New(&w.s).View(cfg, network.ViewOptions{})
-		r := network.New(&w.s).Check(cfg)
+		fixture := europe()
+		config := loaded.Settings(today)
+		view := network.New(&fixture.s).View(config, network.ViewOptions{})
+		report := network.New(&fixture.s).Check(config)
 
-		Expect(v.Expectations).To(HaveLen(2))
-		Expect(v.Expectations[0].Name).To(Equal("reached"))
-		Expect(v.Expectations[1].Name).To(Equal("local"))
-		for _, e := range v.Expectations {
-			Expect(e.Fails).To(Equal(len(subjectsOf(r.Findings, e.Name))), e.Name)
+		Expect(view.Expectations).To(HaveLen(2))
+		Expect(view.Expectations[0].Name).To(Equal("reached"))
+		Expect(view.Expectations[1].Name).To(Equal("local"))
+		for _, expectation := range view.Expectations {
+			Expect(expectation.Fails).To(Equal(len(subjectsOf(report.Findings, expectation.Name))), expectation.Name)
 		}
 	})
 
 	It("leaves the list out of the JSON when the config has no expectations", func() {
-		b, err := json.Marshal(europe().view())
+		encoded, err := json.Marshal(europe().view())
 		Expect(err).NotTo(HaveOccurred())
 		var top map[string]json.RawMessage
-		Expect(json.Unmarshal(b, &top)).To(Succeed())
+		Expect(json.Unmarshal(encoded, &top)).To(Succeed())
 
 		Expect(top).NotTo(HaveKey("expectations"))
 	})

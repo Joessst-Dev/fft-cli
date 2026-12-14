@@ -26,8 +26,8 @@ var _ = Describe("the page's quoting of a typed id", func() {
 		}
 		script, err := os.ReadFile("report/report.js")
 		Expect(err).NotTo(HaveOccurred())
-		fn := quoteSource.FindSubmatch(script)
-		Expect(fn).NotTo(BeNil(), "report.js has lost its BEGIN/END shellQuote markers")
+		quoted := quoteSource.FindSubmatch(script)
+		Expect(quoted).NotTo(BeNil(), "report.js has lost its BEGIN/END shellQuote markers")
 
 		values := []string{
 			"BER-01", "", "BER-01;$(id)", "same day", "BER-'01", `a\b`, "\u2018x\u2019", "x\u201ay", "x\u201by",
@@ -36,10 +36,10 @@ var _ = Describe("the page's quoting of a typed id", func() {
 			"\u202eevil", "a\u2066b", "zero\u200bwidth", "soft\u00adhyphen", "ü", "日本", "emoji 🚚",
 			"SUPPLIER-1234", "urn:fft:facility:tenantFacilityId:BER-01", "a=b", "$HOME", "`id`", "!x",
 		}
-		in, err := json.Marshal(values)
+		input, err := json.Marshal(values)
 		Expect(err).NotTo(HaveOccurred())
-		run := string(fn[1]) + "process.stdout.write(JSON.stringify(JSON.parse(process.argv[1]).map(shellQuote)));"
-		out, err := exec.Command(node, "-e", run, string(in)).Output()
+		run := string(quoted[1]) + "process.stdout.write(JSON.stringify(JSON.parse(process.argv[1]).map(shellQuote)));"
+		out, err := exec.Command(node, "-e", run, string(input)).Output()
 		Expect(err).NotTo(HaveOccurred())
 
 		var got []struct {
@@ -48,10 +48,10 @@ var _ = Describe("the page's quoting of a typed id", func() {
 		}
 		Expect(json.Unmarshal(out, &got)).To(Succeed())
 		Expect(got).To(HaveLen(len(values)))
-		for k, v := range values {
-			want, portable := shellquote.Quote(v)
-			Expect(got[k].Quoted).To(Equal(want), "the spelling of %q", v)
-			Expect(got[k].Portable).To(Equal(portable), "whether %q is portable", v)
+		for i, value := range values {
+			want, portable := shellquote.Quote(value)
+			Expect(got[i].Quoted).To(Equal(want), "the spelling of %q", value)
+			Expect(got[i].Portable).To(Equal(portable), "whether %q is portable", value)
 		}
 	})
 })

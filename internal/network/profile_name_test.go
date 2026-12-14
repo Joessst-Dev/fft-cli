@@ -12,43 +12,43 @@ import (
 var _ = Describe("a declared profile with a name", func() {
 	declared := func(text string) []network.DeclaredProfile {
 		GinkgoHelper()
-		lf, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n" + text)
+		loaded, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n" + text)
 		Expect(err).NotTo(HaveOccurred())
-		return lf.Profiles.Declared
+		return loaded.Profiles.Declared
 	}
 
 	It("reads the name beside the structured form's other keys", func() {
-		d := declared("    - name: Hazmat restock\n      tags: {orderType: restock}\n      categories: [HAZMAT]\n")
+		profiles := declared("    - name: Hazmat restock\n      tags: {orderType: restock}\n      categories: [HAZMAT]\n")
 
-		Expect(d).To(HaveLen(1))
-		Expect(d[0].Name).To(HaveValue(Equal("Hazmat restock")))
-		Expect(d[0].Tags).To(Equal(map[string]string{"orderType": "restock"}))
-		Expect(d[0].Categories).To(Equal([]string{"HAZMAT"}))
+		Expect(profiles).To(HaveLen(1))
+		Expect(profiles[0].Name).To(HaveValue(Equal("Hazmat restock")))
+		Expect(profiles[0].Tags).To(Equal(map[string]string{"orderType": "restock"}))
+		Expect(profiles[0].Categories).To(Equal([]string{"HAZMAT"}))
 	})
 
 	It("carries the name as the profile's alias, and leaves the profile string as it was", func() {
-		p := declared("    - name: Restock\n      tags: {orderType: restock}\n")[0].Profile()
+		orderProfile := declared("    - name: Restock\n      tags: {orderType: restock}\n")[0].Profile()
 
-		Expect(p.Alias).To(Equal("Restock"))
-		Expect(p.String()).To(Equal("orderType=restock"), "findings and suppressions name the profile by this")
-		Expect(p.TagKey()).To(Equal("orderType=restock"))
+		Expect(orderProfile.Alias).To(Equal("Restock"))
+		Expect(orderProfile.String()).To(Equal("orderType=restock"), "findings and suppressions name the profile by this")
+		Expect(orderProfile.TagKey()).To(Equal("orderType=restock"))
 	})
 
 	It("names a profile without tags when it is given an empty tag map", func() {
-		p := declared("    - {name: Anything, tags: {}}\n")[0].Profile()
+		orderProfile := declared("    - {name: Anything, tags: {}}\n")[0].Profile()
 
-		Expect(p.Alias).To(Equal("Anything"))
-		Expect(p.String()).To(Equal("(no tags)"))
+		Expect(orderProfile.Alias).To(Equal("Anything"))
+		Expect(orderProfile.String()).To(Equal("(no tags)"))
 	})
 
 	// The shape rule must not change what a plain-form file already means.
 	DescribeTable("reads a plain map whose tag is named name",
 		func(entry string, want map[string]string) {
-			d := declared("    - " + entry + "\n")
+			profiles := declared("    - " + entry + "\n")
 
-			Expect(d[0].Name).To(BeNil())
-			Expect(d[0].Tags).To(Equal(want))
-			Expect(d[0].Profile().Alias).To(BeEmpty())
+			Expect(profiles[0].Name).To(BeNil())
+			Expect(profiles[0].Tags).To(Equal(want))
+			Expect(profiles[0].Profile().Alias).To(BeEmpty())
 		},
 		Entry("alone", "{name: express}", map[string]string{"name": "express"}),
 		Entry("next to another tag", "{name: express, orderType: restock}",
@@ -57,14 +57,14 @@ var _ = Describe("a declared profile with a name", func() {
 
 	DescribeTable("round-trips through JSON in the form it was written",
 		func(text string) {
-			d := declared(text)
+			profiles := declared(text)
 
-			b, err := json.Marshal(d)
+			encoded, err := json.Marshal(profiles)
 			Expect(err).NotTo(HaveOccurred())
 			var back []network.DeclaredProfile
-			Expect(json.Unmarshal(b, &back)).To(Succeed())
+			Expect(json.Unmarshal(encoded, &back)).To(Succeed())
 
-			Expect(back).To(Equal(d))
+			Expect(back).To(Equal(profiles))
 		},
 		Entry("named", "    - name: Restock DE\n      tags: {orderType: restock}\n      recipient: {country: DE}\n"),
 		Entry("named, with only categories", "    - {name: Hazmat, categories: [HAZMAT]}\n"),
@@ -73,10 +73,10 @@ var _ = Describe("a declared profile with a name", func() {
 	)
 
 	It("writes the name into the structured form", func() {
-		b, err := json.Marshal(declared("    - {name: Restock, tags: {orderType: restock}}\n"))
+		encoded, err := json.Marshal(declared("    - {name: Restock, tags: {orderType: restock}}\n"))
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(string(b)).To(Equal(`[{"name":"Restock","tags":{"orderType":"restock"}}]`))
+		Expect(string(encoded)).To(Equal(`[{"name":"Restock","tags":{"orderType":"restock"}}]`))
 	})
 
 	DescribeTable("is refused when the name cannot label a column",
@@ -100,25 +100,25 @@ var _ = Describe("a declared profile with a name", func() {
 	)
 
 	It("shows the name in the report's column and keeps the profile string beside it", func() {
-		w := crossDock(in(network.ContextTag, "restock"))
-		lf, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n" +
+		fixture := crossDock(in(network.ContextTag, "restock"))
+		loaded, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n" +
 			"    - {name: Restock, tags: {orderType: restock}}\n    - {orderType: sale}\n")
 		Expect(err).NotTo(HaveOccurred())
 
-		v := network.New(&w.s).View(lf.Settings(today), network.ViewOptions{})
+		view := network.New(&fixture.s).View(loaded.Settings(today), network.ViewOptions{})
 
-		Expect(v.Profiles).To(HaveLen(2))
-		Expect(v.Profiles[0].Alias).To(Equal("Restock"))
-		Expect(v.Profiles[0].Name).To(Equal("orderType=restock"))
-		Expect(v.Profiles[1].Alias).To(BeEmpty())
-		Expect(v.Profiles[1].Name).To(Equal("orderType=sale"))
+		Expect(view.Profiles).To(HaveLen(2))
+		Expect(view.Profiles[0].Alias).To(Equal("Restock"))
+		Expect(view.Profiles[0].Name).To(Equal("orderType=restock"))
+		Expect(view.Profiles[1].Alias).To(BeEmpty())
+		Expect(view.Profiles[1].Name).To(Equal("orderType=sale"))
 	})
 
 	It("does not change which findings a check reports, nor how they name the profile", func() {
-		w := crossDock(in(network.ContextTag, "restock"))
+		fixture := crossDock(in(network.ContextTag, "restock"))
 
-		named := checkDeclared(w, "    - {name: Sale, tags: {orderType: sale}}\n", network.RuleNoSource)
-		plain := checkDeclared(w, "    - {orderType: sale}\n", network.RuleNoSource)
+		named := checkDeclared(fixture, "    - {name: Sale, tags: {orderType: sale}}\n", network.RuleNoSource)
+		plain := checkDeclared(fixture, "    - {orderType: sale}\n", network.RuleNoSource)
 
 		Expect(named.Findings).To(Equal(plain.Findings))
 		Expect(named.Findings).NotTo(BeEmpty())

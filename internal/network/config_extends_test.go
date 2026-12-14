@@ -55,17 +55,17 @@ func readChild(child string) (*network.LoadedFile, error) {
 
 // asJSON is a file's content, for comparing two files whatever form each was
 // read from.
-func asJSON(f network.File) string {
+func asJSON(file network.File) string {
 	GinkgoHelper()
-	b, err := json.Marshal(f)
+	encoded, err := json.Marshal(file)
 	Expect(err).NotTo(HaveOccurred())
-	return string(b)
+	return string(encoded)
 }
 
-func expectNames(lf *network.LoadedFile) []string {
+func expectNames(loaded *network.LoadedFile) []string {
 	var out []string
-	for _, e := range lf.Expect {
-		out = append(out, e.Name)
+	for _, expectation := range loaded.Expect {
+		out = append(out, expectation.Name)
 	}
 	return out
 }
@@ -75,68 +75,70 @@ var _ = Describe("a config file that extends a base", func() {
 		base, err := parse(sharedBase)
 		Expect(err).NotTo(HaveOccurred())
 
-		lf, err := readChild("")
+		loaded, err := readChild("")
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(asJSON(lf.File)).To(Equal(asJSON(base.File)))
-		Expect(lf.Base).To(HaveSuffix("base.yaml"))
+		Expect(asJSON(loaded.File)).To(Equal(asJSON(base.File)))
+		Expect(loaded.Base).To(HaveSuffix("base.yaml"))
 	})
 
 	DescribeTable("merges with the base key by key",
 		func(child string, check func(*network.LoadedFile)) {
-			lf, err := readChild(child)
+			loaded, err := readChild(child)
 
 			Expect(err).NotTo(HaveOccurred())
-			check(lf)
+			check(loaded)
 		},
 		Entry("a role it writes replaces the base's whole, and the others stay",
 			"roles:\n  hub: {outDegree: relative}\n",
-			func(lf *network.LoadedFile) {
-				Expect(lf.Roles.Hub.Facilities).To(BeEmpty())
-				Expect(lf.Roles.Hub.OutDegree).To(Equal(network.OutDegreeRelative))
-				Expect(lf.Roles.Store.Type).To(Equal(network.TypeManaged))
+			func(loaded *network.LoadedFile) {
+				Expect(loaded.Roles.Hub.Facilities).To(BeEmpty())
+				Expect(loaded.Roles.Hub.OutDegree).To(Equal(network.OutDegreeRelative))
+				Expect(loaded.Roles.Store.Type).To(Equal(network.TypeManaged))
 			}),
 		Entry("a custom role is added beside the base's roles",
 			"roles:\n  webshop: {facilities: [WEB-01]}\n",
-			func(lf *network.LoadedFile) {
-				Expect(lf.Roles.Hub.Facilities).To(Equal([]string{"HUB-01"}))
-				Expect(lf.Roles.Custom).To(HaveKey("webshop"))
+			func(loaded *network.LoadedFile) {
+				Expect(loaded.Roles.Hub.Facilities).To(Equal([]string{"HUB-01"}))
+				Expect(loaded.Roles.Custom).To(HaveKey("webshop"))
 			}),
 		Entry("peers merge setting by setting",
 			"peers: {share: 0.8}\n",
-			func(lf *network.LoadedFile) {
-				Expect(lf.Peers.By).To(Equal("address.country"))
-				Expect(*lf.Peers.MinSize).To(Equal(3))
-				Expect(*lf.Peers.Share).To(Equal(0.8))
+			func(loaded *network.LoadedFile) {
+				Expect(loaded.Peers.By).To(Equal("address.country"))
+				Expect(*loaded.Peers.MinSize).To(Equal(3))
+				Expect(*loaded.Peers.Share).To(Equal(0.8))
 			}),
 		Entry("profiles.declared replaces the base's list and keeps its from",
 			"profiles:\n  declared: [{orderType: transfer}]\n",
-			func(lf *network.LoadedFile) {
-				Expect(lf.Profiles.From).To(Equal(network.ProfilesDeclared))
-				Expect(lf.Profiles.Declared).To(HaveLen(1))
-				Expect(lf.Profiles.Declared[0].Tags).To(Equal(map[string]string{"orderType": "transfer"}))
+			func(loaded *network.LoadedFile) {
+				Expect(loaded.Profiles.From).To(Equal(network.ProfilesDeclared))
+				Expect(loaded.Profiles.Declared).To(HaveLen(1))
+				Expect(loaded.Profiles.Declared[0].Tags).To(Equal(map[string]string{"orderType": "transfer"}))
 			}),
 		Entry("rules replaces the base's list",
 			"rules: [offline-ref]\n",
-			func(lf *network.LoadedFile) { Expect(lf.Rules).To(Equal([]string{"offline-ref"})) }),
+			func(loaded *network.LoadedFile) { Expect(loaded.Rules).To(Equal([]string{"offline-ref"})) }),
 		Entry("expect replaces the base's list",
 			"expect:\n  - {name: one-day, for: {role: store}, reachableFrom: {role: hub, atLeast: 1, maxTransitDays: 1}}\n",
-			func(lf *network.LoadedFile) { Expect(expectNames(lf)).To(Equal([]string{"one-day"})) }),
+			func(loaded *network.LoadedFile) { Expect(expectNames(loaded)).To(Equal([]string{"one-day"})) }),
 		Entry("expectAppend adds to the base's list, after it",
 			"expectAppend:\n  - {name: one-day, for: {role: store}, reachableFrom: {role: hub, atLeast: 1, maxTransitDays: 1}}\n",
-			func(lf *network.LoadedFile) { Expect(expectNames(lf)).To(Equal([]string{"reached", "one-day"})) }),
+			func(loaded *network.LoadedFile) {
+				Expect(expectNames(loaded)).To(Equal([]string{"reached", "one-day"}))
+			}),
 		Entry("suppressAppend adds to the base's list, after it",
 			"suppressAppend:\n  - {rule: no-source, facility: BER-12, reason: r, until: 2027-02-01}\n",
-			func(lf *network.LoadedFile) {
-				Expect(lf.Suppress).To(HaveLen(2))
-				Expect(lf.Suppress[1].Facility).To(Equal("BER-12"))
+			func(loaded *network.LoadedFile) {
+				Expect(loaded.Suppress).To(HaveLen(2))
+				Expect(loaded.Suppress[1].Facility).To(Equal("BER-12"))
 			}),
 		Entry("an explicit null removes the base's value",
 			"offline: null\nroles:\n  store: null\n",
-			func(lf *network.LoadedFile) {
-				Expect(lf.Offline).To(BeNil())
-				Expect(lf.Roles.Store).To(BeNil())
-				Expect(lf.Roles.Hub).NotTo(BeNil())
+			func(loaded *network.LoadedFile) {
+				Expect(loaded.Offline).To(BeNil())
+				Expect(loaded.Roles.Store).To(BeNil())
+				Expect(loaded.Roles.Hub).NotTo(BeNil())
 			}),
 	)
 
@@ -146,10 +148,10 @@ var _ = Describe("a config file that extends a base", func() {
 			"tenant.yaml": "version: 1\nextends: base.yaml\nsuppressAppend:\n  - {rule: no-source, facility: BER-12, reason: r, until: 2027-02-01}\n",
 		})
 
-		lf, err := network.ReadConfig(filepath.Join(dir, "tenant.yaml"))
+		loaded, err := network.ReadConfig(filepath.Join(dir, "tenant.yaml"))
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(lf.Suppress).To(HaveLen(1))
+		Expect(loaded.Suppress).To(HaveLen(1))
 	})
 
 	It("finds the base relative to the file, not to where fft runs", func() {
@@ -158,10 +160,10 @@ var _ = Describe("a config file that extends a base", func() {
 			"tenants/tenant.yaml": "version: 1\nextends: ../shared/base.yaml\n",
 		})
 
-		lf, err := network.ReadConfig(filepath.Join(dir, "tenants", "tenant.yaml"))
+		loaded, err := network.ReadConfig(filepath.Join(dir, "tenants", "tenant.yaml"))
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(expectNames(lf)).To(Equal([]string{"reached"}))
+		Expect(expectNames(loaded)).To(Equal([]string{"reached"}))
 	})
 
 	Describe("a problem found after the merge", func() {
@@ -191,14 +193,14 @@ var _ = Describe("a config file that extends a base", func() {
 		})
 
 		It("names the base when a snapshot finds what it pins is not there", func() {
-			lf, err := readChild("")
+			loaded, err := readChild("")
 			Expect(err).NotTo(HaveOccurred())
-			n := network.New(&newWorld().hub("HUB-02").stores("BER", "DE", 3).s)
+			graph := network.New(&newWorld().hub("HUB-02").stores("BER", "DE", 3).s)
 
-			got := lf.Unmatched(n)
+			got := loaded.Unmatched(graph)
 
 			Expect(got).To(ContainElement(And(
-				HaveField("File", lf.Base),
+				HaveField("File", loaded.Base),
 				HaveField("Path", "roles.hub.facilities[0]"),
 				HaveField("Line", 4))))
 		})
@@ -314,10 +316,10 @@ var _ = Describe("a config file that extends a base", func() {
 		It("is read when it points at a config file", func() {
 			dir := linked("real.yaml")
 
-			lf, err := network.ReadConfig(filepath.Join(dir, "tenant.yaml"))
+			loaded, err := network.ReadConfig(filepath.Join(dir, "tenant.yaml"))
 
 			Expect(err).NotTo(HaveOccurred())
-			Expect(expectNames(lf)).To(Equal([]string{"reached"}))
+			Expect(expectNames(loaded)).To(Equal([]string{"reached"}))
 		})
 	})
 
@@ -359,17 +361,17 @@ var _ = Describe("a config file that extends a base", func() {
 	})
 
 	It("writes itself as YAML that reads back as the same config", func() {
-		lf, err := readChild("roles:\n  hub: {outDegree: relative}\nexpectAppend:\n" +
+		loaded, err := readChild("roles:\n  hub: {outDegree: relative}\nexpectAppend:\n" +
 			"  - {name: one-day, for: {role: store}, profiles: [{tags: {}, categories: [{tenantCategoryId: dangerous-goods}]}], " +
 			"reachableFrom: {role: hub, atLeast: 1, maxTransitDays: 1}}\n")
 		Expect(err).NotTo(HaveOccurred())
 
 		var out strings.Builder
-		Expect(lf.WriteYAML(&out)).To(Succeed())
+		Expect(loaded.WriteYAML(&out)).To(Succeed())
 
 		back, err := parse(out.String())
 		Expect(err).NotTo(HaveOccurred(), out.String())
-		Expect(asJSON(back.File)).To(Equal(asJSON(lf.File)))
+		Expect(asJSON(back.File)).To(Equal(asJSON(loaded.File)))
 		Expect(schemaValidates(out.String())).To(Succeed())
 	})
 })

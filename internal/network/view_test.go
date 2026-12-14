@@ -23,103 +23,103 @@ import (
 // BER-11, always. So a bulky order leaves BER-11 without a hub, which the check
 // reports, and nothing else lacks one.
 func europe() *world {
-	w := newWorld().hub("HUB-01").hub("HUB-02").supplier("SUP-01").
+	fixture := newWorld().hub("HUB-01").hub("HUB-02").supplier("SUP-01").
 		stores("BER", "DE", 11).stores("VIE", "AT", 10).
 		edge("h1", "HUB-01", network.Target{Type: network.TypeManaged}, not(network.ContextTag, "bulky")).
 		edge("h2", "HUB-02", except(network.TypeManaged, "BER-11")).
 		edge("s1", "SUP-01", network.Target{Type: network.TypeManaged}).
 		edge("st", "BER-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-02")})
-	w.s.OrderProfiles = []network.OrderProfile{
+	fixture.s.OrderProfiles = []network.OrderProfile{
 		{Tags: []network.TagValue{{ID: "orderType", Value: "standard"}}, Orders: 3},
 		{Tags: []network.TagValue{{ID: "orderType", Value: "bulky"}}, Orders: 2},
 	}
-	return w
+	return fixture
 }
 
 func (w *world) view() network.View {
 	return network.New(&w.s).View(network.DefaultConfig(), network.ViewOptions{FFTVersion: "1.2.3"})
 }
 
-func matrixOf(v network.View, kind network.Kind) network.CoverageMatrix {
+func matrixOf(view network.View, kind network.Kind) network.CoverageMatrix {
 	GinkgoHelper()
-	for _, m := range v.Coverage {
-		if m.Kind == kind {
-			return m
+	for _, matrix := range view.Coverage {
+		if matrix.Kind == kind {
+			return matrix
 		}
 	}
 	Fail("no " + string(kind) + " matrix")
 	return network.CoverageMatrix{}
 }
 
-func render(v network.View) string {
+func render(view network.View) string {
 	GinkgoHelper()
-	b, err := network.RenderReport(v)
+	page, err := network.RenderReport(view)
 	Expect(err).NotTo(HaveOccurred())
-	return string(b)
+	return string(page)
 }
 
 var viewData = regexp.MustCompile(`(?s)<script type="application/json" id="view">(.*?)</script>`)
 
 var _ = Describe("a network's view", func() {
 	It("lays the groups out as rows and the kinds of order as columns, in the check's order", func() {
-		v := europe().view()
+		view := europe().view()
 
-		Expect(v.Peers).To(Equal([]network.ViewPeer{{Key: "DE", Size: 11}, {Key: "AT", Size: 10}}))
-		Expect(v.Profiles).To(HaveLen(2))
-		Expect(v.Profiles[0].Name).To(Equal("(no tags)"))
-		Expect(v.Profiles[0].Orders).To(Equal(3))
-		Expect(v.Profiles[1].Name).To(Equal("orderType=bulky"))
-		Expect(v.Profiles[1].Tags).To(Equal([]network.TagValue{{ID: "orderType", Value: "bulky"}}))
+		Expect(view.Peers).To(Equal([]network.ViewPeer{{Key: "DE", Size: 11}, {Key: "AT", Size: 10}}))
+		Expect(view.Profiles).To(HaveLen(2))
+		Expect(view.Profiles[0].Name).To(Equal("(no tags)"))
+		Expect(view.Profiles[0].Orders).To(Equal(3))
+		Expect(view.Profiles[1].Name).To(Equal("orderType=bulky"))
+		Expect(view.Profiles[1].Tags).To(Equal([]network.TagValue{{ID: "orderType", Value: "bulky"}}))
 	})
 
 	It("counts, per group and kind of order, the stores a kind of source reaches, naming the rest", func() {
-		v := europe().view()
-		hub := matrixOf(v, network.KindHub)
+		view := europe().view()
+		hub := matrixOf(view, network.KindHub)
 
 		Expect(hub.Cells[0][0]).To(Equal(network.Cell{Have: 11}))
 		Expect(hub.Cells[0][1]).To(Equal(network.Cell{Have: 10, Missing: []string{"BER-11"}, Flagged: 1,
 			FlaggedBy: map[string]int{network.RulePeerCoverage: 1}}))
 		Expect(hub.Cells[1][1]).To(Equal(network.Cell{Have: 10}))
-		Expect(v.Facilities).To(HaveKeyWithValue("BER-11", network.ViewFacility{
+		Expect(view.Facilities).To(HaveKeyWithValue("BER-11", network.ViewFacility{
 			Type: network.TypeManaged, Status: network.StatusOnline, Country: "DE",
 			Rules: []string{network.RulePeerCoverage}, ReachArg: "BER-11"}))
 	})
 
 	It("has a column for any source at all, which the supplier fills here", func() {
-		v := europe().view()
+		view := europe().view()
 
-		Expect(v.Coverage).To(HaveLen(5), "the kinds', then one per hub")
-		Expect(v.Coverage[2].Kind).To(Equal(network.KindAny))
-		Expect(v.Coverage[2].Cells[0][1]).To(Equal(network.Cell{Have: 11}))
+		Expect(view.Coverage).To(HaveLen(5), "the kinds', then one per hub")
+		Expect(view.Coverage[2].Kind).To(Equal(network.KindAny))
+		Expect(view.Coverage[2].Cells[0][1]).To(Equal(network.Cell{Have: 11}))
 	})
 
 	It("agrees with the check: each group's worst cell is the coverage the check reports", func() {
-		w := europe()
-		r := network.New(&w.s).Check(network.DefaultConfig())
-		v := w.view()
+		fixture := europe()
+		report := network.New(&fixture.s).Check(network.DefaultConfig())
+		view := fixture.view()
 
-		Expect(r.Coverage).NotTo(BeEmpty())
-		for _, c := range r.Coverage {
-			m := matrixOf(v, c.Kind)
-			gi := -1
-			for i, p := range v.Peers {
-				if p.Key == c.Group {
-					gi = i
+		Expect(report.Coverage).NotTo(BeEmpty())
+		for _, coverage := range report.Coverage {
+			matrix := matrixOf(view, coverage.Kind)
+			groupIndex := -1
+			for i, peer := range view.Peers {
+				if peer.Key == coverage.Group {
+					groupIndex = i
 				}
 			}
-			Expect(gi).NotTo(Equal(-1), c.Group)
-			worst := c.Size
-			for _, cell := range m.Cells[gi] {
+			Expect(groupIndex).NotTo(Equal(-1), coverage.Group)
+			worst := coverage.Size
+			for _, cell := range matrix.Cells[groupIndex] {
 				worst = min(worst, cell.Have)
 			}
-			Expect(worst).To(Equal(c.Have), "%s %s", c.Kind, c.Group)
+			Expect(worst).To(Equal(coverage.Have), "%s %s", coverage.Kind, coverage.Group)
 		}
 	})
 
 	It("names at most MaxMissing stores in a cell and counts the rest", func() {
-		w := newWorld().stores("PAR", "FR", network.MaxMissing+5)
-		v := w.view()
-		cell := matrixOf(v, network.KindAny).Cells[0][0]
+		fixture := newWorld().stores("PAR", "FR", network.MaxMissing+5)
+		view := fixture.view()
+		cell := matrixOf(view, network.KindAny).Cells[0][0]
 
 		Expect(cell.Have).To(BeZero())
 		Expect(cell.Missing).To(HaveLen(network.MaxMissing))
@@ -128,39 +128,39 @@ var _ = Describe("a network's view", func() {
 	})
 
 	It("counts the findings by rule, and the suppressed ones", func() {
-		v := europe().view()
+		view := europe().view()
 
-		Expect(v.Findings).To(Equal(map[string]int{network.RulePeerCoverage: 1}))
-		Expect(v.Suppressed).To(BeZero())
+		Expect(view.Findings).To(Equal(map[string]int{network.RulePeerCoverage: 1}))
+		Expect(view.Suppressed).To(BeZero())
 	})
 
 	Context("when a config file decided part of it", func() {
 		It("names the file and its base, and counts the expectations and suppressions it ran with", func() {
-			w := europe()
-			cfg := network.DefaultConfig()
-			cfg.FromFile = true
-			cfg.Expect = []network.Expectation{{Name: "one"}, {Name: "two"}}
-			cfg.Suppress = []network.Suppression{{Rule: network.RulePeerCoverage, Facility: "BER-11"}}
+			fixture := europe()
+			config := network.DefaultConfig()
+			config.FromFile = true
+			config.Expect = []network.Expectation{{Name: "one"}, {Name: "two"}}
+			config.Suppress = []network.Suppression{{Rule: network.RulePeerCoverage, Facility: "BER-11"}}
 
-			v := network.New(&w.s).View(cfg, network.ViewOptions{ConfigFile: "test.yaml", ConfigBase: "../base.yaml"})
+			view := network.New(&fixture.s).View(config, network.ViewOptions{ConfigFile: "test.yaml", ConfigBase: "../base.yaml"})
 
-			Expect(v.Decided.FromFile).To(BeTrue())
-			Expect(v.Decided.ConfigFile).To(Equal("test.yaml"))
-			Expect(v.Decided.ConfigBase).To(Equal("../base.yaml"))
-			Expect(v.Decided.Expectations).To(Equal(2))
-			Expect(v.Decided.Suppressions).To(Equal(1))
+			Expect(view.Decided.FromFile).To(BeTrue())
+			Expect(view.Decided.ConfigFile).To(Equal("test.yaml"))
+			Expect(view.Decided.ConfigBase).To(Equal("../base.yaml"))
+			Expect(view.Decided.Expectations).To(Equal(2))
+			Expect(view.Decided.Suppressions).To(Equal(1))
 		})
 	})
 
 	Context("when no config file did", func() {
 		It("names none, whatever the caller passed", func() {
-			w := europe()
+			fixture := europe()
 
-			v := network.New(&w.s).View(network.DefaultConfig(), network.ViewOptions{ConfigFile: "test.yaml"})
+			view := network.New(&fixture.s).View(network.DefaultConfig(), network.ViewOptions{ConfigFile: "test.yaml"})
 
-			Expect(v.Decided.FromFile).To(BeFalse())
-			Expect(v.Decided.ConfigFile).To(BeEmpty())
-			Expect(v.Decided.ConfigBase).To(BeEmpty())
+			Expect(view.Decided.FromFile).To(BeFalse())
+			Expect(view.Decided.ConfigFile).To(BeEmpty())
+			Expect(view.Decided.ConfigBase).To(BeEmpty())
 		})
 	})
 })
@@ -170,51 +170,51 @@ var _ = Describe("a network's view", func() {
 // decided once, in Go, and check, coverage and the report all ask it.
 var _ = Describe("where a view's kinds of order came from", func() {
 	declared := func() network.Config {
-		cfg := network.DefaultConfig()
-		cfg.Declared = []network.Profile{network.NewProfile([]network.TagValue{{ID: "orderType", Value: "bulky"}})}
-		return cfg
+		config := network.DefaultConfig()
+		config.Declared = []network.Profile{network.NewProfile([]network.TagValue{{ID: "orderType", Value: "bulky"}})}
+		return config
 	}
 
 	When("the config declares them, though the snapshot holds routed orders", func() {
 		It("names the config, and counts no routed orders", func() {
-			w := europe()
-			v := network.New(&w.s).View(declared(), network.ViewOptions{})
+			fixture := europe()
+			view := network.New(&fixture.s).View(declared(), network.ViewOptions{})
 
-			Expect(v.Decided.ProfilesFrom).To(Equal(network.ProfileOriginDeclared))
-			Expect(v.Decided.RoutedOrders).To(BeZero())
+			Expect(view.Decided.ProfilesFrom).To(Equal(network.ProfileOriginDeclared))
+			Expect(view.Decided.RoutedOrders).To(BeZero())
 		})
 	})
 
 	When("the snapshot holds routed orders", func() {
 		It("names the routed orders, and counts them", func() {
-			v := europe().view()
+			view := europe().view()
 
-			Expect(v.Decided.ProfilesFrom).To(Equal(network.ProfileOriginOrders))
-			Expect(v.Decided.RoutedOrders).To(Equal(5))
+			Expect(view.Decided.ProfilesFrom).To(Equal(network.ProfileOriginOrders))
+			Expect(view.Decided.RoutedOrders).To(Equal(5))
 		})
 	})
 
 	When("the snapshot holds no routed orders", func() {
 		It("names the connections' tags", func() {
-			w := europe()
-			w.s.OrderProfiles = nil
-			v := w.view()
+			fixture := europe()
+			fixture.s.OrderProfiles = nil
+			view := fixture.view()
 
-			Expect(v.Decided.ProfilesFrom).To(Equal(network.ProfileOriginConnections))
-			Expect(v.Decided.RoutedOrders).To(BeZero())
+			Expect(view.Decided.ProfilesFrom).To(Equal(network.ProfileOriginConnections))
+			Expect(view.Decided.RoutedOrders).To(BeZero())
 		})
 	})
 
 	DescribeTable("agrees with the check's own profiles",
-		func(cfg func() network.Config, orders []network.OrderProfile) {
-			w := europe()
-			w.s.OrderProfiles = orders
-			n := network.New(&w.s)
-			src, routed := network.ProfileOriginOf(cfg(), n.Check(cfg()).Profiles)
-			v := n.View(cfg(), network.ViewOptions{})
+		func(makeConfig func() network.Config, orders []network.OrderProfile) {
+			fixture := europe()
+			fixture.s.OrderProfiles = orders
+			graph := network.New(&fixture.s)
+			origin, routed := network.ProfileOriginOf(makeConfig(), graph.Check(makeConfig()).Profiles)
+			view := graph.View(makeConfig(), network.ViewOptions{})
 
-			Expect(v.Decided.ProfilesFrom).To(Equal(src))
-			Expect(v.Decided.RoutedOrders).To(Equal(routed))
+			Expect(view.Decided.ProfilesFrom).To(Equal(origin))
+			Expect(view.Decided.RoutedOrders).To(Equal(routed))
 		},
 		Entry("declared", declared, europe().s.OrderProfiles),
 		Entry("routed orders", network.DefaultConfig, europe().s.OrderProfiles),
@@ -245,34 +245,34 @@ var _ = Describe("the command a report offers to paste", func() {
 
 	// flagsOf is the columns of w's view when the config declares these kinds of
 	// order, by the column's name. BER-11 stays the store a bulky order misses.
-	flagsOf := func(w *world, values ...string) map[string]network.ViewProfile {
-		cfg := network.DefaultConfig()
-		cfg.Declared = []network.Profile{network.NewProfile([]network.TagValue{{ID: "orderType", Value: "bulky"}})}
-		for _, v := range values {
-			cfg.Declared = append(cfg.Declared, network.NewProfile([]network.TagValue{{ID: "orderType", Value: v}}))
+	flagsOf := func(fixture *world, values ...string) map[string]network.ViewProfile {
+		config := network.DefaultConfig()
+		config.Declared = []network.Profile{network.NewProfile([]network.TagValue{{ID: "orderType", Value: "bulky"}})}
+		for _, value := range values {
+			config.Declared = append(config.Declared, network.NewProfile([]network.TagValue{{ID: "orderType", Value: value}}))
 		}
 		byName := map[string]network.ViewProfile{}
-		for _, p := range network.New(&w.s).View(cfg, network.ViewOptions{}).Profiles {
-			byName[p.Name] = p
+		for _, viewProfile := range network.New(&fixture.s).View(config, network.ViewOptions{}).Profiles {
+			byName[viewProfile.Name] = viewProfile
 		}
 		return byName
 	}
 
 	hostileWorld := func() *world {
-		w := europe()
-		for i := range w.s.Facilities {
-			if w.s.Facilities[i].TenantFacilityID == "BER-11" {
-				w.s.Facilities[i].TenantFacilityID = hostileID
+		fixture := europe()
+		for i := range fixture.s.Facilities {
+			if fixture.s.Facilities[i].TenantFacilityID == "BER-11" {
+				fixture.s.Facilities[i].TenantFacilityID = hostileID
 			}
 		}
-		return w
+		return fixture
 	}
 
 	It("carries a tenant id quoted, so a shell reads it as one argument", func() {
-		v := hostileWorld().view()
+		view := hostileWorld().view()
 
-		Expect(v.Facilities).To(HaveKeyWithValue(hostileID, HaveField("ReachArg", "'BER-11;$(id)'")))
-		Expect(v.Facilities["HUB-01"].ReachArg).To(Equal("HUB-01"))
+		Expect(view.Facilities).To(HaveKeyWithValue(hostileID, HaveField("ReachArg", "'BER-11;$(id)'")))
+		Expect(view.Facilities["HUB-01"].ReachArg).To(Equal("HUB-01"))
 	})
 
 	It("carries a tag value with a space quoted, as one --tag argument", func() {
@@ -299,20 +299,20 @@ var _ = Describe("the command a report offers to paste", func() {
 
 var _ = Describe("a view's neighbourhoods", func() {
 	It("explains the facilities the findings name and the stores the cells list", func() {
-		v := europe().view()
+		view := europe().view()
 
 		// BER-11 for its finding, and every store HUB-01 alone misses for a bulky
 		// order, which its own matrix lists.
-		Expect(v.Neighbourhoods).To(HaveLen(21))
-		Expect(v.Neighbourhoods).To(HaveKey("BER-11"))
-		Expect(v.Omitted).To(BeZero())
+		Expect(view.Neighbourhoods).To(HaveLen(21))
+		Expect(view.Neighbourhoods).To(HaveKey("BER-11"))
+		Expect(view.Omitted).To(BeZero())
 	})
 
 	It("counts, for each kind of order, the connections into a facility by kind of source, result and reason", func() {
-		nb := europe().view().Neighbourhoods["BER-11"]
+		neighbourhood := europe().view().Neighbourhoods["BER-11"]
 
-		Expect(nb.Role).To(Equal(network.KindStore))
-		bulky := nb.Bundles(1)
+		Expect(neighbourhood.Role).To(Equal(network.KindStore))
+		bulky := neighbourhood.Bundles(1)
 		Expect(bulky).To(HaveLen(3))
 		Expect(bulky[0]).To(Equal(network.Bundle{Kind: network.KindSupplier, Result: network.ResultApplies,
 			Reason: "every context entry passes", Count: 1, Sources: []string{"SUP-01"}, SourceCount: 1}))
@@ -323,33 +323,33 @@ var _ = Describe("a view's neighbourhoods", func() {
 	})
 
 	It("adds up to what reach lists, row for row, for every facility and kind of order", func() {
-		w := europe()
-		n := network.New(&w.s)
-		cfg := network.DefaultConfig()
-		r := n.Check(cfg)
+		fixture := europe()
+		graph := network.New(&fixture.s)
+		config := network.DefaultConfig()
+		report := graph.Check(config)
 		all := []int{}
-		for i := range n.Len() {
+		for i := range graph.Len() {
 			all = append(all, i)
 		}
-		v := n.View(cfg, network.ViewOptions{Facilities: all, MaxFacilities: n.Len()})
+		view := graph.View(config, network.ViewOptions{Facilities: all, MaxFacilities: graph.Len()})
 
-		Expect(v.Neighbourhoods).To(HaveLen(n.Len()))
+		Expect(view.Neighbourhoods).To(HaveLen(graph.Len()))
 		type key struct {
 			kind           network.Kind
 			result, reason string
 		}
-		for i := range n.Len() {
-			label := n.Facility(i).Label()
-			for k, pc := range r.Profiles {
+		for i := range graph.Len() {
+			label := graph.Facility(i).Label()
+			for profileIndex, counted := range report.Profiles {
 				want := map[key]int{}
-				for _, row := range n.ReachTo(i, pc.Profile, r.Roles) {
+				for _, row := range graph.ReachTo(i, counted.Profile, report.Roles) {
 					want[key{row.Kind, row.Result, network.BundleReason(row.Reason)}]++
 				}
 				got := map[key]int{}
-				for _, b := range v.Neighbourhoods[label].Bundles(k) {
-					got[key{b.Kind, b.Result, b.Reason}] += b.Count
+				for _, bundle := range view.Neighbourhoods[label].Bundles(profileIndex) {
+					got[key{bundle.Kind, bundle.Result, bundle.Reason}] += bundle.Count
 				}
-				Expect(got).To(Equal(want), "%s for %s", label, pc.Profile)
+				Expect(got).To(Equal(want), "%s for %s", label, counted.Profile)
 			}
 		}
 	})
@@ -358,29 +358,29 @@ var _ = Describe("a view's neighbourhoods", func() {
 		// Every store sources a wildcard connection into every store, in two classes
 		// that differ only in the excluded facility, so each store is a member of
 		// both and the bundles must merge them without counting a source twice.
-		w := newWorld().hub("HUB-01").stores("BER", "DE", network.MaxBundleSources+5)
+		fixture := newWorld().hub("HUB-01").stores("BER", "DE", network.MaxBundleSources+5)
 		for i := 1; i <= network.MaxBundleSources+5; i++ {
-			src := fmt.Sprintf("BER-%02d", i)
-			w.edge("a-"+src, src, network.Target{Type: network.TypeManaged})
-			w.edge("b-"+src, src, except(network.TypeManaged, "BER-03"))
-			w.edge("h-"+src, "HUB-01", network.Target{Type: network.TypeManaged})
+			source := fmt.Sprintf("BER-%02d", i)
+			fixture.edge("a-"+source, source, network.Target{Type: network.TypeManaged})
+			fixture.edge("b-"+source, source, except(network.TypeManaged, "BER-03"))
+			fixture.edge("h-"+source, "HUB-01", network.Target{Type: network.TypeManaged})
 		}
-		for k := range w.s.Edges {
-			d := float64(k%7 + 2)
-			w.s.Edges[k].Transit = &network.Transit{Min: d, Max: d + 3}
+		for edgeIndex := range fixture.s.Edges {
+			transitDays := float64(edgeIndex%7 + 2)
+			fixture.s.Edges[edgeIndex].Transit = &network.Transit{Min: transitDays, Max: transitDays + 3}
 		}
 		// The first store alone is both the fastest and the slowest, so leaving it
 		// out must move both ends of the transit range.
-		w.s.Edges[0].Transit = &network.Transit{Min: 1, Max: 40}
+		fixture.s.Edges[0].Transit = &network.Transit{Min: 1, Max: 40}
 
-		n := network.New(&w.s)
-		cfg := network.DefaultConfig()
-		r := n.Check(cfg)
+		graph := network.New(&fixture.s)
+		config := network.DefaultConfig()
+		report := graph.Check(config)
 		all := []int{}
-		for i := range n.Len() {
+		for i := range graph.Len() {
 			all = append(all, i)
 		}
-		v := n.View(cfg, network.ViewOptions{Facilities: all, MaxFacilities: n.Len()})
+		view := graph.View(config, network.ViewOptions{Facilities: all, MaxFacilities: graph.Len()})
 
 		type key struct {
 			kind           network.Kind
@@ -391,38 +391,38 @@ var _ = Describe("a view's neighbourhoods", func() {
 			sources map[string]bool
 			transit *network.Transit
 		}
-		for i := range n.Len() {
-			label := n.Facility(i).Label()
-			for k, pc := range r.Profiles {
+		for i := range graph.Len() {
+			label := graph.Facility(i).Label()
+			for profileIndex, counted := range report.Profiles {
 				wanted := map[key]*want{}
-				for _, row := range n.ReachTo(i, pc.Profile, r.Roles) {
-					bk := key{row.Kind, row.Result, network.BundleReason(row.Reason)}
-					if wanted[bk] == nil {
-						wanted[bk] = &want{sources: map[string]bool{}}
+				for _, row := range graph.ReachTo(i, counted.Profile, report.Roles) {
+					bundleKey := key{row.Kind, row.Result, network.BundleReason(row.Reason)}
+					if wanted[bundleKey] == nil {
+						wanted[bundleKey] = &want{sources: map[string]bool{}}
 					}
-					wanted[bk].count++
-					wanted[bk].sources[row.Source] = true
-					if t := row.Transit; t != nil {
-						if wanted[bk].transit == nil {
-							wanted[bk].transit = &network.Transit{Min: t.Min, Max: t.Max}
+					wanted[bundleKey].count++
+					wanted[bundleKey].sources[row.Source] = true
+					if transit := row.Transit; transit != nil {
+						if wanted[bundleKey].transit == nil {
+							wanted[bundleKey].transit = &network.Transit{Min: transit.Min, Max: transit.Max}
 						}
-						wanted[bk].transit.Min = min(wanted[bk].transit.Min, t.Min)
-						wanted[bk].transit.Max = max(wanted[bk].transit.Max, t.Max)
+						wanted[bundleKey].transit.Min = min(wanted[bundleKey].transit.Min, transit.Min)
+						wanted[bundleKey].transit.Max = max(wanted[bundleKey].transit.Max, transit.Max)
 					}
 				}
-				bundles := v.Neighbourhoods[label].Bundles(k)
-				Expect(bundles).To(HaveLen(len(wanted)), "%s for %s", label, pc.Profile)
-				for _, b := range bundles {
-					w := wanted[key{b.Kind, b.Result, b.Reason}]
-					Expect(w).NotTo(BeNil(), "%s %+v", label, b)
-					Expect(b.Count).To(Equal(w.count), "%s %s", label, b.Reason)
-					Expect(b.SourceCount).To(Equal(len(w.sources)), "%s %s", label, b.Reason)
-					Expect(b.Sources).To(HaveLen(min(len(w.sources), network.MaxBundleSources)))
-					Expect(slices.IsSorted(b.Sources)).To(BeTrue(), "%s %s", label, b.Reason)
-					for _, s := range b.Sources {
-						Expect(w.sources).To(HaveKey(s), "%s %s", label, b.Reason)
+				bundles := view.Neighbourhoods[label].Bundles(profileIndex)
+				Expect(bundles).To(HaveLen(len(wanted)), "%s for %s", label, counted.Profile)
+				for _, bundle := range bundles {
+					expected := wanted[key{bundle.Kind, bundle.Result, bundle.Reason}]
+					Expect(expected).NotTo(BeNil(), "%s %+v", label, bundle)
+					Expect(bundle.Count).To(Equal(expected.count), "%s %s", label, bundle.Reason)
+					Expect(bundle.SourceCount).To(Equal(len(expected.sources)), "%s %s", label, bundle.Reason)
+					Expect(bundle.Sources).To(HaveLen(min(len(expected.sources), network.MaxBundleSources)))
+					Expect(slices.IsSorted(bundle.Sources)).To(BeTrue(), "%s %s", label, bundle.Reason)
+					for _, source := range bundle.Sources {
+						Expect(expected.sources).To(HaveKey(source), "%s %s", label, bundle.Reason)
 					}
-					Expect(b.Transit).To(Equal(w.transit), "%s %s", label, b.Reason)
+					Expect(bundle.Transit).To(Equal(expected.transit), "%s %s", label, bundle.Reason)
 				}
 			}
 		}
@@ -431,49 +431,49 @@ var _ = Describe("a view's neighbourhoods", func() {
 	It("carries a list of bundles once, however many kinds of order share it", func() {
 		// An express order reaches BER-01 one more way, and nothing else changes
 		// for it: Vienna's bundles for it are those of an order without tags.
-		w := europe().edge("x1", "HUB-02", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-01")},
+		fixture := europe().edge("x1", "HUB-02", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-01")},
 			in(network.ContextTag, "express"))
-		w.s.OrderProfiles = append(w.s.OrderProfiles,
+		fixture.s.OrderProfiles = append(fixture.s.OrderProfiles,
 			network.OrderProfile{Tags: []network.TagValue{{ID: "orderType", Value: "express"}}, Orders: 1})
-		n := network.New(&w.s)
-		vie, _ := n.Locate("VIE-01")
+		graph := network.New(&fixture.s)
+		vie, _ := graph.Locate("VIE-01")
 
-		v := n.View(network.DefaultConfig(), network.ViewOptions{Facilities: []int{vie}})
-		nb := v.Neighbourhoods["VIE-01"]
+		view := graph.View(network.DefaultConfig(), network.ViewOptions{Facilities: []int{vie}})
+		neighbourhood := view.Neighbourhoods["VIE-01"]
 
-		Expect(v.Profiles).To(HaveLen(3))
-		Expect(nb.Sets).To(HaveLen(2))
-		Expect(nb.Bundles(0)).To(Equal(nb.Bundles(2)))
-		Expect(nb.Bundles(1)).NotTo(Equal(nb.Bundles(0)))
+		Expect(view.Profiles).To(HaveLen(3))
+		Expect(neighbourhood.Sets).To(HaveLen(2))
+		Expect(neighbourhood.Bundles(0)).To(Equal(neighbourhood.Bundles(2)))
+		Expect(neighbourhood.Bundles(1)).NotTo(Equal(neighbourhood.Bundles(0)))
 	})
 
 	It("explains the facilities asked for first, and counts the ones the cap leaves out", func() {
-		w := europe()
-		n := network.New(&w.s)
-		vie, _ := n.Locate("VIE-01")
-		v := n.View(network.DefaultConfig(), network.ViewOptions{Facilities: []int{vie}, MaxFacilities: 1})
+		fixture := europe()
+		graph := network.New(&fixture.s)
+		vie, _ := graph.Locate("VIE-01")
+		view := graph.View(network.DefaultConfig(), network.ViewOptions{Facilities: []int{vie}, MaxFacilities: 1})
 
-		Expect(v.Neighbourhoods).To(HaveLen(1))
-		Expect(v.Neighbourhoods).To(HaveKey("VIE-01"))
-		Expect(v.Omitted).To(Equal(20), "BER-11 for its finding, and the other stores HUB-01's own matrix lists")
-		Expect(v.Facilities).To(HaveKey("VIE-01"))
+		Expect(view.Neighbourhoods).To(HaveLen(1))
+		Expect(view.Neighbourhoods).To(HaveKey("VIE-01"))
+		Expect(view.Omitted).To(Equal(20), "BER-11 for its finding, and the other stores HUB-01's own matrix lists")
+		Expect(view.Facilities).To(HaveKey("VIE-01"))
 	})
 
 	It("names at most MaxBundleSources sources in a bundle and counts them all", func() {
-		w := newWorld().hub("HUB-01").stores("BER", "DE", network.MaxBundleSources+5)
+		fixture := newWorld().hub("HUB-01").stores("BER", "DE", network.MaxBundleSources+5)
 		for i := 1; i <= network.MaxBundleSources+5; i++ {
-			w.edge(fmt.Sprintf("e%02d", i), fmt.Sprintf("BER-%02d", i), network.Target{Type: network.TypeManaged},
+			fixture.edge(fmt.Sprintf("e%02d", i), fmt.Sprintf("BER-%02d", i), network.Target{Type: network.TypeManaged},
 				in(network.ContextFacility, id("BER-01")))
 		}
-		n := network.New(&w.s)
-		target, _ := n.Locate("BER-02")
-		v := n.View(network.DefaultConfig(), network.ViewOptions{Facilities: []int{target}})
+		graph := network.New(&fixture.s)
+		target, _ := graph.Locate("BER-02")
+		view := graph.View(network.DefaultConfig(), network.ViewOptions{Facilities: []int{target}})
 
-		b := v.Neighbourhoods["BER-02"].Bundles(0)[0]
-		Expect(b.Reason).To(Equal("FACILITY does not list it"))
-		Expect(b.Count).To(Equal(network.MaxBundleSources + 4))
-		Expect(b.SourceCount).To(Equal(network.MaxBundleSources + 4))
-		Expect(b.Sources).To(HaveLen(network.MaxBundleSources))
+		bundle := view.Neighbourhoods["BER-02"].Bundles(0)[0]
+		Expect(bundle.Reason).To(Equal("FACILITY does not list it"))
+		Expect(bundle.Count).To(Equal(network.MaxBundleSources + 4))
+		Expect(bundle.SourceCount).To(Equal(network.MaxBundleSources + 4))
+		Expect(bundle.Sources).To(HaveLen(network.MaxBundleSources))
 	})
 })
 
@@ -505,8 +505,8 @@ var _ = Describe("a rendered report", func() {
 
 	It("allows exactly the script and the styles it carries", func() {
 		page := render(europe().view())
-		hash := func(s string) string {
-			sum := sha256.Sum256([]byte(s))
+		hash := func(text string) string {
+			sum := sha256.Sum256([]byte(text))
 			return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 		}
 		csp := html.UnescapeString(regexp.MustCompile(`Content-Security-Policy" content="([^"]*)"`).FindStringSubmatch(page)[1])
@@ -526,15 +526,15 @@ var _ = Describe("a rendered report", func() {
 		style := regexp.MustCompile(`(?s)<style>(.*?)</style>`).FindStringSubmatch(render(europe().view()))[1]
 		defined := map[string]bool{}
 		for _, block := range regexp.MustCompile(`(?s):root\s*\{([^}]*)\}`).FindAllStringSubmatch(style, -1) {
-			for _, m := range regexp.MustCompile(`(--[\w-]+)\s*:`).FindAllStringSubmatch(block[1], -1) {
-				defined[m[1]] = true
+			for _, match := range regexp.MustCompile(`(--[\w-]+)\s*:`).FindAllStringSubmatch(block[1], -1) {
+				defined[match[1]] = true
 			}
 		}
 		used := regexp.MustCompile(`var\((--[\w-]+)\)`).FindAllStringSubmatch(style, -1)
 
 		Expect(used).NotTo(BeEmpty())
-		for _, m := range used {
-			Expect(defined).To(HaveKey(m[1]), "%s is used but not set on :root", m[1])
+		for _, property := range used {
+			Expect(defined).To(HaveKey(property[1]), "%s is used but not set on :root", property[1])
 		}
 		Expect(style).To(MatchRegexp(`html, body \{[^}]*background: var\(--page\)`))
 	})
@@ -548,16 +548,16 @@ var _ = Describe("a rendered report", func() {
 		button := regexp.MustCompile(`table\.heat td button \{([^}]*)\}`).FindStringSubmatch(phone[1])
 		Expect(button).NotTo(BeNil())
 
-		px := func(prop string) int {
+		pixels := func(prop string) int {
 			GinkgoHelper()
-			m := regexp.MustCompile(`(?:^|[;\s])` + prop + `:\s*(\d+)px`).FindStringSubmatch(button[1])
-			Expect(m).NotTo(BeNil(), "no %s in %q", prop, button[1])
-			n, err := strconv.Atoi(m[1])
+			match := regexp.MustCompile(`(?:^|[;\s])` + prop + `:\s*(\d+)px`).FindStringSubmatch(button[1])
+			Expect(match).NotTo(BeNil(), "no %s in %q", prop, button[1])
+			value, err := strconv.Atoi(match[1])
 			Expect(err).NotTo(HaveOccurred())
-			return n
+			return value
 		}
-		Expect(px("min-width")).To(BeNumerically(">=", 44))
-		Expect(px("min-height")).To(BeNumerically(">=", 44))
+		Expect(pixels("min-width")).To(BeNumerically(">=", 44))
+		Expect(pixels("min-height")).To(BeNumerically(">=", 44))
 		Expect(button[1]).NotTo(MatchRegexp(`(?:^|[;\s])height:\s*\d+px`), "a fixed height clips a cell whose flag wraps")
 	})
 
@@ -574,81 +574,81 @@ var _ = Describe("a rendered report", func() {
 
 	It("carries the view as data, which a facility's name cannot break out of", func() {
 		const hostile = `</script><img src=x onerror=alert(1)><!--`
-		w := europe()
-		for i := range w.s.Facilities {
-			if w.s.Facilities[i].TenantFacilityID == "BER-11" {
-				w.s.Facilities[i].Name = hostile
+		fixture := europe()
+		for i := range fixture.s.Facilities {
+			if fixture.s.Facilities[i].TenantFacilityID == "BER-11" {
+				fixture.s.Facilities[i].Name = hostile
 			}
 		}
-		page := render(w.view())
+		page := render(fixture.view())
 
 		Expect(strings.Count(page, "</script>")).To(Equal(2), "only the page's own script elements close")
 		Expect(page).NotTo(ContainSubstring("<img"))
 		// Not a View: the page names a neighbourhood's sets by index.
-		var v struct {
+		var decoded struct {
 			Facilities map[string]network.ViewFacility `json:"facilities"`
 		}
-		Expect(json.Unmarshal([]byte(viewData.FindStringSubmatch(page)[1]), &v)).To(Succeed())
-		Expect(v.Facilities["BER-11"].Name).To(Equal(hostile))
+		Expect(json.Unmarshal([]byte(viewData.FindStringSubmatch(page)[1]), &decoded)).To(Succeed())
+		Expect(decoded.Facilities["BER-11"].Name).To(Equal(hostile))
 	})
 })
 
 var _ = Describe("a view's header", func() {
 	It("carries the time the snapshot was taken and the fft that took it, beside the fft drawing it", func() {
-		w := europe()
-		w.s.CreatedAt = time.Date(2026, 1, 15, 8, 14, 0, 0, time.UTC)
-		w.s.FFTVersion = "0.15.0"
+		fixture := europe()
+		fixture.s.CreatedAt = time.Date(2026, 1, 15, 8, 14, 0, 0, time.UTC)
+		fixture.s.FFTVersion = "0.15.0"
 
-		v := w.view()
+		view := fixture.view()
 
-		Expect(v.SnapshotAt).To(Equal(w.s.CreatedAt))
-		Expect(v.SnapshotFFTVersion).To(Equal("0.15.0"))
-		Expect(v.FFTVersion).To(Equal("1.2.3"))
+		Expect(view.SnapshotAt).To(Equal(fixture.s.CreatedAt))
+		Expect(view.SnapshotFFTVersion).To(Equal("0.15.0"))
+		Expect(view.FFTVersion).To(Equal("1.2.3"))
 	})
 
 	When("the snapshot read every facility's connections", func() {
 		It("says nothing is left out", func() {
-			v := europe().view()
+			view := europe().view()
 
-			Expect(v.Scope).To(BeEmpty())
-			Expect(v.Unread).To(BeEmpty())
-			Expect(v.LeftOut).To(BeEmpty())
+			Expect(view.Scope).To(BeEmpty())
+			Expect(view.Unread).To(BeEmpty())
+			Expect(view.LeftOut).To(BeEmpty())
 		})
 	})
 
 	When("the snapshot has --scope managed", func() {
 		It("names whose connections it did not read, and the coverage columns that leaves out", func() {
-			w := europe()
-			w.s.Scope = network.ScopeManaged
+			fixture := europe()
+			fixture.s.Scope = network.ScopeManaged
 
-			v := w.view()
+			view := fixture.view()
 
-			Expect(v.Scope).To(Equal(network.ScopeManaged))
-			Expect(v.Unread).To(Equal("1 supplier"))
-			Expect(v.LeftOut).To(Equal([]network.Kind{network.KindSupplier, network.KindAny}))
+			Expect(view.Scope).To(Equal(network.ScopeManaged))
+			Expect(view.Unread).To(Equal("1 supplier"))
+			Expect(view.LeftOut).To(Equal([]network.Kind{network.KindSupplier, network.KindAny}))
 			// What is left out and what is drawn are one list, split.
-			for _, m := range v.Coverage {
-				Expect(v.LeftOut).NotTo(ContainElement(m.Kind))
+			for _, matrix := range view.Coverage {
+				Expect(view.LeftOut).NotTo(ContainElement(matrix.Kind))
 			}
 		})
 
 		It("leaves out no column a network without suppliers never had", func() {
-			w := newWorld().hub("HUB-01").stores("BER", "DE", 3).
+			fixture := newWorld().hub("HUB-01").stores("BER", "DE", 3).
 				edge("h1", "HUB-01", network.Target{Type: network.TypeManaged})
-			w.s.Scope = network.ScopeManaged
+			fixture.s.Scope = network.ScopeManaged
 
-			v := w.view()
+			view := fixture.view()
 
-			Expect(v.Unread).To(BeEmpty())
-			Expect(v.LeftOut).To(BeEmpty())
-			Expect(v.Coverage).NotTo(BeEmpty())
+			Expect(view.Unread).To(BeEmpty())
+			Expect(view.LeftOut).To(BeEmpty())
+			Expect(view.Coverage).NotTo(BeEmpty())
 		})
 	})
 
 	It("holds no wall-clock time: the page works out the snapshot's age when it is opened", func() {
-		w := europe()
-		w.s.CreatedAt = time.Date(2026, 1, 15, 8, 14, 0, 0, time.UTC)
-		raw, err := json.Marshal(w.view())
+		fixture := europe()
+		fixture.s.CreatedAt = time.Date(2026, 1, 15, 8, 14, 0, 0, time.UTC)
+		raw, err := json.Marshal(fixture.view())
 		Expect(err).NotTo(HaveOccurred())
 
 		// Any time in the view but the snapshot's own would make two reports of
@@ -663,43 +663,43 @@ var _ = Describe("a view's categories", func() {
 	// item category the snapshot read, by the tenant id dangerous-goods.
 	const unknownCategory = "0190d6e8-7f1a-4c55-9a2b-3c4d5e6f7a99"
 
-	viewOf := func(w *world) map[string]network.ViewProfile {
+	viewOf := func(fixture *world) map[string]network.ViewProfile {
 		GinkgoHelper()
-		cfg := network.DefaultConfig()
-		cfg.Declared = []network.Profile{
+		config := network.DefaultConfig()
+		config.Declared = []network.Profile{
 			network.NewProfile([]network.TagValue{{ID: "orderType", Value: "standard"}}).With([]string{"HAZMAT"}, nil),
 			network.NewProfile(nil).With([]string{unknownCategory}, nil),
 		}
 		byName := map[string]network.ViewProfile{}
-		for _, p := range network.New(&w.s).View(cfg, network.ViewOptions{}).Profiles {
-			byName[p.Name] = p
+		for _, viewProfile := range network.New(&fixture.s).View(config, network.ViewOptions{}).Profiles {
+			byName[viewProfile.Name] = viewProfile
 		}
 		return byName
 	}
 	world := func() *world {
-		w := europe().withItemCategories("HAZMAT", dangerousGoods)
-		w.s.ItemCategories[0].Names = map[string]string{"de_DE": "Gefahrgut", "en_US": "Dangerous goods"}
-		return w
+		fixture := europe().withItemCategories("HAZMAT", dangerousGoods)
+		fixture.s.ItemCategories[0].Names = map[string]string{"de_DE": "Gefahrgut", "en_US": "Dangerous goods"}
+		return fixture
 	}
 
 	It("spells a category the snapshot knows by its tenant id, with its name", func() {
-		p := viewOf(world())["orderType=standard category=HAZMAT"]
+		viewProfile := viewOf(world())["orderType=standard category=HAZMAT"]
 
-		Expect(p.Written).To(Equal("orderType=standard category=tenant:dangerous-goods"))
-		Expect(p.CategoryRefs).To(Equal([]network.ViewCategory{{ID: "HAZMAT", Ref: "tenant:dangerous-goods", Name: "Dangerous goods"}}))
+		Expect(viewProfile.Written).To(Equal("orderType=standard category=tenant:dangerous-goods"))
+		Expect(viewProfile.CategoryRefs).To(Equal([]network.ViewCategory{{ID: "HAZMAT", Ref: "tenant:dangerous-goods", Name: "Dangerous goods"}}))
 	})
 
 	It("keeps the platform id of a category the snapshot does not know", func() {
-		p := viewOf(world())["category="+unknownCategory]
+		viewProfile := viewOf(world())["category="+unknownCategory]
 
-		Expect(p.Written).To(Equal("category=" + unknownCategory))
-		Expect(p.CategoryRefs).To(Equal([]network.ViewCategory{{ID: unknownCategory, Ref: unknownCategory}}))
+		Expect(viewProfile.Written).To(Equal("category=" + unknownCategory))
+		Expect(viewProfile.CategoryRefs).To(Equal([]network.ViewCategory{{ID: unknownCategory, Ref: unknownCategory}}))
 	})
 
 	It("keeps the platform id when two categories share the tenant id, which no config could resolve", func() {
-		w := world().withItemCategories("HAZMAT-2", dangerousGoods)
+		fixture := world().withItemCategories("HAZMAT-2", dangerousGoods)
 
-		Expect(viewOf(w)["orderType=standard category=HAZMAT"].Written).To(Equal("orderType=standard category=HAZMAT"))
+		Expect(viewOf(fixture)["orderType=standard category=HAZMAT"].Written).To(Equal("orderType=standard category=HAZMAT"))
 	})
 
 	It("keeps naming the profile by its platform ids, which findings and suppressions are keyed on", func() {
@@ -730,9 +730,9 @@ var _ = Describe("a view's categories", func() {
 	})
 
 	It("spells a profile without categories as its name", func() {
-		for _, p := range world().view().Profiles {
-			Expect(p.Written).To(Equal(p.Name))
-			Expect(p.CategoryRefs).To(BeNil())
+		for _, viewProfile := range world().view().Profiles {
+			Expect(viewProfile.Written).To(Equal(viewProfile.Name))
+			Expect(viewProfile.CategoryRefs).To(BeNil())
 		}
 	})
 
@@ -744,10 +744,10 @@ var _ = Describe("a view's categories", func() {
 		})
 
 		It("leaves out a category that is neither named nor referable, which reads as its id anyway", func() {
-			w := world().withItemCategories("HAZMAT-2", dangerousGoods)
-			w.s.ItemCategories[0].Names = nil
+			fixture := world().withItemCategories("HAZMAT-2", dangerousGoods)
+			fixture.s.ItemCategories[0].Names = nil
 
-			Expect(w.view().Categories).To(BeEmpty())
+			Expect(fixture.view().Categories).To(BeEmpty())
 		})
 
 		It("is absent from the view when the snapshot has no item categories", func() {
@@ -758,42 +758,42 @@ var _ = Describe("a view's categories", func() {
 	Describe("a suppression that names categories", func() {
 		suppressed := func(snap *network.Snapshot, categories string) network.ViewSuppression {
 			GinkgoHelper()
-			lf, err := parse("version: 1\nsuppress:\n  - rule: connection-cost-outlier\n    connection: {to: {facilities: [XD-01]}, categories: " +
+			loaded, err := parse("version: 1\nsuppress:\n  - rule: connection-cost-outlier\n    connection: {to: {facilities: [XD-01]}, categories: " +
 				categories + "}\n    reason: free legs\n    until: 2027-03-31\n")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(lf.ResolveCategories(network.New(snap))).To(BeEmpty())
-			v := network.New(snap).View(lf.Settings(today), network.ViewOptions{})
-			Expect(v.Suppressions).To(HaveLen(1))
-			return v.Suppressions[0]
+			Expect(loaded.ResolveCategories(network.New(snap))).To(BeEmpty())
+			view := network.New(snap).View(loaded.Settings(today), network.ViewOptions{})
+			Expect(view.Suppressions).To(HaveLen(1))
+			return view.Suppressions[0]
 		}
 
 		It("matches by the reference the config writes, and keeps the platform id for the tooltip", func() {
-			s := suppressed(&world().s, "[tenant:dangerous-goods]")
+			suppression := suppressed(&world().s, "[tenant:dangerous-goods]")
 
-			Expect(s.Matches).To(Equal("connections to facilities XD-01 in categories tenant:dangerous-goods"))
-			Expect(s.Categories).To(Equal([]network.ViewCategory{{ID: "HAZMAT", Ref: "tenant:dangerous-goods", Name: "Dangerous goods"}}))
+			Expect(suppression.Matches).To(Equal("connections to facilities XD-01 in categories tenant:dangerous-goods"))
+			Expect(suppression.Categories).To(Equal([]network.ViewCategory{{ID: "HAZMAT", Ref: "tenant:dangerous-goods", Name: "Dangerous goods"}}))
 		})
 
 		It("keeps the platform id of a category the snapshot does not know", func() {
-			s := suppressed(&world().s, "["+unknownCategory+"]")
+			suppression := suppressed(&world().s, "["+unknownCategory+"]")
 
-			Expect(s.Matches).To(Equal("connections to facilities XD-01 in categories " + unknownCategory))
-			Expect(s.Categories).To(Equal([]network.ViewCategory{{ID: unknownCategory, Ref: unknownCategory}}))
+			Expect(suppression.Matches).To(Equal("connections to facilities XD-01 in categories " + unknownCategory))
+			Expect(suppression.Categories).To(Equal([]network.ViewCategory{{ID: unknownCategory, Ref: unknownCategory}}))
 		})
 
 		It("keeps the platform id when two categories share the tenant id", func() {
-			s := suppressed(&world().withItemCategories("HAZMAT-2", dangerousGoods).s, "[HAZMAT]")
+			suppression := suppressed(&world().withItemCategories("HAZMAT-2", dangerousGoods).s, "[HAZMAT]")
 
-			Expect(s.Matches).To(HaveSuffix("in categories HAZMAT"))
+			Expect(suppression.Matches).To(HaveSuffix("in categories HAZMAT"))
 		})
 	})
 
 	DescribeTable("names a category in English when it can, else by the first locale",
 		func(names map[string]string, want string) {
-			w := world()
-			w.s.ItemCategories[0].Names = names
+			fixture := world()
+			fixture.s.ItemCategories[0].Names = names
 
-			Expect(viewOf(w)["orderType=standard category=HAZMAT"].CategoryRefs[0].Name).To(Equal(want))
+			Expect(viewOf(fixture)["orderType=standard category=HAZMAT"].CategoryRefs[0].Name).To(Equal(want))
 		},
 		Entry("en_US first", map[string]string{"de_DE": "Gefahrgut", "en_GB": "Hazardous goods", "en_US": "Dangerous goods"}, "Dangerous goods"),
 		Entry("then any English", map[string]string{"de_DE": "Gefahrgut", "en_GB": "Hazardous goods"}, "Hazardous goods"),
@@ -806,73 +806,73 @@ var _ = Describe("a view's categories", func() {
 // gap, OLD-01 closed with two connections still leading to it, and a dozen
 // copies of one supplier connection, a group the check keeps whole.
 func troubled() *world {
-	w := europe().withAttrs("OLD-01", "OFFLINE", `{}`).
+	fixture := europe().withAttrs("OLD-01", "OFFLINE", `{}`).
 		edge("o1", "HUB-01", network.Target{Type: network.TypeManaged, FacilityRef: id("OLD-01")}).
 		edge("o2", "HUB-02", network.Target{Type: network.TypeManaged, FacilityRef: id("OLD-01")})
-	w.s.Facilities[len(w.s.Facilities)-1].Name = "Old Town"
+	fixture.s.Facilities[len(fixture.s.Facilities)-1].Name = "Old Town"
 	for i := range 12 {
-		w.edge(fmt.Sprintf("d%02d", i), "SUP-01", network.Target{Type: network.TypeManaged, FacilityRef: id("VIE-03")})
+		fixture.edge(fmt.Sprintf("d%02d", i), "SUP-01", network.Target{Type: network.TypeManaged, FacilityRef: id("VIE-03")})
 	}
-	return w
+	return fixture
 }
 
 var _ = Describe("a view's list of findings", func() {
 	It("holds every finding of the check once, in the check's order, as many per rule as it counts", func() {
-		w := troubled()
-		r := network.New(&w.s).Check(network.DefaultConfig())
-		v := w.view()
+		fixture := troubled()
+		report := network.New(&fixture.s).Check(network.DefaultConfig())
+		view := fixture.view()
 
-		Expect(v.Findings).To(HaveLen(3), "the fixture must exercise several rules")
-		Expect(v.FindingList).To(HaveLen(len(r.Findings)))
+		Expect(view.Findings).To(HaveLen(3), "the fixture must exercise several rules")
+		Expect(view.FindingList).To(HaveLen(len(report.Findings)))
 		perRule := map[string]int{}
-		for i, f := range v.FindingList {
-			Expect(f.Rule).To(Equal(r.Findings[i].Rule))
-			Expect(f.Subject).To(Equal(r.Findings[i].Subject))
-			Expect(f.Profiles).To(Equal(r.Findings[i].Profiles))
-			Expect(f.Detail).To(Equal(r.Findings[i].Detail))
-			Expect(f.Next).To(Equal(r.Findings[i].Next))
-			perRule[f.Rule]++
+		for i, issue := range view.FindingList {
+			Expect(issue.Rule).To(Equal(report.Findings[i].Rule))
+			Expect(issue.Subject).To(Equal(report.Findings[i].Subject))
+			Expect(issue.Profiles).To(Equal(report.Findings[i].Profiles))
+			Expect(issue.Detail).To(Equal(report.Findings[i].Detail))
+			Expect(issue.Next).To(Equal(report.Findings[i].Next))
+			perRule[issue.Rule]++
 		}
-		Expect(perRule).To(Equal(v.Findings))
+		Expect(perRule).To(Equal(view.Findings))
 	})
 
 	It("describes each finding's facility, so the page can name it beside its id", func() {
-		v := troubled().view()
+		view := troubled().view()
 
-		Expect(v.Facilities).To(HaveKeyWithValue("OLD-01", HaveField("Name", "Old Town")))
-		Expect(v.Facilities["OLD-01"].Rules).To(Equal([]string{network.RuleOfflineRef}))
-		for _, f := range v.FindingList {
-			Expect(v.Facilities).To(HaveKey(f.Subject), f.Rule)
+		Expect(view.Facilities).To(HaveKeyWithValue("OLD-01", HaveField("Name", "Old Town")))
+		Expect(view.Facilities["OLD-01"].Rules).To(Equal([]string{network.RuleOfflineRef}))
+		for _, issue := range view.FindingList {
+			Expect(view.Facilities).To(HaveKey(issue.Subject), issue.Rule)
 		}
 	})
 
 	It("names every finding's facility even when the neighbourhood cap leaves it unexplained", func() {
-		w := troubled()
-		v := network.New(&w.s).View(network.DefaultConfig(), network.ViewOptions{MaxFacilities: 1})
+		fixture := troubled()
+		view := network.New(&fixture.s).View(network.DefaultConfig(), network.ViewOptions{MaxFacilities: 1})
 
-		Expect(v.Neighbourhoods).NotTo(HaveKey("OLD-01"))
-		Expect(v.Facilities).To(HaveKeyWithValue("OLD-01", HaveField("Name", "Old Town")))
+		Expect(view.Neighbourhoods).NotTo(HaveKey("OLD-01"))
+		Expect(view.Facilities).To(HaveKeyWithValue("OLD-01", HaveField("Name", "Old Town")))
 	})
 
 	It("cuts an evidence list the check keeps whole, says how much it cut, and leaves the check's finding alone", func() {
-		w := troubled()
-		r := network.New(&w.s).Check(network.DefaultConfig())
-		v := w.view()
+		fixture := troubled()
+		report := network.New(&fixture.s).Check(network.DefaultConfig())
+		view := fixture.view()
 
-		i := slices.IndexFunc(v.FindingList, func(f network.ViewFinding) bool { return f.Rule == network.RuleDuplicateEdge })
+		i := slices.IndexFunc(view.FindingList, func(issue network.ViewFinding) bool { return issue.Rule == network.RuleDuplicateEdge })
 		Expect(i).NotTo(Equal(-1))
-		Expect(v.FindingList[i].Evidence["connections"]).To(HaveLen(10))
-		Expect(v.FindingList[i].Cut).To(Equal(map[string]int{"connections": 2}))
-		Expect(r.Findings[i].Evidence["connections"]).To(HaveLen(12))
+		Expect(view.FindingList[i].Evidence["connections"]).To(HaveLen(10))
+		Expect(view.FindingList[i].Cut).To(Equal(map[string]int{"connections": 2}))
+		Expect(report.Findings[i].Evidence["connections"]).To(HaveLen(12))
 	})
 
 	It("prints each entry with the check's own field names, beside the count by rule", func() {
-		b, err := json.Marshal(troubled().view())
+		encoded, err := json.Marshal(troubled().view())
 		Expect(err).NotTo(HaveOccurred())
 		var out struct {
 			FindingList []map[string]any `json:"findingList"`
 		}
-		Expect(json.Unmarshal(b, &out)).To(Succeed())
+		Expect(json.Unmarshal(encoded, &out)).To(Succeed())
 
 		Expect(out.FindingList).NotTo(BeEmpty())
 		Expect(out.FindingList[0]).To(HaveKey("rule"))
@@ -886,7 +886,7 @@ var _ = Describe("a view's suppressions", func() {
 	// europe's bulky orders leave every store with one hub at most, and its
 	// standard ones leave BER-11 with one: an expectation of two hubs fails for
 	// all 21 stores. The suppressions below take those findings in file order.
-	const config = `version: 1
+	const configText = `version: 1
 expect:
   - name: two-hubs
     for: {role: store}
@@ -900,18 +900,18 @@ suppress:
 `
 	draw := func() (network.View, network.Report) {
 		GinkgoHelper()
-		lf, err := parse(config)
+		loaded, err := parse(configText)
 		Expect(err).NotTo(HaveOccurred())
-		w := europe()
-		cfg := lf.Settings(today)
-		v := network.New(&w.s).View(cfg, network.ViewOptions{ExpiredSuppressions: lf.ExpiredSuppressions(today)})
-		return v, network.New(&w.s).Check(cfg)
+		fixture := europe()
+		config := loaded.Settings(today)
+		view := network.New(&fixture.s).View(config, network.ViewOptions{ExpiredSuppressions: loaded.ExpiredSuppressions(today)})
+		return view, network.New(&fixture.s).Check(config)
 	}
 
 	It("lists each suppression in force with what it matches, its reason, its last day and its findings", func() {
-		v, _ := draw()
+		view, _ := draw()
 
-		Expect(v.Suppressions).To(Equal([]network.ViewSuppression{
+		Expect(view.Suppressions).To(Equal([]network.ViewSuppression{
 			{Rule: "two-hubs", Matches: "where address.country=AT", Reason: "Vienna opens its second hub in spring", Until: "2027-03-31", Count: 10},
 			{Rule: "two-hubs", Matches: "facility VIE-01", Reason: "flagship store", Until: "2027-01-15", Count: 0},
 			{Rule: "two-hubs", Matches: "facility BER-11", Reason: "second hub at go-live", Until: "2026-12-10", Count: 1},
@@ -920,36 +920,36 @@ suppress:
 	})
 
 	It("counts each finding for the first suppression that accepts it, so the counts add up to the suppressed", func() {
-		v, r := draw()
+		view, report := draw()
 
 		total := 0
-		for _, s := range v.Suppressions {
-			total += s.Count
+		for _, suppression := range view.Suppressions {
+			total += suppression.Count
 		}
-		Expect(total).To(Equal(v.Suppressed))
-		Expect(v.Suppressed).To(Equal(len(r.Suppressed)))
-		Expect(v.Suppressions[1].Count).To(BeZero(), "VIE-01's finding went to the where suppression above it")
+		Expect(total).To(Equal(view.Suppressed))
+		Expect(view.Suppressed).To(Equal(len(report.Suppressed)))
+		Expect(view.Suppressions[1].Count).To(BeZero(), "VIE-01's finding went to the where suppression above it")
 	})
 
 	It("lists the expired ones apart, suppressing nothing", func() {
-		v, _ := draw()
+		view, _ := draw()
 
-		Expect(v.ExpiredSuppressions).To(Equal([]network.ViewSuppression{
+		Expect(view.ExpiredSuppressions).To(Equal([]network.ViewSuppression{
 			{Rule: "two-hubs", Matches: "facility BER-02", Reason: "was being moved", Until: "2026-11-01"},
 		}))
 	})
 
 	It("carries the last day, not whether it is near: the view holds no clock", func() {
-		v, _ := draw()
+		view, _ := draw()
 
-		b, err := json.Marshal(v.Suppressions[2])
+		encoded, err := json.Marshal(view.Suppressions[2])
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(b)).To(MatchJSON(`{"rule": "two-hubs", "matches": "facility BER-11",
+		Expect(string(encoded)).To(MatchJSON(`{"rule": "two-hubs", "matches": "facility BER-11",
 			"reason": "second hub at go-live", "until": "2026-12-10", "count": 1}`))
 	})
 
 	It("spells a connection suppression from its own fields", func() {
-		lf, err := parse(`version: 1
+		loaded, err := parse(`version: 1
 suppress:
   - rule: connection-no-cutoff
     connection:
@@ -960,18 +960,18 @@ suppress:
     until: 2027-01-15
 `)
 		Expect(err).NotTo(HaveOccurred())
-		v := network.New(&europe().s).View(lf.Settings(today), network.ViewOptions{})
+		view := network.New(&europe().s).View(loaded.Settings(today), network.ViewOptions{})
 
-		Expect(v.Suppressions).To(HaveLen(1))
-		Expect(v.Suppressions[0].Matches).To(Equal("connections from role supplier to type MANAGED_FACILITY " +
+		Expect(view.Suppressions).To(HaveLen(1))
+		Expect(view.Suppressions[0].Matches).To(Equal("connections from role supplier to type MANAGED_FACILITY " +
 			"facilities XD-01, XD-02 where customAttributes.kind=crossdock in categories bulky"))
 	})
 
 	It("leaves both lists out of the JSON when the config has no suppressions", func() {
-		b, err := json.Marshal(europe().view())
+		encoded, err := json.Marshal(europe().view())
 		Expect(err).NotTo(HaveOccurred())
 		var top map[string]json.RawMessage
-		Expect(json.Unmarshal(b, &top)).To(Succeed())
+		Expect(json.Unmarshal(encoded, &top)).To(Succeed())
 
 		Expect(top).NotTo(HaveKey("suppressions"))
 		Expect(top).NotTo(HaveKey("expiredSuppressions"))

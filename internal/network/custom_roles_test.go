@@ -22,17 +22,17 @@ func (w *world) attrs(label, raw string) *world {
 // shopNetwork is eleven branches and three webshops under two hubs. No hub
 // reaches WEB-02 or the branch BER-11, and WEB-03 is offline.
 func shopNetwork() *world {
-	w := newWorld().hub("HUB-01").hub("HUB-02").stores("BER", "DE", 11)
-	for _, l := range []string{"WEB-01", "WEB-02"} {
-		w.facility(l, network.TypeManaged, network.StatusOnline, "DE").attrs(l, `{"kind":"online"}`)
+	fixture := newWorld().hub("HUB-01").hub("HUB-02").stores("BER", "DE", 11)
+	for _, label := range []string{"WEB-01", "WEB-02"} {
+		fixture.facility(label, network.TypeManaged, network.StatusOnline, "DE").attrs(label, `{"kind":"online"}`)
 	}
-	w.facility("WEB-03", network.TypeManaged, "OFFLINE", "DE").attrs("WEB-03", `{"kind":"online"}`)
-	for i := range w.s.Facilities {
-		if f := &w.s.Facilities[i]; len(f.TenantFacilityID) > 3 && f.TenantFacilityID[:3] == "BER" {
-			f.CustomAttributes = json.RawMessage(`{"kind":"branch"}`)
+	fixture.facility("WEB-03", network.TypeManaged, "OFFLINE", "DE").attrs("WEB-03", `{"kind":"online"}`)
+	for i := range fixture.s.Facilities {
+		if facility := &fixture.s.Facilities[i]; len(facility.TenantFacilityID) > 3 && facility.TenantFacilityID[:3] == "BER" {
+			facility.CustomAttributes = json.RawMessage(`{"kind":"branch"}`)
 		}
 	}
-	return w.
+	return fixture.
 		edge("h1", "HUB-01", except(network.TypeManaged, "BER-11", "WEB-02")).
 		edge("h2", "HUB-02", except(network.TypeManaged, "BER-11", "WEB-02"))
 }
@@ -50,22 +50,22 @@ const webshopsReachable = `expect:
 `
 
 var _ = Describe("user-defined roles", func() {
-	check := func(w *world, text string) network.Report {
+	check := func(fixture *world, text string) network.Report {
 		GinkgoHelper()
-		lf, err := parse(text)
+		loaded, err := parse(text)
 		Expect(err).NotTo(HaveOccurred())
-		return network.New(&w.s).Check(lf.Settings(today))
+		return network.New(&fixture.s).Check(loaded.Settings(today))
 	}
 
 	Describe("in the config file", func() {
 		It("reads a role of the user's own with the selector shape of the built-in ones", func() {
-			lf, err := parse(shopRoles)
+			loaded, err := parse(shopRoles)
 
 			Expect(err).NotTo(HaveOccurred())
-			Expect(lf.Roles.Custom).To(HaveKey("webshop"))
-			Expect(lf.Roles.Custom["webshop"].Where).To(Equal(map[string]string{"customAttributes.kind": "online"}))
-			Expect(lf.Roles.Custom).NotTo(HaveKey("store"), "a built-in stays on its own field")
-			Expect(lf.Roles.Store).NotTo(BeNil())
+			Expect(loaded.Roles.Custom).To(HaveKey("webshop"))
+			Expect(loaded.Roles.Custom["webshop"].Where).To(Equal(map[string]string{"customAttributes.kind": "online"}))
+			Expect(loaded.Roles.Custom).NotTo(HaveKey("store"), "a built-in stays on its own field")
+			Expect(loaded.Roles.Store).NotTo(BeNil())
 		})
 
 		DescribeTable("still refuses a field a selector does not have",
@@ -79,10 +79,10 @@ var _ = Describe("user-defined roles", func() {
 		)
 
 		It("writes JSON with the custom roles beside the built-in ones, as the YAML does", func() {
-			lf, err := parse(shopRoles + "  hub: {facilities: [HUB-01]}\n")
+			loaded, err := parse(shopRoles + "  hub: {facilities: [HUB-01]}\n")
 			Expect(err).NotTo(HaveOccurred())
 
-			raw, err := json.Marshal(lf.File)
+			raw, err := json.Marshal(loaded.File)
 			Expect(err).NotTo(HaveOccurred())
 
 			var got struct{ Roles map[string]map[string]any }
@@ -94,24 +94,24 @@ var _ = Describe("user-defined roles", func() {
 
 			var back network.File
 			Expect(json.Unmarshal(raw, &back)).To(Succeed())
-			Expect(back.Roles).To(Equal(lf.Roles))
+			Expect(back.Roles).To(Equal(loaded.Roles))
 		})
 
 		It("leaves the JSON of a file with built-in roles only as it was", func() {
-			lf, err := parse("version: 1\nroles:\n  hub: {facilities: [HUB-01]}\n")
+			loaded, err := parse("version: 1\nroles:\n  hub: {facilities: [HUB-01]}\n")
 			Expect(err).NotTo(HaveOccurred())
 
-			raw, err := json.Marshal(lf.File)
+			raw, err := json.Marshal(loaded.File)
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(raw)).To(Equal(`{"version":1,"roles":{"hub":{"facilities":["HUB-01"]}}}`))
 		})
 
 		It("leaves the roles out of the JSON of a file with none", func() {
-			lf, err := parse("version: 1\n")
+			loaded, err := parse("version: 1\n")
 			Expect(err).NotTo(HaveOccurred())
 
-			raw, err := json.Marshal(lf.File)
+			raw, err := json.Marshal(loaded.File)
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(raw)).To(Equal(`{"version":1}`))
@@ -151,11 +151,11 @@ var _ = Describe("user-defined roles", func() {
 		)
 
 		It("refuses a custom role named like a built-in when the file is built in code", func() {
-			lf, err := parse("version: 1\n")
+			loaded, err := parse("version: 1\n")
 			Expect(err).NotTo(HaveOccurred())
-			lf.Roles.Custom = map[string]*network.Selector{"hub": {}}
+			loaded.Roles.Custom = map[string]*network.Selector{"hub": {}}
 
-			Expect(lf.Validate()).To(ContainElement(HaveField("Message", ContainSubstring(`"hub" is a built-in role`))))
+			Expect(loaded.Validate()).To(ContainElement(HaveField("Message", ContainSubstring(`"hub" is a built-in role`))))
 		})
 
 		It("refuses a custom role with no selector", func() {
@@ -204,19 +204,19 @@ var _ = Describe("user-defined roles", func() {
 
 	Describe("validating the file against a snapshot", func() {
 		It("warns about a role that selects no facility, a typo among them", func() {
-			lf, err := parse("version: 1\nroles:\n  webshop: {where: {customAttributes.kind: online}}\n  outlet: {where: {customAttributes.kind: outlet}}\n")
+			loaded, err := parse("version: 1\nroles:\n  webshop: {where: {customAttributes.kind: online}}\n  outlet: {where: {customAttributes.kind: outlet}}\n")
 			Expect(err).NotTo(HaveOccurred())
 
-			got := lf.Unmatched(network.New(&shopNetwork().s))
+			got := loaded.Unmatched(network.New(&shopNetwork().s))
 
 			Expect(got).To(ConsistOf(network.Problem{Line: 4, Path: "roles.outlet", Message: "selects no facility in the snapshot"}))
 		})
 
 		It("says nothing about a custom role that selects a facility", func() {
-			lf, err := parse(shopRoles)
+			loaded, err := parse(shopRoles)
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(lf.Unmatched(network.New(&shopNetwork().s))).To(BeEmpty())
+			Expect(loaded.Unmatched(network.New(&shopNetwork().s))).To(BeEmpty())
 		})
 	})
 
@@ -240,47 +240,47 @@ var _ = Describe("user-defined roles", func() {
 
 	Describe("checking a network", func() {
 		It("reports the member of a custom role that no hub reaches, and only that one", func() {
-			r := check(shopNetwork(), shopRoles+webshopsReachable)
+			report := check(shopNetwork(), shopRoles+webshopsReachable)
 
-			Expect(subjects(r, network.RuleExpect)).To(ConsistOf("WEB-02"))
-			Expect(finding(r, network.RuleExpect, "WEB-02").Detail).To(Equal(
+			Expect(subjects(report, network.RuleExpect)).To(ConsistOf("WEB-02"))
+			Expect(finding(report, network.RuleExpect, "WEB-02").Detail).To(Equal(
 				"webshops-reachable: 0 hubs reach it, and at least 1 should"))
 		})
 
 		It("counts a custom role's online members only", func() {
-			r := check(shopNetwork(), shopRoles)
+			report := check(shopNetwork(), shopRoles)
 
-			Expect(r.Roles.Custom).To(HaveLen(1))
-			Expect(r.Roles.Custom["webshop"].Count()).To(Equal(2), "WEB-03 is offline")
-			Expect(r.Roles.CustomNames()).To(Equal([]string{"webshop"}))
+			Expect(report.Roles.Custom).To(HaveLen(1))
+			Expect(report.Roles.Custom["webshop"].Count()).To(Equal(2), "WEB-03 is offline")
+			Expect(report.Roles.CustomNames()).To(Equal([]string{"webshop"}))
 		})
 
 		It("lists the custom roles in name order, whatever order the file wrote them", func() {
-			r := check(shopNetwork(), "version: 1\nroles:\n  zoo: {where: {customAttributes.kind: online}}\n  web: {where: {customAttributes.kind: online}}\n")
+			report := check(shopNetwork(), "version: 1\nroles:\n  zoo: {where: {customAttributes.kind: online}}\n  web: {where: {customAttributes.kind: online}}\n")
 
-			Expect(r.Roles.CustomNames()).To(Equal([]string{"web", "zoo"}))
+			Expect(report.Roles.CustomNames()).To(Equal([]string{"web", "zoo"}))
 		})
 
 		It("lets a custom role be the source an expectation asks for", func() {
-			w := shopNetwork().edge("w1", "WEB-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-01")})
+			fixture := shopNetwork().edge("w1", "WEB-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-01")})
 
-			r := check(w, shopRoles+"expect:\n  - {name: from-web, for: {role: store}, reachableFrom: {role: webshop, atLeast: 1}}\n")
+			report := check(fixture, shopRoles+"expect:\n  - {name: from-web, for: {role: store}, reachableFrom: {role: webshop, atLeast: 1}}\n")
 
-			Expect(subjects(r, network.RuleExpect)).NotTo(ContainElement("BER-01"))
-			Expect(subjects(r, network.RuleExpect)).To(HaveLen(10), "every other branch has no webshop reaching it")
-			Expect(finding(r, network.RuleExpect, "BER-02").Detail).To(Equal(
+			Expect(subjects(report, network.RuleExpect)).NotTo(ContainElement("BER-01"))
+			Expect(subjects(report, network.RuleExpect)).To(HaveLen(10), "every other branch has no webshop reaching it")
+			Expect(finding(report, network.RuleExpect, "BER-02").Detail).To(Equal(
 				`from-web: 0 facilities in role "webshop" reach it, and at least 1 should`))
 		})
 
 		DescribeTable("words a reachableFrom role without inflecting the user's own word",
 			func(role, detail, next string) {
-				cfg := "version: 1\nroles:\n  " + role + ": {where: {customAttributes.kind: online}}\n" +
+				configText := "version: 1\nroles:\n  " + role + ": {where: {customAttributes.kind: online}}\n" +
 					"expect:\n  - {name: x, for: {role: store}, reachableFrom: {role: " + role + ", atLeast: 1}}\n"
 
-				f := finding(check(shopNetwork(), cfg), network.RuleExpect, "BER-01")
+				issue := finding(check(shopNetwork(), configText), network.RuleExpect, "BER-01")
 
-				Expect(f.Detail).To(Equal(detail))
-				Expect(f.Next).To(HavePrefix(next))
+				Expect(issue.Detail).To(Equal(detail))
+				Expect(issue.Next).To(HavePrefix(next))
 			},
 			Entry("a role whose name takes no regular s", "branch",
 				`x: 0 facilities in role "branch" reach it, and at least 1 should`,
@@ -292,48 +292,48 @@ var _ = Describe("user-defined roles", func() {
 
 		// atMost words its findings too, and must not inflect a custom role either.
 		It("words an upper bound on a custom role without inflecting it", func() {
-			w := shopNetwork().edge("w1", "WEB-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-01")})
-			cfg := "version: 1\nroles:\n  branch: {where: {customAttributes.kind: online}}\n" +
+			fixture := shopNetwork().edge("w1", "WEB-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-01")})
+			configText := "version: 1\nroles:\n  branch: {where: {customAttributes.kind: online}}\n" +
 				"expect:\n  - {name: x, for: {role: store}, reachableFrom: {role: branch, atMost: 0}}\n"
 
-			f := finding(check(w, cfg), network.RuleExpect, "BER-01")
+			issue := finding(check(fixture, configText), network.RuleExpect, "BER-01")
 
-			Expect(f.Detail).To(Equal(`x: WEB-01 reaches it, and at most 0 facilities in role "branch" should`))
-			Expect(f.Next).To(ContainSubstring(`should keep the facilities in role "branch" out`))
+			Expect(issue.Detail).To(Equal(`x: WEB-01 reaches it, and at most 0 facilities in role "branch" should`))
+			Expect(issue.Next).To(ContainSubstring(`should keep the facilities in role "branch" out`))
 		})
 
 		// A named set has no role, so the role lookup that guards a custom role
 		// must not run for it, or it would report the empty role as undefined.
 		It("judges a named set beside custom roles without looking up a role for it", func() {
-			cfg := shopRoles + "expect:\n  - {name: from-set, for: {role: webshop}, reachableFrom: {facilities: [HUB-01], atLeast: 1}}\n"
+			configText := shopRoles + "expect:\n  - {name: from-set, for: {role: webshop}, reachableFrom: {facilities: [HUB-01], atLeast: 1}}\n"
 
-			r := check(shopNetwork(), cfg)
+			report := check(shopNetwork(), configText)
 
-			Expect(subjects(r, network.RuleExpect)).To(Equal([]string{"WEB-02"}))
-			Expect(finding(r, network.RuleExpect, "WEB-02").Evidence).To(HaveKeyWithValue("missing", ConsistOf("HUB-01")))
+			Expect(subjects(report, network.RuleExpect)).To(Equal([]string{"WEB-02"}))
+			Expect(finding(report, network.RuleExpect, "WEB-02").Evidence).To(HaveKeyWithValue("missing", ConsistOf("HUB-01")))
 		})
 
 		It("keeps the built-in noun for a built-in reachableFrom role", func() {
-			f := finding(check(shopNetwork(), shopRoles+webshopsReachable), network.RuleExpect, "WEB-02")
+			issue := finding(check(shopNetwork(), shopRoles+webshopsReachable), network.RuleExpect, "WEB-02")
 
-			Expect(f.Next).To(HavePrefix("Find the hubs whose connections"))
+			Expect(issue.Next).To(HavePrefix("Find the hubs whose connections"))
 		})
 
 		It("narrows a custom role by where, and never widens it", func() {
-			r := check(shopNetwork(), shopRoles+"expect:\n  - {name: w, for: {role: webshop, where: {customAttributes.kind: online}}, reachableFrom: {role: hub, atLeast: 1}}\n")
+			report := check(shopNetwork(), shopRoles+"expect:\n  - {name: w, for: {role: webshop, where: {customAttributes.kind: online}}, reachableFrom: {role: hub, atLeast: 1}}\n")
 
-			Expect(subjects(r, network.RuleExpect)).To(ConsistOf("WEB-02"), "a where cannot add facilities the role does not select")
+			Expect(subjects(report, network.RuleExpect)).To(ConsistOf("WEB-02"), "a where cannot add facilities the role does not select")
 		})
 
 		It("does not change what the rules that find gaps by themselves report", func() {
 			with := check(shopNetwork(), shopRoles+webshopsReachable)
 			without := check(shopNetwork(), "version: 1\nroles:\n  store: {type: MANAGED_FACILITY, where: {customAttributes.kind: branch}}\n")
 
-			heuristics := func(r network.Report) []network.Finding {
+			heuristics := func(report network.Report) []network.Finding {
 				var out []network.Finding
-				for _, f := range r.Findings {
-					if f.Rule == network.RuleNoSource || f.Rule == network.RulePeerCoverage {
-						out = append(out, f)
+				for _, issue := range report.Findings {
+					if issue.Rule == network.RuleNoSource || issue.Rule == network.RulePeerCoverage {
+						out = append(out, issue)
 					}
 				}
 				return out
@@ -347,21 +347,21 @@ var _ = Describe("user-defined roles", func() {
 		})
 
 		It("keeps a store a store when a custom role selects it too", func() {
-			r := check(shopNetwork(), shopRoles+"  everyone: {type: MANAGED_FACILITY}\n")
+			report := check(shopNetwork(), shopRoles+"  everyone: {type: MANAGED_FACILITY}\n")
 
-			Expect(r.Roles.Stores.Count()).To(Equal(11))
-			Expect(r.Roles.Custom["everyone"].Count()).To(Equal(15), "the hubs, the branches and the online webshops")
+			Expect(report.Roles.Stores.Count()).To(Equal(11))
+			Expect(report.Roles.Custom["everyone"].Count()).To(Equal(15), "the hubs, the branches and the online webshops")
 		})
 
 		It("reports an expectation naming a role nobody defined, rather than passing it", func() {
-			cfg := network.DefaultConfig()
-			cfg.Expect = []network.Expectation{{Name: "x", For: network.ExpectFor{Role: "outlet"},
+			config := network.DefaultConfig()
+			config.Expect = []network.Expectation{{Name: "x", For: network.ExpectFor{Role: "outlet"},
 				ReachableFrom: &network.ExpectFrom{Role: "hub", AtLeast: 1}}}
 
-			r := network.New(&shopNetwork().s).Check(cfg)
+			report := network.New(&shopNetwork().s).Check(config)
 
-			Expect(subjects(r, network.RuleExpect)).To(ConsistOf("x"))
-			Expect(finding(r, network.RuleExpect, "x").Detail).To(ContainSubstring(`the role "outlet" is neither a built-in role nor defined`))
+			Expect(subjects(report, network.RuleExpect)).To(ConsistOf("x"))
+			Expect(finding(report, network.RuleExpect, "x").Detail).To(ContainSubstring(`the role "outlet" is neither a built-in role nor defined`))
 		})
 	})
 })

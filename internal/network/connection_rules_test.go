@@ -14,16 +14,16 @@ import (
 // it is given. Every connection is from the same kind of source to the same type
 // of target, so all of them are each other's peers.
 func lanes(ids ...string) *world {
-	w := newWorld().stores("BER", "DE", 1)
+	fixture := newWorld().stores("BER", "DE", 1)
 	for _, edgeID := range ids {
-		w.edge(edgeID, "BER-01", network.Target{Type: network.TypeCustomer})
+		fixture.edge(edgeID, "BER-01", network.Target{Type: network.TypeCustomer})
 	}
-	return w
+	return fixture
 }
 
 // numbered is the ids prefix1..prefixN.
-func numbered(prefix string, n int) []string {
-	out := make([]string, n)
+func numbered(prefix string, count int) []string {
+	out := make([]string, count)
 	for i := range out {
 		out[i] = fmt.Sprintf("%s%d", prefix, i+1)
 	}
@@ -45,8 +45,8 @@ func (w *world) edgeByID(edgeID string) *network.Edge {
 func (w *world) schedule(raw string) *int {
 	GinkgoHelper()
 	Expect(json.Valid([]byte(raw))).To(BeTrue(), raw)
-	for i, s := range w.s.Schedules {
-		if string(s) == raw {
+	for i, schedule := range w.s.Schedules {
+		if string(schedule) == raw {
 			return &i
 		}
 	}
@@ -56,8 +56,8 @@ func (w *world) schedule(raw string) *int {
 }
 
 func (w *world) cost(edgeID string, amount float64, currency string) *world {
-	e := w.edgeByID(edgeID)
-	e.Costs = append(e.Costs, network.Cost{Amount: amount, Currency: currency})
+	edge := w.edgeByID(edgeID)
+	edge.Costs = append(edge.Costs, network.Cost{Amount: amount, Currency: currency})
 	return w
 }
 
@@ -79,10 +79,10 @@ const (
 )
 
 func weekdays(days ...string) string {
-	b, err := json.Marshal([]map[string]any{{"country": "DE", "recurringNonDeliveryWeekdays": days,
+	encoded, err := json.Marshal([]map[string]any{{"country": "DE", "recurringNonDeliveryWeekdays": days,
 		"nonDeliveryDays": []any{}, "nonDeliveryDaysPerProvince": []any{}}})
 	Expect(err).NotTo(HaveOccurred())
-	return string(b)
+	return string(encoded)
 }
 
 var _ = Describe("the connection rules", func() {
@@ -90,20 +90,20 @@ var _ = Describe("the connection rules", func() {
 		all := []string{"MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"}
 
 		It("reports a connection whose recurring non-delivery weekdays cover all seven days", func() {
-			w := lanes("dead", "weekdays-closed", "fine").
+			fixture := lanes("dead", "weekdays-closed", "fine").
 				nonDelivery("dead", weekdays(all...)).
 				nonDelivery("weekdays-closed", weekdays(all[:6]...))
 
-			r := w.check(network.RuleConnectionNeverDelivers)
+			report := fixture.check(network.RuleConnectionNeverDelivers)
 
-			Expect(subjects(r, network.RuleConnectionNeverDelivers)).To(Equal([]string{"BER-01"}))
-			f := finding(r, network.RuleConnectionNeverDelivers, "BER-01")
-			Expect(f.Detail).To(Equal("connection dead of BER-01 to customers never delivers to DE: all seven weekdays are non-delivery days"))
-			Expect(f.Evidence).To(HaveKeyWithValue("connection", "dead"))
-			Expect(f.Evidence).To(HaveKeyWithValue("target", "*"))
-			Expect(f.Evidence).To(HaveKeyWithValue("targetType", network.TypeCustomer))
-			Expect(f.Evidence).To(HaveKeyWithValue("countries", []string{"DE"}))
-			Expect(f.Next).NotTo(BeEmpty())
+			Expect(subjects(report, network.RuleConnectionNeverDelivers)).To(Equal([]string{"BER-01"}))
+			issue := finding(report, network.RuleConnectionNeverDelivers, "BER-01")
+			Expect(issue.Detail).To(Equal("connection dead of BER-01 to customers never delivers to DE: all seven weekdays are non-delivery days"))
+			Expect(issue.Evidence).To(HaveKeyWithValue("connection", "dead"))
+			Expect(issue.Evidence).To(HaveKeyWithValue("target", "*"))
+			Expect(issue.Evidence).To(HaveKeyWithValue("targetType", network.TypeCustomer))
+			Expect(issue.Evidence).To(HaveKeyWithValue("countries", []string{"DE"}))
+			Expect(issue.Next).NotTo(BeEmpty())
 		})
 
 		It("stays silent for single dates, however many, which leave the other days open", func() {
@@ -115,15 +115,15 @@ var _ = Describe("the connection rules", func() {
 				"nonDeliveryDays": dates, "nonDeliveryDaysPerProvince": []any{}}})
 			Expect(err).NotTo(HaveOccurred())
 
-			r := lanes("holidays").nonDelivery("holidays", string(raw)).check(network.RuleConnectionNeverDelivers)
+			report := lanes("holidays").nonDelivery("holidays", string(raw)).check(network.RuleConnectionNeverDelivers)
 
-			Expect(r.Findings).To(BeEmpty())
+			Expect(report.Findings).To(BeEmpty())
 		})
 
 		It("stays silent for a connection with no non-delivery days, or whose table it cannot read", func() {
-			w := lanes("none", "odd").nonDelivery("odd", `{"unexpected":true}`)
+			fixture := lanes("none", "odd").nonDelivery("odd", `{"unexpected":true}`)
 
-			Expect(w.check(network.RuleConnectionNeverDelivers).Findings).To(BeEmpty())
+			Expect(fixture.check(network.RuleConnectionNeverDelivers).Findings).To(BeEmpty())
 		})
 
 		It("names every country that is closed, once, for one connection", func() {
@@ -134,9 +134,9 @@ var _ = Describe("the connection rules", func() {
 			})
 			Expect(err).NotTo(HaveOccurred())
 
-			r := lanes("x").nonDelivery("x", string(raw)).check(network.RuleConnectionNeverDelivers)
+			report := lanes("x").nonDelivery("x", string(raw)).check(network.RuleConnectionNeverDelivers)
 
-			Expect(finding(r, network.RuleConnectionNeverDelivers, "BER-01").Evidence).To(
+			Expect(finding(report, network.RuleConnectionNeverDelivers, "BER-01").Evidence).To(
 				HaveKeyWithValue("countries", []string{"CH", "DE"}))
 		})
 	})
@@ -145,66 +145,66 @@ var _ = Describe("the connection rules", func() {
 		// withCutoffs is peers many connections that have a cut-off, and one, "odd",
 		// that has none.
 		withCutoffs := func(peers int) *world {
-			w := lanes(append(numbered("p", peers), "odd")...)
+			fixture := lanes(append(numbered("p", peers), "odd")...)
 			for _, id := range numbered("p", peers) {
-				w.cutoff(id, cutoffMonday)
+				fixture.cutoff(id, cutoffMonday)
 			}
-			return w
+			return fixture
 		}
 
 		It("reports a connection with none where its peers have one", func() {
-			r := withCutoffs(6).check(network.RuleConnectionNoCutoff)
+			report := withCutoffs(6).check(network.RuleConnectionNoCutoff)
 
-			Expect(subjects(r, network.RuleConnectionNoCutoff)).To(Equal([]string{"BER-01"}))
-			f := finding(r, network.RuleConnectionNoCutoff, "BER-01")
-			Expect(f.Detail).To(Equal("connection odd of BER-01 to customers has no cut-off time on any day, " +
+			Expect(subjects(report, network.RuleConnectionNoCutoff)).To(Equal([]string{"BER-01"}))
+			issue := finding(report, network.RuleConnectionNoCutoff, "BER-01")
+			Expect(issue.Detail).To(Equal("connection odd of BER-01 to customers has no cut-off time on any day, " +
 				"though 100% of the other store connections to a CUSTOMER do"))
-			Expect(f.Evidence).To(HaveKeyWithValue("connection", "odd"))
-			Expect(f.Evidence).To(HaveKeyWithValue("peers", 6))
-			Expect(f.Evidence).To(HaveKeyWithValue("peersWithCutoff", 6))
-			Expect(r.Findings).To(HaveLen(1), "the connections that have a cut-off stay silent")
+			Expect(issue.Evidence).To(HaveKeyWithValue("connection", "odd"))
+			Expect(issue.Evidence).To(HaveKeyWithValue("peers", 6))
+			Expect(issue.Evidence).To(HaveKeyWithValue("peersWithCutoff", 6))
+			Expect(report.Findings).To(HaveLen(1), "the connections that have a cut-off stay silent")
 		})
 
 		It("treats a weekday without a configuration as no cut-off, and an overwrite as one", func() {
-			w := withCutoffs(6)
-			w.cutoff("odd", cutoffEmptyDay)
+			fixture := withCutoffs(6)
+			fixture.cutoff("odd", cutoffEmptyDay)
 
-			Expect(w.check(network.RuleConnectionNoCutoff).Findings).To(HaveLen(1))
+			Expect(fixture.check(network.RuleConnectionNoCutoff).Findings).To(HaveLen(1))
 
-			w.cutoff("odd", cutoffOverwrite)
+			fixture.cutoff("odd", cutoffOverwrite)
 
-			Expect(w.check(network.RuleConnectionNoCutoff).Findings).To(BeEmpty())
+			Expect(fixture.check(network.RuleConnectionNoCutoff).Findings).To(BeEmpty())
 		})
 
 		It("stays silent where the peers are split, because two ways of working are not a mistake", func() {
-			w := lanes(numbered("p", 8)...)
+			fixture := lanes(numbered("p", 8)...)
 			for _, id := range numbered("p", 5) {
-				w.cutoff(id, cutoffMonday)
+				fixture.cutoff(id, cutoffMonday)
 			}
 
-			Expect(w.check(network.RuleConnectionNoCutoff).Findings).To(BeEmpty(), "5 of 7 peers is 71%, under the 80% bar")
+			Expect(fixture.check(network.RuleConnectionNoCutoff).Findings).To(BeEmpty(), "5 of 7 peers is 71%, under the 80% bar")
 		})
 
 		It("reports where exactly 80% of the peers have one", func() {
-			r := withCutoffs(4).check(network.RuleConnectionNoCutoff)
-			Expect(r.Findings).To(BeEmpty(), "4 peers are too few to say anything")
+			report := withCutoffs(4).check(network.RuleConnectionNoCutoff)
+			Expect(report.Findings).To(BeEmpty(), "4 peers are too few to say anything")
 
-			w := lanes(numbered("p", 6)...)
+			fixture := lanes(numbered("p", 6)...)
 			for _, id := range numbered("p", 4) {
-				w.cutoff(id, cutoffMonday)
+				fixture.cutoff(id, cutoffMonday)
 			}
-			Expect(w.check(network.RuleConnectionNoCutoff).Findings).To(HaveLen(2),
+			Expect(fixture.check(network.RuleConnectionNoCutoff).Findings).To(HaveLen(2),
 				"the two without one each have 4 of 5 peers (80%) with one")
 		})
 
 		It("compares only connections of the same kind of source and the same type of target", func() {
-			w := withCutoffs(6)
-			w.edge("to-store", "BER-01", network.Target{Type: network.TypeManaged})
+			fixture := withCutoffs(6)
+			fixture.edge("to-store", "BER-01", network.Target{Type: network.TypeManaged})
 
-			r := w.check(network.RuleConnectionNoCutoff)
+			report := fixture.check(network.RuleConnectionNoCutoff)
 
-			Expect(r.Findings).To(HaveLen(1))
-			Expect(r.Findings[0].Evidence).To(HaveKeyWithValue("connection", "odd"))
+			Expect(report.Findings).To(HaveLen(1))
+			Expect(report.Findings[0].Evidence).To(HaveKeyWithValue("connection", "odd"))
 		})
 
 		It("stays silent where everything lacks one", func() {
@@ -217,36 +217,36 @@ var _ = Describe("the connection rules", func() {
 
 		// priced is one connection per amount, p1.., all in EUR.
 		priced := func(amounts ...float64) *world {
-			w := lanes(numbered("p", len(amounts))...)
-			for i, a := range amounts {
-				w.cost(fmt.Sprintf("p%d", i+1), a, "EUR")
+			fixture := lanes(numbered("p", len(amounts))...)
+			for i, amount := range amounts {
+				fixture.cost(fmt.Sprintf("p%d", i+1), amount, "EUR")
 			}
-			return w
+			return fixture
 		}
-		check := func(w *world) network.Report { return w.check(network.RuleConnectionCostOutlier) }
+		check := func(fixture *world) network.Report { return fixture.check(network.RuleConnectionCostOutlier) }
 
 		It("reports a cost of zero where its peers cost something", func() {
-			r := check(priced(append([]float64{0}, typical...)...))
+			report := check(priced(append([]float64{0}, typical...)...))
 
-			Expect(r.Findings).To(HaveLen(1))
-			f := finding(r, network.RuleConnectionCostOutlier, "BER-01")
-			Expect(f.Detail).To(Equal("connection p1 of BER-01 to customers has a fallback cost of 0 EUR, which is zero (median 5 over 6 peers)"))
-			Expect(f.Evidence).To(HaveKeyWithValue("connection", "p1"))
-			Expect(f.Evidence).To(HaveKeyWithValue("cost", 0.0))
-			Expect(f.Evidence).To(HaveKeyWithValue("peerMedian", 5.0))
-			Expect(f.Evidence).To(HaveKeyWithValue("peers", 6))
+			Expect(report.Findings).To(HaveLen(1))
+			issue := finding(report, network.RuleConnectionCostOutlier, "BER-01")
+			Expect(issue.Detail).To(Equal("connection p1 of BER-01 to customers has a fallback cost of 0 EUR, which is zero (median 5 over 6 peers)"))
+			Expect(issue.Evidence).To(HaveKeyWithValue("connection", "p1"))
+			Expect(issue.Evidence).To(HaveKeyWithValue("cost", 0.0))
+			Expect(issue.Evidence).To(HaveKeyWithValue("peerMedian", 5.0))
+			Expect(issue.Evidence).To(HaveKeyWithValue("peers", 6))
 		})
 
 		It("reports a cost far above or far below the median, and not one that is merely different", func() {
-			r := check(priced(append([]float64{50, 0.5, 9, 1.2}, typical...)...))
+			report := check(priced(append([]float64{50, 0.5, 9, 1.2}, typical...)...))
 
 			ids := []string{}
-			for _, f := range r.Findings {
-				ids = append(ids, f.Evidence["connection"].(string))
+			for _, issue := range report.Findings {
+				ids = append(ids, issue.Evidence["connection"].(string))
 			}
 			Expect(ids).To(Equal([]string{"p1", "p2"}), "9 and 1.2 are within 5× of the median")
-			Expect(r.Findings[0].Detail).To(ContainSubstring("is 10.0× the peer median"))
-			Expect(r.Findings[1].Detail).To(ContainSubstring("is 10.0× below the peer median"))
+			Expect(report.Findings[0].Detail).To(ContainSubstring("is 10.0× the peer median"))
+			Expect(report.Findings[1].Detail).To(ContainSubstring("is 10.0× below the peer median"))
 		})
 
 		It("stays silent where the connections cost about the same", func() {
@@ -263,94 +263,94 @@ var _ = Describe("the connection rules", func() {
 		})
 
 		It("compares one currency only with itself", func() {
-			w := priced(append([]float64{}, typical...)...)
-			w.edge("pounds", "BER-01", network.Target{Type: network.TypeCustomer}).cost("pounds", 500, "GBP")
+			fixture := priced(append([]float64{}, typical...)...)
+			fixture.edge("pounds", "BER-01", network.Target{Type: network.TypeCustomer}).cost("pounds", 500, "GBP")
 
-			Expect(check(w).Findings).To(BeEmpty())
+			Expect(check(fixture).Findings).To(BeEmpty())
 		})
 
 		It("counts connections as peers, not their costs", func() {
 			// p1 carries two EUR costs and has four other connections: one short
 			// of minPeers, though its own second cost would make it five samples.
-			w := priced(0, 5, 5, 5, 5)
-			w.cost("p1", 0, "EUR")
+			fixture := priced(0, 5, 5, 5, 5)
+			fixture.cost("p1", 0, "EUR")
 
-			Expect(check(w).Findings).To(BeEmpty(), "4 other connections")
+			Expect(check(fixture).Findings).To(BeEmpty(), "4 other connections")
 
-			w.edge("p6", "BER-01", network.Target{Type: network.TypeCustomer}).cost("p6", 5, "EUR")
-			r := check(w)
+			fixture.edge("p6", "BER-01", network.Target{Type: network.TypeCustomer}).cost("p6", 5, "EUR")
+			report := check(fixture)
 
-			Expect(r.Findings).To(HaveLen(2), "both zero costs of p1, now with 5 other connections")
-			Expect(r.Findings[0].Evidence).To(HaveKeyWithValue("peers", 5))
-			Expect(r.Findings[0].Evidence).To(HaveKeyWithValue("peerMedian", 5.0))
+			Expect(report.Findings).To(HaveLen(2), "both zero costs of p1, now with 5 other connections")
+			Expect(report.Findings[0].Evidence).To(HaveKeyWithValue("peers", 5))
+			Expect(report.Findings[0].Evidence).To(HaveKeyWithValue("peerMedian", 5.0))
 		})
 
 		It("leaves a connection's own costs out of the median it is judged against", func() {
 			// Counting p1's own three zeros, the median of the group would be 0
 			// and nothing could be reported.
-			w := priced(0, 5, 5, 5, 5, 5)
-			w.cost("p1", 0, "EUR").cost("p1", 0, "EUR")
+			fixture := priced(0, 5, 5, 5, 5, 5)
+			fixture.cost("p1", 0, "EUR").cost("p1", 0, "EUR")
 
-			r := check(w)
+			report := check(fixture)
 
-			Expect(r.Findings).To(HaveLen(3))
-			Expect(r.Findings[0].Evidence).To(HaveKeyWithValue("peerMedian", 5.0))
+			Expect(report.Findings).To(HaveLen(3))
+			Expect(report.Findings[0].Evidence).To(HaveKeyWithValue("peerMedian", 5.0))
 		})
 
 		It("compares a price per unit only with prices per the same unit", func() {
-			w := priced(append([]float64{}, typical...)...)
-			e := w.edgeByID("p1")
-			e.Costs = append(e.Costs, network.Cost{Amount: 90, Currency: "EUR", Unit: "KILOGRAM"})
+			fixture := priced(append([]float64{}, typical...)...)
+			edge := fixture.edgeByID("p1")
+			edge.Costs = append(edge.Costs, network.Cost{Amount: 90, Currency: "EUR", Unit: "KILOGRAM"})
 
-			Expect(check(w).Findings).To(BeEmpty())
+			Expect(check(fixture).Findings).To(BeEmpty())
 		})
 
 		It("compares connections to the same target only", func() {
-			w := priced(append([]float64{0}, typical...)...)
-			w.edge("elsewhere", "BER-01", network.Target{Type: network.TypeCustomer, FacilityRef: "somewhere"}).
+			fixture := priced(append([]float64{0}, typical...)...)
+			fixture.edge("elsewhere", "BER-01", network.Target{Type: network.TypeCustomer, FacilityRef: "somewhere"}).
 				cost("elsewhere", 100, "EUR")
 
-			r := check(w)
+			report := check(fixture)
 
-			Expect(r.Findings).To(HaveLen(1))
-			Expect(r.Findings[0].Evidence).To(HaveKeyWithValue("connection", "p1"))
+			Expect(report.Findings).To(HaveLen(1))
+			Expect(report.Findings[0].Evidence).To(HaveKeyWithValue("connection", "p1"))
 		})
 	})
 
 	Describe("on a snapshot that predates these fields", func() {
 		old := func() *world {
-			w := lanes(numbered("p", 8)...)
+			fixture := lanes(numbered("p", 8)...)
 			for i, id := range numbered("p", 8) {
-				w.cost(id, float64(i), "EUR")
+				fixture.cost(id, float64(i), "EUR")
 			}
-			w.s.SchemaVersion = 1
-			return w
+			fixture.s.SchemaVersion = 1
+			return fixture
 		}
 
 		It("runs none of them, and names each as skipped", func() {
-			r := old().check()
+			report := old().check()
 
-			for _, f := range r.Findings {
-				Expect(f.Rule).NotTo(HavePrefix("connection-"), "the details it would judge are not there")
+			for _, issue := range report.Findings {
+				Expect(issue.Rule).NotTo(HavePrefix("connection-"), "the details it would judge are not there")
 			}
-			Expect(r.Skipped).To(ConsistOf(
+			Expect(report.Skipped).To(ConsistOf(
 				HaveField("Rule", network.RuleConnectionNeverDelivers),
 				HaveField("Rule", network.RuleConnectionNoCutoff),
 				HaveField("Rule", network.RuleConnectionCostOutlier)))
-			Expect(r.Skipped[0].Reason).To(ContainSubstring("take a new one with fft network snapshot"))
+			Expect(report.Skipped[0].Reason).To(ContainSubstring("take a new one with fft network snapshot"))
 		})
 
 		It("names only the ones that were asked for", func() {
-			r := old().check(network.RuleConnectionNoCutoff, network.RulePeerCoverage)
+			report := old().check(network.RuleConnectionNoCutoff, network.RulePeerCoverage)
 
-			Expect(r.Skipped).To(ConsistOf(HaveField("Rule", network.RuleConnectionNoCutoff)))
+			Expect(report.Skipped).To(ConsistOf(HaveField("Rule", network.RuleConnectionNoCutoff)))
 		})
 
 		It("skips nothing on a current snapshot", func() {
-			w := old()
-			w.s.SchemaVersion = network.SchemaVersion
+			fixture := old()
+			fixture.s.SchemaVersion = network.SchemaVersion
 
-			Expect(w.check().Skipped).To(BeEmpty())
+			Expect(fixture.check().Skipped).To(BeEmpty())
 		})
 
 		It("tells a snapshot that has the details from one that predates them", func() {

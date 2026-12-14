@@ -25,8 +25,8 @@ func (w *world) withItemCategories(pairs ...string) *world {
 // declaredFile is a config declaring each entry as a profile.
 func declaredFile(entries ...string) string {
 	text := "version: 1\nprofiles:\n  from: declared\n  declared:\n"
-	for _, e := range entries {
-		text += "    - " + e + "\n"
+	for _, entry := range entries {
+		text += "    - " + entry + "\n"
 	}
 	return text
 }
@@ -34,28 +34,28 @@ func declaredFile(entries ...string) string {
 var _ = Describe("a category named by its tenantCategoryId", func() {
 	DescribeTable("is read in each form, everywhere a category is written",
 		func(text string, categories func(*network.LoadedFile) []string, want []string) {
-			lf, err := parse(text)
+			loaded, err := parse(text)
 
 			Expect(err).NotTo(HaveOccurred())
-			Expect(categories(lf)).To(Equal(want))
+			Expect(categories(loaded)).To(Equal(want))
 			Expect(schemaValidates(text)).To(Succeed())
 		},
 		Entry("a declared profile, short form",
 			declaredFile("{categories: [tenant:dangerous-goods, BULKY]}"),
-			func(lf *network.LoadedFile) []string { return lf.Profiles.Declared[0].Categories },
+			func(loaded *network.LoadedFile) []string { return loaded.Profiles.Declared[0].Categories },
 			[]string{"tenant:dangerous-goods", "BULKY"}),
 		Entry("a declared profile, object form",
 			declaredFile("{categories: [{tenantCategoryId: dangerous-goods}]}"),
-			func(lf *network.LoadedFile) []string { return lf.Profiles.Declared[0].Categories },
+			func(loaded *network.LoadedFile) []string { return loaded.Profiles.Declared[0].Categories },
 			[]string{"tenant:dangerous-goods"}),
 		Entry("an expectation's profile matcher",
 			oneDay("    profiles:\n      - {tags: {}, categories: [{tenantCategoryId: dangerous-goods}]}\n"),
-			func(lf *network.LoadedFile) []string { return lf.Expect[0].Profiles[0].Categories },
+			func(loaded *network.LoadedFile) []string { return loaded.Expect[0].Profiles[0].Categories },
 			[]string{"tenant:dangerous-goods"}),
 		Entry("a connection suppression",
 			"version: 1\nsuppress:\n  - {rule: connection-cost-outlier, connection: {categories: [{tenantCategoryId: dangerous-goods}]}, "+
 				"reason: r, until: 2027-03-31}\n",
-			func(lf *network.LoadedFile) []string { return lf.Suppress[0].Connection.Categories },
+			func(loaded *network.LoadedFile) []string { return loaded.Suppress[0].Connection.Categories },
 			[]string{"tenant:dangerous-goods"}),
 	)
 
@@ -86,14 +86,14 @@ var _ = Describe("a category named by its tenantCategoryId", func() {
 	})
 
 	It("round-trips through JSON in either form", func() {
-		lf, err := parse(declaredFile("{categories: [{tenantCategoryId: dangerous-goods}, HAZMAT]}"))
+		loaded, err := parse(declaredFile("{categories: [{tenantCategoryId: dangerous-goods}, HAZMAT]}"))
 		Expect(err).NotTo(HaveOccurred())
 
-		b, err := json.Marshal(lf.File)
+		encoded, err := json.Marshal(loaded.File)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(b)).To(ContainSubstring(`"categories":["tenant:dangerous-goods","HAZMAT"]`))
+		Expect(string(encoded)).To(ContainSubstring(`"categories":["tenant:dangerous-goods","HAZMAT"]`))
 		var back network.File
-		Expect(json.Unmarshal(b, &back)).To(Succeed())
+		Expect(json.Unmarshal(encoded, &back)).To(Succeed())
 		Expect(back.Profiles.Declared[0].Categories).To(Equal([]string{"tenant:dangerous-goods", "HAZMAT"}))
 
 		var objects network.CategoryList
@@ -103,32 +103,32 @@ var _ = Describe("a category named by its tenantCategoryId", func() {
 	})
 
 	Describe("resolved against a snapshot", func() {
-		var w *world
+		var fixture *world
 		BeforeEach(func() {
-			w = crossDock(in(network.ContextCategory, hazmat)).withItemCategories(hazmat, dangerousGoods, bulky, "bulky-goods")
+			fixture = crossDock(in(network.ContextCategory, hazmat)).withItemCategories(hazmat, dangerousGoods, bulky, "bulky-goods")
 		})
 
 		It("becomes the platform id everywhere it is written", func() {
-			lf, err := parse(oneDay("    profiles:\n      - {tags: {}, categories: [tenant:dangerous-goods]}\n") +
+			loaded, err := parse(oneDay("    profiles:\n      - {tags: {}, categories: [tenant:dangerous-goods]}\n") +
 				"profiles:\n  from: declared\n  declared:\n    - {categories: [tenant:dangerous-goods, BULKY]}\n" +
 				"suppress:\n  - {rule: connection-cost-outlier, connection: {categories: [tenant:bulky-goods]}, reason: r, until: 2027-03-31}\n")
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(lf.ResolveCategories(network.New(&w.s))).To(BeEmpty())
+			Expect(loaded.ResolveCategories(network.New(&fixture.s))).To(BeEmpty())
 
-			Expect(lf.Profiles.Declared[0].Categories).To(Equal([]string{hazmat, bulky}))
-			Expect(lf.Expect[0].Profiles[0].Categories).To(Equal([]string{hazmat}))
-			Expect(lf.Suppress[0].Connection.Categories).To(Equal(network.CategoryList{bulky}))
+			Expect(loaded.Profiles.Declared[0].Categories).To(Equal([]string{hazmat, bulky}))
+			Expect(loaded.Expect[0].Profiles[0].Categories).To(Equal([]string{hazmat}))
+			Expect(loaded.Suppress[0].Connection.Categories).To(Equal(network.CategoryList{bulky}))
 		})
 
 		It("gives the same findings as the platform id", func() {
 			check := func(text string) network.Report {
 				GinkgoHelper()
-				lf, err := parse(text)
+				loaded, err := parse(text)
 				Expect(err).NotTo(HaveOccurred())
-				n := network.New(&w.s)
-				Expect(lf.ResolveCategories(n)).To(BeEmpty())
-				return n.Check(lf.Settings(today))
+				graph := network.New(&fixture.s)
+				Expect(loaded.ResolveCategories(graph)).To(BeEmpty())
+				return graph.Check(loaded.Settings(today))
 			}
 
 			byID := check(declaredFile("{name: Hazmat, categories: [HAZMAT]}", "{name: Bulky, categories: [BULKY]}"))
@@ -142,17 +142,17 @@ var _ = Describe("a category named by its tenantCategoryId", func() {
 
 		DescribeTable("reports, at its line, a reference that does not resolve to one category",
 			func(pairs []string, want string) {
-				w = crossDock(in(network.ContextCategory, hazmat)).withItemCategories(pairs...)
-				lf, err := parse(declaredFile("{orderType: restock}", "{categories: [BULKY, tenant:dangerous-goods]}"))
+				fixture = crossDock(in(network.ContextCategory, hazmat)).withItemCategories(pairs...)
+				loaded, err := parse(declaredFile("{orderType: restock}", "{categories: [BULKY, tenant:dangerous-goods]}"))
 				Expect(err).NotTo(HaveOccurred())
 
-				got := lf.ResolveCategories(network.New(&w.s))
+				got := loaded.ResolveCategories(network.New(&fixture.s))
 
 				Expect(got).To(ConsistOf(And(
 					HaveField("Path", "profiles.declared[1].categories[1]"),
 					HaveField("Line", 6),
 					HaveField("Message", want))))
-				Expect(lf.Profiles.Declared[1].Categories[1]).To(Equal("tenant:dangerous-goods"))
+				Expect(loaded.Profiles.Declared[1].Categories[1]).To(Equal("tenant:dangerous-goods"))
 			},
 			Entry("no category has it", []string{bulky, "bulky-goods"},
 				"no item category in the snapshot has the tenantCategoryId dangerous-goods"),
@@ -161,11 +161,11 @@ var _ = Describe("a category named by its tenantCategoryId", func() {
 		)
 
 		It("says once that a snapshot without item categories cannot resolve any", func() {
-			w = crossDock(in(network.ContextCategory, hazmat))
-			lf, err := parse(declaredFile("{categories: [tenant:dangerous-goods]}", "{categories: [tenant:bulky-goods]}"))
+			fixture = crossDock(in(network.ContextCategory, hazmat))
+			loaded, err := parse(declaredFile("{categories: [tenant:dangerous-goods]}", "{categories: [tenant:bulky-goods]}"))
 			Expect(err).NotTo(HaveOccurred())
 
-			got := lf.ResolveCategories(network.New(&w.s))
+			got := loaded.ResolveCategories(network.New(&fixture.s))
 
 			Expect(got).To(HaveLen(1))
 			Expect(got[0].Path).To(Equal("profiles.declared[0].categories[0]"))
@@ -174,10 +174,10 @@ var _ = Describe("a category named by its tenantCategoryId", func() {
 		})
 
 		It("finds two profiles that are one once resolved", func() {
-			lf, err := parse(declaredFile("{name: Hazmat, categories: [HAZMAT]}", "{name: Dangerous, categories: [tenant:dangerous-goods]}"))
+			loaded, err := parse(declaredFile("{name: Hazmat, categories: [HAZMAT]}", "{name: Dangerous, categories: [tenant:dangerous-goods]}"))
 			Expect(err).NotTo(HaveOccurred())
 
-			got := lf.ResolveCategories(network.New(&w.s))
+			got := loaded.ResolveCategories(network.New(&fixture.s))
 
 			Expect(got).To(ConsistOf(And(
 				HaveField("Path", "profiles.declared[1].name"),
@@ -185,14 +185,14 @@ var _ = Describe("a category named by its tenantCategoryId", func() {
 		})
 
 		It("leaves an unresolved reference to its own problem, not to Unmatched as well", func() {
-			w = crossDock(in(network.ContextCategory, hazmat)).withItemCategories()
-			lf, err := parse(oneDay("    profiles:\n      - {tags: {}, categories: [tenant:dangerous-goods]}\n") +
+			fixture = crossDock(in(network.ContextCategory, hazmat)).withItemCategories()
+			loaded, err := parse(oneDay("    profiles:\n      - {tags: {}, categories: [tenant:dangerous-goods]}\n") +
 				"profiles:\n  from: declared\n  declared:\n    - {categories: [tenant:dangerous-goods]}\n")
 			Expect(err).NotTo(HaveOccurred())
-			n := network.New(&w.s)
+			graph := network.New(&fixture.s)
 
-			Expect(lf.ResolveCategories(n)).To(HaveLen(2))
-			Expect(lf.Unmatched(n)).To(BeEmpty())
+			Expect(loaded.ResolveCategories(graph)).To(HaveLen(2))
+			Expect(loaded.Unmatched(graph)).To(BeEmpty())
 		})
 
 		It("is known to be there without a snapshot", func() {

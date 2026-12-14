@@ -51,41 +51,41 @@ func to(ref string) network.Target {
 // snapshot builds a snapshot of the specs' facilities with one edge per spec,
 // each from the hub, interning the context values as a crawl would.
 func snapshot(specs ...spec) *network.Snapshot {
-	s := &network.Snapshot{
+	captured := &network.Snapshot{
 		SchemaVersion: network.SchemaVersion,
 		Facilities:    facilities(),
 		Groups:        []network.Group{{ID: berlinGroup, Members: []string{ber1ID}}},
 	}
-	for i, sp := range specs {
-		e := network.Edge{ID: string(rune('a' + i)), Source: hubID, Target: sp.target}
-		for _, c := range sp.context {
-			idx := slices.IndexFunc(s.ValueSets, func(v []string) bool { return slices.Equal(v, c.values) })
-			if idx < 0 {
-				idx = len(s.ValueSets)
-				s.ValueSets = append(s.ValueSets, c.values)
+	for i, edgeSpec := range specs {
+		edge := network.Edge{ID: string(rune('a' + i)), Source: hubID, Target: edgeSpec.target}
+		for _, contextEntry := range edgeSpec.context {
+			setIndex := slices.IndexFunc(captured.ValueSets, func(set []string) bool { return slices.Equal(set, contextEntry.values) })
+			if setIndex < 0 {
+				setIndex = len(captured.ValueSets)
+				captured.ValueSets = append(captured.ValueSets, contextEntry.values)
 			}
-			op := ""
-			if c.not {
-				op = network.OperatorNot
+			operator := ""
+			if contextEntry.not {
+				operator = network.OperatorNot
 			}
-			e.Context = append(e.Context, network.ContextEntry{Type: c.typ, Operator: op, Values: idx})
+			edge.Context = append(edge.Context, network.ContextEntry{Type: contextEntry.typ, Operator: operator, Values: setIndex})
 		}
-		s.Edges = append(s.Edges, e)
+		captured.Edges = append(captured.Edges, edge)
 	}
-	return s
+	return captured
 }
 
 func profile(values ...string) network.Profile {
 	tags := make([]network.TagValue, len(values))
-	for i, v := range values {
-		tags[i] = network.TagValue{ID: "orderType", Value: v}
+	for i, value := range values {
+		tags[i] = network.TagValue{ID: "orderType", Value: value}
 	}
 	return network.NewProfile(tags)
 }
 
 // labels names the members of a set by their tenant facility ids.
-func labels(n *network.Network, set network.Bitset) []string {
+func labels(graph *network.Network, set network.Bitset) []string {
 	out := []string{}
-	set.Each(func(i int) { out = append(out, n.Facility(i).Label()) })
+	set.Each(func(i int) { out = append(out, graph.Facility(i).Label()) })
 	return out
 }
