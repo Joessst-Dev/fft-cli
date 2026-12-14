@@ -18,12 +18,12 @@ import (
 func crossdockLegs() *world {
 	fixture := newWorld().hub("XD-01").stores("BER", "DE", 3)
 	for i := 1; i <= 6; i++ {
-		sup := fmt.Sprintf("SUP-%02d", i)
-		fixture.supplier(sup).
-			edge(sup+"-xd", sup, network.Target{Type: network.TypeManaged}, in(network.ContextFacility, id("XD-01"))).
-			cost(sup+"-xd", 0, "EUR").
-			edge(sup+"-a", sup, except(network.TypeManaged, "XD-01")).cost(sup+"-a", 5, "EUR").
-			edge(sup+"-b", sup, except(network.TypeManaged, "XD-01")).cost(sup+"-b", 5, "EUR")
+		supplier := fmt.Sprintf("SUP-%02d", i)
+		fixture.supplier(supplier).
+			edge(supplier+"-xd", supplier, network.Target{Type: network.TypeManaged}, in(network.ContextFacility, id("XD-01"))).
+			cost(supplier+"-xd", 0, "EUR").
+			edge(supplier+"-a", supplier, except(network.TypeManaged, "XD-01")).cost(supplier+"-a", 5, "EUR").
+			edge(supplier+"-b", supplier, except(network.TypeManaged, "XD-01")).cost(supplier+"-b", 5, "EUR")
 	}
 	return fixture
 }
@@ -58,51 +58,64 @@ var _ = Describe("suppressing connection-* findings by connection", func() {
 	none := "version: 1\n"
 
 	It("reports the free crossdock legs when nothing suppresses them", func() {
+		// when
 		report := check(crossdockLegs(), none)
 
+		// then
 		Expect(connections(report.Findings)).To(ConsistOf(xdLegs))
 	})
 
 	It("silences exactly the connections into the target, and still reports the source's other connections", func() {
+		// given
 		fixture := crossdockLegs()
 		fixture.edgeByID("SUP-01-b").Costs[0].Amount = 50
 
+		// when
 		report := check(fixture, suppress("{to: {facilities: [XD-01]}}"))
 
+		// then
 		Expect(connections(report.Findings)).To(Equal([]string{"SUP-01-b"}), "a decimal point gone astray on SUP-01")
 		Expect(connections(report.Suppressed)).To(ConsistOf(xdLegs))
 	})
 
 	It("matches a wildcard only when every facility it can lead to is a target the entry names", func() {
+		// given
 		// The store legs reach BER-01 to BER-03: naming one of them is not enough.
 		fixture := crossdockLegs()
 		fixture.edgeByID("SUP-01-b").Costs[0].Amount = 50
 
+		// when / then
 		Expect(connections(check(fixture, suppress("{to: {facilities: [BER-01]}}")).Findings)).To(ContainElement("SUP-01-b"))
 		Expect(connections(check(fixture, suppress("{to: {facilities: [BER-01, BER-02, BER-03]}}")).Findings)).
 			NotTo(ContainElement("SUP-01-b"))
 	})
 
 	It("never matches a connection to customers by its target, which is no facility", func() {
+		// when
 		report := check(lanes(append([]string{"z"}, numbered("p", 6)...)...).cost("z", 0, "EUR").
 			cost("p1", 5, "EUR").cost("p2", 5, "EUR").cost("p3", 5, "EUR").
 			cost("p4", 5, "EUR").cost("p5", 5, "EUR").cost("p6", 5, "EUR"),
 			suppress("{to: {type: MANAGED_FACILITY}}"))
 
+		// then
 		Expect(connections(report.Findings)).To(Equal([]string{"z"}))
 	})
 
 	It("narrows by source", func() {
+		// when
 		report := check(crossdockLegs(), suppress("{from: {facilities: [SUP-01, SUP-02]}, to: {facilities: [XD-01]}}"))
 
+		// then
 		Expect(connections(report.Suppressed)).To(ConsistOf("SUP-01-xd", "SUP-02-xd"))
 		Expect(connections(report.Findings)).To(ConsistOf("SUP-03-xd", "SUP-04-xd", "SUP-05-xd", "SUP-06-xd"))
 	})
 
 	It("takes a role for either end", func() {
+		// when
 		report := check(crossdockLegs(), "version: 1\nroles:\n  crossdock: {facilities: [XD-01]}\nsuppress:\n"+
 			"  - {rule: connection-cost-outlier, connection: {from: {role: supplier}, to: {role: crossdock}}, reason: r, until: 2027-03-31}\n")
 
+		// then
 		Expect(report.Findings).To(BeEmpty())
 		Expect(connections(report.Suppressed)).To(ConsistOf(xdLegs))
 	})
@@ -123,34 +136,42 @@ var _ = Describe("suppressing connection-* findings by connection", func() {
 		}
 
 		It("matches a role that holds the online facility only", func() {
+			// when
 			report := check(withOfflineXD(), "version: 1\nroles:\n  crossdock: {facilities: [XD-01, XD-02]}\nsuppress:\n"+
 				"  - {rule: connection-cost-outlier, connection: {to: {role: crossdock}}, reason: r, until: 2027-03-31}\n")
 
+			// then
 			Expect(report.Findings).To(BeEmpty())
 			Expect(connections(report.Suppressed)).To(ConsistOf(xdLegs))
 		})
 
 		It("matches a selector that names the online facility only", func() {
+			// when
 			report := check(withOfflineXD(), suppress("{to: {facilities: [XD-01]}}"))
 
+			// then
 			Expect(report.Findings).To(BeEmpty())
 			Expect(connections(report.Suppressed)).To(ConsistOf(xdLegs))
 		})
 
 		It("still matches nothing when the connection reaches only closed facilities", func() {
+			// given
 			fixture := withOfflineXD()
 			fixture.s.ValueSets = append(fixture.s.ValueSets, []string{id("XD-02")})
 			at := len(fixture.s.ValueSets) - 1
 			fixture.edgeByID("SUP-01-xd").Context[0].Values = at
 
+			// when
 			report := check(fixture, "version: 1\nroles:\n  crossdock: {facilities: [XD-01]}\nsuppress:\n"+
 				"  - {rule: connection-cost-outlier, connection: {to: {role: crossdock}}, reason: r, until: 2027-03-31}\n")
 
+			// then
 			Expect(connections(report.Suppressed)).NotTo(ContainElement("SUP-01-xd"))
 			Expect(connections(report.Findings)).To(ContainElement("SUP-01-xd"))
 		})
 
 		It("matches a connection that leads only to a closed facility the end names", func() {
+			// given
 			// The finding names the closed target, so the suppression written
 			// from its text has to work: dropping the closed facility before
 			// consulting to would make it silently do nothing.
@@ -161,8 +182,10 @@ var _ = Describe("suppressing connection-* findings by connection", func() {
 				fixture.edgeByID(leg).Context[0].Values = at
 			}
 
+			// when
 			report := check(fixture, suppress("{to: {facilities: [XD-02]}}"))
 
+			// then
 			Expect(report.Findings).To(BeEmpty())
 			Expect(connections(report.Suppressed)).To(ConsistOf(xdLegs))
 		})
@@ -182,36 +205,45 @@ var _ = Describe("suppressing connection-* findings by connection", func() {
 		}
 
 		It("matches a connection limited to one of the categories, and not one that keeps it out", func() {
+			// when
 			report := check(tagged(), suppress("{categories: [CROSSDOCK, OTHER]}"))
 
+			// then
 			Expect(connections(report.Suppressed)).To(Equal([]string{"SUP-01-xd"}))
 			Expect(connections(report.Findings)).To(ContainElement("SUP-02-xd"))
 		})
 
 		It("needs every key it gives to hold", func() {
+			// when
 			report := check(tagged(), suppress("{from: {facilities: [SUP-02]}, categories: [CROSSDOCK]}"))
 
+			// then
 			Expect(report.Suppressed).To(BeEmpty())
 		})
 	})
 
 	It("suppresses nothing once it has expired", func() {
+		// when
 		report := check(crossdockLegs(), strings.Replace(suppress("{to: {facilities: [XD-01]}}"), "2027-03-31", "2026-11-01", 1))
 
+		// then
 		Expect(report.Suppressed).To(BeEmpty())
 		Expect(report.Findings).To(HaveLen(6))
 	})
 
 	It("accepts only the rule it names", func() {
+		// given
 		fixture := crossdockLegs()
-		for _, sup := range []string{"SUP-01", "SUP-02", "SUP-03", "SUP-04", "SUP-05"} {
-			fixture.cutoff(sup+"-xd", cutoffMonday).cutoff(sup+"-a", cutoffMonday).cutoff(sup+"-b", cutoffMonday)
+		for _, supplier := range []string{"SUP-01", "SUP-02", "SUP-03", "SUP-04", "SUP-05"} {
+			fixture.cutoff(supplier+"-xd", cutoffMonday).cutoff(supplier+"-a", cutoffMonday).cutoff(supplier+"-b", cutoffMonday)
 		}
 		fixture.cutoff("SUP-06-a", cutoffMonday).cutoff("SUP-06-b", cutoffMonday)
 
+		// when
 		report := check(fixture, strings.Replace(suppress("{to: {facilities: [XD-01]}}"),
 			"connection-cost-outlier", "connection-no-cutoff", 1))
 
+		// then
 		Expect(connections(report.Suppressed)).To(Equal([]string{"SUP-06-xd"}))
 		Expect(subjects(report, network.RuleConnectionCostOutlier)).To(HaveLen(6))
 	})
@@ -219,11 +251,14 @@ var _ = Describe("suppressing connection-* findings by connection", func() {
 
 var _ = Describe("the target of a connection-* finding", func() {
 	It("names the facility a wildcard is narrowed to, and * for one that reaches several", func() {
+		// given
 		fixture := crossdockLegs()
 		fixture.edgeByID("SUP-01-b").Costs[0].Amount = 50
 
+		// when
 		report := fixture.check(network.RuleConnectionCostOutlier)
 
+		// then
 		crossdockIssue := finding(report, network.RuleConnectionCostOutlier, "SUP-02")
 		Expect(crossdockIssue.Evidence).To(HaveKeyWithValue("target", "XD-01"))
 		Expect(crossdockIssue.Detail).To(HavePrefix("connection SUP-02-xd of SUP-02 to XD-01 has a fallback cost of 0 EUR"))
@@ -236,32 +271,38 @@ var _ = Describe("the target of a connection-* finding", func() {
 	})
 
 	It("names the facility a connection names, by its tenant id, or as written when it is not in the snapshot", func() {
+		// given
 		all := []string{"MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"}
 		fixture := newWorld().hub("HUB-01").stores("BER", "DE", 1).
 			edge("named", "HUB-01", to(id("BER-01"))).nonDelivery("named", weekdays(all...)).
 			edge("gone", "HUB-01", to("urn:fft:facility:tenantFacilityId:OLD-01")).nonDelivery("gone", weekdays(all...))
 
+		// when
 		report := fixture.check(network.RuleConnectionNeverDelivers)
 
-		byConn := map[string]any{}
+		// then
+		byConnection := map[string]any{}
 		for _, issue := range report.Findings {
-			byConn[issue.Evidence["connection"].(string)] = issue.Evidence["target"]
+			byConnection[issue.Evidence["connection"].(string)] = issue.Evidence["target"]
 		}
-		Expect(byConn).To(Equal(map[string]any{"named": "BER-01", "gone": "urn:fft:facility:tenantFacilityId:OLD-01"}))
+		Expect(byConnection).To(Equal(map[string]any{"named": "BER-01", "gone": "urn:fft:facility:tenantFacilityId:OLD-01"}))
 	})
 
 	It("is on every finding of all three rules", func() {
+		// given
 		fixture := crossdockLegs()
-		for _, sup := range []string{"SUP-01", "SUP-02", "SUP-03", "SUP-04", "SUP-05", "SUP-06"} {
-			fixture.cutoff(sup+"-a", cutoffMonday).cutoff(sup+"-b", cutoffMonday)
-			if sup != "SUP-02" {
-				fixture.cutoff(sup+"-xd", cutoffMonday)
+		for _, supplier := range []string{"SUP-01", "SUP-02", "SUP-03", "SUP-04", "SUP-05", "SUP-06"} {
+			fixture.cutoff(supplier+"-a", cutoffMonday).cutoff(supplier+"-b", cutoffMonday)
+			if supplier != "SUP-02" {
+				fixture.cutoff(supplier+"-xd", cutoffMonday)
 			}
 		}
 		fixture.nonDelivery("SUP-03-a", weekdays("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"))
 
+		// when
 		report := fixture.check()
 
+		// then
 		rules := map[string]bool{}
 		for _, issue := range report.Findings {
 			if strings.HasPrefix(issue.Rule, "connection-") {
@@ -279,8 +320,10 @@ var _ = Describe("a connection suppression in the config file", func() {
 	file := func(entry string) string { return "version: 1\nsuppress:\n  - " + entry + "\n" }
 
 	It("is read, and accepted by the decoder and the schema", func() {
+		// when
 		loaded, err := parse(file(valid))
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Suppress[0].Connection.To.Facilities).To(Equal([]string{"XD-01"}))
 		Expect(loaded.Suppress[0].Connection.Categories).To(Equal(network.CategoryList{"CROSSDOCK"}))
@@ -288,6 +331,7 @@ var _ = Describe("a connection suppression in the config file", func() {
 	})
 
 	It("is accepted on each connection rule, with a role at either end", func() {
+		// when / then
 		for _, rule := range []string{"connection-never-delivers", "connection-no-cutoff", "connection-cost-outlier"} {
 			text := file("{rule: " + rule + ", connection: {from: {role: supplier}, to: {where: {address.country: DE}}}, reason: r, until: 2027-03-31}")
 			Expect(parseErr(text)).NotTo(HaveOccurred(), rule)
@@ -297,9 +341,13 @@ var _ = Describe("a connection suppression in the config file", func() {
 
 	DescribeTable("is refused, by validate and by the schema",
 		func(entry, path, want string) {
+			// given
 			text := file(entry)
+
+			// when
 			_, err := parse(text)
 
+			// then
 			Expect(err).To(HaveOccurred())
 			reported := problems(err)
 			Expect(reported).To(HaveLen(1), "%v", reported)
@@ -340,26 +388,32 @@ var _ = Describe("a connection suppression in the config file", func() {
 	)
 
 	It("is refused on an expectation's name, whose findings are about stores", func() {
+		// when
 		_, err := parse("version: 1\nexpect:\n  - {name: two-hubs, for: {role: store}, reachableFrom: {role: hub, atLeast: 2}}\n" +
 			"suppress:\n  - {rule: two-hubs, connection: {to: {facilities: [XD-01]}}, reason: r, until: 2027-03-31}\n")
 
+		// then
 		reported := problems(err)
 		Expect(reported).To(HaveLen(1))
 		Expect(reported[0].Message).To(HavePrefix("two-hubs findings are not about a connection"))
 	})
 
 	It("says only once that a rule it does not know is wrong", func() {
+		// when
 		_, err := parse(file("{rule: connection-cost-outlire, connection: {to: {facilities: [XD-01]}}, reason: r, until: 2027-03-31}"))
 
+		// then
 		reported := problems(err)
 		Expect(reported).To(HaveLen(1))
 		Expect(reported[0].Path).To(Equal("suppress[0].rule"))
 	})
 
 	It("is refused with an unknown role, naming the line it is on", func() {
+		// when
 		_, err := parse("version: 1\nsuppress:\n  - rule: connection-cost-outlier\n    connection:\n      to:\n" +
 			"        role: crossdock\n    reason: r\n    until: 2027-03-31\n")
 
+		// then
 		reported := problems(err)
 		Expect(reported).To(HaveLen(1))
 		Expect(reported[0]).To(Equal(network.Problem{Line: 6, Path: "suppress[0].connection.to.role",
@@ -382,6 +436,7 @@ var _ = Describe("a connection suppression in the config file", func() {
 		}
 
 		It("is quiet when everything it names is in the network", func() {
+			// given
 			fixture := crossdockLegs()
 			fixture.s.ValueSets = append(fixture.s.ValueSets, []string{"CROSSDOCK"})
 			edge := fixture.edgeByID("SUP-01-xd")
@@ -389,20 +444,27 @@ var _ = Describe("a connection suppression in the config file", func() {
 			loaded, err := parse(file(valid))
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(loaded.Unmatched(network.New(&fixture.s))).To(BeEmpty())
+			// when
+			reported := loaded.Unmatched(network.New(&fixture.s))
+
+			// then
+			Expect(reported).To(BeEmpty())
 		})
 
 		It("names a facility, a selector, a role and a category that match nothing", func() {
+			// when
 			got := unmatched("version: 1\nroles:\n  crossdock: {where: {customAttributes.kind: crossdock}}\nsuppress:\n" +
 				"  - {rule: connection-cost-outlier, connection: {from: {facilities: [SUP-99]}, to: {role: crossdock}, " +
 				"categories: [CROSSDOCK]}, reason: r, until: 2027-03-31}\n")
 
+			// then
 			Expect(paths(got)).To(ConsistOf(
 				"suppress[0].connection.from.facilities[0]: SUP-99 is not a facility in the snapshot",
 				"suppress[0].connection.from: selects no facility in the snapshot",
 				"suppress[0].connection.to.role: no facility in the snapshot plays crossdock",
 				"suppress[0].connection.categories[0]: CROSSDOCK is not named by any connection's CATEGORY entry in the snapshot",
 				"roles.crossdock: selects no facility in the snapshot",
+			// given
 			))
 		})
 
@@ -415,7 +477,11 @@ var _ = Describe("a connection suppression in the config file", func() {
 			loaded, err := parse(file("{rule: connection-cost-outlier, connection: {categories: [CROSSDOCK]}, reason: r, until: 2027-03-31}"))
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(loaded.Unmatched(network.New(&fixture.s))).To(HaveLen(1))
+			// when
+			reported := loaded.Unmatched(network.New(&fixture.s))
+
+			// then
+			Expect(reported).To(HaveLen(1))
 		})
 	})
 })
