@@ -13,11 +13,11 @@ import (
 // apply parses a path and applies a value, returning the document as JSON so a
 // spec can assert on exactly what would be sent.
 func apply(doc any, path, value string) (string, error) {
-	p, err := template.ParsePath(path)
+	parsed, err := template.ParsePath(path)
 	if err != nil {
 		return "", err
 	}
-	out, err := template.Apply(doc, p, template.ParseValue(value))
+	out, err := template.Apply(doc, parsed, template.ParseValue(value))
 	if err != nil {
 		return "", err
 	}
@@ -30,44 +30,60 @@ func apply(doc any, path, value string) (string, error) {
 
 // decode reads a JSON document the way fft does, so that numbers stay numbers.
 func decode(raw string) any {
-	var v any
+	var decoded any
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.UseNumber()
-	Expect(dec.Decode(&v)).To(Succeed())
-	return v
+	Expect(dec.Decode(&decoded)).To(Succeed())
+	return decoded
 }
 
 var _ = Describe("the --set path grammar", func() {
 	Describe("parsing", func() {
 		It("splits on dots", func() {
-			p, err := template.ParsePath("order.consumer.email")
+			// when
+			path, err := template.ParsePath("order.consumer.email")
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect([]string(p)).To(Equal([]string{"order", "consumer", "email"}))
+			Expect([]string(path)).To(Equal([]string{"order", "consumer", "email"}))
 		})
 
 		It("takes an escaped dot as part of the key", func() {
-			p, err := template.ParsePath(`customAttributes.order\.source`)
+			// when
+			path, err := template.ParsePath(`customAttributes.order\.source`)
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect([]string(p)).To(Equal([]string{"customAttributes", "order.source"}))
+			Expect([]string(path)).To(Equal([]string{"customAttributes", "order.source"}))
 		})
 
 		It("takes an escaped backslash as a backslash", func() {
-			p, err := template.ParsePath(`a\\b`)
+			// when
+			path, err := template.ParsePath(`a\\b`)
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect([]string(p)).To(Equal([]string{`a\b`}))
+			Expect([]string(path)).To(Equal([]string{`a\b`}))
 		})
 
 		It("refuses an unknown escape rather than swallowing it", func() {
+			// when
 			_, err := template.ParsePath(`a\b`)
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("is not an escape")))
 		})
 
 		It("refuses a trailing backslash", func() {
+			// when
 			_, err := template.ParsePath(`a\`)
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("lone backslash")))
 		})
 
 		It("refuses an empty segment", func() {
+			// when / then
 			for _, bad := range []string{"", ".", "a.", ".a", "a..b"} {
 				_, err := template.ParsePath(bad)
 				Expect(err).To(HaveOccurred(), "expected %q to be refused", bad)
@@ -75,72 +91,119 @@ var _ = Describe("the --set path grammar", func() {
 		})
 
 		It("round-trips through String with the escapes intact", func() {
-			p, err := template.ParsePath(`customAttributes.order\.source`)
+			// when
+			path, err := template.ParsePath(`customAttributes.order\.source`)
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect(p.String()).To(Equal(`customAttributes.order\.source`))
+			Expect(path.String()).To(Equal(`customAttributes.order\.source`))
 		})
 
 		It("refuses a path with an implausible number of segments", func() {
+			// given
 			raw := strings.Repeat("a.", 100) + "a"
+
+			// when
 			_, err := template.ParsePath(raw)
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("more than")))
 		})
 
 		It("refuses an implausibly long path outright", func() {
+			// when
 			_, err := template.ParsePath(strings.Repeat("a", 5000))
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("characters")))
 		})
 	})
 
 	Describe("applying", func() {
 		It("sets a nested value", func() {
-			Expect(apply(decode(`{"order":{"consumer":{"email":"old@x.de"}}}`),
-				"order.consumer.email", "new@x.de")).
-				To(Equal(`{"order":{"consumer":{"email":"new@x.de"}}}`))
+			// when
+			body, err := apply(decode(`{"order":{"consumer":{"email":"old@x.de"}}}`), "order.consumer.email", "new@x.de")
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(body).To(Equal(`{"order":{"consumer":{"email":"new@x.de"}}}`))
 		})
 
 		It("creates a missing object on the way", func() {
-			Expect(apply(decode(`{"order":{}}`), "order.consumer.email", "a@b.de")).
-				To(Equal(`{"order":{"consumer":{"email":"a@b.de"}}}`))
+			// when
+			body, err := apply(decode(`{"order":{}}`), "order.consumer.email", "a@b.de")
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(body).To(Equal(`{"order":{"consumer":{"email":"a@b.de"}}}`))
 		})
 
 		It("creates an array when the next segment is an index", func() {
-			Expect(apply(decode(`{}`), "items.0.qty", "2")).
-				To(Equal(`{"items":[{"qty":2}]}`))
+			// when
+			body, err := apply(decode(`{}`), "items.0.qty", "2")
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(body).To(Equal(`{"items":[{"qty":2}]}`))
 		})
 
 		It("replaces an explicit null with the container it needs", func() {
-			Expect(apply(decode(`{"address":null}`), "address.city", "Berlin")).
-				To(Equal(`{"address":{"city":"Berlin"}}`))
+			// when
+			body, err := apply(decode(`{"address":null}`), "address.city", "Berlin")
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(body).To(Equal(`{"address":{"city":"Berlin"}}`))
 		})
 
 		It("indexes an existing array", func() {
-			Expect(apply(decode(`{"items":[{"qty":1},{"qty":1}]}`), "items.1.qty", "5")).
-				To(Equal(`{"items":[{"qty":1},{"qty":5}]}`))
+			// when
+			body, err := apply(decode(`{"items":[{"qty":1},{"qty":1}]}`), "items.1.qty", "5")
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(body).To(Equal(`{"items":[{"qty":1},{"qty":5}]}`))
 		})
 
 		It("appends at exactly the end", func() {
-			Expect(apply(decode(`{"items":[{"qty":1}]}`), "items.1.qty", "5")).
-				To(Equal(`{"items":[{"qty":1},{"qty":5}]}`))
+			// when
+			body, err := apply(decode(`{"items":[{"qty":1}]}`), "items.1.qty", "5")
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(body).To(Equal(`{"items":[{"qty":1},{"qty":5}]}`))
 		})
 
 		It("refuses an index past the end, naming the length", func() {
+			// when
 			_, err := apply(decode(`{"items":[{"qty":1}]}`), "items.5", "x")
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("has 1 element")))
 		})
 
 		It("treats a numeric segment as a key when the container is an object", func() {
-			Expect(apply(decode(`{"counts":{}}`), "counts.7", "3")).
-				To(Equal(`{"counts":{"7":3}}`))
+			// when
+			body, err := apply(decode(`{"counts":{}}`), "counts.7", "3")
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(body).To(Equal(`{"counts":{"7":3}}`))
 		})
 
 		It("refuses a non-numeric segment into an array", func() {
+			// when
 			_, err := apply(decode(`{"items":[]}`), "items.first", "x")
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("is not an index")))
 		})
 
 		It("refuses to traverse into a scalar rather than deleting it", func() {
+			// when
 			_, err := apply(decode(`{"name":"BER-01"}`), "name.first", "x")
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("name is a string")))
 		})
 
@@ -150,17 +213,26 @@ var _ = Describe("the --set path grammar", func() {
 		// missing word and the double space it leaves behind both fail.
 		Describe("when the failure is at the root of the document", func() {
 			It("names the body as the array that is too short", func() {
+				// when
 				_, err := apply(decode(`["a","b"]`), "9", "x")
+
+				// then
 				Expect(err).To(MatchError("the body has 2 elements, so index 9 is past its end"))
 			})
 
 			It("names the body as the array a key cannot index", func() {
+				// when
 				_, err := apply(decode(`[]`), "first", "x")
+
+				// then
 				Expect(err).To(MatchError(`the body is an array, and "first" is not an index into one`))
 			})
 
 			It("names the body as the scalar the path has nowhere to go inside", func() {
+				// when
 				_, err := apply(decode(`"BER-01"`), "a", "x")
+
+				// then
 				Expect(err).To(MatchError("the body is a string, so a has nowhere to go"))
 			})
 		})
@@ -169,7 +241,11 @@ var _ = Describe("the --set path grammar", func() {
 	Describe("parsing a value", func() {
 		DescribeTable("reads a JSON literal as itself and anything else as a string",
 			func(raw string, want any) {
-				Expect(template.ParseValue(raw)).To(Equal(want))
+				// when
+				value := template.ParseValue(raw)
+
+				// then
+				Expect(value).To(Equal(want))
 			},
 			Entry("a number", "3", json.Number("3")),
 			Entry("a decimal", "1.50", json.Number("1.50")),
@@ -185,12 +261,20 @@ var _ = Describe("the --set path grammar", func() {
 		)
 
 		It("reads null as a null", func() {
-			Expect(template.ParseValue("null")).To(BeNil())
+			// when
+			value := template.ParseValue("null")
+
+			// then
+			Expect(value).To(BeNil())
 		})
 
 		It("keeps a 19-digit id exact, which float64 would not", func() {
-			Expect(apply(decode(`{}`), "id", "9007199254740993")).
-				To(Equal(`{"id":9007199254740993}`))
+			// when
+			body, err := apply(decode(`{}`), "id", "9007199254740993")
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(body).To(Equal(`{"id":9007199254740993}`))
 		})
 	})
 })
@@ -202,9 +286,14 @@ var _ = Describe("looking a path up", func() {
 
 	DescribeTable("finds what Apply would replace",
 		func(path string, want any) {
-			p, err := template.ParsePath(path)
+			// given
+			parsed, err := template.ParsePath(path)
 			Expect(err).NotTo(HaveOccurred())
-			got, found := template.Lookup(doc(), p)
+
+			// when
+			got, found := template.Lookup(doc(), parsed)
+
+			// then
 			Expect(found).To(BeTrue())
 			if want == nil {
 				Expect(got).To(BeNil())
@@ -220,9 +309,14 @@ var _ = Describe("looking a path up", func() {
 
 	DescribeTable("finds nothing where nothing is",
 		func(path string) {
-			p, err := template.ParsePath(path)
+			// given
+			parsed, err := template.ParsePath(path)
 			Expect(err).NotTo(HaveOccurred())
-			_, found := template.Lookup(doc(), p)
+
+			// when
+			_, found := template.Lookup(doc(), parsed)
+
+			// then
 			Expect(found).To(BeFalse())
 		},
 		Entry("a missing key", "order.missing"),
