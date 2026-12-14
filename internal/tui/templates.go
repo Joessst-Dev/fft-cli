@@ -79,13 +79,21 @@ type paramField struct {
 // body decoded, nil when it could not be.
 func takesString(param templateParam, body any) bool {
 	if path, err := template.ParsePath(param.Path); err == nil {
-		if value, found := template.Lookup(body, path); found {
-			if _, isString := value.(string); isString {
-				return true
-			}
+		if holdsString(body, path) {
+			return true
 		}
 	}
 	return len(param.Default) > 0 && param.Default[0] == '"'
+}
+
+// holdsString reports whether body holds a string at path.
+func holdsString(body any, path template.Path) bool {
+	value, found := template.Lookup(body, path)
+	if !found {
+		return false
+	}
+	_, isString := value.(string)
+	return isString
 }
 
 func (f *paramField) value() string { return strings.TrimSpace(f.input.Value()) }
@@ -295,6 +303,16 @@ func (t *templatesScreen) fail(what string, result Result) {
 	t.failure = &failure{what: what, result: result}
 }
 
+// follow moves the cursor onto the last row of previous's name and scope, and
+// leaves it where it is when there is none.
+func (t *templatesScreen) follow(previous templateRow) {
+	for i, row := range t.rows {
+		if row.Name == previous.Name && row.Scope == previous.Scope {
+			t.cursor = i
+		}
+	}
+}
+
 func (t *templatesScreen) reload() tea.Cmd {
 	t.requested = true
 	t.listGen++
@@ -319,11 +337,7 @@ func (t *templatesScreen) reload() tea.Cmd {
 		previous, had := t.selected()
 		t.rows, t.loaded = rows, true
 		if had {
-			for i, row := range rows {
-				if row.Name == previous.Name && row.Scope == previous.Scope {
-					t.cursor = i
-				}
-			}
+			t.follow(previous)
 		}
 		// What list said on stderr: files it could not read, templates a project one
 		// hides. Each is about the list on screen, and would otherwise go unseen.
@@ -443,15 +457,7 @@ func (t *templatesScreen) editKey(opened *openTemplate, message tea.Msg) tea.Cmd
 			t.stopEditing(opened)
 			return nil
 		case key.Matches(keyMsg, t.keys.next), key.Matches(keyMsg, t.keys.prev):
-			t.stopEditing(opened)
-			if key.Matches(keyMsg, t.keys.next) {
-				opened.cursor++
-			} else {
-				opened.cursor--
-			}
-			next := opened.selected()
-			opened.editing, opened.before = true, next.input.Value()
-			return next.input.Focus()
+			return t.editAdjacent(opened, keyMsg)
 		}
 	}
 	// A copied value brings its line break along, which no parameter wants.
@@ -459,6 +465,20 @@ func (t *templatesScreen) editKey(opened *openTemplate, message tea.Msg) tea.Cmd
 	var cmd tea.Cmd
 	field.input, cmd = field.input.Update(message)
 	return cmd
+}
+
+// editAdjacent moves the keyboard from the parameter being edited to the next or
+// the previous one.
+func (t *templatesScreen) editAdjacent(opened *openTemplate, keyMsg tea.KeyPressMsg) tea.Cmd {
+	t.stopEditing(opened)
+	if key.Matches(keyMsg, t.keys.next) {
+		opened.cursor++
+	} else {
+		opened.cursor--
+	}
+	next := opened.selected()
+	opened.editing, opened.before = true, next.input.Value()
+	return next.input.Focus()
 }
 
 func (t *templatesScreen) stopEditing(opened *openTemplate) {

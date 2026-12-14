@@ -184,16 +184,22 @@ func (f *addForm) key(keyMessage tea.KeyPressMsg) (formEvent, tea.Cmd) {
 	switch field.kind {
 	case fieldToggle, fieldCheck:
 		if key.Matches(keyMessage, f.keys.toggle) {
-			field.on = !field.on
-			if f.focus == rowSignInWith {
-				f.relabelLogin()
-			}
+			f.flip(field)
 		}
 		return formEditing, nil
 	default:
 		var cmd tea.Cmd
 		field.input, cmd = field.input.Update(keyMessage)
 		return formEditing, cmd
+	}
+}
+
+// flip turns an on/off field over. The sign-in choice decides what the login
+// field is called.
+func (f *addForm) flip(field *formField) {
+	field.on = !field.on
+	if f.focus == rowSignInWith {
+		f.relabelLogin()
 	}
 }
 
@@ -334,6 +340,24 @@ func (f *addForm) action() action {
 	}
 }
 
+// view is the field's value as the form draws it.
+func (ff *formField) view() string {
+	switch ff.kind {
+	case fieldToggle:
+		if ff.on {
+			return "( ) username  (•) email"
+		}
+		return "(•) username  ( ) email"
+	case fieldCheck:
+		if ff.on {
+			return "[x]"
+		}
+		return "[ ]"
+	default:
+		return ff.input.View()
+	}
+}
+
 func (f *addForm) bindings() []key.Binding {
 	return []key.Binding{f.keys.next, f.keys.prev, f.keys.toggle, f.keys.submit, f.keys.cancel}
 }
@@ -351,23 +375,7 @@ func (f *addForm) view(width int) string {
 			label = theme.selected.Render(label)
 		}
 
-		var value string
-		switch field.kind {
-		case fieldToggle:
-			if field.on {
-				value = "( ) username  (•) email"
-			} else {
-				value = "(•) username  ( ) email"
-			}
-		case fieldCheck:
-			value = "[ ]"
-			if field.on {
-				value = "[x]"
-			}
-		default:
-			value = field.input.View()
-		}
-		lines = append(lines, clip(label+value, width))
+		lines = append(lines, clip(label+field.view(), width))
 	}
 
 	lines = append(lines, "")

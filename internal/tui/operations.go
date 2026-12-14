@@ -133,16 +133,7 @@ type operationsScreen struct {
 func newOperationsScreen(shared *session, theme styles, nav navigator, cat Catalog) *operationsScreen {
 	operations := &operationsScreen{s: shared, st: theme, nav: nav, keys: newOperationKeys(), hint: noHints}
 
-	var items []list.Item
-	if cat != nil {
-		for _, group := range cat.Groups() {
-			for _, operation := range group.Operations {
-				items = append(items, newOpItem(operation))
-			}
-		}
-	}
-
-	operationList := list.New(items, opDelegate{o: operations}, 0, 0)
+	operationList := list.New(catalogItems(cat), opDelegate{o: operations}, 0, 0)
 	operationList.SetShowTitle(false)
 	operationList.SetShowHelp(false)
 	operationList.SetStatusBarItemName("operation", "operations")
@@ -159,6 +150,20 @@ func newOperationsScreen(shared *session, theme styles, nav navigator, cat Catal
 	operationList.KeyMap.CloseFullHelp = key.NewBinding()
 	operations.list = operationList
 	return operations
+}
+
+// catalogItems is a list item for every operation of cat, group by group.
+func catalogItems(cat Catalog) []list.Item {
+	var items []list.Item
+	if cat == nil {
+		return items
+	}
+	for _, group := range cat.Groups() {
+		for _, operation := range group.Operations {
+			items = append(items, newOpItem(operation))
+		}
+	}
+	return items
 }
 
 // listStyles are the list's styles in the UI's colours, or none.
@@ -214,23 +219,32 @@ func (o *operationsScreen) update(message tea.Msg) tea.Cmd {
 	}
 
 	if !o.focused() {
-		switch {
-		case key.Matches(keyMsg, o.keys.open):
-			if operation, ok := o.selected(); ok {
-				return o.nav.openRequest(operation)
-			}
-			return nil
-		case key.Matches(keyMsg, o.keys.describe):
-			if operation, ok := o.selected(); ok {
-				o.describing = &operation
-			}
-			return nil
+		if cmd, handled := o.listKey(keyMsg); handled {
+			return cmd
 		}
 	}
 
 	var cmd tea.Cmd
 	o.list, cmd = o.list.Update(keyMsg)
 	return cmd
+}
+
+// listKey handles the keys the screen takes over the list's while no search has
+// the keyboard, and reports whether the key was one of them.
+func (o *operationsScreen) listKey(keyMsg tea.KeyPressMsg) (tea.Cmd, bool) {
+	switch {
+	case key.Matches(keyMsg, o.keys.open):
+		if operation, ok := o.selected(); ok {
+			return o.nav.openRequest(operation), true
+		}
+		return nil, true
+	case key.Matches(keyMsg, o.keys.describe):
+		if operation, ok := o.selected(); ok {
+			o.describing = &operation
+		}
+		return nil, true
+	}
+	return nil, false
 }
 
 // receive takes the list's own messages: the result of a search, which it runs in

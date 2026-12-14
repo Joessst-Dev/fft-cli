@@ -7,7 +7,6 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Joessst-Dev/fft-cli/internal/config"
 	"github.com/Joessst-Dev/fft-cli/internal/exitcode"
@@ -810,27 +809,15 @@ func (p *projectsScreen) table(width int) []string {
 		})
 	}
 
-	widths := make([]int, len(projectColumns))
-	for _, row := range cells {
-		for i, cell := range row {
-			widths[i] = max(widths[i], ansi.StringWidth(cell))
-		}
-	}
+	widths := columnWidths(cells)
 
 	lines := make([]string, 0, len(cells))
 	for i, row := range cells {
-		var builder strings.Builder
-		for j, cell := range row {
-			builder.WriteString(cell)
-			if j < len(row)-1 {
-				builder.WriteString(strings.Repeat(" ", widths[j]-ansi.StringWidth(cell)+2))
-			}
-		}
 		marker := "  "
 		// Trimmed because the last column is empty on every row but the emulator's,
 		// and a header line padded out to a column nothing in it fills is trailing
 		// whitespace on every screen.
-		line := strings.TrimRight(builder.String(), " ")
+		line := strings.TrimRight(joinCells(row, widths), " ")
 		switch {
 		case i == 0:
 			line = p.st.dim.Render(marker + line)

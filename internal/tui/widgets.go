@@ -11,23 +11,11 @@ import (
 // marking the row at cursor (an index into the rows after the header) as selected.
 // The last column is never padded, so its width does not matter.
 func tableRows(theme styles, cells [][]string, cursor, width int) []string {
-	widths := make([]int, len(cells[0]))
-	for _, row := range cells {
-		for i, cell := range row {
-			widths[i] = max(widths[i], ansi.StringWidth(cell))
-		}
-	}
+	widths := columnWidths(cells)
 
 	lines := make([]string, 0, len(cells))
 	for i, row := range cells {
-		var builder strings.Builder
-		for j, cell := range row {
-			builder.WriteString(cell)
-			if j < len(row)-1 {
-				builder.WriteString(strings.Repeat(" ", widths[j]-ansi.StringWidth(cell)+2))
-			}
-		}
-		line := builder.String()
+		line := joinCells(row, widths)
 		switch {
 		case i == 0:
 			line = theme.dim.Render("  " + line)
@@ -39,6 +27,31 @@ func tableRows(theme styles, cells [][]string, cursor, width int) []string {
 		lines = append(lines, clip(line, width))
 	}
 	return lines
+}
+
+// columnWidths is the widest cell of each column, in terminal cells, as many
+// columns as the header in cells[0] has.
+func columnWidths(cells [][]string) []int {
+	widths := make([]int, len(cells[0]))
+	for _, row := range cells {
+		for i, cell := range row {
+			widths[i] = max(widths[i], ansi.StringWidth(cell))
+		}
+	}
+	return widths
+}
+
+// joinCells is row with each cell but the last padded to its column's width, and
+// two spaces between columns.
+func joinCells(row []string, widths []int) string {
+	var builder strings.Builder
+	for j, cell := range row {
+		builder.WriteString(cell)
+		if j < len(row)-1 {
+			builder.WriteString(strings.Repeat(" ", widths[j]-ansi.StringWidth(cell)+2))
+		}
+	}
+	return builder.String()
 }
 
 // window is at most room of lines, starting scroll lines in, and where it starts.

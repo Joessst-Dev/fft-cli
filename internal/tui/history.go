@@ -190,20 +190,31 @@ func (h *historyScreen) sync() {
 	h.cursor = 0
 	switch {
 	case hadEntry:
-		for i, entry := range h.recent {
-			if identify(entry) == previousEntry {
-				h.cursor = i
-				break
-			}
-		}
+		h.cursor = h.rowOfEntry(previousEntry)
 	case previousOp != "":
-		for i := range h.rowCount() {
-			if h.operationAt(i) == previousOp {
-				h.cursor = i
-				break
-			}
+		h.cursor = h.rowOfOperation(previousOp)
+	}
+}
+
+// rowOfEntry is the row of the recent request identity tells, or the first row
+// when it is gone.
+func (h *historyScreen) rowOfEntry(identity entryIdentity) int {
+	for i, entry := range h.recent {
+		if identify(entry) == identity {
+			return i
 		}
 	}
+	return 0
+}
+
+// rowOfOperation is the first row of operationID, or the first row when it has none.
+func (h *historyScreen) rowOfOperation(operationID string) int {
+	for i := range h.rowCount() {
+		if h.operationAt(i) == operationID {
+			return i
+		}
+	}
+	return 0
 }
 
 // entryIdentity tells one recorded request from another. An entry has no id of
@@ -455,31 +466,9 @@ func (h *historyScreen) footer(width int) []string {
 func (h *historyScreen) table(width, room int) []string {
 	var cells [][]string
 	if h.mostUsed {
-		cells = append(cells, []string{"USES", "LAST USED", "OPERATION", "COMMAND"})
-		for _, usage := range h.top {
-			cells = append(cells, []string{
-				strconv.Itoa(usage.Count),
-				usage.LastUsed.Local().Format(time.DateTime),
-				output.SanitizeCell(usage.OperationID),
-				output.SanitizeCell(usage.Command),
-			})
-		}
+		cells = h.usageCells()
 	} else {
-		cells = append(cells, []string{"WHEN", "OPERATION", "STATUS", "EXIT", "TOOK", "COMMAND"})
-		for _, entry := range h.recent {
-			status := "-"
-			if entry.Status != 0 {
-				status = strconv.Itoa(entry.Status)
-			}
-			cells = append(cells, []string{
-				entry.TS.Local().Format(time.DateTime),
-				output.SanitizeCell(entry.OperationID),
-				status,
-				strconv.Itoa(entry.Exit),
-				(time.Duration(entry.DurationMS) * time.Millisecond).String(),
-				output.SanitizeCell(strings.Join(append([]string{entry.Command}, entry.Args...), " ")),
-			})
-		}
+		cells = h.recentCells()
 	}
 
 	rows := len(cells) - 1
@@ -495,6 +484,40 @@ func (h *historyScreen) table(width, room int) []string {
 		lines = append(lines, h.st.dim.Render(fmt.Sprintf("  %d–%d of %d", first+1, last, rows)))
 	}
 	return lines
+}
+
+// usageCells is the most-used table, header first.
+func (h *historyScreen) usageCells() [][]string {
+	cells := [][]string{{"USES", "LAST USED", "OPERATION", "COMMAND"}}
+	for _, usage := range h.top {
+		cells = append(cells, []string{
+			strconv.Itoa(usage.Count),
+			usage.LastUsed.Local().Format(time.DateTime),
+			output.SanitizeCell(usage.OperationID),
+			output.SanitizeCell(usage.Command),
+		})
+	}
+	return cells
+}
+
+// recentCells is the recent requests table, header first.
+func (h *historyScreen) recentCells() [][]string {
+	cells := [][]string{{"WHEN", "OPERATION", "STATUS", "EXIT", "TOOK", "COMMAND"}}
+	for _, entry := range h.recent {
+		status := "-"
+		if entry.Status != 0 {
+			status = strconv.Itoa(entry.Status)
+		}
+		cells = append(cells, []string{
+			entry.TS.Local().Format(time.DateTime),
+			output.SanitizeCell(entry.OperationID),
+			status,
+			strconv.Itoa(entry.Exit),
+			(time.Duration(entry.DurationMS) * time.Millisecond).String(),
+			output.SanitizeCell(strings.Join(append([]string{entry.Command}, entry.Args...), " ")),
+		})
+	}
+	return cells
 }
 
 // recalled is what a recorded request gave the fields of its operation's form.
@@ -559,48 +582,65 @@ func recall(operation Operation, entry history.Entry) (Operation, recalled) {
 	}
 
 	for _, value := range positional {
-		if value == history.Redacted {
-			value = ""
-			if len(prior.args) < len(operation.Command.Args) {
-				prior.withheld = appendOnce(prior.withheld, "<"+operation.Command.Args[len(prior.args)].Name+">")
-			}
-		}
-		prior.args = append(prior.args, value)
+		prior.addArg(value, operation.Command.Args)
 	}
 
 	lists := make(map[string][]string)
 	for _, arg := range flagArgs {
-		name, value, hasValue := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
-		flag, known := flags[name]
-		switch {
-		case name == "file" || name == "data":
-			prior.body = true
-		case !known:
-			prior.dropped = appendOnce(prior.dropped, "--"+name)
-		case strings.Contains(value, history.Redacted) && (flag.Kind == FlagList || flag.Kind == FlagPairs):
-			// One value of several: the others are kept, and this one is named, so
-			// that the user knows what to add rather than guess what went missing.
-			prior.withheld = appendOnce(prior.withheld, withheldValue(name, value))
-		case strings.Contains(value, history.Redacted):
-			// A redaction marker is not a value, and never goes into a field as one.
-			prior.withheld = appendOnce(prior.withheld, "--"+name)
-		case flag.Kind == FlagBool:
-			prior.switches[name] = switchOn
-			if hasValue {
-				if on, err := strconv.ParseBool(value); err == nil && !on {
-					prior.switches[name] = switchOff
-				}
-			}
-		case flag.Kind == FlagList, flag.Kind == FlagPairs:
-			lists[name] = append(lists[name], value)
-		default:
-			prior.values[name] = value
-		}
+		prior.addFlag(arg, flags, lists)
 	}
 	for name, values := range lists {
 		prior.values[name] = strings.Join(values, ",")
 	}
 	return operation, prior
+}
+
+// addArg takes the record's next positional argument; args are what the command takes.
+func (rc *recalled) addArg(value string, args []Arg) {
+	if value == history.Redacted {
+		value = ""
+		if len(rc.args) < len(args) {
+			rc.withheld = appendOnce(rc.withheld, "<"+args[len(rc.args)].Name+">")
+		}
+	}
+	rc.args = append(rc.args, value)
+}
+
+// addFlag takes one --name=value of a record. The values of a list flag are
+// gathered in lists, to be joined once all of them are in.
+func (rc *recalled) addFlag(arg string, flags map[string]Flag, lists map[string][]string) {
+	name, value, hasValue := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
+	flag, known := flags[name]
+	switch {
+	case name == "file" || name == "data":
+		rc.body = true
+	case !known:
+		rc.dropped = appendOnce(rc.dropped, "--"+name)
+	case strings.Contains(value, history.Redacted) && (flag.Kind == FlagList || flag.Kind == FlagPairs):
+		// One value of several: the others are kept, and this one is named, so
+		// that the user knows what to add rather than guess what went missing.
+		rc.withheld = appendOnce(rc.withheld, withheldValue(name, value))
+	case strings.Contains(value, history.Redacted):
+		// A redaction marker is not a value, and never goes into a field as one.
+		rc.withheld = appendOnce(rc.withheld, "--"+name)
+	case flag.Kind == FlagBool:
+		rc.switches[name] = recalledSwitch(value, hasValue)
+	case flag.Kind == FlagList, flag.Kind == FlagPairs:
+		lists[name] = append(lists[name], value)
+	default:
+		rc.values[name] = value
+	}
+}
+
+// recalledSwitch is the state of an on/off flag recorded with value: on, unless
+// the value says false.
+func recalledSwitch(value string, hasValue bool) switchState {
+	if hasValue {
+		if on, err := strconv.ParseBool(value); err == nil && !on {
+			return switchOff
+		}
+	}
+	return switchOn
 }
 
 // withheldValue names a value of list flag that history did not keep: by the name

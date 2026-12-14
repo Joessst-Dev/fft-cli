@@ -113,21 +113,28 @@ func hintView(theme styles, width int, help helpKeys) string {
 	hint := theme.hint
 	var lines []string
 	for part, bindings := range [][]key.Binding{help.local, help.global} {
-		items := make([]string, 0, len(bindings))
-		for i, binding := range bindings {
-			help := binding.Help()
-			if !binding.Enabled() || help.Key == "" {
-				continue
-			}
-			desc := hint.desc
-			if part == 1 && i == len(bindings)-1 {
-				desc = hint.key.Bold(false)
-			}
-			items = append(items, hint.key.Render(help.Key)+" "+desc.Render(help.Desc))
-		}
+		items := hintItems(hint, bindings, part == 1)
 		lines = append(lines, pack(items, hint.sep.Render(hintSeparator), width)...)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// hintItems is each enabled binding drawn as its key and what it does. The last
+// of the global ones is the legend's.
+func hintItems(hint hintStyles, bindings []key.Binding, global bool) []string {
+	items := make([]string, 0, len(bindings))
+	for i, binding := range bindings {
+		help := binding.Help()
+		if !binding.Enabled() || help.Key == "" {
+			continue
+		}
+		desc := hint.desc
+		if global && i == len(bindings)-1 {
+			desc = hint.key.Bold(false)
+		}
+		items = append(items, hint.key.Render(help.Key)+" "+desc.Render(help.Desc))
+	}
+	return items
 }
 
 // pack joins items with sep into lines no wider than width, starting a new line

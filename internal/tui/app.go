@@ -259,11 +259,7 @@ func (m *app) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.s.answerWith(message))
 		}
 	default:
-		for _, scr := range m.screens {
-			if listener, ok := scr.(receiver); ok {
-				cmds = append(cmds, listener.receive(message))
-			}
-		}
+		cmds = append(cmds, m.broadcast(message)...)
 	}
 
 	if m.s.runs.inFlight() > 0 && !m.spinning {
@@ -279,6 +275,18 @@ func (m *app) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	cmds = append(cmds, m.readShown())
 	m.history.sync()
 	return m, tea.Batch(cmds...)
+}
+
+// broadcast hands a message no case of Update claims to every screen that listens
+// for one.
+func (m *app) broadcast(message tea.Msg) []tea.Cmd {
+	var cmds []tea.Cmd
+	for _, scr := range m.screens {
+		if listener, ok := scr.(receiver); ok {
+			cmds = append(cmds, listener.receive(message))
+		}
+	}
+	return cmds
 }
 
 // readShown reads what the screen on display shows and is not current: the
@@ -418,26 +426,32 @@ func (m *app) key(keyMessage tea.KeyPressMsg) tea.Cmd {
 		m.current = tabProjects
 		m.showPanel = false
 	default:
-		for i, binding := range m.keys.screens {
-			if key.Matches(keyMessage, binding) {
-				m.current = i
-				return nil
-			}
-		}
-		// An open panel has the keyboard, so that its c cancels a run rather than
-		// meaning whatever c means on the screen underneath.
-		if m.showPanel {
-			switch m.panel.update(keyMessage) {
-			case panelClose:
-				m.showPanel = false
-			case panelOpen:
-				m.openResponse(m.panel.selected().id)
-			}
-			return nil
-		}
-		return scr.update(keyMessage)
+		return m.screenKey(scr, keyMessage)
 	}
 	return nil
+}
+
+// screenKey handles a key none of the global ones match: a screen's number, else
+// the runs panel's key while it is open, else the screen's own.
+func (m *app) screenKey(scr screen, keyMessage tea.KeyPressMsg) tea.Cmd {
+	for i, binding := range m.keys.screens {
+		if key.Matches(keyMessage, binding) {
+			m.current = i
+			return nil
+		}
+	}
+	// An open panel has the keyboard, so that its c cancels a run rather than
+	// meaning whatever c means on the screen underneath.
+	if m.showPanel {
+		switch m.panel.update(keyMessage) {
+		case panelClose:
+			m.showPanel = false
+		case panelOpen:
+			m.openResponse(m.panel.selected().id)
+		}
+		return nil
+	}
+	return scr.update(keyMessage)
 }
 
 // legendKey handles a key while the legend is open. It swallows every key it does

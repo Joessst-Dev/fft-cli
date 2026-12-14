@@ -475,6 +475,14 @@ func (n *networkScreen) check() tea.Cmd {
 	})
 }
 
+// findingFacility is the facility a finding is about: its first, else its subject.
+func findingFacility(finding networkFinding) string {
+	if len(finding.Facilities) > 0 {
+		return finding.Facilities[0]
+	}
+	return finding.Subject
+}
+
 // askReach asks which facility the connections should lead to, offering the
 // one the selected finding is about.
 func (n *networkScreen) askReach() {
@@ -486,10 +494,7 @@ func (n *networkScreen) askReach() {
 	// would move the cursor of the reach or problems table on display.
 	if n.shown == shownFindings {
 		if finding, ok := pick(n.findings, &n.cursor); ok {
-			suggested = finding.Subject
-			if len(finding.Facilities) > 0 {
-				suggested = finding.Facilities[0]
-			}
+			suggested = findingFacility(finding)
 		}
 	}
 	n.dialog = newInputDialog(n.st, "Which facility should the connections reach?",
@@ -736,16 +741,22 @@ func ago(duration time.Duration) string {
 	}
 }
 
+// detailed is the finding whose detail is open, false when none is.
+func (n *networkScreen) detailed() (networkFinding, bool) {
+	if !n.detail {
+		return networkFinding{}, false
+	}
+	return pick(n.findings, &n.cursor)
+}
+
 func (n *networkScreen) body(width, room int) []string {
 	theme := n.st
 	switch n.shown {
 	case shownCrawl:
 		return n.crawlView(width, room)
 	case shownFindings:
-		if n.detail {
-			if finding, ok := pick(n.findings, &n.cursor); ok {
-				return n.findingView(finding, width)
-			}
+		if finding, ok := n.detailed(); ok {
+			return n.findingView(finding, width)
 		}
 		if len(n.findings) == 0 {
 			return append([]string{theme.okText.Render("The check found no problems.")}, n.notesView(width)...)
@@ -888,18 +899,25 @@ func (n *networkScreen) findingView(finding networkFinding, width int) []string 
 	}
 	if len(finding.Evidence) > 0 {
 		lines = append(lines, "", theme.dim.Render("Evidence"))
-		keys := make([]string, 0, len(finding.Evidence))
-		for name := range finding.Evidence {
-			keys = append(keys, name)
+		lines = append(lines, evidenceLines(finding, width)...)
+	}
+	return lines
+}
+
+// evidenceLines is a finding's evidence, one line a key, in the keys' order.
+func evidenceLines(finding networkFinding, width int) []string {
+	var lines []string
+	keys := make([]string, 0, len(finding.Evidence))
+	for name := range finding.Evidence {
+		keys = append(keys, name)
+	}
+	slices.Sort(keys)
+	for _, name := range keys {
+		encoded, err := json.Marshal(finding.Evidence[name])
+		if err != nil {
+			continue
 		}
-		slices.Sort(keys)
-		for _, name := range keys {
-			encoded, err := json.Marshal(finding.Evidence[name])
-			if err != nil {
-				continue
-			}
-			lines = append(lines, clip("  "+output.SanitizeCell(name+": "+string(encoded)), width))
-		}
+		lines = append(lines, clip("  "+output.SanitizeCell(name+": "+string(encoded)), width))
 	}
 	return lines
 }

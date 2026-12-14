@@ -61,61 +61,83 @@ var errUnclosed = errors.New("a quote or a backslash is not closed")
 // backslash before " or \. Outside quotes, a backslash keeps the next character —
 // unless backslashes is false, as on Windows, where they separate a path.
 func splitCommand(line string, backslashes bool) ([]string, error) {
-	var (
-		words  []string
-		word   strings.Builder
-		inWord bool
-		quote  rune
-	)
-	runes := []rune(line)
-	for i := 0; i < len(runes); i++ {
-		char := runes[i]
-		escapes := backslashes && char == '\\'
-		switch {
-		case quote == '\'':
-			if char == '\'' {
-				quote = 0
-			} else {
-				word.WriteRune(char)
-			}
-		case quote == '"':
-			switch {
-			case char == '"':
-				quote = 0
-			case escapes && i+1 < len(runes) && (runes[i+1] == '"' || runes[i+1] == '\\'):
-				i++
-				word.WriteRune(runes[i])
-			default:
-				word.WriteRune(char)
-			}
-		case char == '\'' || char == '"':
-			quote = char
-			inWord = true
-		case escapes:
-			if i+1 == len(runes) {
-				return nil, errUnclosed
-			}
-			i++
-			word.WriteRune(runes[i])
-			inWord = true
-		case char == ' ' || char == '\t' || char == '\n':
-			if inWord {
-				words = append(words, word.String())
-				word.Reset()
-				inWord = false
-			}
-		default:
-			word.WriteRune(char)
-			inWord = true
+	splitter := commandSplitter{runes: []rune(line), backslashes: backslashes}
+	for i := 0; i < len(splitter.runes); i++ {
+		var err error
+		if i, err = splitter.take(i); err != nil {
+			return nil, err
 		}
 	}
-	if quote != 0 {
+	if splitter.quote != 0 {
 		return nil, errUnclosed
 	}
-	if inWord {
-		words = append(words, word.String())
+	if splitter.inWord {
+		splitter.words = append(splitter.words, splitter.word.String())
 	}
-	return words, nil
+	return splitter.words, nil
+}
+
+// commandSplitter is splitCommand's state between one character and the next.
+type commandSplitter struct {
+	runes       []rune
+	backslashes bool
+
+	words  []string
+	word   strings.Builder
+	inWord bool
+	quote  rune
+}
+
+// take reads the character at i, and returns the index of the last character it
+// read: one past i when a backslash kept the character after it.
+func (c *commandSplitter) take(i int) (int, error) {
+	char := c.runes[i]
+	escapes := c.backslashes && char == '\\'
+	switch {
+	case c.quote == '\'':
+		if char == '\'' {
+			c.quote = 0
+		} else {
+			c.word.WriteRune(char)
+		}
+	case c.quote == '"':
+		return c.takeQuoted(i, escapes), nil
+	case char == '\'' || char == '"':
+		c.quote = char
+		c.inWord = true
+	case escapes:
+		if i+1 == len(c.runes) {
+			return i, errUnclosed
+		}
+		i++
+		c.word.WriteRune(c.runes[i])
+		c.inWord = true
+	case char == ' ' || char == '\t' || char == '\n':
+		if c.inWord {
+			c.words = append(c.words, c.word.String())
+			c.word.Reset()
+			c.inWord = false
+		}
+	default:
+		c.word.WriteRune(char)
+		c.inWord = true
+	}
+	return i, nil
+}
+
+// takeQuoted reads the character at i inside double quotes.
+func (c *commandSplitter) takeQuoted(i int, escapes bool) int {
+	char := c.runes[i]
+	switch {
+	case char == '"':
+		c.quote = 0
+	case escapes && i+1 < len(c.runes) && (c.runes[i+1] == '"' || c.runes[i+1] == '\\'):
+		i++
+		c.word.WriteRune(c.runes[i])
+	default:
+		c.word.WriteRune(char)
+	}
+	return i
 }
 
 // bodyFileName is the name the body has in its directory. The directory is the

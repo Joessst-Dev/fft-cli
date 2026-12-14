@@ -321,25 +321,32 @@ func (e *emulatorPane) observe(chunk *Chunk) tea.Cmd {
 	var cmd tea.Cmd
 	for _, line := range e.log.write(chunk) {
 		if e.state == emulatorStarting && strings.Contains(line, emulatorReady) {
-			e.state = emulatorRunning
-			e.notice = "The emulator is listening on " + e.baseURL() + "."
-			if e.useWhenReady {
-				// Only now: the line is printed by the ready callback, after the listen
-				// succeeded, so pointing the session here means it is pointed at a port
-				// that answers. And only if nothing has been selected since it was asked
-				// for — a user who started the emulator and then chose a project meant
-				// the project. selections, not switches: an unrelated invalidation (a
-				// project removed out from under the current selection, say) must not
-				// silently cancel an arm the user never contradicted.
-				stillWanted := e.armedAt == e.s.selections
-				e.useWhenReady = false
-				if stillWanted {
-					cmd = e.useNow()
-				}
-			}
+			cmd = e.listening()
 		}
 	}
 	return cmd
+}
+
+// listening takes the line that says the emulator is ready.
+func (e *emulatorPane) listening() tea.Cmd {
+	e.state = emulatorRunning
+	e.notice = "The emulator is listening on " + e.baseURL() + "."
+	if !e.useWhenReady {
+		return nil
+	}
+	// Only now: the line is printed by the ready callback, after the listen
+	// succeeded, so pointing the session here means it is pointed at a port
+	// that answers. And only if nothing has been selected since it was asked
+	// for — a user who started the emulator and then chose a project meant
+	// the project. selections, not switches: an unrelated invalidation (a
+	// project removed out from under the current selection, say) must not
+	// silently cancel an arm the user never contradicted.
+	stillWanted := e.armedAt == e.s.selections
+	e.useWhenReady = false
+	if !stillWanted {
+		return nil
+	}
+	return e.useNow()
 }
 
 func (e *emulatorPane) bindings() []key.Binding {

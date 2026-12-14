@@ -285,18 +285,7 @@ func (r *requestScreen) editKey(message tea.Msg) tea.Cmd {
 			r.stopEditing()
 			return r.send()
 		case key.Matches(keyMsg, r.keys.next), key.Matches(keyMsg, r.keys.prev):
-			r.stopEditing()
-			if key.Matches(keyMsg, r.keys.next) {
-				r.cursor++
-			} else {
-				r.cursor--
-			}
-			// An on/off row takes no typing, so the form stops there.
-			if next := r.selected(); next != nil && !next.toggle() {
-				r.editing, r.before = true, next.input.Value()
-				return next.input.Focus()
-			}
-			return nil
+			return r.editAdjacent(keyMsg)
 		}
 	}
 	// A copied value brings its line break along, which no argument wants.
@@ -304,6 +293,23 @@ func (r *requestScreen) editKey(message tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
 	field.input, cmd = field.input.Update(message)
 	return cmd
+}
+
+// editAdjacent moves the keyboard from the field being edited to the next or the
+// previous one.
+func (r *requestScreen) editAdjacent(keyMsg tea.KeyPressMsg) tea.Cmd {
+	r.stopEditing()
+	if key.Matches(keyMsg, r.keys.next) {
+		r.cursor++
+	} else {
+		r.cursor--
+	}
+	// An on/off row takes no typing, so the form stops there.
+	if next := r.selected(); next != nil && !next.toggle() {
+		r.editing, r.before = true, next.input.Value()
+		return next.input.Focus()
+	}
+	return nil
 }
 
 func (r *requestScreen) stopEditing() {
@@ -442,43 +448,11 @@ func (r *requestScreen) fail(what string, err error) {
 // validate finds what the command would refuse, so that the form can say so before
 // anything runs. It is a courtesy: the command checks again.
 func (r *requestScreen) validate() []string {
-	var problems []string
-	// An argument is known by its place, so one left empty would have the next one
-	// filled in taken for it.
-	var emptyArg *requestField
+	var check requestCheck
 	for _, field := range r.fields {
-		value := field.value()
-		if field.toggle() {
-			continue
-		}
-		if value == "" {
-			if field.required() {
-				problems = append(problems, field.label()+" is required")
-			}
-			if field.arg != nil && emptyArg == nil {
-				emptyArg = field
-			}
-			continue
-		}
-		if field.flag == nil {
-			if emptyArg != nil && !emptyArg.required() {
-				problems = append(problems, fmt.Sprintf("%s needs %s filled in before it", field.label(), emptyArg.label()))
-			}
-			continue
-		}
-		var err error
-		switch field.flag.Kind {
-		case FlagInt:
-			_, err = strconv.ParseInt(value, 10, 64)
-		case FlagFloat:
-			_, err = strconv.ParseFloat(value, 64)
-		case FlagDuration:
-			_, err = time.ParseDuration(value)
-		}
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s wants %s, not %q", field.label(), kindName(field.flag.Kind), value))
-		}
+		check.field(field)
 	}
+	problems := check.problems
 	cmd := r.op.Command
 	switch {
 	case cmd.BodyRequired && r.body == nil:
@@ -487,6 +461,50 @@ func (r *requestScreen) validate() []string {
 		problems = append(problems, "the body is not valid JSON: press e to fix it")
 	}
 	return problems
+}
+
+// requestCheck is validate's walk through the fields, in order.
+type requestCheck struct {
+	problems []string
+
+	// emptyArg is the first argument left empty. An argument is known by its
+	// place, so one left empty would have the next one filled in taken for it.
+	emptyArg *requestField
+}
+
+// field checks the next field.
+func (check *requestCheck) field(field *requestField) {
+	value := field.value()
+	if field.toggle() {
+		return
+	}
+	if value == "" {
+		if field.required() {
+			check.problems = append(check.problems, field.label()+" is required")
+		}
+		if field.arg != nil && check.emptyArg == nil {
+			check.emptyArg = field
+		}
+		return
+	}
+	if field.flag == nil {
+		if check.emptyArg != nil && !check.emptyArg.required() {
+			check.problems = append(check.problems, fmt.Sprintf("%s needs %s filled in before it", field.label(), check.emptyArg.label()))
+		}
+		return
+	}
+	var err error
+	switch field.flag.Kind {
+	case FlagInt:
+		_, err = strconv.ParseInt(value, 10, 64)
+	case FlagFloat:
+		_, err = strconv.ParseFloat(value, 64)
+	case FlagDuration:
+		_, err = time.ParseDuration(value)
+	}
+	if err != nil {
+		check.problems = append(check.problems, fmt.Sprintf("%s wants %s, not %q", field.label(), kindName(field.flag.Kind), value))
+	}
 }
 
 // fieldArgs is what field adds to the command line.
@@ -508,20 +526,25 @@ func (r *requestScreen) fieldArgs(field *requestField) []string {
 	case field.value() == "":
 		return nil
 	case field.flag.Kind == FlagList, field.flag.Kind == FlagPairs:
-		values := strings.Split(field.value(), ",")
-		if field.flag.Kind == FlagPairs {
-			values = splitPairs(field.value())
-		}
-		var out []string
-		for _, value := range values {
-			if value = strings.TrimSpace(value); value != "" {
-				out = append(out, flagArg(name, value)...)
-			}
-		}
-		return out
+		return listArgs(name, field)
 	default:
 		return flagArg(name, field.value())
 	}
+}
+
+// listArgs is what a list field adds: the flag once for each of its values.
+func listArgs(name string, field *requestField) []string {
+	values := strings.Split(field.value(), ",")
+	if field.flag.Kind == FlagPairs {
+		values = splitPairs(field.value())
+	}
+	var out []string
+	for _, value := range values {
+		if value = strings.TrimSpace(value); value != "" {
+			out = append(out, flagArg(name, value)...)
+		}
+	}
+	return out
 }
 
 // splitPairs splits "a=1, b=x,y" into "a=1" and " b=x,y": a comma separates two
@@ -748,9 +771,7 @@ func (r *requestScreen) openRecalled(operation Operation, prior recalled) {
 	for _, field := range r.fields {
 		switch {
 		case field.arg != nil:
-			if positional < len(prior.args) {
-				field.input.SetValue(prior.args[positional])
-			}
+			fillArg(field, prior.args, positional)
 			positional++
 		case field.toggle():
 			field.switched = prior.switches[field.flag.Name]
@@ -759,6 +780,14 @@ func (r *requestScreen) openRecalled(operation Operation, prior recalled) {
 		}
 	}
 	r.recalled = r.args()
+}
+
+// fillArg fills in an argument's field with the positional-th of args, where
+// there is one.
+func fillArg(field *requestField, args []string, positional int) {
+	if positional < len(args) {
+		field.input.SetValue(args[positional])
+	}
 }
 
 // askTemplateName asks what to call the template the form's body is saved as.
