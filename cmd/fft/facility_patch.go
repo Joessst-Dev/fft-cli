@@ -33,13 +33,7 @@ facility's type and the read is where fft would have learned it, --type must the
 be given too.`
 
 func newFacilityPatchCmd(deps *Deps) *cobra.Command {
-	var (
-		name     string
-		status   string
-		typ      string
-		tenantID string
-		version  versionFlag
-	)
+	var opts facilityPatchOptions
 
 	cmd := &cobra.Command{
 		Use:   "patch <id>",
@@ -50,107 +44,126 @@ func newFacilityPatchCmd(deps *Deps) *cobra.Command {
 		Annotations: map[string]string{annotationOperationID: "patchFacility"},
 
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := version.check(); err != nil {
-				return err
-			}
-
-			changes, err := facilityChanges(cmd, name, status, tenantID)
-			if err != nil {
-				return err
-			}
-
-			// Without a read there is nothing to learn the discriminator from, and a
-			// PATCH body without a type is a 400 that does not say why.
-			if version.value() != nil && typ == "" {
-				return exitcode.UsageError{Err: fmt.Errorf(
-					"--if-version needs --type as well: it skips the read, and the PATCH body has to name the facility's type (%s)",
-					strings.Join(facilityTypes(), " or "))}
-			}
-
-			wantType := ""
-			if typ != "" {
-				if wantType, err = enumValue("type", typ, facilityTypes()); err != nil {
-					return err
-				}
-			}
-
-			// --type supplies the discriminator only when there is no read to learn it
-			// from. On the read path the API has already told fft what the facility is,
-			// and letting the flag overwrite that would send a body whose discriminator
-			// contradicts the entity it addresses.
-			if version.value() != nil {
-				changes["type"] = wantType
-			}
-
-			apiClient, err := tenantClient(deps)
-			if err != nil {
-				return err
-			}
-
-			ctx, cancel := deps.Context(cmd)
-			defer cancel()
-
-			ref := client.FacilityRef(args[0])
-
-			// The read fetches the whole facility, but only the discriminator survives
-			// into the request: a PATCH body carries the type, the version and the
-			// fields being changed, and nothing else. Sending the fields fft did not
-			// touch back again would turn a patch into a replace.
-			get := func(ctx context.Context) (entityDoc, int, error) {
-				current, currentVersion, err := getFacilityDoc(ctx, apiClient, ref)
-				if err != nil {
-					return nil, 0, err
-				}
-
-				// A --type that disagrees with the facility is a mistake, not an
-				// instruction: the type is fixed at creation, so the user is either
-				// patching something other than what they think, or expecting a
-				// conversion the API does not offer. Either way, say so.
-				actual := docString(current, "type")
-				if wantType != "" && wantType != actual {
-					return nil, 0, exitcode.UsageError{Err: fmt.Errorf(
-						"facility %s is a %s, not a %s — and a facility's type cannot be changed",
-						ref, actual, wantType)}
-				}
-
-				return entityDoc{"type": actual}, currentVersion, nil
-			}
-
-			// Re-applied to the *fresh* facility after a 409, which is the whole point
-			// of expressing the change as a function rather than as a prebuilt body.
-			apply := func(doc *entityDoc) error {
-				if *doc == nil {
-					*doc = entityDoc{}
-				}
-				maps.Copy(*doc, changes)
-				return nil
-			}
-
-			raw, err := putVersioned(ctx, apiClient, "patch facility "+ref, get, apply, version.value(),
-				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return apiClient.API().PatchFacilityWithBody(ctx, ref, contentTypeJSON, body)
-				})
-			if err != nil {
-				return err
-			}
-
-			deps.Printer.Notef("Patched facility %s.", ref)
-			return renderFacility(deps, raw)
+			return runFacilityPatch(cmd, deps, &opts, args[0])
 		},
 	}
 
 	flags := cmd.Flags()
-	flags.StringVar(&name, "name", "", "New name")
-	flags.StringVar(&status, "status", "", "New state: "+strings.Join(facilityStatuses(), ", "))
-	flags.StringVar(&tenantID, "tenant-facility-id", "", "New tenantFacilityId")
-	flags.StringVar(&typ, "type", "",
+	flags.StringVar(&opts.name, "name", "", "New name")
+	flags.StringVar(&opts.status, "status", "", "New state: "+strings.Join(facilityStatuses(), ", "))
+	flags.StringVar(&opts.tenantID, "tenant-facility-id", "", "New tenantFacilityId")
+	flags.StringVar(&opts.typ, "type", "",
 		"The facility's type, required only with --if-version: "+strings.Join(facilityTypes(), " or "))
-	version.register(flags)
+	opts.version.register(flags)
 
 	registerEnumCompletion(cmd, "status", facilityStatuses())
 	registerEnumCompletion(cmd, "type", facilityTypes())
 
 	return cmd
+}
+
+// facilityPatchOptions holds the flags of fft facility patch.
+type facilityPatchOptions struct {
+	name     string
+	status   string
+	typ      string
+	tenantID string
+	version  versionFlag
+}
+
+func runFacilityPatch(cmd *cobra.Command, deps *Deps, opts *facilityPatchOptions, id string) error {
+	if err := opts.version.check(); err != nil {
+		return err
+	}
+
+	changes, err := facilityChanges(cmd, opts.name, opts.status, opts.tenantID)
+	if err != nil {
+		return err
+	}
+
+	// Without a read there is nothing to learn the discriminator from, and a
+	// PATCH body without a type is a 400 that does not say why.
+	if opts.version.value() != nil && opts.typ == "" {
+		return exitcode.UsageError{Err: fmt.Errorf(
+			"--if-version needs --type as well: it skips the read, and the PATCH body has to name the facility's type (%s)",
+			strings.Join(facilityTypes(), " or "))}
+	}
+
+	wantType := ""
+	if opts.typ != "" {
+		if wantType, err = enumValue("type", opts.typ, facilityTypes()); err != nil {
+			return err
+		}
+	}
+
+	// --type supplies the discriminator only when there is no read to learn it
+	// from. On the read path the API has already told fft what the facility is,
+	// and letting the flag overwrite that would send a body whose discriminator
+	// contradicts the entity it addresses.
+	if opts.version.value() != nil {
+		changes["type"] = wantType
+	}
+
+	apiClient, err := tenantClient(deps)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := deps.Context(cmd)
+	defer cancel()
+
+	ref := client.FacilityRef(id)
+
+	// The read fetches the whole facility, but only the discriminator survives
+	// into the request: a PATCH body carries the type, the version and the
+	// fields being changed, and nothing else. Sending the fields fft did not
+	// touch back again would turn a patch into a replace.
+	get := facilityTypeReader(apiClient, ref, wantType)
+
+	// Re-applied to the *fresh* facility after a 409, which is the whole point
+	// of expressing the change as a function rather than as a prebuilt body.
+	apply := func(doc *entityDoc) error {
+		if *doc == nil {
+			*doc = entityDoc{}
+		}
+		maps.Copy(*doc, changes)
+		return nil
+	}
+
+	raw, err := putVersioned(ctx, apiClient, "patch facility "+ref, get, apply, opts.version.value(),
+		func(ctx context.Context, body io.Reader) (*http.Response, error) {
+			return apiClient.API().PatchFacilityWithBody(ctx, ref, contentTypeJSON, body)
+		})
+	if err != nil {
+		return err
+	}
+
+	deps.Printer.Notef("Patched facility %s.", ref)
+	return renderFacility(deps, raw)
+}
+
+// facilityTypeReader is the read of a facility patch: the facility's type, which a
+// PATCH body has to name, and its version.
+func facilityTypeReader(apiClient *client.Client, ref, wantType string) func(context.Context) (entityDoc, int, error) {
+	return func(ctx context.Context) (entityDoc, int, error) {
+		current, currentVersion, err := getFacilityDoc(ctx, apiClient, ref)
+		if err != nil {
+			return nil, 0, err
+		}
+
+		// A --type that disagrees with the facility is a mistake, not an
+		// instruction: the type is fixed at creation, so the user is either
+		// patching something other than what they think, or expecting a
+		// conversion the API does not offer. Either way, say so.
+		actual := docString(current, "type")
+		if wantType != "" && wantType != actual {
+			return nil, 0, exitcode.UsageError{Err: fmt.Errorf(
+				"facility %s is a %s, not a %s — and a facility's type cannot be changed",
+				ref, actual, wantType)}
+		}
+
+		return entityDoc{"type": actual}, currentVersion, nil
+	}
 }
 
 // facilityChanges collects the fields the user asked to change.

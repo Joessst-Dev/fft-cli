@@ -94,13 +94,9 @@ func newStockSummaryCmd(deps *Deps) *cobra.Command {
 			// works everywhere else in fft would quietly report that the store has no
 			// stock. Each one is therefore resolved to its id first.
 			if len(facilities) > 0 {
-				refs := make([]string, 0, len(facilities))
-				for _, facility := range facilities {
-					id, err := resolveFacilityID(ctx, apiClient, facility)
-					if err != nil {
-						return err
-					}
-					refs = append(refs, id)
+				refs, err := resolveFacilityIDs(ctx, apiClient, facilities)
+				if err != nil {
+					return err
 				}
 				params.FacilityRefs = &refs
 			}
@@ -124,6 +120,19 @@ func newStockSummaryCmd(deps *Deps) *cobra.Command {
 		"Let the API answer from a cache: faster, and possibly out of date")
 
 	return cmd
+}
+
+// resolveFacilityIDs is [resolveFacilityID] for each of facilities, in order.
+func resolveFacilityIDs(ctx context.Context, apiClient *client.Client, facilities []string) ([]string, error) {
+	refs := make([]string, 0, len(facilities))
+	for _, facility := range facilities {
+		id, err := resolveFacilityID(ctx, apiClient, facility)
+		if err != nil {
+			return nil, err
+		}
+		refs = append(refs, id)
+	}
+	return refs, nil
 }
 
 func getStockSummaries(ctx context.Context, apiClient *client.Client, params *api.GetStockSummariesParams) ([]byte, error) {

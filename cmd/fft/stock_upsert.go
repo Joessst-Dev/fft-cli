@@ -171,32 +171,20 @@ func parseStockEntries(raw []byte, path string) ([]stockEntry, error) {
 		}
 
 		id := docString(doc, "id")
-		entry := stockEntry{Raw: item, Key: id}
-
-		if id == "" {
-			// No id means a create, and a create has to say what it is stock *of* and
-			// where. The facility rule is the same one 'fft stock create' enforces: the
-			// schema requires none of the three fields, so the server's complaint about
-			// a body with zero or two of them does not name the field.
-			article := docString(doc, "tenantArticleId")
-			if article == "" {
-				return nil, exitcode.UsageError{Err: fmt.Errorf(
-					`%s has neither an "id" (to update an existing stock) nor a "tenantArticleId" (to create one)`, where)}
-			}
-			if err := checkStockFacility(doc, where); err != nil {
-				return nil, err
-			}
-			entry.Key = article
+		key, err := stockEntryKey(doc, id, where)
+		if err != nil {
+			return nil, err
 		}
+		entry := stockEntry{Raw: item, Key: key}
 
 		// The API rejects the *whole batch* if a stock is named twice, so finding it
 		// here saves the user a 400 whose message is about a batch rather than a line.
+		if first, dup := seen[id]; id != "" && dup {
+			return nil, exitcode.UsageError{Err: fmt.Errorf(
+				"%s: stock %s appears twice, at entries %d and %d — the API rejects the whole batch when it does",
+				path, id, first, i+1)}
+		}
 		if id != "" {
-			if first, dup := seen[id]; dup {
-				return nil, exitcode.UsageError{Err: fmt.Errorf(
-					"%s: stock %s appears twice, at entries %d and %d — the API rejects the whole batch when it does",
-					path, id, first, i+1)}
-			}
 			seen[id] = i + 1
 		}
 
@@ -212,6 +200,28 @@ func parseStockEntries(raw []byte, path string) ([]stockEntry, error) {
 // and the run continues; a transport failure or a cancelled context stops it,
 // because those say nothing about the entries and the next request would fail the
 // same way.
+// stockEntryKey is the platform id of an entry that updates a stock, or the
+// article of one that creates it.
+//
+// No id means a create, and a create has to say what it is stock *of* and
+// where. The facility rule is the same one 'fft stock create' enforces: the
+// schema requires none of the three fields, so the server's complaint about
+// a body with zero or two of them does not name the field.
+func stockEntryKey(doc entityDoc, id, where string) (string, error) {
+	if id != "" {
+		return id, nil
+	}
+	article := docString(doc, "tenantArticleId")
+	if article == "" {
+		return "", exitcode.UsageError{Err: fmt.Errorf(
+			`%s has neither an "id" (to update an existing stock) nor a "tenantArticleId" (to create one)`, where)}
+	}
+	if err := checkStockFacility(doc, where); err != nil {
+		return "", err
+	}
+	return article, nil
+}
+
 func sendStockChunks(ctx context.Context, deps *Deps, apiClient *client.Client, chunks [][]stockEntry) ([]bulkResult, error) {
 	var results []bulkResult
 
@@ -227,24 +237,24 @@ func sendStockChunks(ctx context.Context, deps *Deps, apiClient *client.Client, 
 			func(ctx context.Context, body io.Reader) (*http.Response, error) {
 				return apiClient.API().UpsertStocksWithBody(ctx, contentTypeJSON, body)
 			})
-		if err != nil {
-			// Only a rejection of *this chunk's entries* is a per-item failure — see
-			// [chunkRejected]. An expired token halfway through a nightly sync must not
-			// mark five hundred stocks FAILED with "the token is not valid".
-			//
-			// The results so far come back *with* the error rather than being thrown
-			// away: the stocks already written are real, and for creates a user who does
-			// not know which they were cannot safely re-run the file at all.
-			if ctx.Err() != nil || !chunkRejected(err) {
-				return results, err
-			}
-
-			deps.Printer.Warnf("Request %d of %d failed: %v", i+1, len(chunks), err)
-			results = append(results, failedStockChunk(chunk, err.Error())...)
+		if err == nil {
+			results = append(results, stockChunkResults(chunk, raw)...)
 			continue
 		}
 
-		results = append(results, stockChunkResults(chunk, raw)...)
+		// Only a rejection of *this chunk's entries* is a per-item failure — see
+		// [chunkRejected]. An expired token halfway through a nightly sync must not
+		// mark five hundred stocks FAILED with "the token is not valid".
+		//
+		// The results so far come back *with* the error rather than being thrown
+		// away: the stocks already written are real, and for creates a user who does
+		// not know which they were cannot safely re-run the file at all.
+		if ctx.Err() != nil || !chunkRejected(err) {
+			return results, err
+		}
+
+		deps.Printer.Warnf("Request %d of %d failed: %v", i+1, len(chunks), err)
+		results = append(results, failedStockChunk(chunk, err.Error())...)
 	}
 
 	return results, nil

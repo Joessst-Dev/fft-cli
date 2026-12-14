@@ -90,13 +90,9 @@ func facilityQuery(status []string, typ, tenantID string) (api.FacilitySearchQue
 	var query api.FacilitySearchQuery
 
 	if len(status) > 0 {
-		in := make([]api.FacilityStatusEnumFilterIn, 0, len(status))
-		for _, requested := range status {
-			valid, err := enumValue("status", requested, facilityStatuses())
-			if err != nil {
-				return query, err
-			}
-			in = append(in, api.FacilityStatusEnumFilterIn(valid))
+		in, err := enumValues[api.FacilityStatusEnumFilterIn]("status", status, facilityStatuses())
+		if err != nil {
+			return query, err
 		}
 		query.Status = &api.FacilityStatusEnumFilter{In: &in}
 	}

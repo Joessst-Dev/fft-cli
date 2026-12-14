@@ -108,13 +108,9 @@ func orderQuery(status []string, tenantID, since, until string) (api.OrderSearch
 	var query api.OrderSearchQuery
 
 	if len(status) > 0 {
-		in := make([]api.OrderStatusEnumFilterIn, 0, len(status))
-		for _, requested := range status {
-			valid, err := enumValue("status", requested, orderStatuses())
-			if err != nil {
-				return query, err
-			}
-			in = append(in, api.OrderStatusEnumFilterIn(valid))
+		in, err := enumValues[api.OrderStatusEnumFilterIn]("status", status, orderStatuses())
+		if err != nil {
+			return query, err
 		}
 		query.Status = &api.OrderStatusEnumFilter{In: &in}
 	}

@@ -337,25 +337,25 @@ func sendUpsertChunks(ctx context.Context, deps *Deps, apiClient *client.Client,
 			func(ctx context.Context, body io.Reader) (*http.Response, error) {
 				return apiClient.API().BulkUpsertListingsWithBody(ctx, contentTypeJSON, body)
 			})
-		if err != nil {
-			// Only a rejection of *this chunk's entries* is a per-item failure. A dead
-			// connection, an expired token or a rate limit is not about the entries, and
-			// the next request would fail the same way — see [chunkRejected].
-			//
-			// The results so far are handed back *with* the error, not discarded. A token
-			// that expires on request 7 of 40 leaves six requests' worth of listings
-			// written, and a user who is not told which ones can only re-run the whole
-			// file.
-			if ctx.Err() != nil || !chunkRejected(err) {
-				return results, err
-			}
-
-			deps.Printer.Warnf("Request %d of %d failed: %v", i+1, len(chunks), err)
-			results = append(results, failedChunk(chunk, err.Error())...)
+		if err == nil {
+			results = append(results, upsertChunkResults(chunk, raw)...)
 			continue
 		}
 
-		results = append(results, upsertChunkResults(chunk, raw)...)
+		// Only a rejection of *this chunk's entries* is a per-item failure. A dead
+		// connection, an expired token or a rate limit is not about the entries, and
+		// the next request would fail the same way — see [chunkRejected].
+		//
+		// The results so far are handed back *with* the error, not discarded. A token
+		// that expires on request 7 of 40 leaves six requests' worth of listings
+		// written, and a user who is not told which ones can only re-run the whole
+		// file.
+		if ctx.Err() != nil || !chunkRejected(err) {
+			return results, err
+		}
+
+		deps.Printer.Warnf("Request %d of %d failed: %v", i+1, len(chunks), err)
+		results = append(results, failedChunk(chunk, err.Error())...)
 	}
 
 	return results, nil

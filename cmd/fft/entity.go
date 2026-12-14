@@ -243,6 +243,20 @@ func readBody(deps *Deps, path string) ([]byte, error) {
 	return raw, nil
 }
 
+// enumValues is [enumValue] for every value of a repeatable flag, typed as the
+// filter that sends them.
+func enumValues[T ~string](flag string, values, allowed []string) ([]T, error) {
+	out := make([]T, 0, len(values))
+	for _, value := range values {
+		valid, err := enumValue(flag, value, allowed)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, T(valid))
+	}
+	return out, nil
+}
+
 // enumValue normalises a user's flag value to the API's spelling, or says which
 // values it would have accepted. Case is forgiven: --status active is what a
 // human types, and refusing it teaches nothing.

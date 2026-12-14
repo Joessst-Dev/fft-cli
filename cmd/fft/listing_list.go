@@ -108,13 +108,9 @@ func listingQuery(facilityID string, status, articles []string) (api.ListingSear
 	query := listingFacilityQuery(facilityID)
 
 	if len(status) > 0 {
-		in := make([]api.ListingStatusEnumEnumFilterIn, 0, len(status))
-		for _, requested := range status {
-			valid, err := enumValue("status", requested, listingStatuses())
-			if err != nil {
-				return query, err
-			}
-			in = append(in, api.ListingStatusEnumEnumFilterIn(valid))
+		in, err := enumValues[api.ListingStatusEnumEnumFilterIn]("status", status, listingStatuses())
+		if err != nil {
+			return query, err
 		}
 		query.Status = &api.ListingStatusEnumEnumFilter{In: &in}
 	}
