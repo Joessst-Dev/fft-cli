@@ -39,20 +39,20 @@ type Streams struct {
 // args are the arguments after the command name, passed through untouched — the
 // cobra stub disables flag parsing, so a component owns its own flag syntax
 // completely and fft never has to be taught it.
-func Run(ctx context.Context, c Component, args []string, env []string, streams Streams) error {
-	path := c.ExecPath()
-	if path == "" || !c.Installed {
-		return &NotInstalledError{Name: c.Name, Command: "fft " + c.Name}
+func Run(ctx context.Context, component Component, args []string, env []string, streams Streams) error {
+	path := component.ExecPath()
+	if path == "" || !component.Installed {
+		return &NotInstalledError{Name: component.Name, Command: "fft " + component.Name}
 	}
 
 	// exec.CommandContext, never syscall.Exec: replacing the process would be a
 	// little faster on Unix and does not exist on Windows, and one dispatch mechanism
 	// that behaves identically everywhere is worth more than that.
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Env = env
-	cmd.Stdin = streams.In
-	cmd.Stdout = streams.Out
-	cmd.Stderr = streams.Err
+	child := exec.CommandContext(ctx, path, args...)
+	child.Env = env
+	child.Stdin = streams.In
+	child.Stdout = streams.Out
+	child.Stderr = streams.Err
 
 	// The working directory is deliberately left alone. `fft emulator --seed ./fixtures`
 	// means the fixtures next to the user, not the ones next to the binary; pointing
@@ -61,23 +61,23 @@ func Run(ctx context.Context, c Component, args []string, env []string, streams 
 
 	// Cancel politely, then insist. Go's default is to SIGKILL on cancellation, which
 	// for a server means dropping whatever it was serving.
-	cmd.Cancel = func() error { return cmd.Process.Signal(interruptSignal()) }
-	cmd.WaitDelay = killGrace
+	child.Cancel = func() error { return child.Process.Signal(interruptSignal()) }
+	child.WaitDelay = killGrace
 
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("run the %s component: %w", c.Name, err)
+	if err := child.Start(); err != nil {
+		return fmt.Errorf("run the %s component: %w", component.Name, err)
 	}
 
-	err := cmd.Wait()
+	err := child.Wait()
 	if err == nil {
 		return nil
 	}
 
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		return &ExitError{Name: c.Name, Code: exitErr.ExitCode()}
+		return &ExitError{Name: component.Name, Code: exitErr.ExitCode()}
 	}
-	return fmt.Errorf("run the %s component: %w", c.Name, err)
+	return fmt.Errorf("run the %s component: %w", component.Name, err)
 }
 
 // interruptSignal is what a cancelled component is asked to stop with.

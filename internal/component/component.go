@@ -153,9 +153,9 @@ func isRegularFile(path string) bool {
 
 // Command finds a declared command by name.
 func (c Component) Command(name string) (Command, bool) {
-	for _, cmd := range c.Commands {
-		if cmd.Name == name {
-			return cmd, true
+	for _, command := range c.Commands {
+		if command.Name == name {
+			return command, true
 		}
 	}
 	return Command{}, false

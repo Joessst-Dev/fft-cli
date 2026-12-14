@@ -102,7 +102,7 @@ type EnvOptions struct {
 // not to fft.
 //
 // base is the environment to inherit, in os.Environ form.
-func Environ(base []string, c Component, cmd Command, opts EnvOptions) ([]string, error) {
+func Environ(base []string, component Component, command Command, options EnvOptions) ([]string, error) {
 	env := make(map[string]string, len(base)+8)
 	inherited := make(map[string]string, len(base))
 
@@ -121,7 +121,7 @@ func Environ(base []string, c Component, cmd Command, opts EnvOptions) ([]string
 	// See [forwardable] for what qualifies and why the list is one long. A session
 	// below may still overwrite it, which is right: a resolved session's base URL is
 	// the authoritative one.
-	for _, name := range c.Env {
+	for _, name := range component.Env {
 		if forwardable[name] && inherited[name] != "" {
 			env[name] = withoutUserinfo(inherited[name])
 		}
@@ -130,28 +130,28 @@ func Environ(base []string, c Component, cmd Command, opts EnvOptions) ([]string
 	// Before the fixed set below, so a component cannot redefine FFT_COMPONENT_API
 	// through a variable it declared. Validation already refuses an FFT_ name in the
 	// manifest; this is what makes that refusal load-bearing rather than advisory.
-	for _, name := range c.Env {
-		if value, ok := opts.Extra[name]; ok && value != "" {
+	for _, name := range component.Env {
+		if value, ok := options.Extra[name]; ok && value != "" {
 			env[name] = value
 		}
 	}
 
 	env[EnvAPI] = strconv.Itoa(APIVersion)
-	env[EnvName] = c.Name
-	env[EnvVersion] = opts.Version
-	env[EnvRoot] = opts.Root
+	env[EnvName] = component.Name
+	env[EnvVersion] = options.Version
+	env[EnvRoot] = options.Root
 
-	if opts.Output != "" {
-		env["FFT_OUTPUT"] = opts.Output
+	if options.Output != "" {
+		env["FFT_OUTPUT"] = options.Output
 	}
-	if opts.NoColor {
+	if options.NoColor {
 		env["FFT_NO_COLOR"] = "1"
 	}
-	if opts.Timeout > 0 {
-		env["FFT_TIMEOUT"] = opts.Timeout.String()
+	if options.Timeout > 0 {
+		env["FFT_TIMEOUT"] = options.Timeout.String()
 	}
 
-	if err := addSession(env, cmd, opts.Session); err != nil {
+	if err := addSession(env, command, options.Session); err != nil {
 		return nil, err
 	}
 	return flatten(env), nil
@@ -177,36 +177,36 @@ func WithoutFFT(environ []string) []string {
 }
 
 // addSession puts back the tenant credentials the declared session allows.
-func addSession(env map[string]string, cmd Command, s *SessionInfo) error {
-	if cmd.Session == SessionNone {
+func addSession(env map[string]string, command Command, session *SessionInfo) error {
+	if command.Session == SessionNone {
 		// Nothing at all — not even the base URL. A component that needs no credential
 		// should not be told where the tenant is either; the emulator is the case that
 		// proves the level is worth having.
 		return nil
 	}
 
-	if s == nil {
-		return fmt.Errorf("command %q needs a %s session, but none was resolved", cmd.Name, cmd.Session)
+	if session == nil {
+		return fmt.Errorf("command %q needs a %s session, but none was resolved", command.Name, command.Session)
 	}
 
-	env[config.EnvBaseURL] = s.BaseURL
-	env[config.EnvEmail] = s.Email
-	env[config.EnvIDToken] = s.Token
+	env[config.EnvBaseURL] = session.BaseURL
+	env[config.EnvEmail] = session.Email
+	env[config.EnvIDToken] = session.Token
 	env[config.EnvFirebaseAPIKey] = apiKeyPlaceholder
 
 	// Optional identity, set only when known: an empty FFT_TENANT is not the same
 	// answer as an absent one, and [config.FromEnv] reads both.
 	for name, value := range map[string]string{
-		config.EnvTenant:      s.Tenant,
-		config.EnvProjectID:   s.ProjectID,
-		config.EnvEnvironment: s.Environment,
+		config.EnvTenant:      session.Tenant,
+		config.EnvProjectID:   session.ProjectID,
+		config.EnvEnvironment: session.Environment,
 	} {
 		if value != "" {
 			env[name] = value
 		}
 	}
 
-	if cmd.Session == SessionRead || s.ReadOnly {
+	if command.Session == SessionRead || session.ReadOnly {
 		env[config.EnvReadOnly] = "1"
 	}
 	return nil

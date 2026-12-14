@@ -30,11 +30,11 @@ type fakeGitHub struct {
 }
 
 func newFakeGitHub(tag string) *fakeGitHub {
-	g := &fakeGitHub{tag: tag, assets: map[string][]byte{}}
+	github := &fakeGitHub{tag: tag, assets: map[string][]byte{}}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/assets/", func(w http.ResponseWriter, r *http.Request) {
-		body, ok := g.assets[filepath.Base(r.URL.Path)]
+		body, ok := github.assets[filepath.Base(r.URL.Path)]
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -50,21 +50,21 @@ func newFakeGitHub(tag string) *fakeGitHub {
 		payload := struct {
 			TagName string  `json:"tag_name"`
 			Assets  []asset `json:"assets"`
-		}{TagName: g.tag}
+		}{TagName: github.tag}
 
-		for name := range g.assets {
+		for name := range github.assets {
 			payload.Assets = append(payload.Assets, asset{
 				Name: name,
-				URL:  g.server.URL + "/assets/" + name,
+				URL:  github.server.URL + "/assets/" + name,
 			})
 		}
 		Expect(json.NewEncoder(w).Encode(payload)).To(Succeed())
 	})
 
-	g.server = httptest.NewServer(mux)
-	DeferCleanup(g.server.Close)
+	github.server = httptest.NewServer(mux)
+	DeferCleanup(github.server.Close)
 
-	return g
+	return github
 }
 
 // publish adds an asset and lists it in checksums.txt with its real digest.
@@ -106,8 +106,8 @@ func archiveOf(files map[string]string) []byte {
 
 // zipOf builds a zip from a name → contents map, marking bin/ entries executable.
 func zipOf(files map[string]string) []byte {
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
+	var buffer bytes.Buffer
+	zipWriter := zip.NewWriter(&buffer)
 
 	for name, body := range files {
 		header := &zip.FileHeader{Name: name, Method: zip.Deflate}
@@ -117,23 +117,23 @@ func zipOf(files map[string]string) []byte {
 			header.SetMode(0o644)
 		}
 
-		w, err := zw.CreateHeader(header)
+		entryWriter, err := zipWriter.CreateHeader(header)
 		Expect(err).NotTo(HaveOccurred())
-		_, err = w.Write([]byte(body))
+		_, err = entryWriter.Write([]byte(body))
 		Expect(err).NotTo(HaveOccurred())
 	}
 
-	Expect(zw.Close()).To(Succeed())
-	return buf.Bytes()
+	Expect(zipWriter.Close()).To(Succeed())
+	return buffer.Bytes()
 }
 
 // tarGz builds a gzipped tarball from a name → contents map. Any file whose name
 // starts with bin/ is marked executable.
 func tarGz(files map[string]string) []byte {
-	var buf bytes.Buffer
+	var buffer bytes.Buffer
 
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
+	gzipWriter := gzip.NewWriter(&buffer)
+	tarWriter := tar.NewWriter(gzipWriter)
 
 	for name, body := range files {
 		mode := int64(0o644)
@@ -141,28 +141,28 @@ func tarGz(files map[string]string) []byte {
 			mode = 0o755
 		}
 
-		Expect(tw.WriteHeader(&tar.Header{
+		Expect(tarWriter.WriteHeader(&tar.Header{
 			Name: name, Mode: mode, Size: int64(len(body)), Typeflag: tar.TypeReg,
 		})).To(Succeed())
-		_, err := tw.Write([]byte(body))
+		_, err := tarWriter.Write([]byte(body))
 		Expect(err).NotTo(HaveOccurred())
 	}
 
-	Expect(tw.Close()).To(Succeed())
-	Expect(gz.Close()).To(Succeed())
+	Expect(tarWriter.Close()).To(Succeed())
+	Expect(gzipWriter.Close()).To(Succeed())
 
-	return buf.Bytes()
+	return buffer.Bytes()
 }
 
 // tarGzWithPaxHeader is tarGz with a pax global-header record prepended, the way
 // git-archive writes one.
 func tarGzWithPaxHeader(files map[string]string) []byte {
-	var buf bytes.Buffer
+	var buffer bytes.Buffer
 
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
+	gzipWriter := gzip.NewWriter(&buffer)
+	tarWriter := tar.NewWriter(gzipWriter)
 
-	Expect(tw.WriteHeader(&tar.Header{
+	Expect(tarWriter.WriteHeader(&tar.Header{
 		Name:     "pax_global_header",
 		Typeflag: tar.TypeXGlobalHeader,
 		PAXRecords: map[string]string{
@@ -175,42 +175,42 @@ func tarGzWithPaxHeader(files map[string]string) []byte {
 		if filepath.Dir(name) == "bin" {
 			mode = 0o755
 		}
-		Expect(tw.WriteHeader(&tar.Header{
+		Expect(tarWriter.WriteHeader(&tar.Header{
 			Name: name, Mode: mode, Size: int64(len(body)), Typeflag: tar.TypeReg,
 		})).To(Succeed())
-		_, err := tw.Write([]byte(body))
+		_, err := tarWriter.Write([]byte(body))
 		Expect(err).NotTo(HaveOccurred())
 	}
 
-	Expect(tw.Close()).To(Succeed())
-	Expect(gz.Close()).To(Succeed())
+	Expect(tarWriter.Close()).To(Succeed())
+	Expect(gzipWriter.Close()).To(Succeed())
 
-	return buf.Bytes()
+	return buffer.Bytes()
 }
 
 // tarGzWithSymlink builds a tarball whose one non-manifest entry is a symlink, to
 // prove the extractor refuses the class.
 func tarGzWithSymlink() []byte {
-	var buf bytes.Buffer
+	var buffer bytes.Buffer
 
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
+	gzipWriter := gzip.NewWriter(&buffer)
+	tarWriter := tar.NewWriter(gzipWriter)
 
 	body := []byte(weatherManifest)
-	Expect(tw.WriteHeader(&tar.Header{
+	Expect(tarWriter.WriteHeader(&tar.Header{
 		Name: "component.yaml", Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg,
 	})).To(Succeed())
-	_, err := tw.Write(body)
+	_, err := tarWriter.Write(body)
 	Expect(err).NotTo(HaveOccurred())
 
-	Expect(tw.WriteHeader(&tar.Header{
+	Expect(tarWriter.WriteHeader(&tar.Header{
 		Name: "bin/fft-weather", Typeflag: tar.TypeSymlink, Linkname: "/bin/sh", Mode: 0o777,
 	})).To(Succeed())
 
-	Expect(tw.Close()).To(Succeed())
-	Expect(gz.Close()).To(Succeed())
+	Expect(tarWriter.Close()).To(Succeed())
+	Expect(gzipWriter.Close()).To(Succeed())
 
-	return buf.Bytes()
+	return buffer.Bytes()
 }
 
 const weatherManifest = `apiVersion: 1
@@ -226,15 +226,15 @@ commands:
 
 var _ = Describe("the installer", func() {
 	var (
-		root string
-		hub  *fakeGitHub
-		inst *component.Installer
+		root      string
+		hub       *fakeGitHub
+		installer *component.Installer
 	)
 
 	BeforeEach(func() {
 		root = filepath.Join(GinkgoT().TempDir(), "components")
 		hub = newFakeGitHub("v1.0.0")
-		inst = component.NewInstaller(root, component.WithAPI(hub.server.URL))
+		installer = component.NewInstaller(root, component.WithAPI(hub.server.URL))
 	})
 
 	// archive is the well-formed component every spec starts from.
@@ -253,10 +253,12 @@ var _ = Describe("the installer", func() {
 		})
 
 		It("stages without touching the installed tree", func() {
-			plan, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather", Name: "weather"})
-			Expect(err).NotTo(HaveOccurred())
-			defer inst.Discard(plan)
+			// when
+			plan, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather", Name: "weather"})
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			defer installer.Discard(plan)
 			Expect(plan.Manifest.Name).To(Equal("weather"))
 			Expect(plan.Digest).NotTo(BeEmpty())
 			Expect(plan.Verification()).To(HavePrefix("sha256:"))
@@ -267,12 +269,15 @@ var _ = Describe("the installer", func() {
 		})
 
 		It("installs on commit, and records where it came from", func() {
-			plan, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather", Name: "weather"})
+			// given
+			plan, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather", Name: "weather"})
 			Expect(err).NotTo(HaveOccurred())
 
-			installed, err := inst.Commit(plan)
-			Expect(err).NotTo(HaveOccurred())
+			// when
+			installed, err := installer.Commit(plan)
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
 			Expect(installed.Installed).To(BeTrue())
 			Expect(installed.Source).To(Equal("github.com/acme/weather@v1.0.0"))
 
@@ -284,29 +289,39 @@ var _ = Describe("the installer", func() {
 		})
 
 		It("leaves nothing behind when the plan is discarded", func() {
-			plan, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+			// given
+			plan, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
 			Expect(err).NotTo(HaveOccurred())
 
-			inst.Discard(plan)
+			// when
+			installer.Discard(plan)
 
+			// then
 			entries, err := os.ReadDir(root)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(entries).To(BeEmpty())
 		})
 
 		It("refuses an archive that is not the component asked for", func() {
-			_, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather", Name: "emulator"})
+			// when
+			_, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather", Name: "emulator"})
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring(`asked for the "emulator" component`)))
 		})
 	})
 
 	Describe("verification", func() {
 		It("refuses an archive whose checksum does not match", func() {
+			// given
 			body := archive()
 			hub.assets[assetName("weather", "1.0.0")] = body
 			hub.checksum(assetName("weather", "1.0.0"), "00000000000000000000000000000000000000000000000000000000000000ff")
 
-			_, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+			// when
+			_, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("does not match its checksum")))
 			Expect(filepath.Join(root, "weather")).NotTo(BeADirectory())
 		})
@@ -315,17 +330,25 @@ var _ = Describe("the installer", func() {
 		// release you asked for" and "whatever answered", and skipping it when it is
 		// inconvenient provides no assurance at all.
 		It("refuses a release that publishes no checksums at all", func() {
+			// given
 			hub.assets[assetName("weather", "1.0.0")] = archive()
 
-			_, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+			// when
+			_, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("publishes no checksums.txt")))
 		})
 
 		It("refuses an archive the checksums file does not list", func() {
+			// given
 			hub.assets[assetName("weather", "1.0.0")] = archive()
 			hub.checksum("something-else.tar.gz", "abc")
 
-			_, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+			// when
+			_, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("does not list")))
 		})
 
@@ -338,6 +361,7 @@ var _ = Describe("the installer", func() {
 		// there — publishing a tarball under a .zip name would only prove unpackZip
 		// rejects non-zip bytes, which is a different test.
 		It("tolerates a pax global header at the front of the tarball", func() {
+			// given
 			if runtime.GOOS == "windows" {
 				Skip("pax global headers are a tar feature; Windows components ship as zip")
 			}
@@ -347,23 +371,28 @@ var _ = Describe("the installer", func() {
 				"bin/fft-weather": "#!/bin/sh\n",
 			}))
 
-			plan, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
-			Expect(err).NotTo(HaveOccurred())
-			defer inst.Discard(plan)
+			// when
+			plan, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			defer installer.Discard(plan)
 			Expect(plan.Manifest.Name).To(Equal("weather"))
 		})
 
 		It("reports a release that signs its checksums, without claiming fft verified it", func() {
+			// given
 			// GoReleaser signs checksums.txt, not each archive — that is the signature
 			// a real release carries.
 			hub.publish(assetName("weather", "1.0.0"), archive())
 			hub.assets["checksums.txt.sig"] = []byte("signature")
 
-			plan, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
-			Expect(err).NotTo(HaveOccurred())
-			defer inst.Discard(plan)
+			// when
+			plan, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			defer installer.Discard(plan)
 			Expect(plan.Signed).To(BeTrue())
 			// The wording must offer the manual check, not imply fft ran it.
 			Expect(plan.Verification()).To(ContainSubstring("does not verify"))
@@ -371,21 +400,25 @@ var _ = Describe("the installer", func() {
 		})
 
 		It("recognises the cosign bundle a v0.6.0+ release signs its checksums with", func() {
+			// given
 			// cosign v3 emits one checksums.txt.bundle instead of the split .sig/.pem.
 			// Keying only on the old names would report every real release from v0.6.0
 			// on as unsigned.
 			hub.publish(assetName("weather", "1.0.0"), archive())
 			hub.assets["checksums.txt.bundle"] = []byte("bundle")
 
-			plan, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
-			Expect(err).NotTo(HaveOccurred())
-			defer inst.Discard(plan)
+			// when
+			plan, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			defer installer.Discard(plan)
 			Expect(plan.Signed).To(BeTrue())
 			Expect(plan.Verification()).To(ContainSubstring("cosign verify-blob"))
 		})
 
 		It("does not call a release signed on the strength of a per-archive .sig alone", func() {
+			// given
 			// The old check keyed on <archive>.sig, which no real release produces —
 			// so it reported "signed" only for a hand-crafted release and "unsigned"
 			// for every genuine one. A stray per-archive sig must not resurrect that.
@@ -393,10 +426,12 @@ var _ = Describe("the installer", func() {
 			hub.publish(name, archive())
 			hub.assets[name+".sig"] = []byte("signature")
 
-			plan, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
-			Expect(err).NotTo(HaveOccurred())
-			defer inst.Discard(plan)
+			// when
+			plan, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			defer installer.Discard(plan)
 			Expect(plan.Signed).To(BeFalse())
 			Expect(plan.Verification()).NotTo(ContainSubstring("cosign"))
 		})
@@ -406,24 +441,32 @@ var _ = Describe("the installer", func() {
 		// An archive is bytes off the internet. The checksum proves it is the one the
 		// release names; it proves nothing at all about what is inside it.
 		It("refuses an entry that would escape the component directory", func() {
+			// given
 			hub.publish(assetName("weather", "1.0.0"), archiveOf(map[string]string{
 				"component.yaml":         weatherManifest,
 				"bin/fft-weather":        "#!/bin/sh\n",
 				"../../../../etc/passwd": "root::0:0\n",
 			}))
 
-			_, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+			// when
+			_, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("would be written outside the component")))
 		})
 
 		It("refuses an entry with an absolute path", func() {
+			// given
 			hub.publish(assetName("weather", "1.0.0"), archiveOf(map[string]string{
 				"component.yaml":  weatherManifest,
 				"bin/fft-weather": "#!/bin/sh\n",
 				"/etc/passwd":     "root::0:0\n",
 			}))
 
-			_, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+			// when
+			_, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("not a relative path")))
 		})
 
@@ -432,38 +475,51 @@ var _ = Describe("the installer", func() {
 		// has no need of one, so the extractor refuses the whole class. Tar-only — zip's
 		// stored modes do not carry a symlink the same way, and Windows ships zips.
 		It("refuses a symlink entry", func() {
+			// given
 			if runtime.GOOS == "windows" {
 				Skip("symlink tar entries are a tar/Unix concern; Windows components ship as zip")
 			}
 
 			hub.publish(assetName("weather", "1.0.0"), tarGzWithSymlink())
 
-			_, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+			// when
+			_, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("not a regular file or a directory")))
 		})
 
 		It("refuses an archive with no manifest", func() {
+			// given
 			hub.publish(assetName("weather", "1.0.0"), archiveOf(map[string]string{"bin/fft-weather": "x"}))
 
-			_, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+			// when
+			_, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("so it is not a component")))
 		})
 
 		It("refuses a manifest naming an executable the archive does not carry", func() {
+			// given
 			hub.publish(assetName("weather", "1.0.0"), archiveOf(map[string]string{"component.yaml": weatherManifest}))
 
-			_, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+			// when
+			_, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("does not contain it")))
 		})
 	})
 
 	Describe("upgrading", func() {
 		It("replaces the installed version", func() {
+			// given
 			hub.publish(assetName("weather", "1.0.0"), archive())
 
-			plan, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+			plan, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
 			Expect(err).NotTo(HaveOccurred())
-			_, err = inst.Commit(plan)
+			_, err = installer.Commit(plan)
 			Expect(err).NotTo(HaveOccurred())
 
 			next := newFakeGitHub("v2.0.0")
@@ -477,9 +533,11 @@ var _ = Describe("the installer", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.Replaces).To(Equal("1.0.0"))
 
+			// when
 			_, err = upgrade.Commit(plan)
-			Expect(err).NotTo(HaveOccurred())
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
 			body, err := os.ReadFile(filepath.Join(root, "weather", "bin", "fft-weather"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(body)).To(ContainSubstring("# v2"))
@@ -488,28 +546,41 @@ var _ = Describe("the installer", func() {
 
 	Describe("removing", func() {
 		It("removes an installed component", func() {
+			// given
 			hub.publish(assetName("weather", "1.0.0"), archive())
-
-			plan, err := inst.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
+			plan, err := installer.Prepare(context.Background(), component.Source{Repo: "acme/weather"})
 			Expect(err).NotTo(HaveOccurred())
-			_, err = inst.Commit(plan)
+			_, err = installer.Commit(plan)
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(inst.Remove("weather")).To(Succeed())
+			// when
+			err = installer.Remove("weather")
+
+			// then
+			Expect(err).To(Succeed())
 			Expect(filepath.Join(root, "weather")).NotTo(BeADirectory())
 		})
 
 		// The name comes from a shell, where a typo is one keystroke. fft will not
 		// recursively delete a directory it cannot prove it created.
 		It("refuses a directory that is not a component", func() {
+			// given
 			Expect(os.MkdirAll(filepath.Join(root, "important"), 0o755)).To(Succeed())
 
-			Expect(inst.Remove("important")).To(MatchError(ContainSubstring("is not an installed component")))
+			// when
+			err := installer.Remove("important")
+
+			// then
+			Expect(err).To(MatchError(ContainSubstring("is not an installed component")))
 			Expect(filepath.Join(root, "important")).To(BeADirectory())
 		})
 
 		It("refuses a name that is not one", func() {
-			Expect(inst.Remove("../../etc")).To(MatchError(ContainSubstring("is not a component name")))
+			// when
+			err := installer.Remove("../../etc")
+
+			// then
+			Expect(err).To(MatchError(ContainSubstring("is not a component name")))
 		})
 	})
 })

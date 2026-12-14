@@ -16,8 +16,10 @@ import (
 // A plain testing.T rather than a Ginkgo spec, because it reads files by a path
 // relative to this source file and has nothing to do with the behavioural suite.
 func TestFirstPartyMatchesCommittedManifests(t *testing.T) {
+	// given
 	root := repoRoot(t)
 
+	// when / then
 	for _, want := range firstParty {
 		path := filepath.Join(root, "components", want.Name, ManifestName)
 
@@ -59,13 +61,14 @@ func TestFirstPartyMatchesCommittedManifests(t *testing.T) {
 // above never touches emulator-pubsub or emulator-servicebus. A typo in one of those
 // would sail through every gate and ship a component fft's own installer then refuses.
 func TestCommittedManifestsAreValid(t *testing.T) {
+	// given
 	dir := filepath.Join(repoRoot(t), "components")
-
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("read %s: %v", dir, err)
 	}
 
+	// when / then
 	found := 0
 	for _, entry := range entries {
 		if !entry.IsDir() {
@@ -78,15 +81,15 @@ func TestCommittedManifestsAreValid(t *testing.T) {
 			t.Errorf("%s: %v", entry.Name(), err)
 			continue
 		}
-		m, err := ParseManifest(data, path)
+		manifest, err := ParseManifest(data, path)
 		if err != nil {
 			t.Errorf("%s: committed manifest does not parse: %v", entry.Name(), err)
 			continue
 		}
 		// The directory a manifest ships in is the name the installer keys on, so the
 		// two must agree — the same check Registry.Open makes on disk.
-		if m.Name != entry.Name() {
-			t.Errorf("%s: manifest names it %q", entry.Name(), m.Name)
+		if manifest.Name != entry.Name() {
+			t.Errorf("%s: manifest names it %q", entry.Name(), manifest.Name)
 		}
 		found++
 	}
