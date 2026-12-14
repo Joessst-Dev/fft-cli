@@ -34,10 +34,10 @@ func openTerminal() *os.File {
 	DeferCleanup(master.Close)
 
 	Expect(unix.IoctlSetPointerInt(int(master.Fd()), unix.TIOCSPTLCK, 0)).To(Succeed())
-	n, err := unix.IoctlGetInt(int(master.Fd()), unix.TIOCGPTN)
+	ptyNumber, err := unix.IoctlGetInt(int(master.Fd()), unix.TIOCGPTN)
 	Expect(err).NotTo(HaveOccurred())
 
-	slave, err := os.OpenFile("/dev/pts/"+strconv.Itoa(n), os.O_RDWR|unix.O_NOCTTY, 0)
+	slave, err := os.OpenFile("/dev/pts/"+strconv.Itoa(ptyNumber), os.O_RDWR|unix.O_NOCTTY, 0)
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(slave.Close)
 
@@ -57,36 +57,42 @@ func (r *countingRenewer) Renew(context.Context) (auth.Token, error) {
 
 var _ = Describe("fft auth token on a terminal", func() {
 	var (
-		c       *cli
+		harness *cli
 		renewer *countingRenewer
 		tty     *os.File
 	)
 
 	BeforeEach(func() {
-		c = newCLI()
-		c.fakeAPI(func(http.ResponseWriter, *http.Request) {})
+		harness = newCLI()
+		harness.fakeAPI(func(http.ResponseWriter, *http.Request) {})
 		renewer = &countingRenewer{}
-		c.deps.NewTokenSource = func(config.Project, secrets.Store, func() time.Time, io.Writer) (auth.TokenSource, error) {
+		harness.deps.NewTokenSource = func(config.Project, secrets.Store, func() time.Time, io.Writer) (auth.TokenSource, error) {
 			return renewer, nil
 		}
 		tty = openTerminal()
 	})
 
 	runOnTerminal := func(args ...string) int {
-		c.stderr.Reset()
-		return execute(context.Background(), c.deps, args, c.stdin, tty, &c.stderr)
+		harness.stderr.Reset()
+		return execute(context.Background(), harness.deps, args, harness.stdin, tty, &harness.stderr)
 	}
 
 	It("refuses without --raw and mints nothing: a refused run must not spend a sign-in", func() {
-		Expect(runOnTerminal("auth", "token", "--refresh")).To(Equal(exitcode.Usage))
+		// when
+		exit := runOnTerminal("auth", "token", "--refresh")
 
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
 		Expect(renewer.renewals).To(BeZero())
-		Expect(c.errOut()).To(ContainSubstring("scrollback"))
+		Expect(harness.errOut()).To(ContainSubstring("scrollback"))
 	})
 
 	It("mints and prints once --raw says it was meant", func() {
-		Expect(runOnTerminal("auth", "token", "--refresh", "--raw")).To(Equal(exitcode.OK))
+		// when
+		exit := runOnTerminal("auth", "token", "--refresh", "--raw")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(renewer.renewals).To(Equal(1))
 	})
 })
