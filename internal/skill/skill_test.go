@@ -26,8 +26,8 @@ func doc(root string) string { return filepath.Join(installed(root), skill.Doc) 
 
 func statuses(plan skill.Plan) map[string]skill.Status {
 	out := make(map[string]skill.Status, len(plan.Files))
-	for _, c := range plan.Files {
-		out[c.File] = c.Status
+	for _, change := range plan.Files {
+		out[change.File] = change.Status
 	}
 	return out
 }
@@ -35,17 +35,17 @@ func statuses(plan skill.Plan) map[string]skill.Status {
 func evaluated(path string) string {
 	GinkgoHelper()
 
-	out, err := filepath.EvalSymlinks(path)
+	resolved, err := filepath.EvalSymlinks(path)
 	Expect(err).NotTo(HaveOccurred())
-	return out
+	return resolved
 }
 
 // asVersion is the ldflags-stamped version, for the duration of the spec. Specs
 // in a Ginkgo suite run one at a time in one process, so the package variable is
 // the spec's alone until DeferCleanup puts it back.
-func asVersion(v string) {
+func asVersion(version string) {
 	previous := buildinfo.Version
-	buildinfo.Version = v
+	buildinfo.Version = version
 	DeferCleanup(func() { buildinfo.Version = previous })
 }
 
@@ -75,40 +75,55 @@ func install(root string) skill.Plan {
 
 var _ = Describe("the embedded skill", func() {
 	It("has a SKILL.md and at least one reference", func() {
+		// given
 		var files []string
-		Expect(fs.WalkDir(skill.FS(), ".", func(name string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+
+		// when
+		walkErr := fs.WalkDir(skill.FS(), ".", func(name string, dirEntry fs.DirEntry, err error) error {
+			if err != nil || dirEntry.IsDir() {
 				return err
 			}
 			files = append(files, name)
 			return nil
-		})).To(Succeed())
+		})
 
+		// then
+		Expect(walkErr).To(Succeed())
 		Expect(files).To(ContainElement(skill.Doc))
 		Expect(files).To(ContainElement(HavePrefix("references/")))
 	})
 
 	It("parses into a frontmatter and a body", func() {
+		// when
 		meta, body, err := skill.Parse(skill.Document())
-		Expect(err).NotTo(HaveOccurred())
 
+		// then
+		Expect(err).NotTo(HaveOccurred())
 		Expect(meta.Name).To(Equal(skill.Name))
 		Expect(meta.Description).NotTo(BeEmpty())
 		Expect(body).To(ContainSubstring("fft"))
 	})
 
 	It("is stamped with the fft that built it", func() {
+		// given
 		asVersion("1.4.0")
 
+		// when
 		meta, _, err := skill.Parse(skill.Document())
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(meta.Version()).To(Equal("1.4.0"))
 	})
 
 	It("is stamped dev by a build that did not come from a release tag", func() {
+		// given
 		asVersion("dev")
 
+		// when
 		meta, _, err := skill.Parse(skill.Document())
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(meta.Version()).To(Equal("dev"))
 	})
@@ -117,17 +132,24 @@ var _ = Describe("the embedded skill", func() {
 	// One of its own would leave the frontmatter with two metadata keys — which YAML
 	// refuses outright — so the shipped file must not grow one.
 	It("carries no metadata of its own in the repository", func() {
+		// given
 		raw, err := fs.ReadFile(skill.FS(), skill.Doc)
 		Expect(err).NotTo(HaveOccurred())
 
+		// when
 		meta, _, err := skill.Parse(string(raw))
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(meta.Metadata).To(BeNil())
 	})
 
 	DescribeTable("refuses a document that is not one",
 		func(document string) {
+			// when
 			_, _, err := skill.Parse(document)
+
+			// then
 			Expect(err).To(HaveOccurred())
 		},
 		Entry("no frontmatter at all", "# fft\n"),
@@ -142,25 +164,29 @@ var _ = Describe("installing the skill", func() {
 	BeforeEach(func() { root = GinkgoT().TempDir() })
 
 	It("writes every file, byte for byte", func() {
+		// when
 		done := install(root)
 
+		// then
 		Expect(done.Dir).To(Equal(installed(root)))
 		Expect(done.Files).NotTo(BeEmpty())
 
-		for _, c := range done.Files {
-			Expect(c.Status).To(Equal(skill.StatusWritten))
+		for _, change := range done.Files {
+			Expect(change.Status).To(Equal(skill.StatusWritten))
 
-			got, err := os.ReadFile(filepath.Join(done.Dir, filepath.FromSlash(c.File)))
+			got, err := os.ReadFile(filepath.Join(done.Dir, filepath.FromSlash(change.File)))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(got).To(Equal(shipped(c.File)))
+			Expect(got).To(Equal(shipped(change.File)))
 		}
 	})
 
 	// The skill is documentation, and 0600 is a credential's mode. A file the user's
 	// editor cannot open is not much of a document.
 	It("writes it readable, not private", func() {
+		// when
 		install(root)
 
+		// then
 		// Not through the Plan's own Dir: on Windows these assertions skip the spec,
 		// which staticcheck reads as a call that does not return — and a value computed
 		// above it as one that is never used.
@@ -170,18 +196,26 @@ var _ = Describe("installing the skill", func() {
 	})
 
 	It("takes an absolute path from a relative root", func() {
+		// given
 		GinkgoT().Chdir(root)
 
+		// when
 		plan, err := skill.NewPlan(".")
-		Expect(err).NotTo(HaveOccurred())
 
+		// then
+		Expect(err).NotTo(HaveOccurred())
 		Expect(filepath.IsAbs(plan.Dir)).To(BeTrue())
 	})
 
 	It("installs into a directory somebody has already created", func() {
+		// given
 		Expect(os.MkdirAll(installed(root), 0o755)).To(Succeed())
 
-		Expect(doc(install(root).Dir)).NotTo(BeEmpty())
+		// when
+		done := install(root)
+
+		// then
+		Expect(doc(done.Dir)).NotTo(BeEmpty())
 		Expect(doc(root)).To(BeAnExistingFile())
 	})
 
@@ -189,21 +223,26 @@ var _ = Describe("installing the skill", func() {
 		BeforeEach(func() { install(root) })
 
 		It("has nothing to do", func() {
+			// when
 			plan, err := skill.NewPlan(root)
-			Expect(err).NotTo(HaveOccurred())
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.Pending()).To(BeEmpty())
-			for _, c := range plan.Files {
-				Expect(c.Status).To(Equal(skill.StatusUnchanged))
+			for _, change := range plan.Files {
+				Expect(change.Status).To(Equal(skill.StatusUnchanged))
 			}
 		})
 
 		It("rewrites nothing", func() {
+			// given
 			before, err := os.Stat(doc(root))
 			Expect(err).NotTo(HaveOccurred())
 
+			// when
 			install(root)
 
+			// then
 			after, err := os.Stat(doc(root))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(after.ModTime()).To(Equal(before.ModTime()))
@@ -217,15 +256,19 @@ var _ = Describe("installing the skill", func() {
 		})
 
 		It("reports it as a conflict, and only it", func() {
+			// when
 			plan, err := skill.NewPlan(root)
-			Expect(err).NotTo(HaveOccurred())
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.Pending()).To(Equal([]skill.Change{{File: skill.Doc, Status: skill.StatusConflict}}))
 		})
 
 		It("replaces it, and says so", func() {
+			// when
 			done := install(root)
 
+			// then
 			Expect(statuses(done)[skill.Doc]).To(Equal(skill.StatusReplaced))
 			Expect(os.ReadFile(doc(root))).To(BeEquivalentTo(skill.Document()))
 		})
@@ -242,16 +285,20 @@ var _ = Describe("installing the skill", func() {
 		})
 
 		It("plans to restamp SKILL.md without asking", func() {
+			// when
 			plan, err := skill.NewPlan(root)
-			Expect(err).NotTo(HaveOccurred())
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
 			Expect(statuses(plan)).To(HaveKeyWithValue(skill.Doc, skill.StatusOutdated))
 			Expect(plan.Pending()).To(BeEmpty())
 		})
 
 		It("updates it, and says so", func() {
+			// when
 			done := install(root)
 
+			// then
 			Expect(statuses(done)).To(HaveKeyWithValue(skill.Doc, skill.StatusUpdated))
 			Expect(os.ReadFile(doc(root))).To(BeEquivalentTo(skill.Document()))
 
@@ -262,25 +309,32 @@ var _ = Describe("installing the skill", func() {
 		})
 
 		It("is not current until it has been reinstalled", func() {
-			meta, _, err := skill.Installed(root)
+			// given
+			before, _, err := skill.Installed(root)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(skill.Current(meta)).To(BeFalse())
+			Expect(skill.Current(before)).To(BeFalse())
 
+			// when
 			install(root)
 
-			meta, _, err = skill.Installed(root)
+			// then
+			after, _, err := skill.Installed(root)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(skill.Current(meta)).To(BeTrue())
+			Expect(skill.Current(after)).To(BeTrue())
 		})
 
 		// The stamp is left out of the comparison, and nothing else is: an edit made
 		// under an old version is still the user's edit.
 		It("still calls an edit a conflict", func() {
+			// given
 			edited, err := os.ReadFile(doc(root))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(os.WriteFile(doc(root), append(edited, "\nmine\n"...), 0o644)).To(Succeed())
 
+			// when
 			plan, err := skill.NewPlan(root)
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.Pending()).To(Equal([]skill.Change{{File: skill.Doc, Status: skill.StatusConflict}}))
 		})
@@ -300,9 +354,11 @@ var _ = Describe("installing the skill", func() {
 		})
 
 		It("plans to remove it", func() {
+			// when
 			plan, err := skill.NewPlan(root)
-			Expect(err).NotTo(HaveOccurred())
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.Pending()).To(ContainElement(skill.Change{
 				File:   "references/gone.md",
 				Status: skill.StatusStale,
@@ -310,8 +366,10 @@ var _ = Describe("installing the skill", func() {
 		})
 
 		It("removes it", func() {
+			// when
 			done := install(root)
 
+			// then
 			Expect(statuses(done)["references/gone.md"]).To(Equal(skill.StatusRemoved))
 			Expect(stale).NotTo(BeAnExistingFile())
 
@@ -340,9 +398,11 @@ var _ = Describe("installing the skill", func() {
 		})
 
 		It("names the file in the plan rather than quietly removing it", func() {
+			// when
 			plan, err := skill.NewPlan(root)
-			Expect(err).NotTo(HaveOccurred())
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.Pending()).To(ConsistOf(skill.Change{
 				File:   "notes/mine.md",
 				Status: skill.StatusStale,
@@ -350,14 +410,18 @@ var _ = Describe("installing the skill", func() {
 		})
 
 		It("leaves their empty directory alone", func() {
+			// when
 			install(root)
 
+			// then
 			Expect(empty).To(BeADirectory())
 		})
 
 		It("removes the directory it emptied itself, and no other", func() {
+			// when
 			install(root)
 
+			// then
 			Expect(notes).NotTo(BeAnExistingFile())
 			Expect(filepath.Dir(notes)).NotTo(BeADirectory(), "the directory pruning emptied was left behind")
 			Expect(empty).To(BeADirectory())
@@ -379,8 +443,10 @@ var _ = Describe("installing the skill", func() {
 		})
 
 		It("installs through it, and does not delete it", func() {
+			// when
 			done := install(root)
 
+			// then
 			Expect(filepath.Join(target, skill.Doc)).To(BeAnExistingFile())
 
 			// Compared resolved, because a temp directory is itself behind a symlink on
@@ -395,9 +461,13 @@ var _ = Describe("installing the skill", func() {
 		})
 
 		It("is idempotent through it", func() {
+			// given
 			install(root)
 
+			// when
 			plan, err := skill.NewPlan(root)
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.Pending()).To(BeEmpty())
 		})
@@ -420,8 +490,10 @@ var _ = Describe("installing the skill", func() {
 		})
 
 		It("writes through it, and does not prune it", func() {
+			// when
 			install(root)
 
+			// then
 			link, err := os.Lstat(filepath.Join(installed(root), "references"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(link.Mode()&os.ModeSymlink).NotTo(BeZero(), "the symlinked references/ was pruned")
@@ -433,11 +505,13 @@ var _ = Describe("installing the skill", func() {
 		})
 
 		It("plans no removal at all", func() {
+			// when
 			plan, err := skill.NewPlan(root)
-			Expect(err).NotTo(HaveOccurred())
 
-			for _, c := range plan.Files {
-				Expect(c.Status).NotTo(Equal(skill.StatusStale))
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			for _, change := range plan.Files {
+				Expect(change.Status).NotTo(Equal(skill.StatusStale))
 			}
 		})
 	})
@@ -473,41 +547,50 @@ var _ = Describe("installing the skill", func() {
 		BeforeEach(func() { install(root) })
 
 		It("leaves a link to exactly what fft ships alone", func() {
+			// given
 			path := linked("references/commands.md")
-
 			plan, err := skill.NewPlan(root)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(statuses(plan)).To(HaveKeyWithValue("references/commands.md", skill.StatusUnchanged))
 
+			// when
 			install(root)
+
+			// then
 			link, err := os.Lstat(path)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(link.Mode() & os.ModeSymlink).NotTo(BeZero())
 		})
 
 		It("asks about a link to text the manifest says fft wrote", func() {
+			// given
 			linked("references/commands.md")
 			olderText(root, "references/commands.md", "old commands\n")
 
+			// when / then
 			expectLinkConflict("references/commands.md")
 		})
 
 		It("asks about a link to text a release before manifests shipped", func() {
+			// given
 			linked("references/discovery.md")
 			old, err := os.ReadFile(filepath.Join("testdata", "v0.8.0", "references", "discovery.md"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(os.WriteFile(target, old, 0o644)).To(Succeed())
 
+			// when / then
 			expectLinkConflict("references/discovery.md")
 		})
 
 		It("asks about a linked SKILL.md that differs only in its stamp", func() {
+			// given
 			asVersion("1.3.0")
 			install(root)
 			linked(skill.Doc)
 			Expect(os.Remove(filepath.Join(installed(root), skill.ManifestName))).To(Succeed())
 			asVersion("1.4.0")
 
+			// when / then
 			expectLinkConflict(skill.Doc)
 		})
 	})
@@ -530,8 +613,10 @@ var _ = Describe("installing the skill", func() {
 		})
 
 		It("removes the link and not the file it points at", func() {
+			// when
 			done := install(root)
 
+			// then
 			Expect(statuses(done)).To(HaveKeyWithValue("notes.md", skill.StatusRemoved))
 			Expect(link).NotTo(BeAnExistingFile())
 
@@ -539,9 +624,11 @@ var _ = Describe("installing the skill", func() {
 		})
 
 		It("asks first: it is a file of theirs, wherever it really lives", func() {
+			// when
 			plan, err := skill.NewPlan(root)
-			Expect(err).NotTo(HaveOccurred())
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.Pending()).To(ConsistOf(skill.Change{File: "notes.md", Status: skill.StatusStale}))
 		})
 	})
@@ -549,13 +636,16 @@ var _ = Describe("installing the skill", func() {
 	// It points at nothing, so there is nothing it could be shadowing and nothing to
 	// lose by taking it away.
 	It("prunes a dangling symlink", func() {
+		// given
 		install(root)
 
 		link := filepath.Join(installed(root), "gone.md")
 		Expect(os.Symlink(filepath.Join(root, "nowhere"), link)).To(Succeed())
 
+		// when
 		done := install(root)
 
+		// then
 		Expect(statuses(done)).To(HaveKeyWithValue("gone.md", skill.StatusRemoved))
 		Expect(doc(root)).To(BeAnExistingFile())
 	})
@@ -565,30 +655,34 @@ var _ = Describe("installing the skill", func() {
 	// evidence of a stranger and refuse the directory for ever — which is what it did,
 	// with no way out but a manual rm of a file the user had never heard of.
 	When("an interrupted install left its temporary file behind", func() {
-		var tmp string
+		var leftover string
 
 		BeforeEach(func() {
 			Expect(os.MkdirAll(installed(root), 0o755)).To(Succeed())
 
-			tmp = filepath.Join(installed(root), atomicfile.TempPrefix+"123456")
-			Expect(os.WriteFile(tmp, []byte("half\n"), 0o600)).To(Succeed())
+			leftover = filepath.Join(installed(root), atomicfile.TempPrefix+"123456")
+			Expect(os.WriteFile(leftover, []byte("half\n"), 0o600)).To(Succeed())
 		})
 
 		It("installs over it rather than refusing the directory", func() {
+			// when
 			done := install(root)
 
+			// then
 			Expect(doc(root)).To(BeAnExistingFile())
-			Expect(tmp).NotTo(BeAnExistingFile())
-			Expect(statuses(done)).To(HaveKeyWithValue(filepath.Base(tmp), skill.StatusRemoved))
+			Expect(leftover).NotTo(BeAnExistingFile())
+			Expect(statuses(done)).To(HaveKeyWithValue(filepath.Base(leftover), skill.StatusRemoved))
 		})
 
 		// Its removal is reported, but it is not a question: asking the user to consent
 		// to deleting a file they never wrote and cannot identify teaches them only to
 		// say yes without reading.
 		It("does not ask about it", func() {
+			// when
 			plan, err := skill.NewPlan(root)
-			Expect(err).NotTo(HaveOccurred())
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.Pending()).To(BeEmpty())
 		})
 	})
@@ -597,17 +691,25 @@ var _ = Describe("installing the skill", func() {
 	// path", and the path can come from a shell where a typo is one keystroke.
 	When("the directory is not a skill", func() {
 		It("refuses one holding somebody else's files", func() {
+			// given
 			Expect(os.MkdirAll(installed(root), 0o755)).To(Succeed())
 			Expect(os.WriteFile(filepath.Join(installed(root), "notes.md"), []byte("mine\n"), 0o644)).To(Succeed())
 
+			// when
 			_, err := skill.NewPlan(root)
+
+			// then
 			Expect(err).To(MatchError(skill.ErrNotSkill))
 		})
 
 		It("refuses a file where the directory should be", func() {
+			// given
 			Expect(os.WriteFile(installed(root), []byte("mine\n"), 0o644)).To(Succeed())
 
+			// when
 			_, err := skill.NewPlan(root)
+
+			// then
 			Expect(err).To(MatchError(skill.ErrNotSkill))
 		})
 	})
@@ -616,6 +718,7 @@ var _ = Describe("installing the skill", func() {
 	// the file that was there intact. A SKILL.md truncated half way is a skill that
 	// lies to an agent, which is worse than one that was never replaced.
 	It("fails, without destroying what was there, when the directory cannot be written", func() {
+		// given
 		install(root)
 		Expect(os.WriteFile(doc(root), []byte("mine\n"), 0o644)).To(Succeed())
 
@@ -628,9 +731,11 @@ var _ = Describe("installing the skill", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan.Pending()).NotTo(BeEmpty())
 
-		_, err = plan.Apply()
-		Expect(err).To(HaveOccurred())
+		// when
+		_, applyErr := plan.Apply()
 
+		// then
+		Expect(applyErr).To(HaveOccurred())
 		Expect(os.ReadFile(doc(root))).To(BeEquivalentTo("mine\n"))
 	})
 })
@@ -639,10 +744,11 @@ var _ = Describe("the version stamp", func() {
 	const doc = "---\nname: fft\ndescription: Drive fft.\n---\n\n# fft\n"
 
 	It("goes into the frontmatter, and reads back", func() {
+		// when
 		stamped := string(skill.Stamp([]byte(doc), "1.10.0"))
 
+		// then
 		Expect(stamped).To(Equal("---\nname: fft\ndescription: Drive fft.\nmetadata:\n  version: \"1.10.0\"\n---\n\n# fft\n"))
-
 		meta, body, err := skill.Parse(stamped)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(meta.Version()).To(Equal("1.10.0"), "a version YAML read as a number")
@@ -651,15 +757,29 @@ var _ = Describe("the version stamp", func() {
 	})
 
 	It("comes out again, exactly", func() {
-		Expect(skill.Unstamp(skill.Stamp([]byte(doc), "1.4.0"))).To(BeEquivalentTo(doc))
+		// given
+		stamped := skill.Stamp([]byte(doc), "1.4.0")
+
+		// when
+		unstamped := skill.Unstamp(stamped)
+
+		// then
+		Expect(unstamped).To(BeEquivalentTo(doc))
 	})
 
 	It("leaves a document without a frontmatter alone", func() {
-		Expect(skill.Stamp([]byte("# fft\n"), "1.4.0")).To(BeEquivalentTo("# fft\n"))
+		// when
+		stamped := skill.Stamp([]byte("# fft\n"), "1.4.0")
+
+		// then
+		Expect(stamped).To(BeEquivalentTo("# fft\n"))
 	})
 
 	It("reads as no version in a skill from before stamping", func() {
+		// when
 		meta, _, err := skill.Parse(doc)
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(meta.Version()).To(BeEmpty())
 	})
@@ -668,7 +788,11 @@ var _ = Describe("the version stamp", func() {
 	// not certain fft wrote must come through untouched.
 	DescribeTable("removes nothing it did not write",
 		func(document string) {
-			Expect(skill.Unstamp([]byte(document))).To(BeEquivalentTo(document))
+			// when
+			unstamped := skill.Unstamp([]byte(document))
+
+			// then
+			Expect(unstamped).To(BeEquivalentTo(document))
 		},
 		Entry("a metadata block with more than the version",
 			"---\nname: fft\nmetadata:\n  version: \"1.4.0\"\n  owner: me\n---\n"),
@@ -688,7 +812,11 @@ var _ = Describe("the version stamp", func() {
 
 	DescribeTable("adds nothing to a frontmatter it cannot find",
 		func(document string) {
-			Expect(skill.Stamp([]byte(document), "1.4.0")).To(BeEquivalentTo(document))
+			// when
+			stamped := skill.Stamp([]byte(document), "1.4.0")
+
+			// then
+			Expect(stamped).To(BeEquivalentTo(document))
 		},
 		Entry("CRLF line endings", "---\r\nname: fft\r\n---\r\n\r\n# fft\r\n"),
 		Entry("no newline after the closing fence", "---\nname: fft\n---"),
@@ -705,17 +833,17 @@ func olderText(root, name, data string) {
 	raw, err := os.ReadFile(path)
 	Expect(err).NotTo(HaveOccurred())
 
-	var m struct {
+	var record struct {
 		Version string            `json:"version"`
 		Files   map[string]string `json:"files"`
 	}
-	Expect(json.Unmarshal(raw, &m)).To(Succeed())
+	Expect(json.Unmarshal(raw, &record)).To(Succeed())
 
 	sum := sha256.Sum256([]byte(data))
-	m.Version = "1.3.0"
-	m.Files[name] = "sha256:" + hex.EncodeToString(sum[:])
+	record.Version = "1.3.0"
+	record.Files[name] = "sha256:" + hex.EncodeToString(sum[:])
 
-	raw, err = json.Marshal(m)
+	raw, err = json.Marshal(record)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(os.WriteFile(path, raw, 0o644)).To(Succeed())
 
@@ -730,22 +858,24 @@ var _ = Describe("the install's manifest", func() {
 	BeforeEach(func() { root = GinkgoT().TempDir() })
 
 	It("records the digest of every file it wrote, as written", func() {
+		// when
 		install(root)
 
+		// then
 		raw, err := os.ReadFile(filepath.Join(installed(root), skill.ManifestName))
 		Expect(err).NotTo(HaveOccurred())
 
-		var m struct {
+		var record struct {
 			Files map[string]string `json:"files"`
 		}
-		Expect(json.Unmarshal(raw, &m)).To(Succeed())
+		Expect(json.Unmarshal(raw, &record)).To(Succeed())
 
-		Expect(fs.WalkDir(skill.FS(), ".", func(name string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+		Expect(fs.WalkDir(skill.FS(), ".", func(name string, dirEntry fs.DirEntry, err error) error {
+			if err != nil || dirEntry.IsDir() {
 				return err
 			}
 			sum := sha256.Sum256(shipped(name))
-			Expect(m.Files).To(HaveKeyWithValue(name, "sha256:"+hex.EncodeToString(sum[:])))
+			Expect(record.Files).To(HaveKeyWithValue(name, "sha256:"+hex.EncodeToString(sum[:])))
 			return nil
 		})).To(Succeed())
 	})
@@ -753,45 +883,60 @@ var _ = Describe("the install's manifest", func() {
 	// It is fft's bookkeeping, not a file of the skill and not a stray: the plan
 	// neither offers to write it nor asks to remove it.
 	It("is not part of the plan", func() {
+		// given
 		install(root)
 
+		// when
 		plan, err := skill.NewPlan(root)
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(statuses(plan)).NotTo(HaveKey(skill.ManifestName))
 		Expect(plan.Pending()).To(BeEmpty())
 	})
 
 	It("is not rewritten by an install that changed nothing", func() {
+		// given
 		install(root)
 		path := filepath.Join(installed(root), skill.ManifestName)
 		before, err := os.Stat(path)
 		Expect(err).NotTo(HaveOccurred())
 
+		// when
 		install(root)
 
+		// then
 		after, err := os.Stat(path)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(after.ModTime()).To(Equal(before.ModTime()))
 	})
 
 	It("does not make a directory holding only it somebody else's", func() {
+		// given
 		install(root)
 		for _, name := range []string{skill.Doc, "references"} {
 			Expect(os.RemoveAll(filepath.Join(installed(root), name))).To(Succeed())
 		}
 
+		// when
 		_, err := skill.NewPlan(root)
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 	})
 
 	// The record is what lets fft overwrite without asking, so a record fft cannot
 	// read must vouch for nothing.
 	It("vouches for nothing when it cannot be read", func() {
+		// given
 		install(root)
 		olderText(root, "references/commands.md", "old commands\n")
 		Expect(os.WriteFile(filepath.Join(installed(root), skill.ManifestName), []byte("{"), 0o644)).To(Succeed())
 
+		// when
 		plan, err := skill.NewPlan(root)
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan.Pending()).To(ConsistOf(skill.Change{File: "references/commands.md", Status: skill.StatusConflict}))
 	})
@@ -815,16 +960,20 @@ var _ = Describe("upgrading a skill an older fft installed", func() {
 		BeforeEach(func() { olderText(root, "references/commands.md", "old commands\n") })
 
 		It("plans to replace it without asking", func() {
+			// when
 			plan, err := skill.NewPlan(root)
-			Expect(err).NotTo(HaveOccurred())
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
 			Expect(statuses(plan)).To(HaveKeyWithValue("references/commands.md", skill.StatusOutdated))
 			Expect(plan.Pending()).To(BeEmpty())
 		})
 
 		It("replaces it, and says it updated it", func() {
+			// when
 			done := install(root)
 
+			// then
 			Expect(statuses(done)).To(HaveKeyWithValue("references/commands.md", skill.StatusUpdated))
 			Expect(os.ReadFile(filepath.Join(installed(root), "references", "commands.md"))).
 				To(Equal(shipped("references/commands.md")))
@@ -832,10 +981,14 @@ var _ = Describe("upgrading a skill an older fft installed", func() {
 	})
 
 	It("still asks about the older text once the user has edited it", func() {
+		// given
 		olderText(root, "references/commands.md", "old commands\n")
 		Expect(os.WriteFile(filepath.Join(installed(root), "references", "commands.md"), []byte("mine\n"), 0o644)).To(Succeed())
 
+		// when
 		plan, err := skill.NewPlan(root)
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan.Pending()).To(ConsistOf(skill.Change{File: "references/commands.md", Status: skill.StatusConflict}))
 	})
@@ -849,24 +1002,32 @@ var _ = Describe("upgrading a skill an older fft installed", func() {
 		})
 
 		It("plans to remove it without asking, and still names it", func() {
+			// when
 			plan, err := skill.NewPlan(root)
-			Expect(err).NotTo(HaveOccurred())
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
 			Expect(statuses(plan)).To(HaveKeyWithValue("references/gone.md", skill.StatusObsolete))
 			Expect(plan.Pending()).To(BeEmpty())
 		})
 
 		It("removes it, and reports that it did", func() {
+			// when
 			done := install(root)
 
+			// then
 			Expect(statuses(done)).To(HaveKeyWithValue("references/gone.md", skill.StatusRemoved))
 			Expect(gone).NotTo(BeAnExistingFile())
 		})
 
 		It("asks first once the user has edited it", func() {
+			// given
 			Expect(os.WriteFile(gone, []byte("mine\n"), 0o644)).To(Succeed())
 
+			// when
 			plan, err := skill.NewPlan(root)
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.Pending()).To(ConsistOf(skill.Change{File: "references/gone.md", Status: skill.StatusStale}))
 		})
@@ -875,9 +1036,13 @@ var _ = Describe("upgrading a skill an older fft installed", func() {
 	// Losing the record — a copy that skipped dotfiles — falls back on the stamp,
 	// which is still enough to know SKILL.md is fft's.
 	It("updates a SKILL.md whose manifest is gone, by its stamp", func() {
+		// given
 		Expect(os.Remove(filepath.Join(installed(root), skill.ManifestName))).To(Succeed())
 
+		// when
 		plan, err := skill.NewPlan(root)
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(statuses(plan)).To(HaveKeyWithValue(skill.Doc, skill.StatusOutdated))
 		Expect(plan.Pending()).To(BeEmpty())
@@ -895,14 +1060,14 @@ var _ = Describe("upgrading a skill from before installs kept a manifest", func(
 		root = GinkgoT().TempDir()
 
 		release := filepath.Join("testdata", "v0.8.0")
-		Expect(filepath.WalkDir(release, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+		Expect(filepath.WalkDir(release, func(walked string, dirEntry fs.DirEntry, err error) error {
+			if err != nil || dirEntry.IsDir() {
 				return err
 			}
-			rel, err := filepath.Rel(release, p)
+			rel, err := filepath.Rel(release, walked)
 			Expect(err).NotTo(HaveOccurred())
 
-			data, err := os.ReadFile(p)
+			data, err := os.ReadFile(walked)
 			Expect(err).NotTo(HaveOccurred())
 
 			target := filepath.Join(installed(root), rel)
@@ -912,26 +1077,34 @@ var _ = Describe("upgrading a skill from before installs kept a manifest", func(
 	})
 
 	It("asks about nothing", func() {
+		// when
 		plan, err := skill.NewPlan(root)
-		Expect(err).NotTo(HaveOccurred())
 
+		// then
+		Expect(err).NotTo(HaveOccurred())
 		Expect(statuses(plan)).To(HaveKeyWithValue(skill.Doc, skill.StatusOutdated))
 		Expect(plan.Pending()).To(BeEmpty())
 	})
 
 	It("leaves exactly what this fft ships, and a record of it", func() {
+		// when
 		done := install(root)
 
-		for _, c := range done.Files {
-			Expect(os.ReadFile(filepath.Join(done.Dir, filepath.FromSlash(c.File)))).To(Equal(shipped(c.File)))
+		// then
+		for _, change := range done.Files {
+			Expect(os.ReadFile(filepath.Join(done.Dir, filepath.FromSlash(change.File)))).To(Equal(shipped(change.File)))
 		}
 		Expect(filepath.Join(installed(root), skill.ManifestName)).To(BeAnExistingFile())
 	})
 
 	It("still asks about a file the user edited", func() {
+		// given
 		Expect(os.WriteFile(filepath.Join(installed(root), "references", "recipes.md"), []byte("mine\n"), 0o644)).To(Succeed())
 
+		// when
 		plan, err := skill.NewPlan(root)
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan.Pending()).To(ConsistOf(skill.Change{File: "references/recipes.md", Status: skill.StatusConflict}))
 	})
@@ -939,6 +1112,7 @@ var _ = Describe("upgrading a skill from before installs kept a manifest", func(
 
 var _ = Describe("an unreadable skill directory", func() {
 	It("is an error that names the path once", func() {
+		// given
 		if runtime.GOOS == "windows" {
 			Skip("permission bits do not make a directory unreadable on Windows")
 		}
@@ -952,7 +1126,10 @@ var _ = Describe("an unreadable skill directory", func() {
 			Skip("running as a user that permission bits do not stop")
 		}
 
+		// when
 		_, err := skill.NewPlan(root)
+
+		// then
 		Expect(err).To(MatchError(fs.ErrPermission))
 		Expect(strings.Count(err.Error(), installed(root))).To(Equal(1), err.Error())
 	})
