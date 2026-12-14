@@ -30,8 +30,11 @@ var _ = Describe("a request that never gets an answer", func() {
 		})
 
 		It("exits 9 and still names the URL that could not be reached", func() {
-			Expect(harness.run("facility", "list")).To(Equal(exitcode.Unavailable))
+			// when
+			exit := harness.run("facility", "list")
 
+			// then
+			Expect(exit).To(Equal(exitcode.Unavailable))
 			Expect(harness.errOut()).To(ContainSubstring("/api/facilities"))
 			Expect(harness.out()).To(BeEmpty())
 		})
@@ -45,8 +48,11 @@ var _ = Describe("a request that never gets an answer", func() {
 		})
 
 		It("exits 9, because a slower answer may well come on the next try", func() {
-			Expect(harness.run("facility", "list", "--timeout", "50ms")).To(Equal(exitcode.Unavailable))
+			// when
+			exit := harness.run("facility", "list", "--timeout", "50ms")
 
+			// then
+			Expect(exit).To(Equal(exitcode.Unavailable))
 			Expect(harness.out()).To(BeEmpty())
 		})
 	})

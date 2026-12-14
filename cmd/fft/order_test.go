@@ -54,6 +54,7 @@ var _ = Describe("fft order list", func() {
 	BeforeEach(func() { harness = newCLI() })
 
 	It("lists on the GET list, not the search endpoint, and shows the stripped columns", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, orderListPage([]string{
 				order("o1", orderStatusOpen, "ORD-1", 2, 3),
@@ -61,8 +62,11 @@ var _ = Describe("fft order list", func() {
 			}, 2))
 		})
 
-		Expect(harness.run("order", "list")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("order", "list")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().Method).To(Equal(http.MethodGet))
 		Expect(api.only().Path).To(Equal("/api/orders"))
 
@@ -77,17 +81,22 @@ var _ = Describe("fft order list", func() {
 	})
 
 	It("passes --tenant-order-id and --consumer-id as query filters", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, orderListPage(nil, 0))
 		})
 
-		Expect(harness.run("order", "list", "--tenant-order-id", "ORD-9", "--consumer-id", "C-4711")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("order", "list", "--tenant-order-id", "ORD-9", "--consumer-id", "C-4711")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().Query.Get("tenantOrderId")).To(Equal("ORD-9"))
 		Expect(api.only().Query.Get("consumerId")).To(Equal("C-4711"))
 	})
 
 	It("starts the next page after the last id, since this endpoint has no cursor", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
 			if r.URL.Query().Get("startAfterId") == "o2" {
 				writeJSON(w, http.StatusOK, orderListPage([]string{
@@ -101,8 +110,11 @@ var _ = Describe("fft order list", func() {
 			}, 3))
 		})
 
-		Expect(harness.run("order", "list", "--all", "--size", "2")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("order", "list", "--all", "--size", "2")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.calls).To(HaveLen(2))
 		Expect(api.calls[0].Query).NotTo(HaveKey("startAfterId"))
 		Expect(api.calls[1].Query.Get("startAfterId")).To(Equal("o2"))
@@ -110,24 +122,34 @@ var _ = Describe("fft order list", func() {
 	})
 
 	It("says there are more when the total outruns the page, without fetching them", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, orderListPage([]string{
 				order("o1", orderStatusOpen, "ORD-1", 1, 1),
 			}, 9))
 		})
 
-		Expect(harness.run("order", "list", "--size", "1")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("order", "list", "--size", "1")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.errOut()).To(ContainSubstring("There are more orders. Pass --all"))
 	})
 
 	It("emits the API's own JSON on stdout with -o json", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, orderListPage([]string{
 				order("o1", orderStatusOpen, "ORD-1", 1, 1),
 			}, 1))
 		})
 
-		Expect(harness.run("order", "list", "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("order", "list", "-o", "json")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.out()).To(ContainSubstring(`"id": "o1"`))
 		Expect(harness.errOut()).To(BeEmpty())
 	})
@@ -139,17 +161,21 @@ var _ = Describe("fft order search", func() {
 	BeforeEach(func() { harness = newCLI() })
 
 	It("searches the cursor endpoint and builds the status, sort and date filters", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, orderSearchPage([]string{
 				order("o1", orderStatusLocked, "ORD-1", 1, 2),
 			}, false, "", nil))
 		})
 
-		Expect(harness.run("order", "search",
+		// when
+		exit := harness.run("order", "search",
 			"--status", "OPEN", "--status", "LOCKED",
 			"--sort", "orderDate:desc",
-			"--since", "2026-07-01", "--until", "2026-07-15")).To(Equal(exitcode.OK))
+			"--since", "2026-07-01", "--until", "2026-07-15")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().Method).To(Equal(http.MethodPost))
 		Expect(api.only().Path).To(Equal("/api/orders/search"))
 
@@ -163,21 +189,31 @@ var _ = Describe("fft order search", func() {
 	})
 
 	It("refuses an unknown status before anything goes over the wire", func() {
+		// given
 		api := harness.fakeTenant(func(_ http.ResponseWriter, r *http.Request, _ []byte) {
 			Fail("fft sent " + r.Method + " " + r.URL.Path + ", but the status should have been refused first")
 		})
 
-		Expect(harness.run("order", "search", "--status", "BOGUS")).To(Equal(exitcode.Usage))
+		// when
+		exit := harness.run("order", "search", "--status", "BOGUS")
+
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
 		Expect(harness.errOut()).To(ContainSubstring("unknown --status"))
 		Expect(api.calls).To(BeEmpty())
 	})
 
 	It("refuses an unparseable --since before anything goes over the wire", func() {
+		// given
 		api := harness.fakeTenant(func(_ http.ResponseWriter, r *http.Request, _ []byte) {
 			Fail("fft sent " + r.Method + " " + r.URL.Path + ", but the date should have been refused first")
 		})
 
-		Expect(harness.run("order", "search", "--since", "last tuesday")).To(Equal(exitcode.Usage))
+		// when
+		exit := harness.run("order", "search", "--since", "last tuesday")
+
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
 		Expect(harness.errOut()).To(ContainSubstring("--since"))
 		Expect(api.calls).To(BeEmpty())
 	})
@@ -192,8 +228,11 @@ var _ = Describe("fft order search", func() {
 		})
 
 		It("keeps the API's message and exit code, and says what does work instead", func() {
-			Expect(harness.run("order", "search", "--since", "2026-11-24")).To(Equal(exitcode.General))
+			// when
+			exit := harness.run("order", "search", "--since", "2026-11-24")
 
+			// then
+			Expect(exit).To(Equal(exitcode.General))
 			Expect(harness.errOut()).To(ContainSubstring("Query too complex"))
 			Expect(harness.errOut()).To(ContainSubstring("--tenant-order-id"))
 			Expect(harness.errOut()).To(ContainSubstring("fft routing decision-logs"))
@@ -201,23 +240,36 @@ var _ = Describe("fft order search", func() {
 		})
 
 		It("also explains it for --sort and --all", func() {
-			Expect(harness.run("order", "search", "--sort", "orderDate:desc", "--all")).To(Equal(exitcode.General))
+			// when
+			exit := harness.run("order", "search", "--sort", "orderDate:desc", "--all")
+
+			// then
+			Expect(exit).To(Equal(exitcode.General))
 			Expect(harness.errOut()).To(ContainSubstring("fft routing decision-logs"))
 		})
 	})
 
 	It("adds no hint to an unrelated 400", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusBadRequest, `[{"summary":"orderDate is malformed"}]`)
 		})
 
-		Expect(harness.run("order", "search", "--since", "2026-11-24")).To(Equal(exitcode.General))
+		// when
+		exit := harness.run("order", "search", "--since", "2026-11-24")
+
+		// then
+		Expect(exit).To(Equal(exitcode.General))
 		Expect(harness.errOut()).To(ContainSubstring("orderDate is malformed"))
 		Expect(harness.errOut()).NotTo(ContainSubstring("decision-logs"))
 	})
 
 	It("documents the large-tenant limit and its way out on --help", func() {
-		Expect(harness.run("order", "search", "--help")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("order", "search", "--help")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.out()).To(ContainSubstring("Query too complex"))
 		Expect(harness.out()).To(ContainSubstring("fft routing decision-logs"))
 	})
@@ -229,14 +281,20 @@ var _ = Describe("fft order search", func() {
 	// and has no --file; an example borrowed from the generated twin's flag set
 	// would fail with "unknown flag".
 	It("offers an example in the command's own usage, not its generated twin's", func() {
-		Expect(harness.run("order", "search", "--help")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("order", "search", "--help")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.out()).To(ContainSubstring("fft api searchOrder --file body.json"))
 		Expect(harness.out()).NotTo(ContainSubstring("fft order search --file"))
 	})
 
 	It("names the permission the spec declares", func() {
+		// when
 		operation, ok := api.LookupOperation("searchOrder")
+
+		// then
 		Expect(ok).To(BeTrue())
 		Expect(operation.Permissions).NotTo(BeEmpty())
 		for _, perm := range operation.Permissions {
@@ -251,12 +309,16 @@ var _ = Describe("fft order get", func() {
 	BeforeEach(func() { harness = newCLI() })
 
 	It("renders one order as an object, not a one-element array", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, order("o1", orderStatusOpen, "ORD-1", 1, 3))
 		})
 
-		Expect(harness.run("order", "get", "o1", "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("order", "get", "o1", "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().Method).To(Equal(http.MethodGet))
 		Expect(api.only().Path).To(Equal("/api/orders/o1"))
 
@@ -267,11 +329,16 @@ var _ = Describe("fft order get", func() {
 	})
 
 	It("exits 6 when the order does not exist", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusNotFound, `[{"message":"not found"}]`)
 		})
 
-		Expect(harness.run("order", "get", "missing")).To(Equal(exitcode.NotFound))
+		// when
+		exit := harness.run("order", "get", "missing")
+
+		// then
+		Expect(exit).To(Equal(exitcode.NotFound))
 	})
 })
 
@@ -281,8 +348,11 @@ var _ = Describe("fft order create", func() {
 	BeforeEach(func() { harness = newCLI() })
 
 	It("prints a valid OrderForCreation for --example with no project or network", func() {
-		Expect(harness.run("order", "create", "--example")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("order", "create", "--example")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		doc, err := decodeDoc([]byte(harness.out()), "the example")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(doc).To(HaveKey("orderDate"))
@@ -291,13 +361,18 @@ var _ = Describe("fft order create", func() {
 	})
 
 	It("sends the body verbatim and reports the id the API minted", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusCreated, order("o-new", orderStatusOpen, "ORD-1", 1, 1))
 		})
 
 		file := tempFile(orderCreateExample)
-		Expect(harness.run("order", "create", "--file", file)).To(Equal(exitcode.OK))
 
+		// when
+		exit := harness.run("order", "create", "--file", file)
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().Method).To(Equal(http.MethodPost))
 		Expect(api.only().Path).To(Equal("/api/orders"))
 		Expect(api.only().json()).To(HaveKeyWithValue("tenantOrderId", "ORD-2026-0001"))
@@ -305,11 +380,16 @@ var _ = Describe("fft order create", func() {
 	})
 
 	It("requires --file", func() {
+		// given
 		api := harness.fakeTenant(func(_ http.ResponseWriter, r *http.Request, _ []byte) {
 			Fail("fft sent " + r.Method + " " + r.URL.Path + " for a create with no body")
 		})
 
-		Expect(harness.run("order", "create")).To(Equal(exitcode.Usage))
+		// when
+		exit := harness.run("order", "create")
+
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
 		Expect(harness.errOut()).To(ContainSubstring("--file is required"))
 		Expect(api.calls).To(BeEmpty())
 	})
@@ -321,13 +401,18 @@ var _ = Describe("fft order update", func() {
 	BeforeEach(func() { harness = newCLI() })
 
 	It("reads the current version and PATCHes it back", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, order("o1", orderStatusOpen, "ORD-1", 1, 4))
 		})
 
 		file := tempFile(`{"comment":"edit"}`)
-		Expect(harness.run("order", "update", "o1", "--file", file)).To(Equal(exitcode.OK))
 
+		// when
+		exit := harness.run("order", "update", "o1", "--file", file)
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.calls).To(HaveLen(2))
 		Expect(api.calls[0].Method).To(Equal(http.MethodGet))
 
@@ -339,23 +424,33 @@ var _ = Describe("fft order update", func() {
 	})
 
 	It("skips the read when --if-version says what the version is", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, order("o1", orderStatusOpen, "ORD-1", 1, 9))
 		})
 
 		file := tempFile(`{"comment":"edit"}`)
-		Expect(harness.run("order", "update", "o1", "--file", file, "--if-version", "7")).To(Equal(exitcode.OK))
 
+		// when
+		exit := harness.run("order", "update", "o1", "--file", file, "--if-version", "7")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().Method).To(Equal(http.MethodPatch))
 		Expect(api.only().json()).To(HaveKeyWithValue("version", BeNumerically("==", 7)))
 	})
 
 	It("requires --file", func() {
+		// given
 		api := harness.fakeTenant(func(_ http.ResponseWriter, r *http.Request, _ []byte) {
 			Fail("fft sent " + r.Method + " " + r.URL.Path + " for an update with no body")
 		})
 
-		Expect(harness.run("order", "update", "o1")).To(Equal(exitcode.Usage))
+		// when
+		exit := harness.run("order", "update", "o1")
+
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
 		Expect(harness.errOut()).To(ContainSubstring("--file is required"))
 		Expect(api.calls).To(BeEmpty())
 	})
@@ -367,6 +462,7 @@ var _ = Describe("fft order cancel", func() {
 	BeforeEach(func() { harness = newCLI() })
 
 	It("reads the version and posts a CANCEL action carrying it", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
 			if r.Method == http.MethodGet {
 				writeJSON(w, http.StatusOK, order("o1", orderStatusOpen, "ORD-1", 1, 4))
@@ -375,8 +471,11 @@ var _ = Describe("fft order cancel", func() {
 			writeJSON(w, http.StatusOK, order("o1", orderStatusCancelled, "ORD-1", 1, 5))
 		})
 
-		Expect(harness.run("order", "cancel", "o1", "--reason-id", "out-of-stock", "--yes")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("order", "cancel", "o1", "--reason-id", "out-of-stock", "--yes")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.calls).To(HaveLen(2))
 		Expect(api.calls[0].Method).To(Equal(http.MethodGet))
 
@@ -390,38 +489,53 @@ var _ = Describe("fft order cancel", func() {
 	})
 
 	It("sends FORCE_CANCEL under --force", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, order("o1", orderStatusCancelled, "ORD-1", 1, 4))
 		})
 
-		Expect(harness.run("order", "cancel", "o1", "--force", "--yes")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("order", "cancel", "o1", "--force", "--yes")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		action := api.calls[len(api.calls)-1]
 		Expect(action.json()).To(HaveKeyWithValue("name", "FORCE_CANCEL"))
 	})
 
 	It("refuses --reason-id together with --force, sending nothing", func() {
+		// given
 		api := harness.fakeTenant(func(_ http.ResponseWriter, r *http.Request, _ []byte) {
 			Fail("fft sent " + r.Method + " " + r.URL.Path + ", but the flags should have been refused first")
 		})
 
-		Expect(harness.run("order", "cancel", "o1", "--force", "--reason-id", "x", "--yes")).To(Equal(exitcode.Usage))
+		// when
+		exit := harness.run("order", "cancel", "o1", "--force", "--reason-id", "x", "--yes")
+
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
 		Expect(harness.errOut()).To(ContainSubstring("cannot be combined with --force"))
 		Expect(api.calls).To(BeEmpty())
 	})
 
 	It("does not cancel when the answer is no", func() {
+		// given
 		api := harness.fakeTenant(func(_ http.ResponseWriter, r *http.Request, _ []byte) {
 			Fail("fft sent " + r.Method + " " + r.URL.Path + " after a declined confirmation")
 		})
 		harness.answer("n")
 
-		Expect(harness.run("order", "cancel", "o1")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("order", "cancel", "o1")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.errOut()).To(ContainSubstring("was not cancelled"))
 		Expect(api.calls).To(BeEmpty())
 	})
 
 	It("surfaces a version conflict as exit 7", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
 			if r.Method == http.MethodGet {
 				writeJSON(w, http.StatusOK, order("o1", orderStatusOpen, "ORD-1", 1, 4))
@@ -430,7 +544,11 @@ var _ = Describe("fft order cancel", func() {
 			writeJSON(w, http.StatusConflict, `[{"message":"stale version"}]`)
 		})
 
-		Expect(harness.run("order", "cancel", "o1", "--yes")).To(Equal(exitcode.Conflict))
+		// when
+		exit := harness.run("order", "cancel", "o1", "--yes")
+
+		// then
+		Expect(exit).To(Equal(exitcode.Conflict))
 	})
 })
 
@@ -440,6 +558,7 @@ var _ = Describe("fft order unlock", func() {
 	BeforeEach(func() { harness = newCLI() })
 
 	It("reads the version and posts an UNLOCK action with the target time", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
 			if r.Method == http.MethodGet {
 				writeJSON(w, http.StatusOK, order("o1", orderStatusLocked, "ORD-1", 1, 2))
@@ -448,8 +567,11 @@ var _ = Describe("fft order unlock", func() {
 			writeJSON(w, http.StatusOK, order("o1", orderStatusOpen, "ORD-1", 1, 3))
 		})
 
-		Expect(harness.run("order", "unlock", "o1", "--target-time", "2026-07-20T12:00:00Z")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("order", "unlock", "o1", "--target-time", "2026-07-20T12:00:00Z")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		action := api.calls[len(api.calls)-1]
 		Expect(action.Method).To(Equal(http.MethodPost))
 		Expect(action.Path).To(Equal("/api/orders/o1/actions"))

@@ -31,7 +31,11 @@ var _ = Describe("detecting WSL", func() {
 
 	DescribeTable("this is WSL",
 		func(lookupEnv func(string) (string, bool), readFile func(string) ([]byte, error)) {
-			Expect(onWSL("linux", lookupEnv, readFile)).To(BeTrue())
+			// when
+			wsl := onWSL("linux", lookupEnv, readFile)
+
+			// then
+			Expect(wsl).To(BeTrue())
 		},
 		Entry("the distribution names itself",
 			env("WSL_DISTRO_NAME", "Ubuntu-24.04"), proc("")),
@@ -50,7 +54,11 @@ var _ = Describe("detecting WSL", func() {
 
 	DescribeTable("this is not WSL",
 		func(goos string, lookupEnv func(string) (string, bool), readFile func(string) ([]byte, error)) {
-			Expect(onWSL(goos, lookupEnv, readFile)).To(BeFalse())
+			// when
+			wsl := onWSL(goos, lookupEnv, readFile)
+
+			// then
+			Expect(wsl).To(BeFalse())
 		},
 		Entry("an ordinary Linux box", "linux", env(), proc("6.8.0-51-generic\n")),
 		Entry("no /proc at all", "linux", env(), proc("")),

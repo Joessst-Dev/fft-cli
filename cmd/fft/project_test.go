@@ -43,12 +43,15 @@ var _ = Describe("fft project add", func() {
 		})
 
 		It("persists the project to a config file only its owner can read", func() {
+			// when / then
 			testsupport.ExpectOwnerOnlyFile(harness.configPath)
 		})
 
 		It("stores the base URL verbatim, deriving nothing from the project id", func() {
+			// when
 			fftConfig, err := config.NewStore(harness.configPath).Load()
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			project, ok := fftConfig.Find("staging")
 			Expect(ok).To(BeTrue())
@@ -56,14 +59,17 @@ var _ = Describe("fft project add", func() {
 		})
 
 		It("builds the email from the username, the project id and the environment", func() {
+			// when
 			fftConfig, err := config.NewStore(harness.configPath).Load()
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			project, _ := fftConfig.Find("staging")
 			Expect(project.Email).To(Equal("bot@ocff-acme-staging.com"))
 		})
 
 		It("stores the password and the API key in the keychain, each under its own key, and nothing else", func() {
+			// when / then
 			Expect(harness.secrets.Snapshot()).To(Equal(map[string]string{
 				"fft:staging:password": "s3cret",
 				"fft:staging:apiKey":   "AIzaSyExample",
@@ -71,23 +77,29 @@ var _ = Describe("fft project add", func() {
 		})
 
 		It("keeps the password out of the config file", func() {
+			// when
 			data, err := os.ReadFile(harness.configPath)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(data)).NotTo(ContainSubstring("s3cret"))
 		})
 
 		It("keeps the API key out of the config file, since it is sensitive", func() {
+			// when
 			data, err := os.ReadFile(harness.configPath)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(data)).NotTo(ContainSubstring("firebaseApiKey"))
 			Expect(string(data)).NotTo(ContainSubstring("AIzaSyExample"))
 		})
 
 		It("makes the first project the active one", func() {
+			// when
 			fftConfig, err := config.NewStore(harness.configPath).Load()
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(fftConfig.ActiveProject).To(Equal("staging"))
 			Expect(harness.errOut()).To(ContainSubstring(`Project "staging" added and is now active.`))
@@ -99,14 +111,17 @@ var _ = Describe("fft project add", func() {
 		// there built a wrong ocff address and a failed sign-in, so an "@" is
 		// rejected and re-asked. --email remains the way to pass a verbatim address.
 		It("rejects an email address, re-asks, and derives the ocff sign-in email from the username", func() {
+			// given
 			harness.answer("jane@acme.com", "jane", "s3cret")
 
+			// when
 			code := harness.run("project", "add", "demo",
 				"--base-url", "https://acme.api.fulfillmenttools.com",
 				"--api-key", "AIzaSyExample",
 				"--project-id", "acme",
 				"--env", "prd")
 
+			// then
 			Expect(code).To(Equal(exitcode.OK))
 			Expect(harness.errOut()).To(ContainSubstring("Username (login name)"))
 			Expect(harness.errOut()).To(ContainSubstring("enter the short login name, not an email address"))
@@ -126,20 +141,26 @@ var _ = Describe("fft project add", func() {
 		})
 
 		It("refuses, rather than silently replacing what is already there", func() {
+			// when
 			code := addStaging(harness, "different")
 
+			// then
 			Expect(code).To(Equal(exitcode.Config))
 			Expect(harness.errOut()).To(ContainSubstring("already configured"))
 		})
 
 		It("overwrites it when --force is given", func() {
+			// given
 			harness.stdin.WriteString("rotated")
+
+			// when
 			code := harness.run("project", "add", "staging", "--force",
 				"--base-url", "https://acme.api.fulfillmenttools.com",
 				"--api-key", "AIzaSyExample",
 				"--email", "someone@acme.com",
 				"--password-stdin")
 
+			// then
 			Expect(code).To(Equal(exitcode.OK))
 			Expect(harness.secrets.Snapshot()).To(HaveKeyWithValue("fft:staging:password", "rotated"))
 		})
@@ -147,13 +168,17 @@ var _ = Describe("fft project add", func() {
 
 	When("--email is given", func() {
 		It("uses it verbatim rather than deriving one", func() {
+			// given
 			harness.stdin.WriteString("s3cret")
+
+			// when
 			code := harness.run("project", "add", "staging",
 				"--base-url", "https://acme.api.fulfillmenttools.com",
 				"--api-key", "AIzaSyExample",
 				"--email", "someone@acme.com",
 				"--password-stdin")
 
+			// then
 			Expect(code).To(Equal(exitcode.OK))
 
 			fftConfig, err := config.NewStore(harness.configPath).Load()
@@ -165,8 +190,10 @@ var _ = Describe("fft project add", func() {
 
 	When("stdin is not a terminal and a required flag is missing", func() {
 		It("exits 2 and names every flag it still needs, rather than one at a time", func() {
+			// when
 			code := harness.run("project", "add", "staging")
 
+			// then
 			Expect(code).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("--base-url"))
 			Expect(harness.errOut()).To(ContainSubstring("--api-key"))
@@ -174,20 +201,25 @@ var _ = Describe("fft project add", func() {
 		})
 
 		It("writes nothing to the config file", func() {
-			Expect(harness.run("project", "add", "staging")).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("project", "add", "staging")
 
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(harness.configPath).NotTo(BeAnExistingFile())
 		})
 	})
 
 	When("the project name contains a colon", func() {
 		It("exits 2 and refuses it, because a colon breaks the secret storage key", func() {
+			// when
 			code := harness.run("project", "add", "a:b",
 				"--base-url", "https://acme.api.fulfillmenttools.com",
 				"--api-key", "AIzaSyExample",
 				"--email", "someone@acme.com",
 				"--password-stdin")
 
+			// then
 			Expect(code).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("colon"))
 			Expect(harness.configPath).NotTo(BeAnExistingFile())
@@ -196,11 +228,13 @@ var _ = Describe("fft project add", func() {
 
 	When("stdin is not a terminal and --password-stdin was not given", func() {
 		It("exits 2 and says to pipe the password in", func() {
+			// when
 			code := harness.run("project", "add", "staging",
 				"--base-url", "https://acme.api.fulfillmenttools.com",
 				"--api-key", "AIzaSyExample",
 				"--email", "someone@acme.com")
 
+			// then
 			Expect(code).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("--password-stdin"))
 		})
@@ -208,12 +242,14 @@ var _ = Describe("fft project add", func() {
 
 	When("--password-stdin is given but stdin is empty", func() {
 		It("exits 2 rather than storing an empty password", func() {
+			// when
 			code := harness.run("project", "add", "staging",
 				"--base-url", "https://acme.api.fulfillmenttools.com",
 				"--api-key", "AIzaSyExample",
 				"--email", "someone@acme.com",
 				"--password-stdin")
 
+			// then
 			Expect(code).To(Equal(exitcode.Usage))
 			Expect(harness.secrets.Snapshot()).To(BeEmpty())
 		})
@@ -221,13 +257,17 @@ var _ = Describe("fft project add", func() {
 
 	When("the password is piped in with a trailing newline", func() {
 		It("strips the newline, which the user did not mean to be part of the password", func() {
+			// given
 			harness.stdin.WriteString("s3cret\n")
+
+			// when
 			code := harness.run("project", "add", "staging",
 				"--base-url", "https://acme.api.fulfillmenttools.com",
 				"--api-key", "AIzaSyExample",
 				"--email", "someone@acme.com",
 				"--password-stdin")
 
+			// then
 			Expect(code).To(Equal(exitcode.OK))
 			Expect(harness.secrets.Snapshot()).To(HaveKeyWithValue("fft:staging:password", "s3cret"))
 		})
@@ -243,10 +283,14 @@ var _ = Describe("fft project add", func() {
 		}
 
 		It("reads the key from the first line and the password from the rest", func() {
+			// given
 			harness.stdin.WriteString("AIzaSyPiped\r\npass word\nwith a second line\n")
 
-			Expect(add("--api-key-stdin", "--password-stdin")).To(Equal(exitcode.OK))
+			// when
+			exit := add("--api-key-stdin", "--password-stdin")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.secrets.Snapshot()).To(Equal(map[string]string{
 				"fft:staging:apiKey":   "AIzaSyPiped",
 				"fft:staging:password": "pass word\nwith a second line",
@@ -255,9 +299,14 @@ var _ = Describe("fft project add", func() {
 		})
 
 		It("keeps the piped key out of the config file", func() {
+			// given
 			harness.stdin.WriteString("AIzaSyPiped\ns3cret")
-			Expect(add("--api-key-stdin", "--password-stdin")).To(Equal(exitcode.OK))
 
+			// when
+			exit := add("--api-key-stdin", "--password-stdin")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			data, err := os.ReadFile(harness.configPath)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(data)).NotTo(ContainSubstring("AIzaSyPiped"))
@@ -265,9 +314,14 @@ var _ = Describe("fft project add", func() {
 
 		DescribeTable("exits 2 and stores nothing when stdin does not hold what the flags promise",
 			func(stdin, message string, flags ...string) {
+				// given
 				harness.stdin.WriteString(stdin)
 
-				Expect(add(flags...)).To(Equal(exitcode.Usage))
+				// when
+				exit := add(flags...)
+
+				// then
+				Expect(exit).To(Equal(exitcode.Usage))
 				Expect(harness.errOut()).To(ContainSubstring(message))
 				Expect(harness.secrets.Snapshot()).To(BeEmpty())
 				Expect(harness.configPath).NotTo(BeAnExistingFile())
@@ -283,9 +337,14 @@ var _ = Describe("fft project add", func() {
 		)
 
 		It("exits 2 without reading stdin when the password is not piped in with the key", func() {
+			// given
 			harness.stdin.WriteString("AIzaSyPiped\ns3cret")
 
-			Expect(add("--api-key-stdin")).To(Equal(exitcode.Usage))
+			// when
+			exit := add("--api-key-stdin")
+
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("--api-key-stdin requires --password-stdin"))
 			Expect(harness.stdin.String()).To(Equal("AIzaSyPiped\ns3cret"), "stdin was read")
 			Expect(harness.secrets.Snapshot()).To(BeEmpty())
@@ -293,7 +352,11 @@ var _ = Describe("fft project add", func() {
 		})
 
 		It("says so in its help", func() {
-			Expect(harness.run("project", "add", "--help")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "add", "--help")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			// \S* rather than a literal: pflag decorates a bool flag's name in help
 			// (1.1 prints --api-key-stdin[=true|false]), and that is not what this asserts.
 			Expect(harness.out()).To(MatchRegexp(`--api-key-stdin\S*\s+Read the API key from the first line of stdin.*requires --password-stdin`))
@@ -302,13 +365,17 @@ var _ = Describe("fft project add", func() {
 
 	When("the base URL is plain http to a real host", func() {
 		It("exits 2, because fft would send the bearer token in the clear", func() {
+			// given
 			harness.stdin.WriteString("s3cret")
+
+			// when
 			code := harness.run("project", "add", "staging",
 				"--base-url", "http://acme.api.fulfillmenttools.com",
 				"--api-key", "AIzaSyExample",
 				"--email", "someone@acme.com",
 				"--password-stdin")
 
+			// then
 			Expect(code).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("in the clear"))
 			Expect(harness.secrets.Snapshot()).To(BeEmpty())
@@ -320,24 +387,31 @@ var _ = Describe("fft project add", func() {
 		// is persisted unless verification passes, and the email that actually
 		// worked is the one stored.
 		It("persists nothing when the credentials do not authenticate", func() {
+			// given
 			harness.deps.Verify = func(_ context.Context, _ config.Project, _ string, _ io.Writer) (string, error) {
 				return "", errors.New("wrong password")
 			}
 
+			// when
 			code := addStaging(harness, "s3cret")
 
+			// then
 			Expect(code).To(Equal(exitcode.General))
 			Expect(harness.configPath).NotTo(BeAnExistingFile())
 			Expect(harness.secrets.Snapshot()).To(BeEmpty())
 		})
 
 		It("stores the email that actually authenticated, not the one fft guessed", func() {
+			// given
 			harness.deps.Verify = func(_ context.Context, _ config.Project, _ string, _ io.Writer) (string, error) {
 				return "the-real-one@acme.com", nil
 			}
 
-			Expect(addStaging(harness, "s3cret")).To(Equal(exitcode.OK))
+			// when
+			exit := addStaging(harness, "s3cret")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			fftConfig, err := config.NewStore(harness.configPath).Load()
 			Expect(err).NotTo(HaveOccurred())
 			project, _ := fftConfig.Find("staging")
@@ -347,8 +421,10 @@ var _ = Describe("fft project add", func() {
 
 	When("there is no --password flag", func() {
 		It("rejects one, so that a password can never land in the shell history", func() {
+			// when
 			code := harness.run("project", "add", "staging", "--password", "s3cret")
 
+			// then
 			Expect(code).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("unknown flag"))
 		})
@@ -364,15 +440,21 @@ var _ = Describe("fft project list", func() {
 
 	When("no project is configured", func() {
 		It("says so on stderr and leaves stdout empty, so a pipe gets nothing", func() {
-			Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "list")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(BeEmpty())
 			Expect(harness.errOut()).To(ContainSubstring("No projects are configured"))
 		})
 
 		It("still emits a parseable empty array under -o json", func() {
-			Expect(harness.run("project", "list", "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "list", "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			var views []map[string]any
 			Expect(json.Unmarshal([]byte(harness.out()), &views)).To(Succeed())
 			Expect(views).To(BeEmpty())
@@ -392,15 +474,21 @@ var _ = Describe("fft project list", func() {
 		})
 
 		It("marks the active project with an asterisk", func() {
-			Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "list")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(MatchRegexp(`\* staging`))
 			Expect(harness.out()).To(MatchRegexp(`  prod`))
 		})
 
 		It("shows the name, base URL, email and where the credential lives", func() {
-			Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "list")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring("NAME"))
 			Expect(harness.out()).To(ContainSubstring("BASE URL"))
 			Expect(harness.out()).To(ContainSubstring("EMAIL"))
@@ -411,16 +499,23 @@ var _ = Describe("fft project list", func() {
 		})
 
 		It("reports a project whose secrets have vanished as missing, not as usable", func() {
+			// given
 			Expect(secrets.DeleteAll(harness.secrets, "prod")).To(Succeed())
 
-			Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "list")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring("missing"))
 		})
 
 		It("emits valid JSON on stdout under -o json, with a clean stderr", func() {
-			Expect(harness.run("project", "list", "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "list", "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			var views []struct {
 				Name     string `json:"name"`
 				Active   bool   `json:"active"`
@@ -436,15 +531,21 @@ var _ = Describe("fft project list", func() {
 		})
 
 		It("never puts a secret in the JSON, because the view has nowhere to hold one", func() {
-			Expect(harness.run("project", "list", "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "list", "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).NotTo(ContainSubstring("s3cret"))
 			Expect(harness.out()).NotTo(ContainSubstring("prod-secret"))
 		})
 
 		It("renders YAML under -o yaml", func() {
-			Expect(harness.run("project", "list", "-o", "yaml")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "list", "-o", "yaml")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring("name: staging"))
 			Expect(harness.out()).To(ContainSubstring("baseUrl: https://acme.api.fulfillmenttools.com"))
 		})
@@ -452,8 +553,11 @@ var _ = Describe("fft project list", func() {
 
 	When("an unknown output format is asked for", func() {
 		It("exits 2", func() {
-			Expect(harness.run("project", "list", "-o", "xml")).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("project", "list", "-o", "xml")
 
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("unknown output format"))
 		})
 	})
@@ -475,8 +579,11 @@ var _ = Describe("fft project use", func() {
 	})
 
 	It("switches the active project", func() {
-		Expect(harness.run("project", "use", "prod")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "use", "prod")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		fftConfig, err := config.NewStore(harness.configPath).Load()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(fftConfig.ActiveProject).To(Equal("prod"))
@@ -485,8 +592,10 @@ var _ = Describe("fft project use", func() {
 
 	When("the project is not configured", func() {
 		It("exits 3 and lists the projects that are", func() {
+			// when
 			code := harness.run("project", "use", "nope")
 
+			// then
 			Expect(code).To(Equal(exitcode.Config))
 			Expect(harness.errOut()).To(ContainSubstring("project not found"))
 			Expect(harness.errOut()).To(ContainSubstring("staging"))
@@ -496,17 +605,25 @@ var _ = Describe("fft project use", func() {
 
 	When("the project has lost its credentials", func() {
 		It("switches anyway, but warns that nothing can sign in as it", func() {
+			// given
 			Expect(secrets.DeleteAll(harness.secrets, "prod")).To(Succeed())
 
-			Expect(harness.run("project", "use", "prod")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "use", "prod")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.errOut()).To(ContainSubstring("no credentials are stored"))
 		})
 	})
 
 	When("no project is named", func() {
 		It("exits 2", func() {
-			Expect(harness.run("project", "use")).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("project", "use")
+
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 		})
 	})
 })
@@ -527,8 +644,11 @@ var _ = Describe("fft project remove", func() {
 
 	When("--yes is given", func() {
 		It("removes the project from the config file", func() {
-			Expect(harness.run("project", "remove", "staging", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "remove", "staging", "--yes")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			fftConfig, err := config.NewStore(harness.configPath).Load()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(fftConfig.Projects).To(BeEmpty())
@@ -536,24 +656,33 @@ var _ = Describe("fft project remove", func() {
 		})
 
 		It("deletes every one of its keychain entries, leaving nothing behind", func() {
-			Expect(harness.run("project", "remove", "staging", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "remove", "staging", "--yes")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.secrets.Snapshot()).To(BeEmpty())
 		})
 
 		It("leaves another project's secrets alone", func() {
+			// given
 			Expect(harness.secrets.Set(secrets.Key("prod", secrets.KindPassword), "prod-secret")).To(Succeed())
 
-			Expect(harness.run("project", "remove", "staging", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "remove", "staging", "--yes")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.secrets.Snapshot()).To(Equal(map[string]string{"fft:prod:password": "prod-secret"}))
 		})
 	})
 
 	When("-y is not given and stdin is not a terminal", func() {
 		It("refuses rather than assuming yes, and destroys nothing", func() {
+			// when
 			code := harness.run("project", "remove", "staging")
 
+			// then
 			Expect(code).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("--yes"))
 			Expect(harness.secrets.Snapshot()).To(HaveLen(len(secrets.AllKinds())))
@@ -566,7 +695,11 @@ var _ = Describe("fft project remove", func() {
 
 	When("the project is not configured", func() {
 		It("exits 3", func() {
-			Expect(harness.run("project", "remove", "nope", "--yes")).To(Equal(exitcode.Config))
+			// when
+			exit := harness.run("project", "remove", "nope", "--yes")
+
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
 		})
 	})
 })
@@ -597,14 +730,20 @@ settings:
 	})
 
 	It("moves the key into the secret store on the next run", func() {
-		Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "list")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.secrets.Snapshot()).To(HaveKeyWithValue("fft:legacy:apiKey", "AIzaSyLegacy"))
 	})
 
 	It("rewrites the config file without the cleartext key, stamped at the new version", func() {
-		Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "list")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		data, err := os.ReadFile(harness.configPath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).NotTo(ContainSubstring("firebaseApiKey"))
@@ -616,19 +755,27 @@ settings:
 	})
 
 	It("leaves the key usable: the active project hydrates it back from the store", func() {
-		Expect(harness.run("project", "list")).To(Equal(exitcode.OK)) // migrate first
+		// when
+		exit := harness.run("project", "list")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK)) // migrate first
 		project, err := harness.deps.ActiveProject()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(project.FirebaseAPIKey).To(Equal("AIzaSyLegacy"))
 	})
 
 	It("is a no-op on the second run, writing nothing further", func() {
+		// given
 		Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
 		before, err := os.ReadFile(harness.configPath)
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "list")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		after, err := os.ReadFile(harness.configPath)
 		Expect(err).NotTo(HaveOccurred())
 
@@ -644,8 +791,11 @@ settings:
 		})
 
 		It("stays fail-soft: warns, exits OK, and leaves the key in the config file", func() {
-			Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "list")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.errOut()).To(ContainSubstring("Could not move the API key"))
 
 			data, err := os.ReadFile(harness.configPath)
@@ -660,8 +810,11 @@ settings:
 		})
 
 		It("keeps the key usable, falling back to the config copy the store never took", func() {
-			Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "list")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			project, err := harness.deps.ActiveProject()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(project.FirebaseAPIKey).To(Equal("AIzaSyLegacy"))
@@ -690,8 +843,11 @@ settings:
 		})
 
 		It("does not stamp v2 while a cleartext key still remains on disk", func() {
-			Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "list")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			fftConfig, err := config.NewStore(harness.configPath).Load()
 			Expect(err).NotTo(HaveOccurred())
 			// The file was saved (alpha's cleartext key is gone) but stays at v1,
@@ -700,8 +856,11 @@ settings:
 		})
 
 		It("clears only the migrated project's key, leaving the failed one for a retry", func() {
-			Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "list")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			data, err := os.ReadFile(harness.configPath)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(data)).NotTo(ContainSubstring("AIzaSyAlpha"))
@@ -747,16 +906,21 @@ var _ = Describe("fft project current", func() {
 
 	When("a project is active", func() {
 		It("prints it", func() {
+			// given
 			Expect(addStaging(harness, "s3cret")).To(Equal(exitcode.OK))
 
-			Expect(harness.run("project", "current")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "current")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring("* staging"))
 		})
 	})
 
 	When("--project names another project", func() {
 		It("prints that one instead, without changing what is active", func() {
+			// given
 			Expect(addStaging(harness, "s3cret")).To(Equal(exitcode.OK))
 			harness.stdin.WriteString("prod-secret")
 			Expect(harness.run("project", "add", "prod",
@@ -765,8 +929,11 @@ var _ = Describe("fft project current", func() {
 				"--email", "bot@acme.com",
 				"--password-stdin")).To(Equal(exitcode.OK))
 
-			Expect(harness.run("project", "current", "--project", "prod")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "current", "--project", "prod")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring("prod"))
 
 			fftConfig, err := config.NewStore(harness.configPath).Load()
@@ -777,17 +944,24 @@ var _ = Describe("fft project current", func() {
 
 	When("--project names a project that is not configured", func() {
 		It("exits 3", func() {
+			// given
 			Expect(addStaging(harness, "s3cret")).To(Equal(exitcode.OK))
 
-			Expect(harness.run("project", "current", "--project", "nope")).To(Equal(exitcode.Config))
+			// when
+			exit := harness.run("project", "current", "--project", "nope")
+
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
 			Expect(harness.errOut()).To(ContainSubstring("project not found"))
 		})
 	})
 
 	When("nothing is configured at all", func() {
 		It("exits 3 and tells the user to run 'fft project add'", func() {
+			// when
 			code := harness.run("project", "current")
 
+			// then
 			Expect(code).To(Equal(exitcode.Config))
 			Expect(harness.errOut()).To(ContainSubstring("no active project"))
 			Expect(harness.errOut()).To(ContainSubstring("fft project add"))
@@ -796,10 +970,15 @@ var _ = Describe("fft project current", func() {
 
 	When("FFT_PROJECT names the project", func() {
 		It("is honoured, since every global flag has an environment equivalent", func() {
+			// given
 			Expect(addStaging(harness, "s3cret")).To(Equal(exitcode.OK))
 			harness.setenv("FFT_PROJECT", "nope")
 
-			Expect(harness.run("project", "current")).To(Equal(exitcode.Config))
+			// when
+			exit := harness.run("project", "current")
+
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
 			Expect(harness.errOut()).To(ContainSubstring(`"nope"`))
 		})
 	})
@@ -814,13 +993,17 @@ var _ = Describe("read-only projects in the config file", func() {
 
 	Describe("fft project add --read-only", func() {
 		It("persists the flag", func() {
+			// given
 			harness.stdin.WriteString("s3cret")
+
+			// when
 			code := harness.run("project", "add", "staging",
 				"--base-url", "https://acme.api.fulfillmenttools.com",
 				"--api-key", "AIzaSyExample",
 				"--email", "bot@ocff-acme-staging.com",
 				"--password-stdin", "--read-only")
 
+			// then
 			Expect(code).To(Equal(exitcode.OK))
 			Expect(harness.errOut()).To(ContainSubstring("read-only"))
 
@@ -832,6 +1015,7 @@ var _ = Describe("read-only projects in the config file", func() {
 		// --force is for rotating a password. The day it also quietly disarms the
 		// guardrail on prod is the day the guardrail is worth nothing.
 		It("does not clear the flag when the project is overwritten with --force", func() {
+			// given
 			harness.stdin.WriteString("s3cret")
 			Expect(harness.run("project", "add", "prod",
 				"--base-url", "https://acme.api.fulfillmenttools.com",
@@ -840,12 +1024,16 @@ var _ = Describe("read-only projects in the config file", func() {
 				"--password-stdin", "--read-only")).To(Equal(exitcode.OK))
 
 			harness.stdin.WriteString("rotated")
-			Expect(harness.run("project", "add", "prod", "--force",
+
+			// when
+			exit := harness.run("project", "add", "prod", "--force",
 				"--base-url", "https://acme.api.fulfillmenttools.com",
 				"--api-key", "AIzaSyExample",
 				"--email", "bot@ocff-acme-prod.com",
-				"--password-stdin")).To(Equal(exitcode.OK))
+				"--password-stdin")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			fftConfig, err := config.NewStore(harness.configPath).Load()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(fftConfig.Projects[0].ReadOnly).To(BeTrue(), "--force disarmed the guardrail")
@@ -874,16 +1062,22 @@ var _ = Describe("read-only projects in the config file", func() {
 			// Otherwise this is the way around the confirmation on
 			// `project read-only --off`: same irreversible step, no question asked.
 			It("still asks first, exactly as 'project read-only --off' does", func() {
-				Expect(readd()).To(Equal(exitcode.Usage))
+				// when
+				exit := readd()
 
+				// then
+				Expect(exit).To(Equal(exitcode.Usage))
 				fftConfig, err := config.NewStore(harness.configPath).Load()
 				Expect(err).NotTo(HaveOccurred())
 				Expect(fftConfig.Projects[0].ReadOnly).To(BeTrue())
 			})
 
 			It("clears the flag when it is confirmed", func() {
-				Expect(readd("--yes")).To(Equal(exitcode.OK))
+				// when
+				exit := readd("--yes")
 
+				// then
+				Expect(exit).To(Equal(exitcode.OK))
 				fftConfig, err := config.NewStore(harness.configPath).Load()
 				Expect(err).NotTo(HaveOccurred())
 				Expect(fftConfig.Projects[0].ReadOnly).To(BeFalse())
@@ -903,32 +1097,48 @@ var _ = Describe("read-only projects in the config file", func() {
 		}
 
 		It("marks the project read-only", func() {
-			Expect(harness.run("project", "read-only", "staging")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "read-only", "staging")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(readOnly()).To(BeTrue())
 			Expect(harness.errOut()).To(ContainSubstring("refuse every request"))
 		})
 
 		It("shows it in the table", func() {
+			// given
 			Expect(harness.run("project", "read-only", "staging")).To(Equal(exitcode.OK))
-			Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
 
+			// when
+			exit := harness.run("project", "list")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring("ACCESS"))
 			Expect(harness.out()).To(ContainSubstring("read-only"))
 		})
 
 		It("shows it in the JSON, as false rather than absent when it is off", func() {
-			Expect(harness.run("project", "list", "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("project", "list", "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			var views []map[string]any
 			Expect(json.Unmarshal([]byte(harness.out()), &views)).To(Succeed())
 			Expect(views[0]).To(HaveKeyWithValue("readOnly", false))
 		})
 
 		It("is idempotent, and writes nothing when there is nothing to change", func() {
-			Expect(harness.run("project", "read-only", "staging")).To(Equal(exitcode.OK))
+			// given
 			Expect(harness.run("project", "read-only", "staging")).To(Equal(exitcode.OK))
 
+			// when
+			exit := harness.run("project", "read-only", "staging")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.errOut()).To(ContainSubstring("already read-only"))
 			Expect(readOnly()).To(BeTrue())
 		})
@@ -941,31 +1151,44 @@ var _ = Describe("read-only projects in the config file", func() {
 			// Re-arming writes on a protected tenant is the one direction of this
 			// command that can lose data. A script that forgot --yes should be noisy.
 			It("refuses without a terminal to ask on, rather than assuming yes", func() {
+				// when
 				code := harness.run("project", "read-only", "staging", "--off")
 
+				// then
 				Expect(code).To(Equal(exitcode.Usage))
 				Expect(readOnly()).To(BeTrue())
 			})
 
 			It("allows writes again when confirmed", func() {
-				Expect(harness.run("project", "read-only", "staging", "--off", "--yes")).To(Equal(exitcode.OK))
+				// when
+				exit := harness.run("project", "read-only", "staging", "--off", "--yes")
 
+				// then
+				Expect(exit).To(Equal(exitcode.OK))
 				Expect(readOnly()).To(BeFalse())
 				Expect(harness.errOut()).To(ContainSubstring("accepts writes again"))
 			})
 
 			It("aborts on a no, leaving the project protected", func() {
+				// given
 				harness.answer("n")
 
-				Expect(harness.run("project", "read-only", "staging", "--off")).To(Equal(exitcode.OK))
+				// when
+				exit := harness.run("project", "read-only", "staging", "--off")
 
+				// then
+				Expect(exit).To(Equal(exitcode.OK))
 				Expect(readOnly()).To(BeTrue())
 				Expect(harness.errOut()).To(ContainSubstring("still read-only"))
 			})
 		})
 
 		It("reports an unknown project the way every other command does", func() {
-			Expect(harness.run("project", "read-only", "nope")).To(Equal(exitcode.Config))
+			// when
+			exit := harness.run("project", "read-only", "nope")
+
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
 		})
 	})
 })

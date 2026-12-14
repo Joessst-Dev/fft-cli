@@ -26,11 +26,16 @@ var _ = Describe("a search --file body", func() {
 
 	DescribeTable("goes over the wire as written",
 		func(noun, items, file string, flags []string, want string) {
+			// given
 			api := emptyTenant(items)
 
 			args := append([]string{noun, "search", "--file", tempFile(file)}, flags...)
-			Expect(harness.run(args...)).To(Equal(exitcode.OK), harness.errOut())
 
+			// when
+			exit := harness.run(args...)
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			Expect(api.only().Method).To(Equal(http.MethodPost))
 			Expect(string(api.only().Body)).To(Equal(want))
 		},
@@ -61,6 +66,7 @@ var _ = Describe("a search --file body", func() {
 	)
 
 	It("sends the query as written on every page --all fetches", func() {
+		// given
 		var pages int
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			pages++
@@ -72,8 +78,12 @@ var _ = Describe("a search --file body", func() {
 		})
 
 		file := tempFile(`{"query":{"value":{"notEq":16777217}}}`)
-		Expect(harness.run("stock", "search", "--file", file, "--all", "--max-items", "5")).To(Equal(exitcode.OK), harness.errOut())
 
+		// when
+		exit := harness.run("stock", "search", "--file", file, "--all", "--max-items", "5")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 		calls := api.recorded()
 		Expect(calls).To(HaveLen(2))
 		Expect(string(calls[0].Body)).To(Equal(`{"query":{"value":{"notEq":16777217}},"size":100}`))
@@ -81,14 +91,19 @@ var _ = Describe("a search --file body", func() {
 	})
 
 	It("stops at --max-items and says so", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, envelope("stocks",
 				[]string{fixture("stock.json"), fixture("stock_empty.json")}, true, "c1", nil))
 		})
 
 		file := tempFile(`{"query":{"value":{"gt":1}}}`)
-		Expect(harness.run("stock", "search", "--file", file, "--all", "--max-items", "1")).To(Equal(exitcode.OK), harness.errOut())
 
+		// when
+		exit := harness.run("stock", "search", "--file", file, "--all", "--max-items", "1")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 		Expect(harness.errOut()).To(ContainSubstring("stopped after 1 items"))
 	})
 
@@ -96,10 +111,14 @@ var _ = Describe("a search --file body", func() {
 	// can no longer be trusted to be read that way by the API.
 	DescribeTable("is refused before anything is sent",
 		func(noun, file, want string) {
+			// given
 			api := harness.fakeTenant(func(http.ResponseWriter, *http.Request, []byte) {})
 
-			Expect(harness.run(noun, "search", "--file", tempFile(file))).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run(noun, "search", "--file", tempFile(file))
 
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring(want))
 			Expect(api.recorded()).To(BeEmpty())
 		},

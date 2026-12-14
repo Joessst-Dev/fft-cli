@@ -33,8 +33,11 @@ var _ = Describe("fft stock list", func() {
 		})
 
 		It("renders value, reserved and available, so nobody reads one for another", func() {
-			Expect(harness.run("stock", "list")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("stock", "list")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(Equal(strings.Join([]string{
 				"ID                                     TENANT ARTICLE ID   FACILITY                               LOCATION     VALUE   RESERVED   AVAILABLE   VERSION",
 				"019c41f1-8f14-7000-9575-25a1b5c8b3a1   4711                8f14e45f-ceea-467a-9575-25a1b5c8b3a1   shelf-a-12   12      2          10          41",
@@ -44,7 +47,11 @@ var _ = Describe("fft stock list", func() {
 		})
 
 		It("searches on the cursor API, not the legacy GET list", func() {
-			Expect(harness.run("stock", "list")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("stock", "list")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 
 			// The legacy GET /api/stocks has a different page size (25/100) and cannot
 			// express these filters. It is deliberately not what `list` is built on.
@@ -54,8 +61,11 @@ var _ = Describe("fft stock list", func() {
 		})
 
 		It("emits the API's own JSON on stdout and leaves stderr clean with -o json", func() {
-			Expect(harness.run("stock", "list", "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("stock", "list", "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			var stocks []map[string]any
 			Expect(json.Unmarshal([]byte(harness.out()), &stocks)).To(Succeed())
 			Expect(stocks).To(HaveLen(2))
@@ -68,11 +78,16 @@ var _ = Describe("fft stock list", func() {
 
 	DescribeTable("filtering by facility with the spelling that value actually has",
 		func(facility, wantKey string) {
+			// given
 			api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 				writeJSON(w, http.StatusOK, stockPage(fixture("stock.json")))
 			})
 
-			Expect(harness.run("stock", "list", "--facility", facility)).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("stock", "list", "--facility", facility)
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 
 			// Filtering facilityRef by "BER-01" is *accepted* by the API and quietly
 			// matches nothing — a 200 that reads as "there is no stock here" rather than
@@ -86,6 +101,7 @@ var _ = Describe("fft stock list", func() {
 	)
 
 	It("reports a total the API sent, and none when it did not", func() {
+		// given
 		total := 2133
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, body []byte) {
 			var payload map[string]any
@@ -99,9 +115,9 @@ var _ = Describe("fft stock list", func() {
 			writeJSON(w, http.StatusOK, stockPage(fixture("stock.json")))
 		})
 
+		// when / then
 		Expect(harness.run("stock", "list", "--total")).To(Equal(exitcode.OK))
 		Expect(harness.errOut()).To(ContainSubstring("Total: 2133"))
-
 		Expect(harness.run("stock", "list")).To(Equal(exitcode.OK))
 		Expect(harness.errOut()).NotTo(ContainSubstring("Total"))
 	})
@@ -115,8 +131,11 @@ var _ = Describe("fft stock create", func() {
 	})
 
 	It("prints an example body without a project, a credential or a request", func() {
-		Expect(harness.run("stock", "create", "--example")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "create", "--example")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var body map[string]any
 		Expect(json.Unmarshal([]byte(harness.out()), &body)).To(Succeed())
 		Expect(body).To(HaveKeyWithValue("tenantArticleId", "4711"))
@@ -126,13 +145,16 @@ var _ = Describe("fft stock create", func() {
 	})
 
 	It("builds the body from the flags, picking the facility spelling that value needs", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusCreated, fixture("stock.json"))
 		})
 
-		Expect(harness.run("stock", "create", "--tenant-article-id", "4711", "--facility", "BER-01", "--value", "12")).
-			To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "create", "--tenant-article-id", "4711", "--facility", "BER-01", "--value", "12")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().Method).To(Equal(http.MethodPost))
 		Expect(api.only().Path).To(Equal("/api/stocks"))
 
@@ -146,34 +168,44 @@ var _ = Describe("fft stock create", func() {
 	})
 
 	It("sends --value 0, because an empty shelf is a fact worth writing", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusCreated, fixture("stock_empty.json"))
 		})
 
-		Expect(harness.run("stock", "create", "--tenant-article-id", "4712", "--facility", "BER-01", "--value", "0")).
-			To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "create", "--tenant-article-id", "4712", "--facility", "BER-01", "--value", "0")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().json()).To(HaveKeyWithValue("value", BeNumerically("==", 0)))
 	})
 
 	It("names the created stock by the id the API gave it, not by what it was sent", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusCreated, fixture("stock.json"))
 		})
 
-		Expect(harness.run("stock", "create", "--tenant-article-id", "4711", "--facility", "BER-01", "--value", "12")).
-			To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "create", "--tenant-article-id", "4711", "--facility", "BER-01", "--value", "12")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.errOut()).To(ContainSubstring("Created stock 019c41f1-8f14-7000-9575-25a1b5c8b3a1."))
 	})
 
 	It("never sends the create twice, whatever the API answers", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusInternalServerError, `[{"summary":"the server is having a moment"}]`)
 		})
 
-		Expect(harness.run("stock", "create", "--tenant-article-id", "4711", "--facility", "BER-01", "--value", "12")).
-			To(Equal(exitcode.Unavailable))
+		// when
+		exit := harness.run("stock", "create", "--tenant-article-id", "4711", "--facility", "BER-01", "--value", "12")
+
+		// then
+		Expect(exit).To(Equal(exitcode.Unavailable))
 
 		// A 500 on a POST does not mean the stock was not created — it means fft was
 		// not told. Retrying would risk a second one.
@@ -182,11 +214,16 @@ var _ = Describe("fft stock create", func() {
 
 	Describe("the facility selector, which the schema does not require and the server does", func() {
 		It("refuses a file that names no facility, before a byte goes over the wire", func() {
+			// given
 			api := harness.fakeTenant(func(http.ResponseWriter, *http.Request, []byte) {})
 
 			file := tempFile(`{"tenantArticleId":"4711","value":12}`)
 
-			Expect(harness.run("stock", "create", "--file", file)).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("stock", "create", "--file", file)
+
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 
 			// StockForCreation marks none of the three as required, so this body passes
 			// schema validation and is rejected by the server with an error that does not
@@ -197,24 +234,33 @@ var _ = Describe("fft stock create", func() {
 		})
 
 		It("refuses a file that names it twice, rather than letting the server pick one", func() {
+			// given
 			api := harness.fakeTenant(func(http.ResponseWriter, *http.Request, []byte) {})
 
 			file := tempFile(`{"tenantArticleId":"4711","value":12,
 				"facility":{"tenantFacilityId":"BER-01"},"facilityRef":"8f14e45f-ceea-467a-9575-25a1b5c8b3a1"}`)
 
-			Expect(harness.run("stock", "create", "--file", file)).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("stock", "create", "--file", file)
 
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("names the facility 2 times"))
 			Expect(api.calls).To(BeEmpty())
 		})
 
 		DescribeTable("accepting any one of the three, including the deprecated two",
 			func(body string) {
+				// given
 				api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 					writeJSON(w, http.StatusCreated, fixture("stock.json"))
 				})
 
-				Expect(harness.run("stock", "create", "--file", tempFile(body))).To(Equal(exitcode.OK))
+				// when
+				exit := harness.run("stock", "create", "--file", tempFile(body))
+
+				// then
+				Expect(exit).To(Equal(exitcode.OK))
 				Expect(api.calls).To(HaveLen(1))
 			},
 			Entry("facility", `{"tenantArticleId":"4711","value":1,"facility":{"tenantFacilityId":"BER-01"}}`),
@@ -224,10 +270,14 @@ var _ = Describe("fft stock create", func() {
 	})
 
 	It("names every missing flag at once, rather than one per run", func() {
+		// given
 		api := harness.fakeTenant(func(http.ResponseWriter, *http.Request, []byte) {})
 
-		Expect(harness.run("stock", "create", "--tenant-article-id", "4711")).To(Equal(exitcode.Usage))
+		// when
+		exit := harness.run("stock", "create", "--tenant-article-id", "4711")
 
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
 		Expect(harness.errOut()).To(ContainSubstring("--facility, --value are required"))
 		Expect(api.calls).To(BeEmpty())
 	})
@@ -239,18 +289,23 @@ var _ = Describe("fft stock update", func() {
 	// stock B — a payload contradicting the entity it addresses, and one keystroke
 	// from a write that lands somewhere the user never looked.
 	It("refuses a file that describes a different stock from the one addressed", func() {
+		// given
 		harness := newCLI()
 		api := harness.fakeTenant(func(http.ResponseWriter, *http.Request, []byte) {})
 
 		file := tempFile(`{"id":"stock-A","tenantArticleId":"4711","value":20}`)
 
-		Expect(harness.run("stock", "update", "stock-B", "--file", file)).To(Equal(exitcode.Usage))
+		// when
+		exit := harness.run("stock", "update", "stock-B", "--file", file)
 
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
 		Expect(harness.errOut()).To(ContainSubstring("describes stock stock-A, but you asked to update stock-B"))
 		Expect(api.calls).To(BeEmpty())
 	})
 
 	It("reads the stock for its version and sends that version back", func() {
+		// given
 		harness := newCLI()
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, fixture("stock.json"))
@@ -258,9 +313,11 @@ var _ = Describe("fft stock update", func() {
 
 		file := tempFile(`{"tenantArticleId":"4711","value":20}`)
 
-		Expect(harness.run("stock", "update", "019c41f1-8f14-7000-9575-25a1b5c8b3a1", "--file", file)).
-			To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "update", "019c41f1-8f14-7000-9575-25a1b5c8b3a1", "--file", file)
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.calls).To(HaveLen(2))
 		Expect(api.calls[0].Method).To(Equal(http.MethodGet))
 
@@ -272,6 +329,7 @@ var _ = Describe("fft stock update", func() {
 	})
 
 	It("skips the read when --if-version says what the version is", func() {
+		// given
 		harness := newCLI()
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, fixture("stock.json"))
@@ -279,8 +337,11 @@ var _ = Describe("fft stock update", func() {
 
 		file := tempFile(`{"tenantArticleId":"4711","value":20}`)
 
-		Expect(harness.run("stock", "update", "019c41f1", "--file", file, "--if-version", "9")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "update", "019c41f1", "--file", file, "--if-version", "9")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().Method).To(Equal(http.MethodPut))
 		Expect(api.only().json()).To(HaveKeyWithValue("version", BeNumerically("==", 9)))
 	})
@@ -288,16 +349,21 @@ var _ = Describe("fft stock update", func() {
 
 var _ = Describe("fft stock delete", func() {
 	It("refuses on a non-interactive terminal without --yes", func() {
+		// given
 		harness := newCLI()
 		api := harness.fakeTenant(func(http.ResponseWriter, *http.Request, []byte) {})
 
-		Expect(harness.run("stock", "delete", "019c41f1")).To(Equal(exitcode.Usage))
+		// when
+		exit := harness.run("stock", "delete", "019c41f1")
 
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
 		Expect(harness.errOut()).To(ContainSubstring("--yes"))
 		Expect(api.calls).To(BeEmpty())
 	})
 
 	It("deletes when the user says yes at the prompt", func() {
+		// given
 		harness := newCLI()
 		harness.answer("y")
 
@@ -305,21 +371,28 @@ var _ = Describe("fft stock delete", func() {
 			w.WriteHeader(http.StatusNoContent)
 		})
 
-		Expect(harness.run("stock", "delete", "019c41f1")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "delete", "019c41f1")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().Method).To(Equal(http.MethodDelete))
 		Expect(api.only().Path).To(Equal("/api/stocks/019c41f1"))
 		Expect(harness.out()).To(BeEmpty())
 	})
 
 	It("deletes nothing when the user says no", func() {
+		// given
 		harness := newCLI()
 		harness.answer("n")
 
 		api := harness.fakeTenant(func(http.ResponseWriter, *http.Request, []byte) {})
 
-		Expect(harness.run("stock", "delete", "019c41f1")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "delete", "019c41f1")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.errOut()).To(ContainSubstring("Aborted"))
 		Expect(api.calls).To(BeEmpty())
 	})
@@ -333,13 +406,18 @@ var _ = Describe("fft stock actions", func() {
 	})
 
 	It("posts to the collection, with no stock id anywhere in the path", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, `{"name":"DELETE_BY_LOCATIONS","result":{"deleted":7}}`)
 		})
 
 		file := tempFile(`{"action":{"name":"DELETE_BY_LOCATIONS","facilityRef":"f-1","locationRefs":["shelf-a-12"]}}`)
 
-		Expect(harness.run("stock", "actions", "--file", file, "--yes")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "actions", "--file", file, "--yes")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 
 		// This is collection-level, unlike a pickjob's action. There is no {id} in the
 		// path, and modelling it as a per-entity action would be wrong.
@@ -353,21 +431,29 @@ var _ = Describe("fft stock actions", func() {
 	})
 
 	It("refuses on a non-interactive terminal without --yes: four of the five actions delete things", func() {
+		// given
 		api := harness.fakeTenant(func(http.ResponseWriter, *http.Request, []byte) {})
 
 		file := tempFile(`{"action":{"name":"DELETE_BY_IDS","stockIds":["a","b"]}}`)
 
-		Expect(harness.run("stock", "actions", "--file", file)).To(Equal(exitcode.Usage))
+		// when
+		exit := harness.run("stock", "actions", "--file", file)
 
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
 		Expect(api.calls).To(BeEmpty())
 	})
 
 	DescribeTable("refusing a body the API would answer with an opaque 400",
 		func(body, want string) {
+			// given
 			api := harness.fakeTenant(func(http.ResponseWriter, *http.Request, []byte) {})
 
-			Expect(harness.run("stock", "actions", "--file", tempFile(body), "--yes")).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("stock", "actions", "--file", tempFile(body), "--yes")
 
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring(want))
 			Expect(api.calls).To(BeEmpty())
 		},
@@ -400,12 +486,16 @@ var _ = Describe("fft stock summary", func() {
 	}`
 
 	It("adds the stock up per article and reports the total on stderr", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, summaries)
 		})
 
-		Expect(harness.run("stock", "summary")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "summary")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().Method).To(Equal(http.MethodGet))
 		Expect(api.only().Path).To(Equal("/api/stocks/summaries"))
 
@@ -421,11 +511,16 @@ var _ = Describe("fft stock summary", func() {
 	})
 
 	It("emits the array of summaries on stdout, not the envelope", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, summaries)
 		})
 
-		Expect(harness.run("stock", "summary", "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "summary", "-o", "json")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 
 		// The same array shape every other list command emits, so a script does not
 		// have to reach through a wrapper that only exists on this one endpoint.
@@ -441,6 +536,7 @@ var _ = Describe("fft stock summary", func() {
 	// the URN form, so sending one made `--facility <tenantFacilityId>` report that
 	// a busy store held no stock at all.
 	It("resolves a tenantFacilityId to its platform id, which is the only form facilityRefs accepts", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
 			if strings.HasPrefix(r.URL.Path, "/api/facilities/") {
 				writeJSON(w, http.StatusOK, fixture("facility_managed.json"))
@@ -449,8 +545,11 @@ var _ = Describe("fft stock summary", func() {
 			writeJSON(w, http.StatusOK, summaries)
 		})
 
-		Expect(harness.run("stock", "summary", "--facility", "BER-01")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "summary", "--facility", "BER-01")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.calls).To(HaveLen(2))
 
 		// One GET to turn the tenantFacilityId into the id the parameter needs...
@@ -461,22 +560,30 @@ var _ = Describe("fft stock summary", func() {
 	})
 
 	It("does not pay for a lookup when it was given the platform id already", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, summaries)
 		})
 
-		Expect(harness.run("stock", "summary", "--facility", "8f14e45f-ceea-467a-9575-25a1b5c8b3a1")).
-			To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "summary", "--facility", "8f14e45f-ceea-467a-9575-25a1b5c8b3a1")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().Path).To(Equal("/api/stocks/summaries"))
 		Expect(api.only().Query["facilityRefs"]).To(ConsistOf("8f14e45f-ceea-467a-9575-25a1b5c8b3a1"))
 	})
 
 	DescribeTable("refusing a page size this endpoint would reject",
 		func(size string) {
+			// given
 			api := harness.fakeTenant(func(http.ResponseWriter, *http.Request, []byte) {})
 
-			Expect(harness.run("stock", "summary", "--size", size)).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("stock", "summary", "--size", size)
+
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 
 			// This endpoint's limit is 1–100, NOT the search API's 1–250. The two are
 			// deliberately not unified.
@@ -489,6 +596,7 @@ var _ = Describe("fft stock summary", func() {
 	)
 
 	It("says when it is showing only part of the answer", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, `{"total":383484,"stockSummaries":[
 				{"article":{"tenantArticleId":"4711","title":"x"},
@@ -497,7 +605,11 @@ var _ = Describe("fft stock summary", func() {
 			]}`)
 		})
 
-		Expect(harness.run("stock", "summary")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "summary")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 
 		// This endpoint has no --all — it pages on its own startAfterId cursor, not the
 		// search API's. The least it can do is not leave a total of 383,484 sitting
@@ -506,11 +618,16 @@ var _ = Describe("fft stock summary", func() {
 	})
 
 	It("accepts a size the search API would also accept, and sends it", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, summaries)
 		})
 
-		Expect(harness.run("stock", "summary", "--size", "100")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "summary", "--size", "100")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().Query.Get("size")).To(Equal("100"))
 	})
 })
@@ -547,6 +664,7 @@ var _ = Describe("fft stock upsert", func() {
 	}
 
 	It("upserts in one request when the file fits, and reports each stock", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, body []byte) {
 			writeJSON(w, http.StatusOK, upsertAnswer(body))
 		})
@@ -556,8 +674,11 @@ var _ = Describe("fft stock upsert", func() {
 			{"id":"s-1","value":0}
 		]}`)
 
-		Expect(harness.run("stock", "upsert", "--file", file)).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "upsert", "--file", file)
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().Method).To(Equal(http.MethodPut))
 		Expect(api.only().Path).To(Equal("/api/stocks"))
 
@@ -567,6 +688,7 @@ var _ = Describe("fft stock upsert", func() {
 	})
 
 	It("splits a file larger than one request, dropping nothing", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, body []byte) {
 			writeJSON(w, http.StatusOK, upsertAnswer(body))
 		})
@@ -579,8 +701,11 @@ var _ = Describe("fft stock upsert", func() {
 		}
 		file := tempFile(fmt.Sprintf(`{"stocks":[%s]}`, strings.Join(stocks, ",")))
 
-		Expect(harness.run("stock", "upsert", "--file", file)).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "upsert", "--file", file)
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.calls).To(HaveLen(2))
 
 		// Every chunk is within the limit, and the union of the chunks is exactly the
@@ -606,23 +731,31 @@ var _ = Describe("fft stock upsert", func() {
 	})
 
 	It("refuses a stock named twice, which the API answers by rejecting the whole batch", func() {
+		// given
 		api := harness.fakeTenant(func(http.ResponseWriter, *http.Request, []byte) {})
 
 		file := tempFile(`{"stocks":[{"id":"s-1","value":1},{"id":"s-1","value":2}]}`)
 
-		Expect(harness.run("stock", "upsert", "--file", file)).To(Equal(exitcode.Usage))
+		// when
+		exit := harness.run("stock", "upsert", "--file", file)
 
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
 		Expect(harness.errOut()).To(ContainSubstring("appears twice, at entries 1 and 2"))
 		Expect(api.calls).To(BeEmpty())
 	})
 
 	It("applies the facility rule to a create inside the file, before sending anything", func() {
+		// given
 		api := harness.fakeTenant(func(http.ResponseWriter, *http.Request, []byte) {})
 
 		file := tempFile(`{"stocks":[{"tenantArticleId":"4711","value":12}]}`)
 
-		Expect(harness.run("stock", "upsert", "--file", file)).To(Equal(exitcode.Usage))
+		// when
+		exit := harness.run("stock", "upsert", "--file", file)
 
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
 		Expect(harness.errOut()).To(ContainSubstring("does not say which facility"))
 		Expect(api.calls).To(BeEmpty())
 	})
@@ -634,6 +767,7 @@ var _ = Describe("fft stock upsert", func() {
 	// no trace at all. Counting rather than set-membership is what makes "two sent,
 	// one answered" produce exactly one FAILED row.
 	It("does not let one answer account for two entries that share a tenantArticleId", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK,
 				`[{"status":"CREATED","stock":{"id":"new-1","tenantArticleId":"4711","facilityRef":"f-1"}}]`)
@@ -645,8 +779,11 @@ var _ = Describe("fft stock upsert", func() {
 			{"tenantArticleId":"4711","value":2,"facility":{"tenantFacilityId":"BER-01"},"locationRef":"shelf-b"}
 		]}`)
 
-		Expect(harness.run("stock", "upsert", "--file", file)).To(Equal(exitcode.Partial))
+		// when
+		exit := harness.run("stock", "upsert", "--file", file)
 
+		// then
+		Expect(exit).To(Equal(exitcode.Partial))
 		Expect(harness.out()).To(ContainSubstring("FAILED"))
 		Expect(harness.errOut()).To(ContainSubstring("1 of 2 stocks failed"))
 	})
@@ -656,6 +793,7 @@ var _ = Describe("fft stock upsert", func() {
 	// only those". For a stock create, re-sending makes a second stock. An outcome
 	// fft does not know is UNKNOWN, and UNKNOWN does not exit 8.
 	It("calls a landed write whose answer it cannot read UNKNOWN, not FAILED", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			// The write happened. The API just said nothing about it.
 			w.WriteHeader(http.StatusOK)
@@ -663,8 +801,11 @@ var _ = Describe("fft stock upsert", func() {
 
 		file := tempFile(`{"stocks":[{"tenantArticleId":"4711","value":1,"facility":{"tenantFacilityId":"BER-01"}}]}`)
 
-		Expect(harness.run("stock", "upsert", "--file", file)).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("stock", "upsert", "--file", file)
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.out()).To(ContainSubstring("UNKNOWN"))
 		Expect(harness.out()).NotTo(ContainSubstring("FAILED"))
 
@@ -678,6 +819,7 @@ var _ = Describe("fft stock upsert", func() {
 	// no record of what was written — and for creates, re-running the file duplicates
 	// everything that did.
 	It("still prints the stocks that landed when the run is cut short", func() {
+		// given
 		var sent int
 
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, body []byte) {
@@ -695,9 +837,13 @@ var _ = Describe("fft stock upsert", func() {
 		}
 		file := tempFile(fmt.Sprintf(`{"stocks":[%s]}`, strings.Join(stocks, ",")))
 
+		// when
 		// The exit code is the *cause* — an expired token — not exit 8 for a partial
 		// write that the auth failure says nothing about.
-		Expect(harness.run("stock", "upsert", "--file", file)).To(Equal(exitcode.Auth))
+		exit := harness.run("stock", "upsert", "--file", file)
+
+		// then
+		Expect(exit).To(Equal(exitcode.Auth))
 
 		// But the 500 stocks of the first chunk really were written, and this table is
 		// the only record the user will get of which ones.
@@ -707,6 +853,7 @@ var _ = Describe("fft stock upsert", func() {
 	})
 
 	It("reports a stock the API accepted but never answered for as FAILED, and exits 8", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			// The API answers 200 with results for one of the two stocks it was sent.
 			// Calling that a success would hide exactly the thing the user needs to know.
@@ -716,8 +863,11 @@ var _ = Describe("fft stock upsert", func() {
 
 		file := tempFile(`{"stocks":[{"id":"s-1","value":1},{"id":"s-2","value":2}]}`)
 
-		Expect(harness.run("stock", "upsert", "--file", file)).To(Equal(exitcode.Partial))
+		// when
+		exit := harness.run("stock", "upsert", "--file", file)
 
+		// then
+		Expect(exit).To(Equal(exitcode.Partial))
 		Expect(harness.out()).To(ContainSubstring("s-2"))
 		Expect(harness.out()).To(ContainSubstring("FAILED"))
 		Expect(harness.out()).To(ContainSubstring("reported no result"))

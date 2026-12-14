@@ -68,9 +68,14 @@ var _ = Describe("fft sourcing simulate", func() {
 		// first, and a table that showed it first would be recommending the worse option
 		// while looking entirely plausible.
 		It("sorts by penalty ascending, whatever order the API used", func() {
+			// given
 			file := tempFile(sourcingExample)
-			Expect(harness.run("sourcing", "simulate", "--file", file)).To(Equal(exitcode.OK))
 
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file)
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(Equal(strings.Join([]string{
 				"#   PENALTY   ROUTE               SOURCED   UNSOURCED   COST          ETA          VALID UNTIL            ID",
 				"1   187       BER-01 → customer   3         0           250.00 EUR    2026-07-18   2026-07-15T10:00:00Z   opt-A",
@@ -81,25 +86,40 @@ var _ = Describe("fft sourcing simulate", func() {
 
 		// 25000 minor units with decimalPlaces 2 is 250.00, not twenty-five thousand.
 		It("scales money out of its smallest subunit", func() {
+			// given
 			file := tempFile(sourcingExample)
-			Expect(harness.run("sourcing", "simulate", "--file", file)).To(Equal(exitcode.OK))
 
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file)
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring("250.00 EUR"))
 			Expect(harness.out()).NotTo(ContainSubstring("25000"))
 		})
 
 		// An option can come back looking healthy and still have quietly dropped items.
 		It("warns that an option leaves items unsourced", func() {
+			// given
 			file := tempFile(sourcingExample)
-			Expect(harness.run("sourcing", "simulate", "--file", file)).To(Equal(exitcode.OK))
 
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file)
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.errOut()).To(ContainSubstring("cannot source every item"))
 		})
 
 		It("reports the run id, on stderr, so the answer can be read back", func() {
+			// given
 			file := tempFile(sourcingExample)
-			Expect(harness.run("sourcing", "simulate", "--file", file)).To(Equal(exitcode.OK))
 
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file)
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.errOut()).To(ContainSubstring("fft sourcing get run-1"))
 			Expect(harness.out()).NotTo(ContainSubstring("run-1"), "the notice belongs on stderr, not in the pipe")
 		})
@@ -117,16 +137,26 @@ var _ = Describe("fft sourcing simulate", func() {
 		})
 
 		It("says the order cannot be routed, rather than printing an empty table", func() {
+			// given
 			file := tempFile(sourcingExample)
-			Expect(harness.run("sourcing", "simulate", "--file", file)).To(Equal(exitcode.OK))
 
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file)
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.errOut()).To(ContainSubstring("found no way to fulfil this order"))
 		})
 
 		It("leaves stdout empty, so a pipe receives nothing rather than a word", func() {
+			// given
 			file := tempFile(sourcingExample)
-			Expect(harness.run("sourcing", "simulate", "--file", file)).To(Equal(exitcode.OK))
 
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file)
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(BeEmpty())
 		})
 
@@ -136,9 +166,14 @@ var _ = Describe("fft sourcing simulate", func() {
 		// the user to pass to `fft sourcing get`, and it would break the very jq recipe
 		// the skill ships for this case, which indexes `.result.options`.
 		It("still prints the API's document under -o json, run id and all", func() {
+			// given
 			file := tempFile(sourcingExample)
-			Expect(harness.run("sourcing", "simulate", "--file", file, "-o", "json")).To(Equal(exitcode.OK))
 
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file, "-o", "json")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).NotTo(Equal("[]\n"), "an empty option list is not an empty list command")
 			Expect(harness.out()).To(ContainSubstring("run-empty"))
 
@@ -153,6 +188,7 @@ var _ = Describe("fft sourcing simulate", func() {
 	// Counting the customer would answer 0 here, and an option that claims to move
 	// nothing while also dropping nothing describes no possible world.
 	It("counts what a collect-at-another-store option sources, which has no customer node", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusCreated, `{
               "id": "run-cc",
@@ -170,7 +206,12 @@ var _ = Describe("fft sourcing simulate", func() {
 		})
 
 		file := tempFile(sourcingExample)
-		Expect(harness.run("sourcing", "simulate", "--file", file)).To(Equal(exitcode.OK))
+
+		// when
+		exit := harness.run("sourcing", "simulate", "--file", file)
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 
 		// Four items sourced, none dropped — not the "0 sourced, 0 unsourced" that
 		// counting the (absent) customer node would have produced.
@@ -183,6 +224,7 @@ var _ = Describe("fft sourcing simulate", func() {
 	// The goods are counted where they come to rest, so a two-hop route must not claim
 	// to have sourced the order twice.
 	It("does not count an item once per leg it travels", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusCreated, `{
               "id": "run-2", "result": {"options": [{
@@ -202,7 +244,12 @@ var _ = Describe("fft sourcing simulate", func() {
 		})
 
 		file := tempFile(sourcingExample)
-		Expect(harness.run("sourcing", "simulate", "--file", file)).To(Equal(exitcode.OK))
+
+		// when
+		exit := harness.run("sourcing", "simulate", "--file", file)
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 
 		// Two items, three nodes, two legs — and the answer is 2, not 6.
 		Expect(harness.out()).To(MatchRegexp(`SUP-1 → BER-01 → customer\s+2\s+0\s`))
@@ -220,9 +267,14 @@ var _ = Describe("fft sourcing simulate", func() {
 		// The API's own default is 1. A user who typed "show me my options" and got
 		// exactly one has been answered with a number, not with options.
 		It("asks for more than the API's default of one option", func() {
+			// given
 			file := tempFile(sourcingExample)
-			Expect(harness.run("sourcing", "simulate", "--file", file)).To(Equal(exitcode.OK))
 
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file)
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			hints := api.only().json()["optimizationHints"].(map[string]any)
 			Expect(hints).To(HaveKeyWithValue("requestedResultCount", BeNumerically("==", defaultResults)))
 		})
@@ -230,29 +282,42 @@ var _ = Describe("fft sourcing simulate", func() {
 		// A file that asked for ten options and a user who did not type --results should
 		// get ten. The default is a default, not an override.
 		It("leaves a count the file already asked for alone", func() {
+			// given
 			file := tempFile(`{"optimizationHints":{"requestedResultCount":10},` +
 				`"order":{"consumer":{},"orderLineItems":[]}}`)
 
-			Expect(harness.run("sourcing", "simulate", "--file", file)).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file)
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			hints := api.only().json()["optimizationHints"].(map[string]any)
 			Expect(hints).To(HaveKeyWithValue("requestedResultCount", BeNumerically("==", 10)))
 		})
 
 		It("overrides the file when --results was actually typed", func() {
+			// given
 			file := tempFile(`{"optimizationHints":{"requestedResultCount":10},` +
 				`"order":{"consumer":{},"orderLineItems":[]}}`)
 
-			Expect(harness.run("sourcing", "simulate", "--file", file, "--results", "2")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file, "--results", "2")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			hints := api.only().json()["optimizationHints"].(map[string]any)
 			Expect(hints).To(HaveKeyWithValue("requestedResultCount", BeNumerically("==", 2)))
 		})
 
 		It("sends the resource investment as the API takes it", func() {
+			// given
 			file := tempFile(sourcingExample)
-			Expect(harness.run("sourcing", "simulate", "--file", file, "--investment", "0.5")).To(Equal(exitcode.OK))
 
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file, "--investment", "0.5")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			investment := api.only().json()["resourceInvestment"].(map[string]any)
 			Expect(investment).To(HaveKeyWithValue("level", BeNumerically("==", 0.5)))
 		})
@@ -272,31 +337,47 @@ var _ = Describe("fft sourcing simulate", func() {
 		})
 
 		It("refuses more results than the spec allows", func() {
+			// given
 			file := tempFile(sourcingExample)
 
-			Expect(harness.run("sourcing", "simulate", "--file", file, "--results", "21")).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file, "--results", "21")
+
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("between 1 and 20"))
 		})
 
 		// The spec's minimum is *exclusive*, so --investment 0 is a 400 rather than "do
 		// not bother optimising".
 		It("refuses an investment of zero, which the spec excludes", func() {
+			// given
 			file := tempFile(sourcingExample)
 
-			Expect(harness.run("sourcing", "simulate", "--file", file, "--investment", "0")).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file, "--investment", "0")
+
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("above 0"))
 		})
 
 		It("refuses an order with no consumer, which is the one field the API requires", func() {
+			// given
 			file := tempFile(`{"order":{"orderLineItems":[]}}`)
 
-			Expect(harness.run("sourcing", "simulate", "--file", file)).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file)
+
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("where the order is going"))
 		})
 	})
 
 	Describe("--example", func() {
 		It("prints an order that its own validation accepts", func() {
+			// given
 			Expect(harness.run("sourcing", "simulate", "--example")).To(Equal(exitcode.OK))
 
 			file := tempFile(harness.out())
@@ -304,11 +385,20 @@ var _ = Describe("fft sourcing simulate", func() {
 			harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 				writeJSON(w, http.StatusCreated, twoOptions)
 			})
-			Expect(harness.run("sourcing", "simulate", "--file", file)).To(Equal(exitcode.OK))
+
+			// when
+			exit := harness.run("sourcing", "simulate", "--file", file)
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 		})
 
 		It("needs no project, no credentials and no network", func() {
-			Expect(harness.run("sourcing", "simulate", "--example")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("sourcing", "simulate", "--example")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring(`"consumer"`))
 		})
 	})
@@ -325,25 +415,36 @@ var _ = Describe("sourcing and the read-only gate", func() {
 	BeforeEach(func() { harness = newCLI() })
 
 	It("simulates on a read-only project, because a simulation is not a write", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusCreated, twoOptions)
 		})
 		harness.setenv(config.EnvReadOnly, "1")
 
 		file := tempFile(sourcingExample)
-		Expect(harness.run("sourcing", "simulate", "--file", file)).To(Equal(exitcode.OK))
+
+		// when
+		exit := harness.run("sourcing", "simulate", "--file", file)
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.out()).To(ContainSubstring("opt-A"))
 	})
 
 	// The other side of the same coin: a connection delete really is a write, and the
 	// gate stops it before anything leaves the machine.
 	It("still refuses to delete a connection on a read-only project", func() {
+		// given
 		api := harness.fakeTenant(func(_ http.ResponseWriter, r *http.Request, _ []byte) {
 			Fail("fft sent " + r.Method + " " + r.URL.Path + " on a read-only project")
 		})
 		harness.setenv(config.EnvReadOnly, "1")
 
-		Expect(harness.run("connection", "delete", "c2", "--facility", "BER-01", "--yes")).To(Equal(exitcode.ReadOnly))
+		// when
+		exit := harness.run("connection", "delete", "c2", "--facility", "BER-01", "--yes")
+
+		// then
+		Expect(exit).To(Equal(exitcode.ReadOnly))
 		Expect(api.calls).To(BeEmpty())
 	})
 })
@@ -354,12 +455,16 @@ var _ = Describe("fft sourcing get", func() {
 	BeforeEach(func() { harness = newCLI() })
 
 	It("reads a run back by its id", func() {
+		// given
 		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, twoOptions)
 		})
 
-		Expect(harness.run("sourcing", "get", "run-1")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("sourcing", "get", "run-1")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(api.only().Method).To(Equal(http.MethodGet))
 		Expect(api.only().Path).To(Equal("/api/routing/sourcingoptions/run-1"))
 		Expect(harness.out()).To(ContainSubstring("opt-A"))
@@ -368,12 +473,16 @@ var _ = Describe("fft sourcing get", func() {
 	// The join back to the other half of this release: the router names the edge it
 	// chose, and `fft connection get` says what that edge is.
 	It("keeps the facilityConnectionRef of every transfer in -o json", func() {
+		// given
 		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, twoOptions)
 		})
 
-		Expect(harness.run("sourcing", "get", "run-1", "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("sourcing", "get", "run-1", "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.out()).To(ContainSubstring("facilityConnectionRef"))
 		Expect(harness.out()).To(ContainSubstring("c3"))
 	})
