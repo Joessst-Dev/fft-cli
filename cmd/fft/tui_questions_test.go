@@ -117,14 +117,14 @@ var _ = Describe("a question a command asks in the TUI", func() {
 		id := start(runner, deleteFacility)
 		question := awaitQuestion(runner, id)
 
+		// when / then
+		// A sequence: the misaddressed answers are checked to have been ignored
+		// before the right one ends the run.
 		runner.Answer(id, question.ID+1, true)
 		runner.Answer(id+1, question.ID, true)
 		Consistently(api.recorded).WithTimeout(100 * time.Millisecond).Should(BeEmpty())
 
-		// when
 		runner.Answer(id, question.ID, false)
-
-		// then
 		Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
 		Expect(api.recorded()).To(BeEmpty())
 	})

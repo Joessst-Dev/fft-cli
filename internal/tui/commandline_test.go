@@ -95,14 +95,15 @@ var _ = Describe("a quoted command line pasted into a shell", func() {
 	It("reads back every value in fish", func() {
 		// given
 		fish, err := exec.LookPath("fish")
-
-		// when
 		if err != nil {
 			Skip("fish is not installed")
 		}
 
+		// when
+		readBack := roundTrip([]string{fish, "--no-config", "-c"}, posixPrinter, values)
+
 		// then
-		Expect(roundTrip([]string{fish, "--no-config", "-c"}, posixPrinter, values)).To(Equal(values))
+		Expect(readBack).To(Equal(values))
 	})
 
 	It("reads back every value in PowerShell", func() {
@@ -112,11 +113,12 @@ var _ = Describe("a quoted command line pasted into a shell", func() {
 			Skip("PowerShell is not installed")
 		}
 
-		// when
 		printer := `& { foreach ($a in $args) { [Console]::Out.Write([string]$a + [char]0) } }`
 
+		// when
+		readBack := roundTrip([]string{pwsh, "-NoProfile", "-NonInteractive", "-Command"}, printer, values)
+
 		// then
-		Expect(roundTrip([]string{pwsh, "-NoProfile", "-NonInteractive", "-Command"}, printer, values)).
-			To(Equal(values))
+		Expect(readBack).To(Equal(values))
 	})
 })

@@ -92,14 +92,12 @@ var _ = Describe("the template store", func() {
 		})
 
 		It("never joins a refused name onto a path", func() {
-			// given
+			// when / then
+			// A sequence: the path is refused first, then the removal that would use it.
 			_, err := store.Path("../../escape", template.ScopeUser)
 			Expect(err).To(HaveOccurred())
 
-			// when
 			_, err = store.Remove("../../escape", template.ScopeUser)
-
-			// then
 			Expect(err).To(HaveOccurred())
 			Expect(exitcode.FromError(err)).To(Equal(exitcode.Usage))
 		})

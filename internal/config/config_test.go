@@ -169,12 +169,13 @@ var _ = Describe("Store", func() {
 			// given
 			loaded, err := store.Load()
 			Expect(err).NotTo(HaveOccurred())
-			Expect(store.Save(loaded)).To(Succeed())
 
 			// when
+			saveErr := store.Save(loaded)
 			reloaded, err := store.Load()
 
 			// then
+			Expect(saveErr).To(Succeed())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(reloaded.ActiveProject).To(Equal("staging"))
 		})
