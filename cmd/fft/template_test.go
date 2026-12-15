@@ -146,25 +146,21 @@ var _ = Describe("fft template", func() {
 		It("records the active project so a later render can compare", func() {
 			// given
 			harness.readOnlyProject(false)
+
+			// when / then
+			// The save is the subject; its exit is checked before the show that
+			// reads what it recorded.
 			Expect(save("rush", "--file", "-")).To(Equal(exitcode.OK))
-
-			// when
-			exit := harness.run("template", "show", "rush", "-o", "json")
-
-			// then
-			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring(`"project": "prod"`))
 		})
 
 		It("seeds from an operation's example with --from", func() {
-			// given
+			// when / then
+			// The save is the subject; its exit is checked before the show that
+			// reads what it recorded.
 			Expect(harness.run("template", "save", "fac", "--from", "addFacility")).To(Equal(exitcode.OK))
-
-			// when
-			exit := harness.run("template", "show", "fac", "-o", "json")
-
-			// then
-			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.run("template", "show", "fac", "-o", "json")).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring(`"operationId": "addFacility"`))
 		})
 
@@ -187,14 +183,11 @@ var _ = Describe("fft template", func() {
 
 		Describe("--operation", func() {
 			It("records the operation a body from a file is for", func() {
-				// given
+				// when / then
+				// The save is the subject; its exit is checked before the show that
+				// reads what it recorded.
 				Expect(save("rush", "--operation", "addOrder", "--file", "-")).To(Equal(exitcode.OK), harness.errOut())
-
-				// when
-				exit := harness.run("template", "show", "rush", "-o", "json")
-
-				// then
-				Expect(exit).To(Equal(exitcode.OK))
+				Expect(harness.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
 				Expect(harness.out()).To(ContainSubstring(`"operationId": "addOrder"`))
 				Expect(harness.out()).To(ContainSubstring(`"tenantOrderId": "A-1"`))
 			})
@@ -385,15 +378,12 @@ var _ = Describe("fft template", func() {
 		// dropped on the way in — so it is not a top-level key of the template that
 		// gets written, and a parameter named for it is not ambiguous with anything.
 		It("takes a parameter named for the version it drops, since that field is gone by then", func() {
-			// given
+			// when / then
+			// The save takes the parameter; its exit is checked before the render
+			// that fills it.
 			Expect(save("rush", "--file", "-", "--param", "version=order.items.0.quantity")).
 				To(Equal(exitcode.OK))
-
-			// when
-			exit := harness.run("template", "render", "rush", "--set", "version=5")
-
-			// then
-			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.run("template", "render", "rush", "--set", "version=5")).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring(`"quantity": 5`))
 			Expect(harness.out()).NotTo(ContainSubstring(`"version"`))
 		})
@@ -1121,15 +1111,13 @@ var _ = Describe("fft template", func() {
 			// given
 			api := harness.readOnlyProject(true)
 
+			// when / then
+			// Every verb is a subject: each is checked before the next runs, and the
+			// tenant is asked last whether any of them reached it.
 			Expect(save("rush", "--file", "-")).To(Equal(exitcode.OK))
 			Expect(harness.run("template", "list")).To(Equal(exitcode.OK))
 			Expect(harness.run("template", "render", "rush")).To(Equal(exitcode.OK))
-
-			// when
-			exit := harness.run("template", "show", "rush")
-
-			// then
-			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.run("template", "show", "rush")).To(Equal(exitcode.OK))
 			Expect(api.calls).To(BeEmpty())
 		})
 
@@ -1164,13 +1152,12 @@ var _ = Describe("fft template", func() {
 		It("records the headless project's name", func() {
 			// given
 			harness.headless()
+
+			// when / then
+			// The save is the subject; its exit is checked before the show that
+			// reads what it recorded.
 			Expect(save("rush", "--file", "-")).To(Equal(exitcode.OK))
-
-			// when
-			exit := harness.run("template", "show", "rush", "-o", "json")
-
-			// then
-			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring(`"project": "` + config.EphemeralName + `"`))
 		})
 	})
