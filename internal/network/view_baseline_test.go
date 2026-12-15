@@ -177,6 +177,11 @@ var _ = Describe("a view compared with a baseline", func() {
 			base := slices.Delete(slices.Clone(report.Findings), first, first+1)
 			fixed := network.Finding{Rule: network.RuleExpect, Subject: "VIE-01", Detail: "supplied: no supplier reaches it",
 				Evidence: map[string]any{"expectation": "supplied", "reach": 0}}
+
+			// when
+			// The findings are counted after the comparison: the baseline shares
+			// their evidence maps, so a comparison that wrote to them would show here.
+			view, comparison := compared(fixture, config, held(append(base, fixed)...))
 			name := dropped.Evidence["expectation"].(string)
 			fails := 0
 			for _, issue := range report.Findings {
@@ -184,9 +189,6 @@ var _ = Describe("a view compared with a baseline", func() {
 					fails++
 				}
 			}
-
-			// when
-			view, comparison := compared(fixture, config, held(append(base, fixed)...))
 
 			// then
 			Expect(expectationNamed(view, name).Baseline).To(Equal(&network.BaselineCounts{New: 1, Unchanged: fails - 1}))
