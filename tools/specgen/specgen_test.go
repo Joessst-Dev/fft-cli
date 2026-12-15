@@ -318,14 +318,12 @@ var _ = Describe("specgen", func() {
 
 	Describe("rendering the Go file", func() {
 		It("emits source that parses", func() {
-			// given
-			source, err := render("api", miniSpec, ops)
-			Expect(err).NotTo(HaveOccurred())
-
 			// when
-			_, err = parser.ParseFile(token.NewFileSet(), "opmeta.gen.go", source, parser.AllErrors)
+			source, err := render("api", miniSpec, ops)
 
 			// then
+			Expect(err).NotTo(HaveOccurred())
+			_, err = parser.ParseFile(token.NewFileSet(), "opmeta.gen.go", source, parser.AllErrors)
 			Expect(err).NotTo(HaveOccurred())
 		})
 

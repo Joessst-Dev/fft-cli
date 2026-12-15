@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 
@@ -204,7 +205,7 @@ var _ = Describe("Mutates", func() {
 					unclassified = append(unclassified, operation.ID+" ("+operation.Path+")")
 				}
 				if operation.Mutates() != write {
-					disagreeing = append(disagreeing, operation.ID)
+					disagreeing = append(disagreeing, fmt.Sprintf("%s (lists: %v, Mutates(): %v)", operation.ID, write, operation.Mutates()))
 				}
 			}
 

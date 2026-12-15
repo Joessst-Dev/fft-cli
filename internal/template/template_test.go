@@ -132,22 +132,26 @@ var _ = Describe("a template's digest", func() {
 		Expect(err).NotTo(HaveOccurred())
 		encoded, err := template.Encode(decoded)
 		Expect(err).NotTo(HaveOccurred())
+		original := digestOf(file)
 
 		// when
 		reencoded := digestOf(string(encoded))
 
 		// then
-		Expect(reencoded).To(Equal(digestOf(file)))
-		Expect(digestOf(file)).To(MatchRegexp(`^[0-9a-f]{64}$`))
+		Expect(reencoded).To(Equal(original))
+		Expect(original).To(MatchRegexp(`^[0-9a-f]{64}$`))
 	})
 
 	DescribeTable("changes with anything the template says",
 		func(changed string) {
+			// given
+			original := digestOf(file)
+
 			// when
 			digest := digestOf(changed)
 
 			// then
-			Expect(digest).NotTo(Equal(digestOf(file)))
+			Expect(digest).NotTo(Equal(original))
 		},
 		Entry("the operation", strings.Replace(file, "addOrder", "addPickJob", 1)),
 		Entry("a digit of a 64-bit id", strings.Replace(file, "993", "994", 1)),

@@ -270,14 +270,12 @@ var _ = Describe("the API key's blast radius", func() {
 	})
 
 	It("allows exactly the two Google hosts and nothing else", func() {
-		// given
-		client, err := NewClient(testAPIKey)
-		Expect(err).NotTo(HaveOccurred())
-
 		// when
-		transport, ok := client.hc.Transport.(*allowlistTransport)
+		client, err := NewClient(testAPIKey)
 
 		// then
+		Expect(err).NotTo(HaveOccurred())
+		transport, ok := client.hc.Transport.(*allowlistTransport)
 		Expect(ok).To(BeTrue())
 		Expect(transport.allowed).To(HaveLen(2))
 		Expect(transport.allowed).To(HaveKey(hostOf(signInEndpoint)))

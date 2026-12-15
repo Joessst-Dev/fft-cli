@@ -746,10 +746,10 @@ var _ = Describe("the version stamp", func() {
 	It("goes into the frontmatter, and reads back", func() {
 		// when
 		stamped := string(skill.Stamp([]byte(doc), "1.10.0"))
+		meta, body, err := skill.Parse(stamped)
 
 		// then
 		Expect(stamped).To(Equal("---\nname: fft\ndescription: Drive fft.\nmetadata:\n  version: \"1.10.0\"\n---\n\n# fft\n"))
-		meta, body, err := skill.Parse(stamped)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(meta.Version()).To(Equal("1.10.0"), "a version YAML read as a number")
 		Expect(meta.Description).To(Equal("Drive fft."))

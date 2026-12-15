@@ -78,12 +78,18 @@ var _ = Describe("Meaning", func() {
 	})
 
 	It("has a description for every code declared", func() {
-		// when
+		// given
 		codes := declaredCodes()
+
+		// when
+		meanings := make(map[string]string, len(codes))
+		for name, code := range codes {
+			meanings[name] = exitcode.Meaning(code)
+		}
 
 		// then
 		for name, code := range codes {
-			Expect(exitcode.Meaning(code)).NotTo(Equal("unknown exit code"), "exitcode.%s (%d)", name, code)
+			Expect(meanings[name]).NotTo(Equal("unknown exit code"), "exitcode.%s (%d)", name, code)
 		}
 	})
 

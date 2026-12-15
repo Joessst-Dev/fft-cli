@@ -249,15 +249,18 @@ var _ = Describe("a transport component", func() {
 	})
 
 	It("reports where it delivers, in the transport's own words", func() {
-		// when
+		// given
 		transports, _, _ := newSet(fakeNormal)
+		described, ok := transports[targetGoogleCloudPubSub].(describer)
+		Expect(ok).To(BeTrue())
+
+		// when
+		destination := described.describe()
 
 		// then
 		// This is what the startup notice prints, which is how the notice says where a
 		// broker is without the emulator knowing anything about brokers.
-		described, ok := transports[targetGoogleCloudPubSub].(describer)
-		Expect(ok).To(BeTrue())
-		Expect(described.describe()).To(Equal("publishing to a spec"))
+		Expect(destination).To(Equal("publishing to a spec"))
 	})
 
 	It("plans and sends across the process boundary", func() {
@@ -296,15 +299,16 @@ var _ = Describe("a transport component", func() {
 		cancel()
 
 		// when
-		err = planned.send(cancelled, "ORDER_CREATED", []byte(`{"marker":"cancelled"}`))
+		cancelledErr := planned.send(cancelled, "ORDER_CREATED", []byte(`{"marker":"cancelled"}`))
+		liveErr := planned.send(context.Background(), "ORDER_CREATED", []byte(`{"marker":"live"}`))
 
 		// then
-		Expect(err).To(MatchError(context.Canceled))
+		Expect(cancelledErr).To(MatchError(context.Canceled))
 		// The round trip never happened — the child was never asked to send it.
 		Consistently(log.String, "200ms", "50ms").ShouldNot(ContainSubstring("cancelled"))
 
 		// And the transport is alive, not killed by the lapsed deadline.
-		Expect(planned.send(context.Background(), "ORDER_CREATED", []byte(`{"marker":"live"}`))).To(Succeed())
+		Expect(liveErr).To(Succeed())
 		Eventually(log.String).Should(ContainSubstring(`"marker":"live"`))
 	})
 
@@ -327,14 +331,15 @@ var _ = Describe("a transport component", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		// when
-		err = planned.send(context.Background(), "BOOM", []byte("{}"))
+		refusedErr := planned.send(context.Background(), "BOOM", []byte("{}"))
+		nextErr := planned.send(context.Background(), "ORDER_CREATED", []byte("{}"))
 
 		// then
-		Expect(err).To(MatchError(ContainSubstring("the broker refused it")))
+		Expect(refusedErr).To(MatchError(ContainSubstring("the broker refused it")))
 
 		// One failed delivery is not a dead transport: the next subscription still has
 		// to be attempted.
-		Expect(planned.send(context.Background(), "ORDER_CREATED", []byte("{}"))).To(Succeed())
+		Expect(nextErr).To(Succeed())
 	})
 
 	It("prefixes the transport's own log with its name", func() {
@@ -357,15 +362,14 @@ var _ = Describe("a transport component", func() {
 
 		log := &syncBuffer{}
 
-		// when
+		// when / then
+		// One block: the winner can only be probed once the target is known to resolve.
 		transports, _ := newTransports(Config{
 			Components:   component.Open(root, component.WithFirstParty(nil)),
 			TransportEnv: map[string]string{envFakeTransport: fakeNormal},
 			Log:          log,
 		})
 		DeferCleanup(func() { _ = closeTransports(transports) })
-
-		// then
 		Expect(transports).To(HaveKey(targetGoogleCloudPubSub))
 
 		// The loser said so, and the target it lost still resolves — to the winner, a
@@ -446,14 +450,12 @@ var _ = Describe("a transport component", func() {
 		transports, _, _ := newSet(fakeNormal)
 		registered := transports[targetGoogleCloudPubSub]
 
-		// when
-		err := closeTransports(transports)
-
-		// then
-		Expect(err).To(Succeed())
+		// when / then
+		// One block: a delivery is probed only after the close is known to have succeeded.
+		Expect(closeTransports(transports)).To(Succeed())
 		// Closing is final: a delivery after shutdown must fail rather than reach a
 		// process that is on its way out.
-		_, err = registered.plan(map[string]any{"topicId": "orders"})
+		_, err := registered.plan(map[string]any{"topicId": "orders"})
 		Expect(err).To(HaveOccurred())
 	})
 

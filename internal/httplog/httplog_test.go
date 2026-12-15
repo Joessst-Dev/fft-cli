@@ -153,15 +153,13 @@ var _ = Describe("logging a request and its answer", func() {
 	})
 
 	It("leaves the response body intact for the caller that asked for it", func() {
-		// given
+		// when
 		// The logger reads the body to print it. If it did not put it back, --debug
 		// would break every command it was meant to explain.
 		response := send(`{"query":{}}`)
 
-		// when
-		body, err := io.ReadAll(response.Body)
-
 		// then
+		body, err := io.ReadAll(response.Body)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(body)).To(Equal(`{"facilities":[{"name":"Berlin Mitte"}]}`))
 	})

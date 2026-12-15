@@ -189,14 +189,14 @@ var _ = Describe("the template store", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			// when
-			saved, err := store.Resolve("rush")
+			saved, resolveErr := store.Resolve("rush")
+			listing, listErr := store.List()
 
 			// then
-			Expect(err).NotTo(HaveOccurred())
+			Expect(resolveErr).NotTo(HaveOccurred())
 			Expect(saved.Scope).To(Equal(template.ScopeProject))
 			Expect(saved.Project).To(Equal("team"))
-			listing, err := store.List()
-			Expect(err).NotTo(HaveOccurred())
+			Expect(listErr).NotTo(HaveOccurred())
 			Expect(listing.Found).To(HaveLen(1))
 			Expect(listing.Found[0].Scope).To(Equal(template.ScopeProject))
 			Expect(listing.Shadowed).To(HaveLen(1))
