@@ -95,8 +95,12 @@ var _ = Describe("rendering a template", func() {
 		Expect(missing.Hint()).To(Equal("Add --set email=<value> --set reference=<value>."))
 	})
 
-	It("refuses before it writes anything, so a failed render half-applies nothing", func() {
+	It("leaves the template it was handed untouched when a render fails part-way", func() {
 		// given
+		// The path parses and leaves no required parameter missing, so the render
+		// passes every up-front check and fails only writing through the email
+		// string, after the qty default and the email have landed: the case only
+		// working on a copy covers.
 		loaded := order()
 
 		// when
