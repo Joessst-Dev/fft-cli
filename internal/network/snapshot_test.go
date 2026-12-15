@@ -176,16 +176,18 @@ var _ = Describe("a snapshot on disk", func() {
 			gzipped(`{"schemaVersion":3,"fftVersion":"v1.2.3","createdAt":"2026-11-30T09:12:00Z",` +
 				`"source":{"project":"spec","baseUrl":"https://tenant.example"},"scope":"managed",` +
 				`"stats":{"duration":0,"resumed":0,"pauses":0},"facilities":[{"id":"a","ty`)
-			_, err := network.Load(path)
-			Expect(err).To(HaveOccurred(), "the spec's premise: the file is not whole")
 
 			// when
+			// The header is read before Load has touched the file, so nothing Load
+			// leaves behind can answer for it.
 			header, err := network.ReadHeader(path)
+			_, loadErr := network.Load(path)
 
 			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(header.Scope).To(Equal(network.ScopeManaged))
 			Expect(header.CreatedAt.Year()).To(Equal(2026))
+			Expect(loadErr).To(HaveOccurred(), "the spec's premise: the file is not whole")
 		})
 
 		It("is refused when a newer fft wrote the snapshot", func() {
