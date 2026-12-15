@@ -988,15 +988,14 @@ var _ = Describe("fft network infer and config", func() {
 
 	Describe("infer", func() {
 		It("writes a config the check then follows, finding the same gap as an expectation", func() {
-			// given
+			// when / then
+			// Infer and the check that follows its config are both the subject; infer is
+			// checked before the check reads the file it wrote.
 			Expect(harness.run("network", "infer", "--snapshot", snapshot, "--out", config)).To(Equal(exitcode.OK))
 			Expect(harness.errOut()).To(ContainSubstring("Wrote " + config))
 
-			// when
-			exit := harness.run("network", "check", "--snapshot", snapshot, "--config", config)
+			Expect(harness.run("network", "check", "--snapshot", snapshot, "--config", config)).To(Equal(exitcode.ProblemsFound))
 
-			// then
-			Expect(exit).To(Equal(exitcode.ProblemsFound))
 			Expect(harness.out()).To(MatchRegexp(`(?m)^expect\s+BER-11\s+.*hub-coverage-de: 0 hubs reach it, and at least 1 should$`))
 			Expect(harness.errOut()).To(ContainSubstring("Hubs: 1, as the config pins them."))
 			Expect(harness.errOut()).To(ContainSubstring("Config " + config + ": 1 expectation, 0 suppressions in force."))

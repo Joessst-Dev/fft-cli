@@ -165,19 +165,16 @@ var _ = Describe("fft template", func() {
 		})
 
 		It("carries the operationId through show's round trip too", func() {
-			// given
+			// when / then
+			// The round trip is the subject: each save and show is checked before the
+			// next one reads what it left.
 			Expect(harness.run("template", "save", "fac", "--from", "addFacility")).To(Equal(exitcode.OK))
 			Expect(harness.run("template", "show", "fac", "-o", "json")).To(Equal(exitcode.OK))
 			shown := harness.out()
 
 			harness.stdin.WriteString(shown)
 			Expect(harness.run("template", "save", "copy", "--file", "-")).To(Equal(exitcode.OK))
-
-			// when
-			exit := harness.run("template", "show", "copy", "-o", "json")
-
-			// then
-			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.run("template", "show", "copy", "-o", "json")).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring(`"operationId": "addFacility"`))
 		})
 
@@ -193,7 +190,9 @@ var _ = Describe("fft template", func() {
 			})
 
 			It("wins over the operation a body piped from show carried", func() {
-				// given
+				// when / then
+				// The save with --operation is the subject: each save and show is checked
+				// before the next one reads what it left.
 				Expect(harness.run("template", "save", "fac", "--from", "addFacility")).To(Equal(exitcode.OK))
 				Expect(harness.run("template", "show", "fac", "-o", "json")).To(Equal(exitcode.OK))
 				shown := harness.out()
@@ -201,12 +200,7 @@ var _ = Describe("fft template", func() {
 				harness.stdin.WriteString(shown)
 				Expect(harness.run("template", "save", "copy", "--operation", "addOrder", "--file", "-")).
 					To(Equal(exitcode.OK), harness.errOut())
-
-				// when
-				exit := harness.run("template", "show", "copy", "-o", "json")
-
-				// then
-				Expect(exit).To(Equal(exitcode.OK))
+				Expect(harness.run("template", "show", "copy", "-o", "json")).To(Equal(exitcode.OK))
 				Expect(harness.out()).To(ContainSubstring(`"operationId": "addOrder"`))
 			})
 
@@ -924,9 +918,12 @@ var _ = Describe("fft template", func() {
 			shown := harness.out()
 
 			harness.stdin.WriteString(shown)
-			Expect(harness.run("template", "save", "copy", "--file", "-")).To(Equal(exitcode.OK))
 
 			// when / then
+			// The save of the shown document is the subject: each step is checked
+			// before the next one reads what it left.
+			Expect(harness.run("template", "save", "copy", "--file", "-")).To(Equal(exitcode.OK))
+
 			// copy carries rush's own --require, since round-tripping through show
 			// preserves the envelope's description and declared params — not just
 			// its body — and neither nests the whole shown document (schemaVersion,
@@ -939,6 +936,7 @@ var _ = Describe("fft template", func() {
 
 			Expect(harness.run("template", "render", "copy", "--set", "email=old@example.de")).To(Equal(exitcode.OK))
 			copied := harness.out()
+
 			Expect(harness.run("template", "render", "rush", "--set", "email=old@example.de")).To(Equal(exitcode.OK))
 			Expect(copied).To(MatchJSON(harness.out()))
 		})
@@ -1034,21 +1032,18 @@ var _ = Describe("fft template", func() {
 		})
 
 		It("lets an explicit --param/--require replace the params carried in from show, rather than merge", func() {
-			// given
+			// when / then
+			// The save with --param is the subject: each step is checked before the
+			// render reads what it saved.
 			Expect(harness.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
 			shown := harness.out()
 
 			harness.stdin.WriteString(shown)
+			// No --require is passed this time, so the one carried in from rush's
+			// envelope must not survive alongside it.
 			Expect(harness.run("template", "save", "copy", "--file", "-",
 				"--param", "qty=order.items.0.quantity=1")).To(Equal(exitcode.OK))
-
-			// when
-			// No --require was passed this time, so the one carried in from rush's
-			// envelope must not survive alongside it.
-			exit := harness.run("template", "render", "copy")
-
-			// then
-			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.run("template", "render", "copy")).To(Equal(exitcode.OK))
 			Expect(harness.out()).To(ContainSubstring(`"quantity": 1`))
 		})
 	})

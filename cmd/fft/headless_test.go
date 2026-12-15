@@ -39,14 +39,12 @@ var _ = Describe("running headless from the environment", func() {
 	})
 
 	It("never creates the config file", func() {
-		// given
+		// when / then
+		// A sequence of commands, each checked before the next runs; none of them
+		// may leave the file behind.
 		Expect(harness.run("project", "current")).To(Equal(exitcode.OK))
+		Expect(harness.run("project", "list")).To(Equal(exitcode.OK))
 
-		// when
-		exit := harness.run("project", "list")
-
-		// then
-		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.configPath).NotTo(BeAnExistingFile())
 	})
 
@@ -138,15 +136,12 @@ var _ = Describe("running headless from the environment", func() {
 		})
 
 		It("never prints the token on stdout", func() {
-			// given
+			// when / then
+			// A sequence of commands, each checked before the next runs.
 			Expect(harness.run("auth", "whoami", "-o", "json")).To(Equal(exitcode.OK))
 			Expect(harness.run("auth", "status", "-o", "json")).To(Equal(exitcode.OK))
+			Expect(harness.run("project", "list", "-o", "json")).To(Equal(exitcode.OK))
 
-			// when
-			exit := harness.run("project", "list", "-o", "json")
-
-			// then
-			Expect(exit).To(Equal(exitcode.OK))
 			Expect(harness.out()).NotTo(ContainSubstring(token))
 		})
 

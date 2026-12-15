@@ -160,10 +160,9 @@ var _ = Describe("the TUI session's tokens", func() {
 			// given
 			runner := harness.newRunner()
 
-			runOK(runner, "facility", "list", "--debug")
-			runOK(runner, "facility", "list", "--debug")
-
 			// when
+			runOK(runner, "facility", "list", "--debug")
+			runOK(runner, "facility", "list", "--debug")
 			runOK(runner, "facility", "list")
 
 			// then
@@ -184,9 +183,8 @@ var _ = Describe("the TUI session's tokens", func() {
 		})
 		runner := harness.newRunner()
 
-		runOK(runner, "facility", "list")
-
 		// when
+		runOK(runner, "facility", "list")
 		runOK(runner, "facility", "list")
 
 		// then

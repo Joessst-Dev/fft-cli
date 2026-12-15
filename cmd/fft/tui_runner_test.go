@@ -382,6 +382,10 @@ var _ = Describe("the TUI's command runner", func() {
 
 		const runs = 3 * runnerSlots
 		ids := make([]tui.RunID, 0, runs)
+
+		// when / then
+		// A sequence: the runs must be seen held at the bound before they are
+		// released.
 		for range runs {
 			ids = append(ids, start(runner, tui.Invocation{
 				Args: []string{"picking", "get-pick-job", "--pick-job-id", "pj-1"},
@@ -393,10 +397,8 @@ var _ = Describe("the TUI's command runner", func() {
 		Eventually(inFlight.Load).WithTimeout(runTimeout).Should(BeEquivalentTo(runnerSlots))
 		Consistently(inFlight.Load).WithTimeout(100 * time.Millisecond).Should(BeEquivalentTo(runnerSlots))
 
-		// when
 		releaseAll()
 
-		// then
 		for id, result := range awaitDone(runner, ids...) {
 			Expect(result.ExitCode).To(Equal(exitcode.OK), "run %d: %s", id, result.Stderr)
 		}
@@ -431,17 +433,14 @@ var _ = Describe("the TUI's command runner", func() {
 
 		DescribeTable("waits for every run in flight to finish",
 			func(invocation tui.Invocation) {
-				// given
+				// when / then
 				alone := start(runner, invocation)
 				awaitState(runner, alone, tui.RunRunning)
 
 				// A free slot is not enough: the run in flight still holds the config file.
 				Consistently(runner.Events()).WithTimeout(200 * time.Millisecond).ShouldNot(Receive())
 
-				// when
 				releaseAll()
-
-				// then
 				for id, result := range awaitDone(runner, blocking, alone) {
 					Expect(result.ExitCode).To(Equal(exitcode.OK), "run %d: %s", id, result.Stderr)
 				}
@@ -466,6 +465,9 @@ var _ = Describe("the TUI's command runner", func() {
 			releaseSecond := sync.OnceFunc(func() { close(second) })
 			DeferCleanup(releaseSecond)
 
+			// when / then
+			// A sequence: the run after the exclusive one must be seen held before the
+			// exclusive one is released.
 			alone := start(runner, tui.Invocation{
 				Args:      []string{"picking", "get-pick-job", "--pick-job-id", "pj-1"},
 				Exclusive: true,
@@ -476,10 +478,7 @@ var _ = Describe("the TUI's command runner", func() {
 			awaitState(runner, after, tui.RunRunning)
 			Consistently(runner.Events()).WithTimeout(200 * time.Millisecond).ShouldNot(Receive())
 
-			// when
 			releaseSecond()
-
-			// then
 			for id, result := range awaitDone(runner, alone, after) {
 				Expect(result.ExitCode).To(Equal(exitcode.OK), "run %d: %s", id, result.Stderr)
 			}

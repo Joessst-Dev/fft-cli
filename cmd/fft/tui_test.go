@@ -85,17 +85,16 @@ var _ = Describe("fft tui", func() {
 			harness.deps.StartTUI = func(context.Context, tui.Options) error {
 				return context.Canceled
 			}
+
+			// when / then
+			// Two failures in turn: each run is checked before the UI is swapped for the
+			// next one.
 			Expect(harness.run("tui")).To(Equal(exitcode.Interrupted))
 
 			harness.deps.StartTUI = func(context.Context, tui.Options) error {
 				return errors.New("the terminal went away")
 			}
-
-			// when
-			exit := harness.run("tui")
-
-			// then
-			Expect(exit).To(Equal(exitcode.General))
+			Expect(harness.run("tui")).To(Equal(exitcode.General))
 			Expect(harness.errOut()).To(ContainSubstring("the terminal went away"))
 		})
 

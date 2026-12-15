@@ -94,13 +94,13 @@ var _ = Describe("templates in the TUI", func() {
 		saveRush(runner, "prod")
 		Expect(userPath("rush")).To(BeAnExistingFile())
 
+		// when / then
+		// The render and the send of what it printed are both the subject; the render
+		// is checked before its output is sent.
 		result := render(runner, "prod", "--set", "order.consumer.email=a@b.de")
 		Expect(result.Stderr).To(BeEmpty(), "a template rendered for the project it was saved under warns about nothing")
 
-		// when
 		sent := sendWith(runner, "prod", result.Stdout)
-
-		// then
 		Expect(sent.ExitCode).To(Equal(exitcode.OK), "stderr: %s", sent.Stderr)
 
 		calls := api.recorded()
@@ -142,16 +142,15 @@ var _ = Describe("templates in the TUI", func() {
 		digest, err := template.Digest(doc)
 		Expect(err).NotTo(HaveOccurred())
 
+		// when / then
+		// A sequence: the digest renders, the file changes under it, and the same
+		// digest is then refused.
 		render(runner, "", "--if-digest", digest)
 
 		Expect(os.WriteFile(userPath("rush"),
 			[]byte(`{"schemaVersion":1,"operationId":"deleteFacility","body":{"a":1}}`), 0o600)).To(Succeed())
-
-		// when
 		id = start(runner, tui.Invocation{Args: []string{"template", "render", "rush", "--if-digest", digest}})
 		changed := awaitDone(runner, id)[id]
-
-		// then
 		Expect(changed.ExitCode).To(Equal(exitcode.Conflict))
 		Expect(changed.Stdout).To(BeEmpty())
 	})

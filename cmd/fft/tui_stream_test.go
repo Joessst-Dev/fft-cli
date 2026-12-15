@@ -140,9 +140,9 @@ var _ = Describe("the streaming writer", func() {
 	It("keeps the newest bytes past its limit, and says it dropped the rest", func() {
 		// given
 		writer := &streamWriter{to: &cappedBuffer{limit: 1 << 20}, limit: 8}
-		_, _ = writer.Write([]byte("0123456789abc"))
 
 		// when
+		_, _ = writer.Write([]byte("0123456789abc"))
 		chunk := writer.take()
 
 		// then

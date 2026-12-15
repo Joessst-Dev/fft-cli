@@ -75,14 +75,14 @@ var _ = Describe("a question a command asks in the TUI", func() {
 		// given
 		harness.setenv("FFT_YES", "true")
 
+		// when / then
+		// Each step is checked before the next: nothing may be deleted until the
+		// question is answered.
 		id := start(runner, deleteFacility)
 		question := awaitQuestion(runner, id)
 		Expect(api.recorded()).To(BeEmpty(), "the facility was deleted before anyone answered")
 
-		// when
 		runner.Answer(id, question.ID, false)
-
-		// then
 		Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
 		Expect(deletes()).To(BeEmpty())
 	})
