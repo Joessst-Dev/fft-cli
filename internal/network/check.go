@@ -1338,7 +1338,7 @@ func (n *Network) expectFromSet(exp Expectation, sel *Selector, targets Bitset, 
 	counts := reachCounts(reach, n.Len(), len(profiles))
 
 	judge := namedSetJudge{exp: exp, from: from, members: members, offline: offline,
-		reach: reach, profiles: profiles, within: withinLimits(from)}
+		reach: reach, profiles: profiles, within: withinLimits(from), missing: map[int]bool{}}
 	var out []Finding
 	targets.Each(func(i int) {
 		if finding, ok := n.namedSetFinding(&judge, i); ok {
@@ -1359,6 +1359,9 @@ type namedSetJudge struct {
 	reach    map[int][]Bitset
 	profiles []ProfileCount
 	within   string
+	// missing is shortfall's scratch set, cleared for each target: one map for
+	// the expectation rather than one per target.
+	missing map[int]bool
 }
 
 // namedSetFinding is the finding for the target at i when fewer than AtLeast
@@ -1410,7 +1413,8 @@ func (n *Network) namedSetFinding(judge *namedSetJudge, i int) (Finding, bool) {
 // few of them reach it for, the members that miss it for one of those, and
 // the fewest that reach it for any.
 func (judge *namedSetJudge) shortfall(others []int, i int) (failing []string, missing map[int]bool, least int) {
-	missing = map[int]bool{}
+	missing = judge.missing
+	clear(missing)
 	least = -1
 	for profileIndex, profileCount := range judge.profiles {
 		lacking := lackingMembers(judge.reach, others, profileIndex, i)
