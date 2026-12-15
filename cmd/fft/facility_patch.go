@@ -71,6 +71,7 @@ type facilityPatchOptions struct {
 	version  versionFlag
 }
 
+// runFacilityPatch is fft facility patch once its flags are parsed.
 func runFacilityPatch(cmd *cobra.Command, deps *Deps, opts *facilityPatchOptions, id string) error {
 	if err := opts.version.check(); err != nil {
 		return err

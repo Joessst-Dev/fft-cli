@@ -488,6 +488,8 @@ type credentialWalk struct {
 	paths []string
 }
 
+// node walks one value of the body at path, descending into objects and
+// arrays; a scalar has no key of its own to look like a credential.
 func (walk *credentialWalk) node(node any, path string) {
 	switch typed := node.(type) {
 	case map[string]any:
@@ -499,6 +501,8 @@ func (walk *credentialWalk) node(node any, path string) {
 	}
 }
 
+// object records each key of fields that looks like a credential, then walks
+// its value. Map order does not matter: credentialLikePaths sorts the paths.
 func (walk *credentialWalk) object(fields map[string]any, path string) {
 	for key, value := range fields {
 		sub := key

@@ -135,6 +135,7 @@ type networkCheckOptions struct {
 	cpuProfile   *string
 }
 
+// runNetworkCheck is fft network check once its flags are parsed.
 func runNetworkCheck(cmd *cobra.Command, deps *Deps, opts *networkCheckOptions) error {
 	if err := validateBaselineFlags(cmd, opts.baseline, opts.show, opts.failOn); err != nil {
 		return err

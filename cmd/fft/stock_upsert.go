@@ -194,12 +194,6 @@ func parseStockEntries(raw []byte, path string) ([]stockEntry, error) {
 	return entries, nil
 }
 
-// sendStockChunks sends each chunk and collects what became of every entry.
-//
-// As with the listing upsert, a chunk the *server* rejected is reported per entry
-// and the run continues; a transport failure or a cancelled context stops it,
-// because those say nothing about the entries and the next request would fail the
-// same way.
 // stockEntryKey is the platform id of an entry that updates a stock, or the
 // article of one that creates it.
 //
@@ -222,6 +216,12 @@ func stockEntryKey(doc entityDoc, id, where string) (string, error) {
 	return article, nil
 }
 
+// sendStockChunks sends each chunk and collects what became of every entry.
+//
+// As with the listing upsert, a chunk the *server* rejected is reported per entry
+// and the run continues; a transport failure or a cancelled context stops it,
+// because those say nothing about the entries and the next request would fail the
+// same way.
 func sendStockChunks(ctx context.Context, deps *Deps, apiClient *client.Client, chunks [][]stockEntry) ([]bulkResult, error) {
 	var results []bulkResult
 

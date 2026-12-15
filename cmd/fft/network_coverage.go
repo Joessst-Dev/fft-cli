@@ -108,6 +108,7 @@ type networkCoverageOptions struct {
 	missing      bool
 }
 
+// runNetworkCoverage is fft network coverage once its flags are parsed.
 func runNetworkCoverage(cmd *cobra.Command, deps *Deps, opts *networkCoverageOptions) error {
 	query, err := coverageQuery(cmd, opts)
 	if err != nil {

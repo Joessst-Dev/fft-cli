@@ -101,6 +101,7 @@ type networkDiffOptions struct {
 	from       []string
 }
 
+// runNetworkDiff is fft network diff once its flags are parsed.
 func runNetworkDiff(cmd *cobra.Command, deps *Deps, opts *networkDiffOptions) error {
 	if err := requireFlag(cmd, "base"); err != nil {
 		return err

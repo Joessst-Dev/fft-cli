@@ -167,6 +167,7 @@ type networkReportOptions struct {
 	cpuProfile    *string
 }
 
+// runNetworkReport is fft network report once its flags are parsed.
 func runNetworkReport(cmd *cobra.Command, deps *Deps, opts *networkReportOptions) error {
 	// Both want stdout, for different things: the page, or the data the
 	// page draws. Silently picking one hands an agent markup where it
@@ -220,7 +221,7 @@ func runNetworkReport(cmd *cobra.Command, deps *Deps, opts *networkReportOptions
 	describeExplained(deps, view, len(page), len(opts.explain) > 0)
 	describeSkipped(deps, view.Skipped)
 
-	return writeReport(deps, opts, path, page, view)
+	return writeReport(deps, opts.out, path, page, view)
 }
 
 // reportView is the view the page draws: the config file followed, and the
@@ -262,28 +263,28 @@ func reportView(cmd *cobra.Command, deps *Deps, graph *network.Network, opts *ne
 }
 
 // writeReport puts the page where --out says, and says where it went.
-func writeReport(deps *Deps, opts *networkReportOptions, path string, page []byte, view network.View) error {
-	if opts.out == "-" {
+func writeReport(deps *Deps, out, path string, page []byte, view network.View) error {
+	if out == "-" {
 		_, err := deps.Printer.Out().Write(page)
 		return err
 	}
-	if opts.out == "" {
-		opts.out = reportPathFor(path)
+	if out == "" {
+		out = reportPathFor(path)
 	}
-	if repo := enclosingRepo(opts.out); repo != "" {
+	if repo := enclosingRepo(out); repo != "" {
 		deps.Printer.Warnf("%s is inside the repository at %s. The report holds the tenant's network; "+
-			"keep it out of version control.", opts.out, repo)
+			"keep it out of version control.", out, repo)
 	}
 	// Owner-only, as the snapshot it was drawn from.
-	if err := atomicfile.Write(opts.out, page); err != nil {
-		return fmt.Errorf("write %s: %w", opts.out, err)
+	if err := atomicfile.Write(out, page); err != nil {
+		return fmt.Errorf("write %s: %w", out, err)
 	}
 
 	// Said in every format: under -o json stdout is the data, and this is
 	// the only place the page's path is told.
-	deps.Printer.Notef("Report written to %s; open it in a browser.", opts.out)
+	deps.Printer.Notef("Report written to %s; open it in a browser.", out)
 	if deps.Printer.Format() == output.Table {
-		_, err := fmt.Fprintln(deps.Printer.Out(), opts.out)
+		_, err := fmt.Fprintln(deps.Printer.Out(), out)
 		return err
 	}
 	raw, err := json.Marshal(view)

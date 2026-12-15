@@ -362,7 +362,7 @@ func maskedEnv(env []config.EnvVar) func(string) (string, bool) {
 }
 
 // forRun returns the Deps one concurrent run of the command tree should use,
-// reading its standard input from in, inside the session that session describes.
+// reading its standard input from in, inside the session described by session.
 //
 // Every field is accounted for, in one of three groups. What is shared is safe to
 // share: stores that serialise their own access, pure functions, and seams a spec
