@@ -379,12 +379,15 @@ var _ = Describe("a view's neighbourhoods", func() {
 		fixture := europe()
 		graph := network.New(&fixture.s)
 		config := network.DefaultConfig()
-		report := graph.Check(config)
 		all := []int{}
 		for i := range graph.Len() {
 			all = append(all, i)
 		}
-		reached := viewSpecReachedCounts(graph, report)
+		// The reference runs on a network of its own: View must be the first call
+		// on its graph, so a cold cache stays cold for the concurrent path.
+		reference := network.New(&fixture.s)
+		report := reference.Check(config)
+		reached := viewSpecReachCountsByFacility(reference, report)
 
 		// when
 		view := graph.View(config, network.ViewOptions{Facilities: all, MaxFacilities: graph.Len()})
@@ -422,12 +425,15 @@ var _ = Describe("a view's neighbourhoods", func() {
 
 		graph := network.New(&fixture.s)
 		config := network.DefaultConfig()
-		report := graph.Check(config)
 		all := []int{}
 		for i := range graph.Len() {
 			all = append(all, i)
 		}
-		reached := viewSpecReachedTallies(graph, report)
+		// The reference runs on a network of its own: View must be the first call
+		// on its graph, so a cold cache stays cold for the concurrent path.
+		reference := network.New(&fixture.s)
+		report := reference.Check(config)
+		reached := viewSpecReachedTallies(reference, report)
 
 		// when
 		view := graph.View(config, network.ViewOptions{Facilities: all, MaxFacilities: graph.Len()})
@@ -568,18 +574,20 @@ var _ = Describe("a rendered report", func() {
 		// then fall back to the browser's white: a white frame past the report's
 		// column, glaring in dark mode. The style has no browser here, so this holds
 		// its shape: every colour the page uses is set on :root.
-		style := regexp.MustCompile(`(?s)<style>(.*?)</style>`).FindStringSubmatch(render(europe().view()))[1]
+		view := europe().view()
+
+		// when
+		page := render(view)
+
+		// then
+		style := regexp.MustCompile(`(?s)<style>(.*?)</style>`).FindStringSubmatch(page)[1]
 		defined := map[string]bool{}
 		for _, block := range regexp.MustCompile(`(?s):root\s*\{([^}]*)\}`).FindAllStringSubmatch(style, -1) {
 			for _, match := range regexp.MustCompile(`(--[\w-]+)\s*:`).FindAllStringSubmatch(block[1], -1) {
 				defined[match[1]] = true
 			}
 		}
-
-		// when
 		used := regexp.MustCompile(`var\((--[\w-]+)\)`).FindAllStringSubmatch(style, -1)
-
-		// then
 		Expect(used).NotTo(BeEmpty())
 		for _, property := range used {
 			Expect(defined).To(HaveKey(property[1]), "%s is used but not set on :root", property[1])
@@ -722,15 +730,15 @@ var _ = Describe("a view's header", func() {
 		// given
 		fixture := europe()
 		fixture.s.CreatedAt = time.Date(2026, 1, 15, 8, 14, 0, 0, time.UTC)
-		raw, err := json.Marshal(fixture.view())
-		Expect(err).NotTo(HaveOccurred())
 
 		// when
+		raw, err := json.Marshal(fixture.view())
+
+		// then
+		Expect(err).NotTo(HaveOccurred())
 		// Any time in the view but the snapshot's own would make two reports of
 		// one snapshot differ, and a diff of them noise.
 		stamps := regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[^"]*`).FindAllString(string(raw), -1)
-
-		// then
 		Expect(stamps).To(ConsistOf("2026-01-15T08:14:00Z"))
 	})
 })
@@ -1163,10 +1171,10 @@ func viewSpecReachCounts(rows []network.ReachRow) map[viewPerfSpecKey]int {
 	return counts
 }
 
-// viewSpecReachedCounts is viewSpecReachCounts for every facility, by its
+// viewSpecReachCountsByFacility is viewSpecReachCounts for every facility, by its
 // index, and every kind of order the check counted, by the profile's index:
 // reach's answer, taken before the view is drawn.
-func viewSpecReachedCounts(graph *network.Network, report network.Report) [][]map[viewPerfSpecKey]int {
+func viewSpecReachCountsByFacility(graph *network.Network, report network.Report) [][]map[viewPerfSpecKey]int {
 	reached := make([][]map[viewPerfSpecKey]int, graph.Len())
 	for i := range graph.Len() {
 		for _, counted := range report.Profiles {

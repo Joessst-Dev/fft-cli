@@ -274,26 +274,32 @@ var _ = Describe("the config file", func() {
 	})
 
 	It("reports a suppression whose date has passed, and keeps it out of the settings", func() {
-		// when
+		// given
 		loaded, err := parse(strings.Replace(exampleConfig, "2027-01-15", "2026-11-26", 1))
-
-		// then
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(loaded.Expired(today)).To(ConsistOf(network.Problem{Line: 29, Path: "suppress[0].until",
+		// when
+		expired := loaded.Expired(today)
+		settings := loaded.Settings(today)
+
+		// then
+		Expect(expired).To(ConsistOf(network.Problem{Line: 29, Path: "suppress[0].until",
 			Message: "expired on 2026-11-26: renew it with a reason that still holds, or remove it"}))
-		Expect(loaded.Settings(today).Suppress).To(BeEmpty())
+		Expect(settings.Suppress).To(BeEmpty())
 	})
 
 	It("keeps a suppression in force through the day it names", func() {
-		// when
+		// given
 		loaded, err := parse(strings.Replace(exampleConfig, "2027-01-15", "2026-11-27", 1))
-
-		// then
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(loaded.Expired(today)).To(BeEmpty())
-		Expect(loaded.Settings(today).Suppress).To(HaveLen(1))
+		// when
+		expired := loaded.Expired(today)
+		settings := loaded.Settings(today)
+
+		// then
+		Expect(expired).To(BeEmpty())
+		Expect(settings.Suppress).To(HaveLen(1))
 	})
 
 	It("keeps a suppression in force through its last day for a caller west of UTC", func() {

@@ -66,8 +66,10 @@ var _ = Describe("why a view's cells miss a store", func() {
 		fixture := unreached()
 		graph := network.New(&fixture.s)
 		config := network.DefaultConfig()
-		report := graph.Check(config)
-		reach := reachSays(graph, report, "BER-11", 0)
+		// The reference runs on a network of its own: View must be the first call
+		// on its graph, so a cold cache stays cold for the concurrent path.
+		reference := network.New(&fixture.s)
+		reach := reachSays(reference, reference.Check(config), "BER-11", 0)
 		Expect(reach).To(Equal(map[string][]string{"HUB-02": {"excluded: FACILITY NOT lists it"}}))
 
 		// when
@@ -176,12 +178,12 @@ var _ = Describe("why a view's cells miss a store", func() {
 			ReachableFrom: &network.ExpectFrom{Facilities: []string{"BER-11"}, AtLeast: 1}}}
 		neighbourhood := network.New(&fixture.s).View(config, network.ViewOptions{}).Neighbourhoods["BER-11"]
 		by := neighbourhood.Missed["expect:just-ber-11"]
+		// The struct already looks right; omitempty on the wire is what dropped it,
+		// and report.js reads the wire.
 		Expect(by.Itself).To(BeTrue())
 		withNilLine := network.MissedBy{Bundled: []*network.MissedLines{nil}}
 
 		// when
-		// The struct already looks right; omitempty on the wire is what dropped it,
-		// and report.js reads the wire.
 		raw, err := json.Marshal(by)
 		bundled, bundledErr := json.Marshal(withNilLine)
 

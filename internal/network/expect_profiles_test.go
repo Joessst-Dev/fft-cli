@@ -113,16 +113,20 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 		)
 
 		It("combines the entries of an expectation with OR, and matches everything without any", func() {
-			// when
+			// given
 			loaded, err := parse(oneDay("    profiles:\n      - {orderType: online}\n      - {channel: web}\n"))
+			Expect(err).NotTo(HaveOccurred())
+			profiles := loaded.Expect[0].Profiles
+			Expect(profiles).To(HaveLen(2))
+
+			// when
+			byOrderType := profiles[0].Matches(restock)
+			byChannel := profiles[1].Matches(restock)
 
 			// then
-			Expect(err).NotTo(HaveOccurred())
-
 			// restock is not online, but it carries channel=web.
-			Expect(loaded.Expect[0].Profiles).To(HaveLen(2))
-			Expect(loaded.Expect[0].Profiles[0].Matches(restock)).To(BeFalse())
-			Expect(loaded.Expect[0].Profiles[1].Matches(restock)).To(BeTrue())
+			Expect(byOrderType).To(BeFalse())
+			Expect(byChannel).To(BeTrue())
 		})
 	})
 

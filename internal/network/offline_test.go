@@ -278,13 +278,15 @@ var _ = Describe("suppressing by selector", func() {
 	})
 
 	It("is reported as expired by validate, like one for a single facility", func() {
-		// when
+		// given
 		loaded, err := parse(withUntil("2026-11-01"))
-
-		// then
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(loaded.Expired(today)).To(HaveLen(1))
+		// when
+		expired := loaded.Expired(today)
+
+		// then
+		Expect(expired).To(HaveLen(1))
 	})
 
 	It("is reported, given a snapshot, when it selects no facility", func() {

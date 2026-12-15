@@ -331,13 +331,15 @@ var _ = Describe("Network.MeasureCoverage", func() {
 	It("makes a row's key out of its source, group and profile", func() {
 		// given
 		row := network.CoverageRow{Source: "HUB-01", Group: "DE", Profile: "orderType=restock", Reached: 3}
+		unreached := network.CoverageRow{Source: "HUB-01", Group: "DE", Profile: "orderType=restock"}
 
 		// when
 		key := row.Key()
+		unreachedKey := unreached.Key()
 
 		// then
 		Expect(key).To(Equal("HUB-01\x00DE\x00orderType=restock"))
-		Expect(network.CoverageRow{Source: "HUB-01", Group: "DE", Profile: "orderType=restock"}.Key()).To(Equal(key))
+		Expect(unreachedKey).To(Equal(key))
 	})
 
 	DescribeTable("refuses a query it cannot run",
