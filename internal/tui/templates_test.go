@@ -167,9 +167,11 @@ var _ = Describe("the Templates screen", func() {
 		It("is read again with ctrl+r", func() {
 			// given
 			driver.showTemplates(oneTemplate)
+
+			// when
 			driver.press("ctrl+r")
 
-			// when / then
+			// then
 			driver.lookup("template", "list")
 		})
 
@@ -485,12 +487,12 @@ var _ = Describe("the Templates screen", func() {
 			driver.openTemplate(doc)
 
 			const width, height = 40, 24
-			view := ansi.Strip(driver.m.templates.view(width, height))
 
 			// when
-			rows := strings.Split(view, "\n")
+			view := ansi.Strip(driver.m.templates.view(width, height))
 
 			// then
+			rows := strings.Split(view, "\n")
 			Expect(len(rows)).To(BeNumerically("<=", height), view)
 			for _, row := range rows {
 				Expect(ansi.StringWidth(row)).To(BeNumerically("<=", width), row)
@@ -1125,12 +1127,14 @@ var _ = Describe("the Templates screen", func() {
 				driver.press("enter")
 				driver.finish(ok(docFor("addPickJob")), "template", "show", "--", "-y")
 			}
-			driver.press(key)
 			if key == "R" {
 				flags = pinned(docFor("addPickJob"), flags...)
 			}
 
-			// when / then
+			// when
+			driver.press(key)
+
+			// then
 			driver.lookup(append(flags, "--", "-y")...)
 		},
 		Entry("show", "enter", "template", "show"),
@@ -1163,9 +1167,11 @@ var _ = Describe("the Templates screen", func() {
 		It("names the project scope for a project template", func() {
 			// given
 			driver.showTemplates(strings.Replace(oneTemplate, `"scope":"user"`, `"scope":"project"`, 1))
+
+			// when
 			driver.press("x")
 
-			// when / then
+			// then
 			driver.lookup("template", "remove", "rush", "--local")
 		})
 
@@ -1316,18 +1322,20 @@ var _ = Describe("saving a request as a template", func() {
 			driver.press("3")
 
 			saveAs("rush")
+
+			// when
 			driver.finish(ok(`{}`), "template", "save", "rush", "--operation", "addPickJob", "--file", "-")
 			driver.press("5")
 
-			// when / then
+			// then
 			driver.lookup("template", "list")
 		})
 
 		It("puts a name that starts with a dash after the flags, where fft refuses it as a name", func() {
-			// given
+			// when
 			saveAs("-rush")
 
-			// when / then
+			// then
 			driver.lookup("template", "save", "--operation", "addPickJob", "--file", "-", "--", "-rush")
 		})
 

@@ -126,6 +126,7 @@ var _ = Describe("the streaming writer", func() {
 
 		// when
 		chunk := writer.take()
+		next := writer.take()
 
 		// then
 		Expect(chunk).NotTo(BeNil())
@@ -133,7 +134,7 @@ var _ = Describe("the streaming writer", func() {
 		Expect(string(chunk.Bytes)).To(Equal("onetwo"))
 		Expect(chunk.Dropped).To(BeFalse())
 
-		Expect(writer.take()).To(BeNil(), "nothing has been written since")
+		Expect(next).To(BeNil(), "nothing has been written since")
 	})
 
 	It("keeps the newest bytes past its limit, and says it dropped the rest", func() {

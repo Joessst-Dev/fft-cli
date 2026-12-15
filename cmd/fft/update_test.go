@@ -40,7 +40,7 @@ type github struct {
 	requests atomic.Int64
 }
 
-// releases replaces api.github.com, and makes the command tree a v1.2.1
+// fakeGitHub replaces api.github.com, and makes the command tree a v1.2.1
 // release build with a terminal to print to — the two conditions without which
 // the notice is suppressed and there would be nothing to test.
 func (c *cli) fakeGitHub(handler http.HandlerFunc) *github {

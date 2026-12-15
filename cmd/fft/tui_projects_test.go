@@ -54,10 +54,10 @@ var _ = Describe("the commands behind the TUI's Projects screen", func() {
 	}
 
 	It("adds a project from the form's stdin, and says whether it became the active one", func() {
-		// when
+		// when / then
+		// Each add is checked before the next: the keychain must hold the first
+		// project's secrets alone, and only the first add becomes the active one.
 		doc := succeeds(add("qa"))
-
-		// then
 		Expect(doc).To(HaveKeyWithValue("name", "qa"))
 		Expect(doc).To(HaveKeyWithValue("active", true))
 		Expect(harness.secrets.Snapshot()).To(Equal(map[string]string{

@@ -694,14 +694,15 @@ var _ = Describe("fft skill status", func() {
 	It("quotes a --dir that a shell would split", func() {
 		// given
 		spaced := filepath.Join(root, "my skills")
+		pasted := pastePath(spaced)
 
 		// when
 		exit := harness.run("skill", "status", "--dir", spaced)
 
 		// then
 		Expect(exit).To(Equal(exitcode.OK))
-		Expect(harness.errOut()).To(ContainSubstring("run fft skill install --dir " + pastePath(spaced)))
-		Expect(pastePath(spaced)).NotTo(Equal(spaced))
+		Expect(harness.errOut()).To(ContainSubstring("run fft skill install --dir " + pasted))
+		Expect(pasted).NotTo(Equal(spaced))
 	})
 
 	// cmd.exe has no single quotes, and PowerShell reads a backslash inside double

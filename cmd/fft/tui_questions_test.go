@@ -102,9 +102,8 @@ var _ = Describe("a question a command asks in the TUI", func() {
 		id := start(runner, deleteFacility)
 		question := awaitQuestion(runner, id)
 
-		runner.Answer(id, question.ID, false)
-
 		// when
+		runner.Answer(id, question.ID, false)
 		result := awaitDone(runner, id)[id]
 
 		// then
@@ -135,10 +134,9 @@ var _ = Describe("a question a command asks in the TUI", func() {
 		id := start(runner, deleteFacility)
 		question := awaitQuestion(runner, id)
 
+		// when
 		runner.Cancel(id)
 		runner.Answer(id, question.ID, true)
-
-		// when
 		result := awaitDone(runner, id)[id]
 
 		// then

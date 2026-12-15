@@ -312,10 +312,10 @@ var _ = Describe("the TUI's command runner", func() {
 
 		switching := start(runner, tui.Invocation{Args: []string{"project", "use", "other"}})
 		awaitState(runner, switching, tui.RunRunning)
-		runner.Cancel(switching)
-		releaseAll()
 
 		// when
+		runner.Cancel(switching)
+		releaseAll()
 		results := awaitDone(runner, blocking, switching)
 
 		// then
@@ -520,12 +520,10 @@ var _ = Describe("the TUI's command runner", func() {
 		})
 
 		It("sends a queued run to the project selected when it was started, not when its turn came", func() {
-			// given
+			// when
 			queued := start(runner, tui.Invocation{Args: []string{"picking", "get-pick-job", "--pick-job-id", "QUEUED"}})
 			runner.SetProject("other")
 			releaseAll()
-
-			// when
 			results := awaitDone(runner, append(held, queued)...)
 
 			// then
@@ -535,17 +533,16 @@ var _ = Describe("the TUI's command runner", func() {
 		})
 
 		It("runs the commands that must run alone in the order they were started", func() {
-			// given
+			// when
 			var switches []tui.RunID
 			for _, name := range []string{"other", "prod", "other", "prod", "other", "prod", "other"} {
 				switches = append(switches, start(runner, tui.Invocation{Args: []string{"project", "use", name}}))
 			}
 			releaseAll()
 
+			// then
 			var ran []tui.RunID
 			finished := map[tui.RunID]bool{}
-
-			// when
 			for len(finished) < len(held)+len(switches) {
 				var event tui.RunEvent
 				Eventually(runner.Events()).WithTimeout(runTimeout).Should(Receive(&event))
@@ -558,8 +555,6 @@ var _ = Describe("the TUI's command runner", func() {
 					finished[event.ID] = true
 				}
 			}
-
-			// then
 			Expect(ran).To(Equal(switches))
 			Expect(harness.activeProject()).To(Equal("other"), "the last switch did not win")
 		})
@@ -569,10 +564,10 @@ var _ = Describe("the TUI's command runner", func() {
 			first := start(runner, tui.Invocation{Args: []string{"project", "use", "prod"}})
 			second := start(runner, tui.Invocation{Args: []string{"version"}, Exclusive: true})
 			third := start(runner, tui.Invocation{Args: []string{"project", "use", "other"}})
-			runner.Cancel(first)
-			releaseAll()
 
 			// when
+			runner.Cancel(first)
+			releaseAll()
 			results := awaitDone(runner, append(held, first, second, third)...)
 
 			// then

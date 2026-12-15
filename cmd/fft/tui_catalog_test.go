@@ -298,13 +298,14 @@ var _ = Describe("the TUI's catalog of operations", func() {
 
 				global := make(map[string]bool)
 				root.PersistentFlags().VisitAll(func(flag *pflag.Flag) { global[flag.Name] = true })
+				senderForm := describeCommand(sender, operation, global)
 
 				// when
 				form, found := formFor(id, path)
 
 				// then
 				Expect(found).To(BeTrue(), "a request sent as %q would reopen in the form of %v", command, ops[id].Command.Path)
-				Expect(form).To(Equal(describeCommand(sender, operation, global)))
+				Expect(form).To(Equal(senderForm))
 			},
 			entries,
 		)

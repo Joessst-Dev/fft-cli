@@ -253,12 +253,11 @@ var _ = Describe("a TUI session pointed at the emulator", func() {
 		id := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
 		Eventually(arrived).WithTimeout(runTimeout).Should(Receive())
 
+		// when
 		// The switch lands while the request is in flight. The user confirmed this run
 		// against the project that was on screen when they started it.
 		runner.SetEmulator(base)
 		close(release)
-
-		// when
 		result := awaitDone(runner, id)[id]
 
 		// then
@@ -279,18 +278,25 @@ var _ = Describe("a run the TUI is streaming", func() {
 			<-release
 			listFacilities(w, r)
 		})
-		DeferCleanup(func() {
+		letGo := func() {
 			select {
 			case <-release:
 			default:
 				close(release)
 			}
-		})
+		}
+		DeferCleanup(letGo)
 
 		runner := harness.newRunner()
 		// A streaming run that does not end until it is let go, standing in for the
 		// emulator: `fft emulator` is a component, and a spec has none installed.
 		held := start(runner, tui.Invocation{Args: []string{"facility", "list"}, Stream: true})
+		// Registered after the runner's own cleanup, so it runs first: the held run
+		// is let go and has ended before the runner shuts down.
+		DeferCleanup(func() {
+			letGo()
+			awaitDone(runner, held)
+		})
 		Eventually(arrived).WithTimeout(runTimeout).Should(Receive())
 
 		// when
@@ -303,9 +309,6 @@ var _ = Describe("a run the TUI is streaming", func() {
 		// then
 		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 		Expect(harness.activeProject()).To(Equal("other"))
-
-		close(release)
-		awaitDone(runner, held)
 	})
 
 	It("hides a tenant variable from a component whatever case the shell spelled it in", func() {

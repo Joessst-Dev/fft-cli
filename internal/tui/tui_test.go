@@ -313,10 +313,10 @@ var _ = Describe("the UI", func() {
 		})
 
 		It("takes u as well as enter", func() {
-			// given
+			// when
 			driver.press("u")
 
-			// when / then
+			// then
 			driver.lookup("project", "use", "prod")
 		})
 
@@ -630,9 +630,10 @@ var _ = Describe("the UI", func() {
 			driver.typeText("prod")
 			driver.press("enter")
 
-			// when / then
+			// when
 			driver.finish(ok(""), "project", "remove", "prod", "--yes")
 
+			// then
 			Expect(driver.r.projects).To(Equal([]string{""}))
 			driver.lookup("auth", "status")
 		})
@@ -710,10 +711,11 @@ var _ = Describe("the UI", func() {
 		It("sends the secrets on stdin and nowhere else", func() {
 			// given
 			fill()
-			driver.press("ctrl+s")
+			// Runs 1 and 2 are the screen's own reads, project list and auth status.
+			id := RunID(3)
 
 			// when
-			id := RunID(3)
+			driver.press("ctrl+s")
 
 			// then
 			Expect(driver.r.args(id)).To(Equal([]string{
@@ -867,9 +869,10 @@ var _ = Describe("the UI", func() {
 			fill()
 			driver.press("ctrl+s")
 
-			// when / then
+			// when
 			driver.finishID(3, ok(`{"name":"qa","active":true}`))
 
+			// then
 			Expect(driver.r.projects).To(Equal([]string{"qa"}))
 			driver.lookup("auth", "whoami")
 		})
@@ -951,10 +954,10 @@ var _ = Describe("the UI", func() {
 		)
 
 		It("still refreshes the token, which is not a config change", func() {
-			// given
+			// when
 			driver.press("R")
 
-			// when / then
+			// then
 			driver.lookup("auth", "refresh")
 		})
 

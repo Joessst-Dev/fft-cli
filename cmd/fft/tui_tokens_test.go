@@ -299,6 +299,9 @@ var _ = Describe("the TUI session's tokens", func() {
 				first := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
 				Eventually(building).WithTimeout(runTimeout).Should(Receive())
 
+				// when / then
+				// Each step is checked before the next: the switch and the second run must
+				// both end while the first run's build still waits.
 				switched := make(chan tui.RunID)
 				go func() {
 					defer GinkgoRecover()
@@ -311,10 +314,7 @@ var _ = Describe("the TUI session's tokens", func() {
 				Eventually(switched).WithTimeout(runTimeout).Should(Receive(&second))
 				Expect(awaitDone(runner, second)[second].ExitCode).To(Equal(exitcode.OK))
 
-				// when
 				release()
-
-				// then
 				Expect(awaitDone(runner, first)[first].ExitCode).To(Equal(exitcode.OK))
 			})
 

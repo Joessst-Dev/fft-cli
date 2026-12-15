@@ -231,13 +231,15 @@ var _ = Describe("templates in the TUI", func() {
 		// given
 		runner := harness.newRunner()
 		saveRush(runner, "")
-
-		// when / then
 		id := start(runner, tui.Invocation{Args: []string{"template", "remove", "rush"}})
 		question := awaitQuestion(runner, id)
-		runner.Answer(id, question.ID, false)
 
-		Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.Usage))
+		// when
+		runner.Answer(id, question.ID, false)
+		result := awaitDone(runner, id)[id]
+
+		// then
+		Expect(result.ExitCode).To(Equal(exitcode.Usage))
 		Expect(userPath("rush")).To(BeAnExistingFile())
 	})
 })

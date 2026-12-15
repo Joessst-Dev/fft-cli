@@ -347,16 +347,19 @@ var _ = Describe("the key legend", func() {
 	It("draws its keys in the hint's colour, which follows the terminal's background", func() {
 		// given
 		coloured := newHarness(Options{Color: true})
+		darkKey := newHintStyles(true, true).key.Render("?")
+
+		// when
+		// The background is answered first, as a terminal answers it at start-up;
+		// the rest only puts the legend on the screen.
 		coloured.send(tea.BackgroundColorMsg{Color: color.White})
 		coloured.loaded(twoProjects, validToken)
 		coloured.send(tea.WindowSizeMsg{Width: 120, Height: 60})
 		coloured.press("?")
 
-		// when
-		light := coloured.m.st.hint.key.Render("?")
-
 		// then
-		Expect(light).NotTo(Equal(newHintStyles(true, true).key.Render("?")))
+		light := coloured.m.st.hint.key.Render("?")
+		Expect(light).NotTo(Equal(darkKey))
 		Expect(coloured.m.View().Content).To(MatchRegexp(`(?m)^  ` + regexp.QuoteMeta(light) + ` +open or close this legend$`))
 	})
 

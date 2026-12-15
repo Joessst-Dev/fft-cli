@@ -678,10 +678,12 @@ var _ = Describe("fft template", func() {
 			})
 
 			It("is the digest of show -o json's document, decoded again", func() {
+				// given
+				pinned := digest()
+
 				// when
 				exit := harness.run("template", "show", "rush", "-o", "json")
 				decoded, err := template.Decode([]byte(harness.out()))
-				pinned := digest()
 
 				// then
 				Expect(exit).To(Equal(exitcode.OK))
@@ -899,17 +901,14 @@ var _ = Describe("fft template", func() {
 				// given
 				Expect(resolved()).To(HaveKeyWithValue("scope", "user"))
 
-				// when
-				exit := save("rush", "--local", "--file", "-")
+				// when / then
+				// The save, then the show that has to see it. The shadowing warning is
+				// show's stderr, not save's: the read is what warns.
+				Expect(save("rush", "--local", "--file", "-")).To(Equal(exitcode.OK))
 				now := resolved()
-				// show's stderr, not save's: the read is what warns about the shadowing.
-				shown := harness.errOut()
-
-				// then
-				Expect(exit).To(Equal(exitcode.OK))
 				Expect(now).To(HaveKeyWithValue("scope", "project"))
 				Expect(now["path"]).To(HaveSuffix(filepath.Join(".fft", "templates", "rush.json")))
-				Expect(shown).To(ContainSubstring("shadows a user template"))
+				Expect(harness.errOut()).To(ContainSubstring("shadows a user template"))
 			})
 
 			It("keeps the digest a render pins to: the extra key is not part of the template", func() {

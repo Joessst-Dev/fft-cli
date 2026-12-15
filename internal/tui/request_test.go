@@ -381,9 +381,10 @@ var _ = Describe("the Request screen", func() {
 			// given
 			startedBefore := len(driver.r.started)
 
-			// when / then
+			// when
 			driver.press("s")
 
+			// then
 			Expect(driver.r.started).To(HaveLen(startedBefore))
 			view := driver.view()
 			Expect(view).To(ContainSubstring("Send Unlock an order to staging?"))
@@ -538,9 +539,10 @@ var _ = Describe("the Request screen", func() {
 			// given
 			driver.press("2")
 
-			// when / then
+			// when
 			driver.ask(run, "Delete facility Berlin Mitte (BER-01)? This cannot be undone.", "delete")
 
+			// then
 			Expect(driver.m.owner()).To(Equal(ownerQuestion))
 			view := driver.view()
 			Expect(view).To(ContainSubstring("Delete facility Berlin Mitte (BER-01)? This cannot be undone."))
@@ -753,9 +755,10 @@ var _ = Describe("the Request screen", func() {
 		})
 
 		It("is edited in the user's editor, on a private file seeded with the sample", func() {
-			// when / then
+			// when
 			driver.press("e")
 
+			// then
 			cmd := driver.editor.cmds[0]
 			Expect(cmd.Args[:2]).To(Equal([]string{"fake-editor", "--wait"}))
 			path := driver.editor.path()
@@ -1048,8 +1051,11 @@ var _ = DescribeTable("splitting name=value pairs",
 
 var _ = DescribeTable("splitting an editor setting into words",
 	func(value string, backslashes bool, want []string) {
-		// when / then
-		Expect(splitCommand(value, backslashes)).To(Equal(want))
+		// when
+		words, err := splitCommand(value, backslashes)
+
+		// then
+		Expect(words, err).To(Equal(want))
 	},
 	Entry("a program", "vim", true, []string{"vim"}),
 	Entry("a program and its flags", "code --wait  -n", true, []string{"code", "--wait", "-n"}),

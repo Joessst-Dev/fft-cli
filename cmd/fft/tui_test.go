@@ -72,11 +72,10 @@ var _ = Describe("fft tui", func() {
 		})
 
 		It("gives the UI a runner that is shut down once the UI returns", func() {
-			// when
-			exit := harness.run("tui")
-
-			// then
-			Expect(exit).To(Equal(exitcode.OK))
+			// when / then
+			// Each step is checked before the next: the runner is there to try only
+			// once the UI has run and returned.
+			Expect(harness.run("tui")).To(Equal(exitcode.OK))
 			_, err := started[0].Runner.Start(tui.Invocation{Args: []string{"version"}})
 			Expect(err).To(MatchError(errRunnerClosed))
 		})
