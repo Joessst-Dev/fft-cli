@@ -24,8 +24,10 @@ linters:
 
   settings:
     # The go-conventions house rules: a function that reaches 80 lines does too
-    # much, and nesting stops at two levels. Specs are exempt from funlen only:
-    # an It is a sentence of setup and assertions, not a step of control flow.
+    # much, and nesting stops at two levels. Specs are exempt from funlen only,
+    # and the exemption reaches little: an It inside var _ = Describe(...) is in
+    # no function, so funlen never measures it, and what it frees is a named
+    # spec helper or Test function that holds a long table of fixtures.
     funlen:
       lines: 80
       statements: -1
