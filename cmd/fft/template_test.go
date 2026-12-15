@@ -678,12 +678,12 @@ var _ = Describe("fft template", func() {
 			})
 
 			It("is the digest of show -o json's document, decoded again", func() {
-				// given
-				pinned := digest()
-
 				// when
+				// The JSON show runs first and the table show after it, on one store,
+				// so a JSON show that rewrote the template would change the digest.
 				exit := harness.run("template", "show", "rush", "-o", "json")
 				decoded, err := template.Decode([]byte(harness.out()))
+				pinned := digest()
 
 				// then
 				Expect(exit).To(Equal(exitcode.OK))
