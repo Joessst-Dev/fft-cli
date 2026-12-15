@@ -12,9 +12,9 @@ import (
 	"github.com/Joessst-Dev/fft-cli/internal/output"
 )
 
-// printer builds a Printer over two buffers — which is what every command's
+// newPrinter builds a Printer over two buffers — which is what every command's
 // streams are under test — and hands back the two it wrote to.
-func printer(format output.Format, colour bool) (*output.Printer, *bytes.Buffer, *bytes.Buffer) {
+func newPrinter(format output.Format, colour bool) (*output.Printer, *bytes.Buffer, *bytes.Buffer) {
 	var out, errOut bytes.Buffer
 	return output.New(&out, &errOut, format, colour), &out, &errOut
 }
@@ -58,7 +58,7 @@ var _ = Describe("Printer", func() {
 	Describe("the stdout/stderr contract", func() {
 		It("keeps notices off stdout, so a pipe into jq is never contaminated", func() {
 			// given
-			printer, out, errOut := printer(output.JSON, false)
+			printer, out, errOut := newPrinter(output.JSON, false)
 
 			// when
 			printer.Notef("Total: %d", 2133)
@@ -77,7 +77,7 @@ var _ = Describe("Printer", func() {
 
 		It("marks a warning as one, and leaves a notice unadorned", func() {
 			// given
-			printer, _, errOut := printer(output.Table, false)
+			printer, _, errOut := newPrinter(output.Table, false)
 
 			// when
 			printer.Notef("Now using project %q.", "prod")
@@ -91,7 +91,7 @@ var _ = Describe("Printer", func() {
 	Describe("Render", func() {
 		It("renders a table for a human", func() {
 			// given
-			printer, out, _ := printer(output.Table, false)
+			printer, out, _ := newPrinter(output.Table, false)
 
 			// when
 			renderErr := printer.Render(rows, nil)
@@ -103,7 +103,7 @@ var _ = Describe("Printer", func() {
 
 		It("renders the data, not the table, as JSON", func() {
 			// given
-			printer, out, _ := printer(output.JSON, false)
+			printer, out, _ := newPrinter(output.JSON, false)
 
 			// when
 			renderErr := printer.Render(rows, map[string]int{"version": 41})
@@ -115,7 +115,7 @@ var _ = Describe("Printer", func() {
 
 		It("renders the data as YAML", func() {
 			// given
-			printer, out, _ := printer(output.YAML, false)
+			printer, out, _ := newPrinter(output.YAML, false)
 
 			// when
 			renderErr := printer.Render(rows, map[string]int{"version": 41})
@@ -133,7 +133,7 @@ var _ = Describe("Printer", func() {
 
 		It("prints every field the API sent, including the ones fft has no model for", func() {
 			// given
-			printer, out, _ := printer(output.JSON, false)
+			printer, out, _ := newPrinter(output.JSON, false)
 
 			// when
 			renderRawErr := printer.RenderRaw(rows, raw)
@@ -147,7 +147,7 @@ var _ = Describe("Printer", func() {
 
 		It("does not round a number through float64 on its way to the pipe", func() {
 			// given
-			printer, out, _ := printer(output.JSON, false)
+			printer, out, _ := newPrinter(output.JSON, false)
 
 			// when
 			renderRawErr := printer.RenderRaw(rows, raw)
@@ -161,7 +161,7 @@ var _ = Describe("Printer", func() {
 
 		It("emits a YAML number as a number, not as a quoted string", func() {
 			// given
-			printer, out, _ := printer(output.YAML, false)
+			printer, out, _ := newPrinter(output.YAML, false)
 
 			// when
 			renderRawErr := printer.RenderRaw(rows, []byte(`{"version":41}`))
@@ -173,7 +173,7 @@ var _ = Describe("Printer", func() {
 
 		It("still renders the view model as the table", func() {
 			// given
-			printer, out, _ := printer(output.Table, false)
+			printer, out, _ := newPrinter(output.Table, false)
 
 			// when
 			renderRawErr := printer.RenderRaw(rows, raw)
@@ -188,7 +188,7 @@ var _ = Describe("Printer", func() {
 	Describe("Empty", func() {
 		It("leaves stdout empty and says so on stderr, so a pipe gets nothing", func() {
 			// given
-			printer, out, errOut := printer(output.Table, false)
+			printer, out, errOut := newPrinter(output.Table, false)
 
 			// when
 			emptyErr := printer.Empty("facilities")
@@ -201,7 +201,7 @@ var _ = Describe("Printer", func() {
 
 		It("emits an empty array under -o json, so `jq length` answers 0", func() {
 			// given
-			printer, out, errOut := printer(output.JSON, false)
+			printer, out, errOut := newPrinter(output.JSON, false)
 
 			// when
 			emptyErr := printer.Empty("facilities")
@@ -216,7 +216,7 @@ var _ = Describe("Printer", func() {
 	Describe("the table", func() {
 		It("prints nothing at all when there are no rows to print", func() {
 			// given
-			printer, out, _ := printer(output.Table, false)
+			printer, out, _ := newPrinter(output.Table, false)
 
 			// when
 			renderErr := printer.Render(output.Rows{Headers: []string{"NAME"}}, nil)
@@ -234,7 +234,7 @@ var _ = Describe("Printer", func() {
 			// widths here are measured on what a terminal actually draws.
 
 			// given
-			printer, out, _ := printer(output.Table, true)
+			printer, out, _ := newPrinter(output.Table, true)
 			style := printer.Style()
 
 			// when
@@ -258,7 +258,7 @@ var _ = Describe("Printer", func() {
 
 		It("emits no escape codes at all when colour is off", func() {
 			// given
-			printer, out, _ := printer(output.Table, false)
+			printer, out, _ := newPrinter(output.Table, false)
 			style := printer.Style()
 
 			// when
@@ -276,7 +276,7 @@ var _ = Describe("Printer", func() {
 		DescribeTable("keeps every value on its own row, away from the terminal's controls",
 			func(color bool) {
 				// given
-				printer, out, _ := printer(output.Table, color)
+				printer, out, _ := newPrinter(output.Table, color)
 				style := printer.Style()
 
 				// when
@@ -307,7 +307,7 @@ var _ = Describe("Printer", func() {
 
 		It("keeps only its own colours in a value, and never lets one bleed past its cell", func() {
 			// given
-			printer, out, _ := printer(output.Table, true)
+			printer, out, _ := newPrinter(output.Table, true)
 			style := printer.Style()
 
 			// when
@@ -331,7 +331,7 @@ var _ = Describe("Printer", func() {
 
 		It("leaves no trailing whitespace on a line", func() {
 			// given
-			printer, out, _ := printer(output.Table, false)
+			printer, out, _ := newPrinter(output.Table, false)
 
 			// when
 			renderErr := printer.Render(output.Rows{
@@ -351,7 +351,7 @@ var _ = Describe("Printer", func() {
 var _ = Describe("Style", func() {
 	It("paints nothing when colour is disabled", func() {
 		// given
-		printer, _, _ := printer(output.Table, false)
+		printer, _, _ := newPrinter(output.Table, false)
 
 		// when
 		style := printer.Style()
@@ -367,7 +367,7 @@ var _ = Describe("Style", func() {
 		// fatih/color decides for itself, package-wide, from os.Stdout. A Printer
 		// writing to a buffer must not be at the mercy of that — nor race another
 		// spec that flipped it.
-		printer, _, _ := printer(output.Table, true)
+		printer, _, _ := newPrinter(output.Table, true)
 		style := printer.Style()
 
 		// when
@@ -380,7 +380,7 @@ var _ = Describe("Style", func() {
 
 	It("leaves an empty string alone rather than emitting a bare escape pair", func() {
 		// given
-		printer, _, _ := printer(output.Table, true)
+		printer, _, _ := newPrinter(output.Table, true)
 
 		// when
 		painted := printer.Style().Green("")
