@@ -23,13 +23,15 @@ linters:
     - unused
 
   settings:
-    # The go-conventions house rules: a function that reaches 80 lines does too
-    # much, and nesting stops at two levels. Specs are exempt from funlen only,
+    # The go-conventions house rules: functions under 80 lines (so 79 at most),
+    # nesting at most two levels. The linters below only approximate the second:
+    # revive's max-control-nesting does not count range loops and nestif scores
+    # only if chains, so review holds the rule. Specs are exempt from funlen only,
     # and the exemption reaches little: an It inside var _ = Describe(...) is in
     # no function, so funlen never measures it, and what it frees is a named
     # spec helper or Test function that holds a long table of fixtures.
     funlen:
-      lines: 80
+      lines: 79
       statements: -1
       ignore-comments: true
     gocognit:

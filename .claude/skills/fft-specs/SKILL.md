@@ -31,7 +31,9 @@ description: How to write and fix specs in fft — Ginkgo v2 + Gomega BDD style,
   tenant, files, flags), `// when` (exactly the one call under test, its outcome kept in a named
   variable such as `exit := harness.run(...)`), `// then` (the assertions and nothing else). Leave
   out `// given` when there is nothing to set up; `BeforeEach` setup is the given of every `It`. When
-  the call and its assertion cannot be pulled apart, write one `// when / then` block. In a table,
+  the call and its assertion cannot be pulled apart, or a spec is a sequence of steps each checked
+  before the next runs (several `harness.run`s in turn, a run of key presses), write one
+  `// when / then` block. A single `harness.run(...)` is always separable. In a table,
   the `Entry` parameters are the given.
 - `DescribeTable`/`Entry` only for genuine input permutations (see "refusing a value the API would
   reject" in `facility_test.go`).
