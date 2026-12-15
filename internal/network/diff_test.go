@@ -519,7 +519,7 @@ var _ = Describe("Diff", func() {
 
 			// when
 			// The references read both snapshots after Diff, so a Diff that changed
-			// the hub's row on either side would show up here.
+			// how many stores the hub reaches on either side would show up here.
 			diff := diffOf(&fixture.s, other)
 			baseRow, otherRow := want(&fixture.s), want(other)
 

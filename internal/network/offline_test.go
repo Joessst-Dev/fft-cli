@@ -399,13 +399,13 @@ var _ = Describe("suppressing by selector", func() {
 			func(entry string) {
 				// given
 				text := "version: 1\nsuppress:\n  - " + entry + "\n"
-				_, parseErr := parse(text)
+				_, decodeErr := parse(text)
 
 				// when
 				schemaErr := schemaValidates(text)
 
 				// then
-				Expect(parseErr).To(HaveOccurred())
+				Expect(decodeErr).To(HaveOccurred())
 				Expect(schemaErr).NotTo(Succeed())
 			},
 			Entry("a facility and a selector together",

@@ -267,13 +267,13 @@ var _ = Describe("user-defined roles", func() {
 		DescribeTable("agrees with the decoder about a custom role",
 			func(text string, accepted bool) {
 				// given
-				_, parseErr := parse(text)
+				_, decodeErr := parse(text)
 
 				// when
 				schemaErr := schemaValidates(text)
 
 				// then
-				Expect(parseErr == nil).To(Equal(accepted), "decoder: %v", parseErr)
+				Expect(decodeErr == nil).To(Equal(accepted), "decoder: %v", decodeErr)
 				Expect(schemaErr == nil).To(Equal(accepted), "schema: %v", schemaErr)
 			},
 			Entry("a role with the selector shape", shopRoles+webshopsReachable, true),

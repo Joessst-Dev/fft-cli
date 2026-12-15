@@ -63,12 +63,16 @@ var _ = Describe("a profile that declares categories and a recipient", func() {
 		)
 
 		It("keeps two profiles of the same tags apart, and the tags alone recoverable", func() {
-			// when
+			// given
 			hazmatProfile, bulkyProfile := declaring([]string{hazmat}, "", "restock"), declaring([]string{bulky}, "", "restock")
 
+			// when
+			hazmatName, bulkyName := hazmatProfile.String(), bulkyProfile.String()
+			hazmatTags := hazmatProfile.TagKey()
+
 			// then
-			Expect(hazmatProfile.String()).NotTo(Equal(bulkyProfile.String()))
-			Expect(hazmatProfile.TagKey()).To(Equal("orderType=restock"))
+			Expect(hazmatName).NotTo(Equal(bulkyName))
+			Expect(hazmatTags).To(Equal("orderType=restock"))
 		})
 	})
 
@@ -527,13 +531,13 @@ var _ = Describe("a declared profile in the config file", func() {
 			func(entry string) {
 				// given
 				text := "version: 1\nprofiles:\n  from: declared\n  declared:\n" + entry
-				_, parseErr := parse(text)
+				_, decodeErr := parse(text)
 
 				// when
 				schemaErr := schemaValidates(text)
 
 				// then
-				Expect(parseErr).NotTo(HaveOccurred())
+				Expect(decodeErr).NotTo(HaveOccurred())
 				Expect(schemaErr).To(Succeed())
 			},
 			Entry("the plain map", "    - {orderType: restock}\n"),
@@ -547,13 +551,13 @@ var _ = Describe("a declared profile in the config file", func() {
 			func(entry string) {
 				// given
 				text := "version: 1\nprofiles:\n  from: declared\n  declared:\n" + entry
-				_, parseErr := parse(text)
+				_, decodeErr := parse(text)
 
 				// when
 				schemaErr := schemaValidates(text)
 
 				// then
-				Expect(parseErr).To(HaveOccurred())
+				Expect(decodeErr).To(HaveOccurred())
 				Expect(schemaErr).NotTo(Succeed())
 			},
 			Entry("an empty category list", "    - {tags: {a: b}, categories: []}\n"),

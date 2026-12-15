@@ -312,9 +312,13 @@ var _ = Describe("the config file", func() {
 		loaded, err := parse(exampleConfig)
 		Expect(err).NotTo(HaveOccurred())
 
-		// when / then
-		Expect(loaded.Expired(evening)).To(BeEmpty())
-		Expect(loaded.Settings(evening).Suppress).To(HaveLen(1))
+		// when
+		expired := loaded.Expired(evening)
+		settings := loaded.Settings(evening)
+
+		// then
+		Expect(expired).To(BeEmpty())
+		Expect(settings.Suppress).To(HaveLen(1))
 	})
 
 	It("ends a suppression with its last day for a caller east of UTC", func() {
@@ -325,9 +329,13 @@ var _ = Describe("the config file", func() {
 		loaded, err := parse(exampleConfig)
 		Expect(err).NotTo(HaveOccurred())
 
-		// when / then
-		Expect(loaded.Expired(morning)).To(HaveLen(1))
-		Expect(loaded.Settings(morning).Suppress).To(BeEmpty())
+		// when
+		expired := loaded.Expired(morning)
+		settings := loaded.Settings(morning)
+
+		// then
+		Expect(expired).To(HaveLen(1))
+		Expect(settings.Suppress).To(BeEmpty())
 	})
 
 	It("reports the problems in the same order every time, by line", func() {
@@ -445,21 +453,25 @@ var _ = Describe("the config file", func() {
 			text := "version: 1\nrules: [connection-never-delivers, connection-no-cutoff, connection-cost-outlier]\n" +
 				"expect:\n  - {name: x, for: {role: store}, reachableFrom: {role: hub, atLeast: 1, maxCost: 4.5}}\n"
 
-			// when / then
-			Expect(parseErr(text)).NotTo(HaveOccurred())
-			Expect(schemaValidates(text)).To(Succeed())
+			// when
+			decodeErr := parseErr(text)
+			schemaErr := schemaValidates(text)
+
+			// then
+			Expect(decodeErr).NotTo(HaveOccurred())
+			Expect(schemaErr).To(Succeed())
 		})
 
 		DescribeTable("refuses what the decoder refuses",
 			func(text string) {
 				// given
-				_, parseErr := parse(text)
+				_, decodeErr := parse(text)
 
 				// when
 				schemaErr := schemaValidates(text)
 
 				// then
-				Expect(parseErr).To(HaveOccurred())
+				Expect(decodeErr).To(HaveOccurred())
 				Expect(schemaErr).NotTo(Succeed())
 			},
 			Entry("an unknown field", "version: 1\nsuppres: []\n"),
@@ -499,13 +511,13 @@ var _ = Describe("the config file", func() {
 		DescribeTable("accepts what the decoder accepts",
 			func(text string) {
 				// given
-				_, parseErr := parse(text)
+				_, decodeErr := parse(text)
 
 				// when
 				schemaErr := schemaValidates(text)
 
 				// then
-				Expect(parseErr).NotTo(HaveOccurred())
+				Expect(decodeErr).NotTo(HaveOccurred())
 				Expect(schemaErr).To(Succeed())
 			},
 			Entry("atMost alone, as 0",
