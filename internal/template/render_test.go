@@ -99,19 +99,18 @@ var _ = Describe("rendering a template", func() {
 		// given
 		loaded := order()
 
-		// when / then
-		// A sequence: the second render reads the template the failed one was handed.
+		// when
 		_, err := template.Render(loaded, []template.Set{
 			{Key: "email", Value: "a@b.de"},
 			{Key: "order.consumer.email.first", Value: "x"},
 		})
-		Expect(err).To(HaveOccurred())
 
-		// The template it was rendered from is untouched, so the next render is
-		// not working from a body the failed one already edited.
-		rendered, err := template.Render(loaded, []template.Set{{Key: "email", Value: "a@b.de"}})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(string(rendered)).To(ContainSubstring(`"email": "a@b.de"`))
+		// then
+		Expect(err).To(HaveOccurred())
+		// order() decodes afresh, so it is the copy taken before the render: a second
+		// render would set the email and the qty default again and hide a write the
+		// failed one made, but a comparison with the untouched original cannot.
+		Expect(loaded).To(Equal(order()))
 	})
 
 	It("renders a template with no parameters at all", func() {
