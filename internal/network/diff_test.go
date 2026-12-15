@@ -518,8 +518,8 @@ var _ = Describe("Diff", func() {
 			}
 
 			// when
-			// The references read both snapshots after Diff: that also proves Diff
-			// leaves its inputs intact.
+			// The references read both snapshots after Diff, so a Diff that changed
+			// what either side reaches would show up here.
 			diff := diffOf(&fixture.s, other)
 			baseRow, otherRow := want(&fixture.s), want(other)
 

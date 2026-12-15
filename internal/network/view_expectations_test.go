@@ -451,8 +451,8 @@ expect:
 		config := loaded.Settings(today)
 
 		// when
-		// The check reads the config after the view: that also proves View leaves
-		// it intact.
+		// The check reads the config after the view, so a View that rewrote the
+		// expectations would show up here.
 		view := network.New(&fixture.s).View(config, network.ViewOptions{})
 		report := network.New(&fixture.s).Check(config)
 

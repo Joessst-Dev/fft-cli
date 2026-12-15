@@ -42,10 +42,10 @@ description: How to write and fix specs in fft — Ginkgo v2 + Gomega BDD style,
   step's check (a quiet window, a kill that may land late), moving it forward changes what the
   spec proves. Likewise, a label never reorders calls on a shared object, and the snapshot or
   config the subject was handed is shared even when the reference builds its own network from
-  it: a reference computed before the subject warms the graph's caches, and one computed after
-  it proves the subject left the graph, the snapshot and the config intact. Keep the order, and
-  put the reference in `// when` if it has to follow. In a table, the `Entry` parameters are the
-  given.
+  it: before the subject, a reference warms a shared graph's caches; after it, the reference
+  would show a subject that wrote to the graph, snapshot or config it was handed. Keep the
+  order, and put the reference in `// when` if it has to follow. In a table, the `Entry`
+  parameters are the given.
 - `DescribeTable`/`Entry` only for genuine input permutations (see "refusing a value the API would
   reject" in `facility_test.go`).
 - Clean up with `DeferCleanup`, not teardown by convention. Wait with `Eventually`/`Consistently`,
