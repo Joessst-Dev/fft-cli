@@ -257,12 +257,12 @@ var _ = Describe("Store", func() {
 			// given
 			first, _ := store.Create("facilities", entityDoc{})
 			second, _ := store.Create("facilities", entityDoc{})
-			store.Delete("facilities", idOf(first))
 
 			// when
-			list := store.List("facilities")
+			store.Delete("facilities", idOf(first))
 
 			// then
+			list := store.List("facilities")
 			Expect(list).To(HaveLen(1))
 			Expect(idOf(list[0])).To(Equal(idOf(second)))
 		})

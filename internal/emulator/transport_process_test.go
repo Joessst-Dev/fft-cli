@@ -298,17 +298,15 @@ var _ = Describe("a transport component", func() {
 		cancelled, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		// when
-		cancelledErr := planned.send(cancelled, "ORDER_CREATED", []byte(`{"marker":"cancelled"}`))
-		liveErr := planned.send(context.Background(), "ORDER_CREATED", []byte(`{"marker":"live"}`))
-
-		// then
-		Expect(cancelledErr).To(MatchError(context.Canceled))
+		// when / then
+		// A sequence: the live send must come after the quiet window, so a kill the
+		// lapsed deadline set off late has had its time to land.
+		Expect(planned.send(cancelled, "ORDER_CREATED", []byte(`{"marker":"cancelled"}`))).To(MatchError(context.Canceled))
 		// The round trip never happened — the child was never asked to send it.
 		Consistently(log.String, "200ms", "50ms").ShouldNot(ContainSubstring("cancelled"))
 
 		// And the transport is alive, not killed by the lapsed deadline.
-		Expect(liveErr).To(Succeed())
+		Expect(planned.send(context.Background(), "ORDER_CREATED", []byte(`{"marker":"live"}`))).To(Succeed())
 		Eventually(log.String).Should(ContainSubstring(`"marker":"live"`))
 	})
 
@@ -330,16 +328,14 @@ var _ = Describe("a transport component", func() {
 		planned, err := registered.plan(map[string]any{"topicId": "orders"})
 		Expect(err).NotTo(HaveOccurred())
 
-		// when
-		refusedErr := planned.send(context.Background(), "BOOM", []byte("{}"))
-		nextErr := planned.send(context.Background(), "ORDER_CREATED", []byte("{}"))
-
-		// then
-		Expect(refusedErr).To(MatchError(ContainSubstring("the broker refused it")))
+		// when / then
+		// A sequence: the refusal is checked before the next send shows the
+		// transport outlived it.
+		Expect(planned.send(context.Background(), "BOOM", []byte("{}"))).To(MatchError(ContainSubstring("the broker refused it")))
 
 		// One failed delivery is not a dead transport: the next subscription still has
 		// to be attempted.
-		Expect(nextErr).To(Succeed())
+		Expect(planned.send(context.Background(), "ORDER_CREATED", []byte("{}"))).To(Succeed())
 	})
 
 	It("prefixes the transport's own log with its name", func() {
