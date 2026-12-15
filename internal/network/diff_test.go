@@ -510,20 +510,21 @@ var _ = Describe("Diff", func() {
 			fixture := germany()
 			other := otherTenant(fixture)
 			edgeNamed(other, "h1").Target.ExcludedFacilities = []string{bid("BER-11"), bid("BER-10")}
-
-			// when
-			diff := diffOf(&fixture.s, other)
-
-			// then
 			config := network.DefaultConfig()
 			want := func(captured *network.Snapshot) network.CoverageRow {
 				table, err := network.New(captured).MeasureCoverage(config, network.CoverageQuery{From: fromHubs()})
 				Expect(err).NotTo(HaveOccurred())
 				return rowOf(table, "HUB-01", "DE", "(no tags)")
 			}
+			baseRow, otherRow := want(&fixture.s), want(other)
+
+			// when
+			diff := diffOf(&fixture.s, other)
+
+			// then
 			Expect(diff.Reach).To(HaveLen(1))
-			Expect(diff.Reach[0].Base.Reached).To(Equal(want(&fixture.s).Reached))
-			Expect(diff.Reach[0].Other.Reached).To(Equal(want(other).Reached))
+			Expect(diff.Reach[0].Base.Reached).To(Equal(baseRow.Reached))
+			Expect(diff.Reach[0].Other.Reached).To(Equal(otherRow.Reached))
 			Expect(diff.Reach[0].OnlyBase).To(Equal([]string{"BER-10", "BER-11"}))
 		})
 
@@ -659,6 +660,9 @@ var _ = Describe("Diff", func() {
 				other.ItemCategories = []network.ItemCategory{{ID: "HAZMAT-OTHER", TenantID: dangerousGoods}}
 				text := declaredFile("{name: Hazmat, categories: [tenant:" + dangerousGoods + "]}")
 				baseConfig, otherConfig := declared(base, text), declared(&world{s: *other}, text)
+				table, err := network.New(&base.s).MeasureCoverage(baseConfig, network.CoverageQuery{From: fromHubs()})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(table.Rows).To(ConsistOf(HaveField("Reached", 5)), "the spec would pass for nothing if the profile reached no store")
 
 				// when
 				diff := diffWith(&base.s, other, baseConfig, otherConfig)
@@ -666,9 +670,6 @@ var _ = Describe("Diff", func() {
 				// then
 				// The same kind of order reaches the same stores, though the ids differ.
 				Expect(diff.Reach).To(BeEmpty())
-				table, err := network.New(&base.s).MeasureCoverage(baseConfig, network.CoverageQuery{From: fromHubs()})
-				Expect(err).NotTo(HaveOccurred())
-				Expect(table.Rows).To(ConsistOf(HaveField("Reached", 5)), "the spec would pass for nothing if the profile reached no store")
 			})
 
 			It("labels an unnamed profile by its tenant: category, not a platform id", func() {

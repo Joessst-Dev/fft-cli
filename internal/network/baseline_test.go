@@ -112,14 +112,13 @@ var _ = Describe("ReadBaseline", func() {
 		first := network.Compare(report, network.DefaultConfig(), held())
 		Expect(first.Counts.New).To(Equal(len(report.Findings)), "the spec's premise: against nothing, all is new")
 
-		// when
+		// when / then
+		// One block: the baseline is compared against only once it is known to have been read.
 		baseline, err := network.ReadBaseline(writeBaseline(marshal(first)))
-
-		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(baseline.Findings).To(HaveLen(len(report.Findings)))
-		Expect(network.Compare(report, network.DefaultConfig(), baseline).Counts).
-			To(Equal(network.BaselineCounts{Unchanged: len(report.Findings)}))
+		again := network.Compare(report, network.DefaultConfig(), baseline)
+		Expect(again.Counts).To(Equal(network.BaselineCounts{Unchanged: len(report.Findings)}))
 	})
 
 	It("says there is no such file, and how to write one", func() {

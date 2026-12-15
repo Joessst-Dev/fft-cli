@@ -104,14 +104,15 @@ var _ = Describe("a view's matrices per source", func() {
 		fixture := perHub()
 		graph := network.New(&fixture.s)
 		config := network.DefaultConfig()
+		hub1Coverage := viewSourcesSpecCoverageFrom(graph, config, "HUB-01")
+		hub2Coverage := viewSourcesSpecCoverageFrom(graph, config, "HUB-02")
 
 		// when
 		view := graph.View(config, network.ViewOptions{})
 
 		// then
-		for _, hub := range []string{"HUB-01", "HUB-02"} {
-			viewSourcesSpecExpectHub(graph, config, view, hub)
-		}
+		viewSourcesSpecExpectHub(view, "HUB-01", hub1Coverage)
+		viewSourcesSpecExpectHub(view, "HUB-02", hub2Coverage)
 	})
 
 	It("counts a store a role reaches when some member reaches it, as each member's coverage rows add up", func() {
@@ -267,10 +268,12 @@ var _ = Describe("a view's matrices per source", func() {
 			edge("h2", "HUB-02", network.Target{Type: network.TypeManaged, FacilityRef: id("PAR-01")})
 		config := network.DefaultConfig()
 		config.Hub = &network.Selector{Facilities: []string{"HUB-01", "HUB-02"}}
-		view := network.New(&fixture.s).View(config, network.ViewOptions{})
-		cell := sourceMatrix(view, "hub:HUB-02").Cells[0][0]
 
-		// when / then
+		// when
+		view := network.New(&fixture.s).View(config, network.ViewOptions{})
+
+		// then
+		cell := sourceMatrix(view, "hub:HUB-02").Cells[0][0]
 		Expect(cell.Have).To(Equal(1))
 		Expect(cell.Missing).To(HaveLen(network.MaxSourceMissing))
 		Expect(cell.Missing[0]).To(Equal("PAR-02"))
@@ -347,14 +350,20 @@ func viewSourcesSpecKinds(view network.View) []network.Kind {
 	return kinds
 }
 
-// viewSourcesSpecExpectHub holds one hub's matrix to the rows 'fft network
-// coverage --from' gives for that hub.
-func viewSourcesSpecExpectHub(graph *network.Network, config network.Config, view network.View, hub string) {
+// viewSourcesSpecCoverageFrom is the table 'fft network coverage --from'
+// gives for one hub, missing stores included.
+func viewSourcesSpecCoverageFrom(graph *network.Network, config network.Config, hub string) network.CoverageTable {
 	GinkgoHelper()
 	table, err := graph.MeasureCoverage(config, network.CoverageQuery{
 		From: network.ConnectionEnd{Facilities: []string{hub}}, Missing: true})
 	Expect(err).NotTo(HaveOccurred())
+	return table
+}
 
+// viewSourcesSpecExpectHub holds one hub's matrix to the rows 'fft network
+// coverage --from' gives for that hub.
+func viewSourcesSpecExpectHub(view network.View, hub string, table network.CoverageTable) {
+	GinkgoHelper()
 	// The report's rows are the coverage table's groups, and its columns
 	// the table's profiles, in the same order.
 	groups := []string{}

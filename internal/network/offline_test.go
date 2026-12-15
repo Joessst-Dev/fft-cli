@@ -192,13 +192,15 @@ var _ = Describe("offline.closedSince in the config file", func() {
 	})
 
 	It("is not reported when some facility carries the field", func() {
-		// when
+		// given
 		loaded, err := parse(closedSinceConfig)
-
-		// then
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(loaded.Unmatched(network.New(&closures().s))).To(BeEmpty())
+		// when
+		got := loaded.Unmatched(network.New(&closures().s))
+
+		// then
+		Expect(got).To(BeEmpty())
 	})
 
 	It("is accepted by the JSON Schema, which refuses a field that holds no date", func() {
@@ -300,13 +302,15 @@ var _ = Describe("suppressing by selector", func() {
 	})
 
 	It("is not reported when it selects a facility", func() {
-		// when
+		// given
 		loaded, err := parse(withUntil("2027-06-30"))
-
-		// then
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(loaded.Unmatched(network.New(&technicalWorld().s))).To(BeEmpty())
+		// when
+		got := loaded.Unmatched(network.New(&technicalWorld().s))
+
+		// then
+		Expect(got).To(BeEmpty())
 	})
 
 	It("works for an expectation's findings, which are about facilities", func() {
@@ -393,13 +397,14 @@ var _ = Describe("suppressing by selector", func() {
 			func(entry string) {
 				// given
 				text := "version: 1\nsuppress:\n  - " + entry + "\n"
+				_, parseErr := parse(text)
 
 				// when
-				_, parseErr := parse(text)
+				schemaErr := schemaValidates(text)
 
 				// then
 				Expect(parseErr).To(HaveOccurred())
-				Expect(schemaValidates(text)).NotTo(Succeed())
+				Expect(schemaErr).NotTo(Succeed())
 			},
 			Entry("a facility and a selector together",
 				"{rule: offline-ref, facility: OLD-01, where: {address.country: DE}, reason: r, until: 2027-01-01}"),

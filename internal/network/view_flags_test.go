@@ -231,11 +231,13 @@ expect:
 			For:           network.ExpectFor{Role: string(network.KindStore)},
 			ReachableFrom: &network.ExpectFrom{Role: string(network.KindHub), AtLeast: 1},
 			Profiles:      []network.ProfileMatcher{{Tags: map[string]network.OneOrMany{"orderType": {"bulky"}}}}}}
+
+		// when
 		view := network.New(&fixture.s).View(config, network.ViewOptions{})
+
+		// then
 		hubs := matrixOf(view, network.KindHub)
 		Expect(view.Profiles[1].Name).To(Equal("orderType=bulky"))
-
-		// when / then
 		Expect(hubs.Cells[0][0].FlaggedBy).To(Equal(map[string]int{network.RulePeerCoverage: 1}))
 		Expect(hubs.Cells[0][1].FlaggedBy).To(Equal(map[string]int{network.RuleExpect: 1, network.RulePeerCoverage: 1}))
 		Expect(hubs.Cells[0][0].Flagged).To(Equal(hubs.Cells[0][1].Flagged))

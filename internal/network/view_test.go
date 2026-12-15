@@ -254,15 +254,21 @@ var _ = Describe("where a view's kinds of order came from", func() {
 	)
 
 	It("is worded on the page as the check words it on stderr", func() {
-		// when
+		// given
 		// The script has no harness, so this holds its shape: each phrase the
 		// check prints is the one the page prints.
-		script := regexp.MustCompile(`(?s)<script>(.*?)</script>`).FindStringSubmatch(render(europe().view()))[1]
+		view := europe().view()
+		declaredWording := network.ProfileOriginDeclared.Describe(0)
+		connectionsWording := network.ProfileOriginConnections.Describe(0)
+		Expect(network.ProfileOriginOrders.Describe(5)).To(Equal("from 5 routed orders"))
+
+		// when
+		page := render(view)
 
 		// then
-		Expect(script).To(ContainSubstring(`"` + network.ProfileOriginDeclared.Describe(0) + `"`))
-		Expect(script).To(ContainSubstring(`"` + network.ProfileOriginConnections.Describe(0) + `"`))
-		Expect(network.ProfileOriginOrders.Describe(5)).To(Equal("from 5 routed orders"))
+		script := regexp.MustCompile(`(?s)<script>(.*?)</script>`).FindStringSubmatch(page)[1]
+		Expect(script).To(ContainSubstring(`"` + declaredWording + `"`))
+		Expect(script).To(ContainSubstring(`"` + connectionsWording + `"`))
 		Expect(script).To(ContainSubstring(`"from " + `))
 		Expect(script).To(ContainSubstring(`" routed orders"`))
 	})
@@ -378,6 +384,7 @@ var _ = Describe("a view's neighbourhoods", func() {
 		for i := range graph.Len() {
 			all = append(all, i)
 		}
+		reached := viewSpecReachedCounts(graph, report)
 
 		// when
 		view := graph.View(config, network.ViewOptions{Facilities: all, MaxFacilities: graph.Len()})
@@ -387,9 +394,8 @@ var _ = Describe("a view's neighbourhoods", func() {
 		for i := range graph.Len() {
 			label := graph.Facility(i).Label()
 			for profileIndex, counted := range report.Profiles {
-				want := viewSpecReachCounts(graph.ReachTo(i, counted.Profile, report.Roles))
 				got := viewSpecBundleCounts(view.Neighbourhoods[label].Bundles(profileIndex))
-				Expect(got).To(Equal(want), "%s for %s", label, counted.Profile)
+				Expect(got).To(Equal(reached[i][profileIndex]), "%s for %s", label, counted.Profile)
 			}
 		}
 	})
@@ -421,6 +427,7 @@ var _ = Describe("a view's neighbourhoods", func() {
 		for i := range graph.Len() {
 			all = append(all, i)
 		}
+		reached := viewSpecReachedTallies(graph, report)
 
 		// when
 		view := graph.View(config, network.ViewOptions{Facilities: all, MaxFacilities: graph.Len()})
@@ -429,7 +436,7 @@ var _ = Describe("a view's neighbourhoods", func() {
 		for i := range graph.Len() {
 			label := graph.Facility(i).Label()
 			for profileIndex, counted := range report.Profiles {
-				wanted := viewPerfSpecReached(graph, report, i, counted.Profile)
+				wanted := reached[i][profileIndex]
 				bundles := view.Neighbourhoods[label].Bundles(profileIndex)
 				Expect(bundles).To(HaveLen(len(wanted)), "%s for %s", label, counted.Profile)
 				viewSpecExpectBundles(label, bundles, wanted)
@@ -485,12 +492,12 @@ var _ = Describe("a view's neighbourhoods", func() {
 		}
 		graph := network.New(&fixture.s)
 		target, _ := graph.Locate("BER-02")
-		view := graph.View(network.DefaultConfig(), network.ViewOptions{Facilities: []int{target}})
 
 		// when
-		bundle := view.Neighbourhoods["BER-02"].Bundles(0)[0]
+		view := graph.View(network.DefaultConfig(), network.ViewOptions{Facilities: []int{target}})
 
 		// then
+		bundle := view.Neighbourhoods["BER-02"].Bundles(0)[0]
 		Expect(bundle.Reason).To(Equal("FACILITY does not list it"))
 		Expect(bundle.Count).To(Equal(network.MaxBundleSources + 4))
 		Expect(bundle.SourceCount).To(Equal(network.MaxBundleSources + 4))
@@ -537,18 +544,19 @@ var _ = Describe("a rendered report", func() {
 
 	It("allows exactly the script and the styles it carries", func() {
 		// given
-		page := render(europe().view())
+		view := europe().view()
 		hash := func(text string) string {
 			sum := sha256.Sum256([]byte(text))
 			return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 		}
-		csp := html.UnescapeString(regexp.MustCompile(`Content-Security-Policy" content="([^"]*)"`).FindStringSubmatch(page)[1])
-		script := regexp.MustCompile(`(?s)<script>(.*?)</script>`).FindStringSubmatch(page)[1]
 
 		// when
-		style := regexp.MustCompile(`(?s)<style>(.*?)</style>`).FindStringSubmatch(page)[1]
+		page := render(view)
 
 		// then
+		csp := html.UnescapeString(regexp.MustCompile(`Content-Security-Policy" content="([^"]*)"`).FindStringSubmatch(page)[1])
+		script := regexp.MustCompile(`(?s)<script>(.*?)</script>`).FindStringSubmatch(page)[1]
+		style := regexp.MustCompile(`(?s)<style>(.*?)</style>`).FindStringSubmatch(page)[1]
 		Expect(csp).To(Equal(network.ReportCSP()))
 		Expect(csp).To(ContainSubstring("script-src " + hash(script) + ";"))
 		Expect(csp).To(ContainSubstring("style-src " + hash(style) + ";"))
@@ -608,12 +616,13 @@ var _ = Describe("a rendered report", func() {
 
 	It("keeps a number with its unit on one line", func() {
 		// given
-		page := render(europe().view())
+		view := europe().view()
 
 		// when
-		style := regexp.MustCompile(`(?s)<style>(.*?)</style>`).FindStringSubmatch(page)[1]
+		page := render(view)
 
 		// then
+		style := regexp.MustCompile(`(?s)<style>(.*?)</style>`).FindStringSubmatch(page)[1]
 		Expect(style).To(MatchRegexp(`\.nowrap \{ white-space: nowrap; \}`))
 		Expect(page).To(ContainSubstring(`el("td", { class: "nowrap", text: transit })`))
 		for _, part := range []string{`\.orders \{[^}]*`, `\.size \{[^}]*`, `button \.of \{[^}]*`, `button \.share \{[^}]*`, `\.flag \{[^}]*`} {
@@ -989,12 +998,12 @@ var _ = Describe("a view's list of findings", func() {
 		// given
 		fixture := troubled()
 		report := network.New(&fixture.s).Check(network.DefaultConfig())
-		view := fixture.view()
 
 		// when
-		i := slices.IndexFunc(view.FindingList, func(issue network.ViewFinding) bool { return issue.Rule == network.RuleDuplicateEdge })
+		view := fixture.view()
 
 		// then
+		i := slices.IndexFunc(view.FindingList, func(issue network.ViewFinding) bool { return issue.Rule == network.RuleDuplicateEdge })
 		Expect(i).NotTo(Equal(-1))
 		Expect(view.FindingList[i].Evidence["connections"]).To(HaveLen(10))
 		Expect(view.FindingList[i].Cut).To(Equal(map[string]int{"connections": 2}))
@@ -1152,6 +1161,31 @@ func viewSpecReachCounts(rows []network.ReachRow) map[viewPerfSpecKey]int {
 		counts[viewPerfSpecKey{row.Kind, row.Result, network.BundleReason(row.Reason)}]++
 	}
 	return counts
+}
+
+// viewSpecReachedCounts is viewSpecReachCounts for every facility, by its
+// index, and every kind of order the check counted, by the profile's index:
+// reach's answer, taken before the view is drawn.
+func viewSpecReachedCounts(graph *network.Network, report network.Report) [][]map[viewPerfSpecKey]int {
+	reached := make([][]map[viewPerfSpecKey]int, graph.Len())
+	for i := range graph.Len() {
+		for _, counted := range report.Profiles {
+			reached[i] = append(reached[i], viewSpecReachCounts(graph.ReachTo(i, counted.Profile, report.Roles)))
+		}
+	}
+	return reached
+}
+
+// viewSpecReachedTallies is viewPerfSpecReached for every facility, by its
+// index, and every kind of order the check counted, by the profile's index.
+func viewSpecReachedTallies(graph *network.Network, report network.Report) [][]map[viewPerfSpecKey]*viewPerfSpecTally {
+	reached := make([][]map[viewPerfSpecKey]*viewPerfSpecTally, graph.Len())
+	for i := range graph.Len() {
+		for _, counted := range report.Profiles {
+			reached[i] = append(reached[i], viewPerfSpecReached(graph, report, i, counted.Profile))
+		}
+	}
+	return reached
 }
 
 // viewSpecBundleCounts is how many connections the bundles count under each key.

@@ -36,11 +36,12 @@ var _ = Describe("a category named by its tenantCategoryId", func() {
 		func(text string, categories func(*network.LoadedFile) []string, want []string) {
 			// when
 			loaded, err := parse(text)
+			schemaErr := schemaValidates(text)
 
 			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(categories(loaded)).To(Equal(want))
-			Expect(schemaValidates(text)).To(Succeed())
+			Expect(schemaErr).To(Succeed())
 		},
 		Entry("a declared profile, short form",
 			declaredFile("{categories: [tenant:dangerous-goods, BULKY]}"),
@@ -68,11 +69,12 @@ var _ = Describe("a category named by its tenantCategoryId", func() {
 
 			// when
 			_, err := parse(text)
+			schemaErr := schemaValidates(text)
 
 			// then
 			Expect(problems(err)).To(ConsistOf(And(
 				HaveField("Message", ContainSubstring(want)), HaveField("Line", BeNumerically(">", 0)))))
-			Expect(schemaValidates(text)).NotTo(Succeed())
+			Expect(schemaErr).NotTo(Succeed())
 		},
 		Entry("an empty short form", "'tenant:'", "names no tenantCategoryId"),
 		Entry("an empty object", "{}", "names no tenantCategoryId"),
@@ -98,10 +100,9 @@ var _ = Describe("a category named by its tenantCategoryId", func() {
 		loaded, err := parse(declaredFile("{categories: [{tenantCategoryId: dangerous-goods}, HAZMAT]}"))
 		Expect(err).NotTo(HaveOccurred())
 
-		// when
+		// when / then
+		// One block: each step is checked before the next, and the refusal reuses the list just checked.
 		encoded, err := json.Marshal(loaded.File)
-
-		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(encoded)).To(ContainSubstring(`"categories":["tenant:dangerous-goods","HAZMAT"]`))
 		var back network.File
@@ -121,16 +122,17 @@ var _ = Describe("a category named by its tenantCategoryId", func() {
 		})
 
 		It("becomes the platform id everywhere it is written", func() {
-			// when
+			// given
 			loaded, err := parse(oneDay("    profiles:\n      - {tags: {}, categories: [tenant:dangerous-goods]}\n") +
 				"profiles:\n  from: declared\n  declared:\n    - {categories: [tenant:dangerous-goods, BULKY]}\n" +
 				"suppress:\n  - {rule: connection-cost-outlier, connection: {categories: [tenant:bulky-goods]}, reason: r, until: 2027-03-31}\n")
-
-			// then
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(loaded.ResolveCategories(network.New(&fixture.s))).To(BeEmpty())
+			// when
+			unresolved := loaded.ResolveCategories(network.New(&fixture.s))
 
+			// then
+			Expect(unresolved).To(BeEmpty())
 			Expect(loaded.Profiles.Declared[0].Categories).To(Equal([]string{hazmat, bulky}))
 			Expect(loaded.Expect[0].Profiles[0].Categories).To(Equal([]string{hazmat}))
 			Expect(loaded.Suppress[0].Connection.Categories).To(Equal(network.CategoryList{bulky}))

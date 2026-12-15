@@ -155,12 +155,14 @@ var _ = Describe("a declared profile with a name", func() {
 				// given
 				text := "version: 1\nprofiles:\n  from: declared\n  declared:\n" + entry
 
-				// when
 				_, parseErr := parse(text)
+
+				// when
+				schemaErr := schemaValidates(text)
 
 				// then
 				Expect(parseErr).NotTo(HaveOccurred())
-				Expect(schemaValidates(text)).To(Succeed())
+				Expect(schemaErr).To(Succeed())
 			},
 			Entry("a name beside tags", "    - {name: Restock, tags: {orderType: restock}}\n"),
 			Entry("a name beside categories", "    - {name: Hazmat, categories: [HAZMAT]}\n"),
@@ -173,12 +175,14 @@ var _ = Describe("a declared profile with a name", func() {
 				// given
 				text := "version: 1\nprofiles:\n  from: declared\n  declared:\n" + entry
 
-				// when
 				_, parseErr := parse(text)
+
+				// when
+				schemaErr := schemaValidates(text)
 
 				// then
 				Expect(parseErr).To(HaveOccurred())
-				Expect(schemaValidates(text)).NotTo(Succeed())
+				Expect(schemaErr).NotTo(Succeed())
 			},
 			Entry("an empty name", "    - {name: '', tags: {a: b}}\n"),
 		)

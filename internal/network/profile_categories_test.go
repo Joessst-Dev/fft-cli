@@ -77,12 +77,11 @@ var _ = Describe("a profile that declares categories and a recipient", func() {
 			// given
 			graph := network.New(snapshot(edgeSpec))
 			edge := &graph.Snapshot().Edges[0]
-
-			applied, _ := graph.Applies(edge, orderProfile)
 			ber, ok := graph.Locate("BER-01")
 			Expect(ok).To(BeTrue())
 
 			// when
+			applied, _ := graph.Applies(edge, orderProfile)
 			reason := graph.Explain(edge, ber, orderProfile)
 
 			// then
@@ -452,12 +451,16 @@ var _ = Describe("a declared profile in the config file", func() {
 
 	It("writes the plain form as a plain object and the structured form as an object of its parts", func() {
 		// given
-		plain, err := json.Marshal(declared("    - {orderType: restock}\n"))
-		Expect(err).NotTo(HaveOccurred())
-		structured, err := json.Marshal(declared("    - tags: {orderType: restock}\n      recipient: {country: DE}\n"))
-		Expect(err).NotTo(HaveOccurred())
+		plainProfiles := declared("    - {orderType: restock}\n")
+		structuredProfiles := declared("    - tags: {orderType: restock}\n      recipient: {country: DE}\n")
 
-		// when / then
+		// when
+		plain, plainErr := json.Marshal(plainProfiles)
+		structured, structuredErr := json.Marshal(structuredProfiles)
+
+		// then
+		Expect(plainErr).NotTo(HaveOccurred())
+		Expect(structuredErr).NotTo(HaveOccurred())
 		Expect(string(plain)).To(Equal(`[{"orderType":"restock"}]`))
 		Expect(string(structured)).To(Equal(`[{"tags":{"orderType":"restock"},"recipient":{"country":"DE"}}]`))
 	})
@@ -503,14 +506,17 @@ var _ = Describe("a declared profile in the config file", func() {
 		})
 
 		It("counts a category a NOT entry names, but not one another entry type names", func() {
-			// when
+			// given
 			loaded, err := parse("version: 1\nprofiles:\n  from: declared\n  declared:\n    - categories: [HAZMAT]\n")
-
-			// then
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(loaded.Unmatched(network.New(&crossDock(not(network.ContextCategory, hazmat)).s))).To(BeEmpty())
-			Expect(loaded.Unmatched(network.New(&crossDock(in(network.ContextTag, hazmat)).s))).To(HaveLen(1))
+			// when
+			byNot := loaded.Unmatched(network.New(&crossDock(not(network.ContextCategory, hazmat)).s))
+			byTag := loaded.Unmatched(network.New(&crossDock(in(network.ContextTag, hazmat)).s))
+
+			// then
+			Expect(byNot).To(BeEmpty())
+			Expect(byTag).To(HaveLen(1))
 		})
 	})
 
@@ -519,13 +525,14 @@ var _ = Describe("a declared profile in the config file", func() {
 			func(entry string) {
 				// given
 				text := "version: 1\nprofiles:\n  from: declared\n  declared:\n" + entry
+				_, parseErr := parse(text)
 
 				// when
-				_, parseErr := parse(text)
+				schemaErr := schemaValidates(text)
 
 				// then
 				Expect(parseErr).NotTo(HaveOccurred())
-				Expect(schemaValidates(text)).To(Succeed())
+				Expect(schemaErr).To(Succeed())
 			},
 			Entry("the plain map", "    - {orderType: restock}\n"),
 			Entry("a plain map with a tag named tags", "    - {tags: sale}\n"),
@@ -538,13 +545,14 @@ var _ = Describe("a declared profile in the config file", func() {
 			func(entry string) {
 				// given
 				text := "version: 1\nprofiles:\n  from: declared\n  declared:\n" + entry
+				_, parseErr := parse(text)
 
 				// when
-				_, parseErr := parse(text)
+				schemaErr := schemaValidates(text)
 
 				// then
 				Expect(parseErr).To(HaveOccurred())
-				Expect(schemaValidates(text)).NotTo(Succeed())
+				Expect(schemaErr).NotTo(Succeed())
 			},
 			Entry("an empty category list", "    - {tags: {a: b}, categories: []}\n"),
 			Entry("an empty recipient", "    - {tags: {a: b}, recipient: {}}\n"),

@@ -278,14 +278,12 @@ var _ = Describe("crawling a network", func() {
 	}
 
 	It("writes every facility, connection, group, tag, strategy and decision log to the snapshot", func() {
-		// given
-		captured, err := crawl()
-		Expect(err).NotTo(HaveOccurred())
-
 		// when
-		loaded, err := network.Load(out)
+		captured, err := crawl()
 
 		// then
+		Expect(err).NotTo(HaveOccurred())
+		loaded, err := network.Load(out)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.SchemaVersion).To(Equal(network.SchemaVersion))
 		Expect(loaded.Source).To(Equal(source))
@@ -344,14 +342,12 @@ var _ = Describe("crawling a network", func() {
 		}
 
 		It("snapshots cut-off times, costs, non-delivery days and packaging units", func() {
-			// given
-			captured, err := crawl()
-			Expect(err).NotTo(HaveOccurred())
-
 			// when
-			first, second := edge(captured, "c1"), edge(captured, "c2")
+			captured, err := crawl()
 
 			// then
+			Expect(err).NotTo(HaveOccurred())
+			first, second := edge(captured, "c1"), edge(captured, "c2")
 			Expect(captured.HasConnectionDetails()).To(BeTrue())
 			Expect(first.Cutoffs).NotTo(BeNil())
 			Expect(string(captured.Schedules[*first.Cutoffs])).To(ContainSubstring(`"cutoffConfigurations":[{"capacity":5,"time":"12:00"}]`))
@@ -385,14 +381,12 @@ var _ = Describe("crawling a network", func() {
 		})
 
 		It("keeps a connection without a cut-off, or non-delivery days, as having none", func() {
-			// given
-			captured, err := crawl()
-			Expect(err).NotTo(HaveOccurred())
-
 			// when
-			third := edge(captured, "c3")
+			captured, err := crawl()
 
 			// then
+			Expect(err).NotTo(HaveOccurred())
+			third := edge(captured, "c3")
 			Expect(third.Cutoffs).To(BeNil(), "an empty table is no table")
 			Expect(third.NonDelivery).To(BeNil())
 			Expect(third.Costs).To(BeEmpty())
@@ -795,19 +789,16 @@ var _ = Describe("crawling a network", func() {
 		BeforeEach(func() { tenant.withSupplier() })
 
 		It("reads the supplier as a facility and never walks its connections", func() {
-			// given
+			// when
 			captured, err := crawl(func(options *network.CrawlOptions) { options.Scope = network.ScopeManaged })
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(tenant.connectionsOf(supID)).To(BeZero())
 			Expect(tenant.connectionsOf(hubID)).To(Equal(1))
 			Expect(captured.Facilities).To(ContainElement(HaveField("ID", supID)))
 			Expect(captured.Edges).NotTo(ContainElement(HaveField("Source", supID)))
-
-			// when
 			loaded, err := network.Load(out)
-
-			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(loaded.Scope).To(Equal(network.ScopeManaged))
 			Expect(loaded.ConnectionsRead(loaded.Facilities[slices.IndexFunc(loaded.Facilities,

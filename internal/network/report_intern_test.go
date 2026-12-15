@@ -84,11 +84,15 @@ var _ = Describe("a report page's neighbourhoods", func() {
 	})
 
 	It("numbers the table the same way every time, so one view gives one page", func() {
-		// when
+		// given
 		sample := view(8)
 
+		// when
+		first := render(sample)
+		second := render(sample)
+
 		// then
-		Expect(render(sample)).To(Equal(render(sample)))
+		Expect(first).To(Equal(second))
 	})
 
 	It("tells sets apart by every field of their bundles", func() {

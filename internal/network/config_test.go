@@ -399,14 +399,16 @@ var _ = Describe("the config file", func() {
 	})
 
 	It("accepts a reachableFrom that names facilities the snapshot has", func() {
-		// when
+		// given
 		loaded, err := parse("version: 1\nexpect:\n  - name: x\n    for: {role: store}\n" +
 			"    reachableFrom: {facilities: [HUB-01, id-HUB-02], atLeast: 2}\n")
-
-		// then
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(loaded.Unmatched(network.New(&germany().s))).To(BeEmpty())
+		// when
+		got := loaded.Unmatched(network.New(&germany().s))
+
+		// then
+		Expect(got).To(BeEmpty())
 	})
 
 	It("reads a file from disk, and says when there is none", func() {
@@ -444,12 +446,15 @@ var _ = Describe("the config file", func() {
 
 		DescribeTable("refuses what the decoder refuses",
 			func(text string) {
-				// when
+				// given
 				_, parseErr := parse(text)
+
+				// when
+				schemaErr := schemaValidates(text)
 
 				// then
 				Expect(parseErr).To(HaveOccurred())
-				Expect(schemaValidates(text)).NotTo(Succeed())
+				Expect(schemaErr).NotTo(Succeed())
 			},
 			Entry("an unknown field", "version: 1\nsuppres: []\n"),
 			Entry("another version", "version: 2\n"),
@@ -487,12 +492,15 @@ var _ = Describe("the config file", func() {
 
 		DescribeTable("accepts what the decoder accepts",
 			func(text string) {
-				// when
+				// given
 				_, parseErr := parse(text)
+
+				// when
+				schemaErr := schemaValidates(text)
 
 				// then
 				Expect(parseErr).NotTo(HaveOccurred())
-				Expect(schemaValidates(text)).To(Succeed())
+				Expect(schemaErr).To(Succeed())
 			},
 			Entry("atMost alone, as 0",
 				"version: 1\nexpect:\n  - {name: x, for: {role: hub}, reachableFrom: {role: supplier, atMost: 0}}\n"),
@@ -517,12 +525,13 @@ var _ = Describe("notHubs and minJump in a config file", func() {
 
 		// when
 		loaded, err := parse(text)
+		schemaErr := schemaValidates(text)
 
 		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Roles.Hub.NotHubs).To(Equal([]string{"SHIP-07"}))
 		Expect(loaded.Settings(today).HubRatio).To(Equal(20.0), "pinned hubs no longer hide the minJump from the heuristic")
-		Expect(schemaValidates(text)).To(Succeed())
+		Expect(schemaErr).To(Succeed())
 	})
 
 	It("reads notHubs beside outDegree: relative", func() {
@@ -834,11 +843,12 @@ var _ = Describe("checking with a config file", func() {
 
 			// when
 			report := network.New(&fixture.s).Check(loaded.Settings(today))
+			missing := loaded.Unmatched(network.New(&fixture.s))
 
 			// then
 			Expect(subjects(report, network.RuleConfigDrift)).NotTo(ContainElement("orderType=express"))
 			Expect(report.Suppressed).To(HaveLen(1))
-			Expect(loaded.Unmatched(network.New(&fixture.s))).To(BeEmpty(),
+			Expect(missing).To(BeEmpty(),
 				"a profile is a subject a config-drift suppression may name")
 		})
 
@@ -1606,12 +1616,11 @@ var _ = Describe("inferring a config file", func() {
 		fixture := germany()
 		graph := network.New(&fixture.s)
 
+		// when
 		text := string(graph.InferFile(today))
 
-		// when
-		loaded, err := parse(text)
-
 		// then
+		loaded, err := parse(text)
 		Expect(err).NotTo(HaveOccurred(), text)
 		Expect(schemaValidates(text)).To(Succeed())
 		Expect(loaded.Unmatched(graph)).To(BeEmpty())
@@ -1622,12 +1631,11 @@ var _ = Describe("inferring a config file", func() {
 		fixture := germany().stores("NOC", "", 11)
 		graph := network.New(&fixture.s)
 
+		// when
 		text := string(graph.InferFile(today))
 
-		// when
-		loaded, err := parse(text)
-
 		// then
+		loaded, err := parse(text)
 		Expect(err).NotTo(HaveOccurred(), text)
 		Expect(text).NotTo(ContainSubstring("hub-coverage-none"))
 		Expect(text).NotTo(ContainSubstring(`address.country: "(none)"`))
@@ -1644,12 +1652,11 @@ var _ = Describe("inferring a config file", func() {
 			fixture.s.Source.Project = payload
 			graph := network.New(&fixture.s)
 
+			// when
 			text := string(graph.InferFile(today))
 
-			// when
-			loaded, err := parse(text)
-
 			// then
+			loaded, err := parse(text)
 			Expect(err).NotTo(HaveOccurred(), text)
 			Expect(loaded.Expect).To(BeEmpty(), "nobody wrote an expectation; the tenant's project name did")
 			Expect(loaded.Suppress).To(BeEmpty())
@@ -1680,12 +1687,11 @@ var _ = Describe("inferring a config file", func() {
 			}
 			graph := network.New(&fixture.s)
 
+			// when
 			text := string(graph.InferFile(today))
 
-			// when
-			loaded, err := parse(text)
-
 			// then
+			loaded, err := parse(text)
 			Expect(err).NotTo(HaveOccurred(), text)
 			Expect(schemaValidates(text)).To(Succeed())
 			Expect(loaded.Roles.Hub.Facilities).To(ContainElement(hubID))
@@ -1711,13 +1717,12 @@ var _ = Describe("inferring a config file", func() {
 			fixture.s.Source.Project = "demo" + control + "shop"
 			graph := network.New(&fixture.s)
 
+			// when
 			text := string(graph.InferFile(today))
 
-			// when
+			// then
 			// yaml.v3 rejects the whole document over one C0/C1 control or DEL, even in a comment.
 			_, err := parse(text)
-
-			// then
 			Expect(err).NotTo(HaveOccurred(), "%q", text)
 			Expect(text).NotTo(ContainSubstring(control))
 			Expect(text).To(ContainSubstring("demo"))
@@ -1802,12 +1807,11 @@ var _ = Describe("inferring a config file", func() {
 			fixture.s.Groups[0].Name = "North\nexpect: [{name: x, for: {role: store}, reachableFrom: {role: hub, atLeast: 1}}]\u2028#\x01"
 			graph := network.New(&fixture.s)
 
+			// when
 			text := string(graph.InferFile(today))
 
-			// when
-			loaded, err := parse(text)
-
 			// then
+			loaded, err := parse(text)
 			Expect(err).NotTo(HaveOccurred(), text)
 			Expect(loaded.Expect).NotTo(ContainElement(HaveField("Name", "x")), "the group's name wrote no expectation")
 			Expect(loaded.Roles.Hub.NotHubs).To(HaveLen(3))

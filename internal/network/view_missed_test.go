@@ -67,15 +67,14 @@ var _ = Describe("why a view's cells miss a store", func() {
 		graph := network.New(&fixture.s)
 		config := network.DefaultConfig()
 		report := graph.Check(config)
-		neighbourhood := graph.View(config, network.ViewOptions{}).Neighbourhoods["BER-11"]
-		set := neighbourhood.Profiles[0]
-
-		// when
 		reach := reachSays(graph, report, "BER-11", 0)
-
-		// then
 		Expect(reach).To(Equal(map[string][]string{"HUB-02": {"excluded: FACILITY NOT lists it"}}))
 
+		// when
+		neighbourhood := graph.View(config, network.ViewOptions{}).Neighbourhoods["BER-11"]
+
+		// then
+		set := neighbourhood.Profiles[0]
 		Expect(neighbourhood.Missed["kind:hub"]).To(Equal(network.MissedBy{Sources: []string{"HUB-01", "HUB-02"}}))
 		Expect(neighbourhood.Missed["hub:HUB-01"]).To(Equal(network.MissedBy{Sources: []string{"HUB-01"}}))
 		Expect(neighbourhood.Missed["hub:HUB-02"]).To(Equal(network.MissedBy{Sources: []string{"HUB-02"}}))
@@ -176,20 +175,20 @@ var _ = Describe("why a view's cells miss a store", func() {
 		config.Expect = []network.Expectation{{Name: "just-ber-11", For: stores,
 			ReachableFrom: &network.ExpectFrom{Facilities: []string{"BER-11"}, AtLeast: 1}}}
 		neighbourhood := network.New(&fixture.s).View(config, network.ViewOptions{}).Neighbourhoods["BER-11"]
-
 		by := neighbourhood.Missed["expect:just-ber-11"]
 		Expect(by.Itself).To(BeTrue())
+		withNilLine := network.MissedBy{Bundled: []*network.MissedLines{nil}}
+
+		// when
 		// The struct already looks right; omitempty on the wire is what dropped it,
 		// and report.js reads the wire.
 		raw, err := json.Marshal(by)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(string(raw)).To(MatchJSON(`{"sources":[],"itself":true}`))
-
-		// when
-		bundled, err := json.Marshal(network.MissedBy{Bundled: []*network.MissedLines{nil}})
+		bundled, bundledErr := json.Marshal(withNilLine)
 
 		// then
 		Expect(err).NotTo(HaveOccurred())
+		Expect(string(raw)).To(MatchJSON(`{"sources":[],"itself":true}`))
+		Expect(bundledErr).NotTo(HaveOccurred())
 		Expect(string(bundled)).To(MatchJSON(`{"bundled":[null]}`))
 	})
 

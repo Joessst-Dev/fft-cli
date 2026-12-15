@@ -65,10 +65,13 @@ var _ = Describe("a view's folded columns", func() {
 			{Tags: []network.TagValue{{ID: "orderType", Value: "standard"}}, Orders: 3},
 			{Tags: []network.TagValue{{ID: "orderType", Value: "bulky"}}, Orders: 2},
 		}
-		matrix := matrixOf(fixture.view(), network.KindAny)
-		standard, bulky := matrix.Cells[0][0], matrix.Cells[0][1]
 
-		// when / then
+		// when
+		view := fixture.view()
+
+		// then
+		matrix := matrixOf(view, network.KindAny)
+		standard, bulky := matrix.Cells[0][0], matrix.Cells[0][1]
 		Expect(standard.Have).To(Equal(bulky.Have))
 		Expect(standard.Missing).To(Equal(bulky.Missing), "the first MaxMissing stores both miss")
 		Expect(standard.More).To(Equal(bulky.More))

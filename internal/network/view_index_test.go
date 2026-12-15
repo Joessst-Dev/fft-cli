@@ -103,12 +103,12 @@ var _ = Describe("a view's index of the snapshot's facilities", func() {
 		slices.Reverse(second.s.Facilities)
 
 		// when
-		firstJSON, err := json.Marshal(first.view().Index)
-		Expect(err).NotTo(HaveOccurred())
-		secondJSON, err := json.Marshal(second.view().Index)
-		Expect(err).NotTo(HaveOccurred())
+		firstJSON, firstErr := json.Marshal(first.view().Index)
+		secondJSON, secondErr := json.Marshal(second.view().Index)
 
 		// then
+		Expect(firstErr).NotTo(HaveOccurred())
+		Expect(secondErr).NotTo(HaveOccurred())
 		Expect(string(secondJSON)).To(Equal(string(firstJSON)))
 	})
 

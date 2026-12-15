@@ -231,21 +231,28 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 		})
 
 		It("accepts what the JSON Schema accepts, and refuses what it refuses", func() {
-			// when
+			// given
 			accepted := oneDay("    profiles:\n      - {orderType: [restock, transfer]}\n      - {channel: web}\n")
-
-			// then
-			Expect(schemaValidates(accepted)).To(Succeed())
-
-			for _, bad := range []string{
+			refused := []string{
 				"    profiles:\n      - {}\n",
 				"    profiles:\n      - {orderType: []}\n",
 				"    profiles:\n      - {orderType: \"\"}\n",
 				"    profiles:\n      - {orderType: [a, \"\"]}\n",
 				"    profiles:\n      - {orderType: 3}\n",
 				"    profiles: {orderType: restock}\n",
-			} {
-				Expect(schemaValidates(oneDay(bad))).NotTo(Succeed(), bad)
+			}
+
+			// when
+			acceptedErr := schemaValidates(accepted)
+			refusedErrs := make([]error, len(refused))
+			for i, bad := range refused {
+				refusedErrs[i] = schemaValidates(oneDay(bad))
+			}
+
+			// then
+			Expect(acceptedErr).To(Succeed())
+			for i, bad := range refused {
+				Expect(refusedErrs[i]).NotTo(Succeed(), bad)
 			}
 		})
 	})
@@ -300,16 +307,18 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 
 		It("says nothing about an entry that matches, or an expectation that has none", func() {
 			// given
-			loaded, err := parse(oneDay("    profiles:\n      - {orderType: [transfer, online]}\n"))
+			matching, err := parse(oneDay("    profiles:\n      - {orderType: [transfer, online]}\n"))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(loaded.Unmatched(network.New(&scopedWorld().s))).To(BeEmpty())
+			withNone, err := parse(oneDay(""))
+			Expect(err).NotTo(HaveOccurred())
 
 			// when
-			loaded, err = parse(oneDay(""))
+			forMatching := matching.Unmatched(network.New(&scopedWorld().s))
+			forNone := withNone.Unmatched(network.New(&scopedWorld().s))
 
 			// then
-			Expect(err).NotTo(HaveOccurred())
-			Expect(loaded.Unmatched(network.New(&scopedWorld().s))).To(BeEmpty())
+			Expect(forMatching).To(BeEmpty())
+			Expect(forNone).To(BeEmpty())
 		})
 	})
 })

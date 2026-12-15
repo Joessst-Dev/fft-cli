@@ -322,12 +322,13 @@ var _ = Describe("a connection suppression in the config file", func() {
 	It("is read, and accepted by the decoder and the schema", func() {
 		// when
 		loaded, err := parse(file(valid))
+		schemaErr := schemaValidates(file(valid))
 
 		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Suppress[0].Connection.To.Facilities).To(Equal([]string{"XD-01"}))
 		Expect(loaded.Suppress[0].Connection.Categories).To(Equal(network.CategoryList{"CROSSDOCK"}))
-		Expect(schemaValidates(file(valid))).To(Succeed())
+		Expect(schemaErr).To(Succeed())
 	})
 
 	It("is accepted on each connection rule, with a role at either end", func() {
@@ -346,6 +347,7 @@ var _ = Describe("a connection suppression in the config file", func() {
 
 			// when
 			_, err := parse(text)
+			schemaErr := schemaValidates(text)
 
 			// then
 			Expect(err).To(HaveOccurred())
@@ -353,7 +355,7 @@ var _ = Describe("a connection suppression in the config file", func() {
 			Expect(reported).To(HaveLen(1), "%v", reported)
 			Expect(reported[0].Path).To(Equal(path))
 			Expect(reported[0].Message).To(ContainSubstring(want))
-			Expect(schemaValidates(text)).NotTo(Succeed())
+			Expect(schemaErr).NotTo(Succeed())
 		},
 		Entry("on a rule that is not about a connection",
 			"{rule: offline-ref, connection: {to: {facilities: [XD-01]}}, reason: r, until: 2027-03-31}",
@@ -464,11 +466,11 @@ var _ = Describe("a connection suppression in the config file", func() {
 				"suppress[0].connection.to.role: no facility in the snapshot plays crossdock",
 				"suppress[0].connection.categories[0]: CROSSDOCK is not named by any connection's CATEGORY entry in the snapshot",
 				"roles.crossdock: selects no facility in the snapshot",
-			// given
 			))
 		})
 
 		It("does not count a category only a NOT entry names, which no connection is limited to", func() {
+			// given
 			fixture := crossdockLegs()
 			fixture.s.ValueSets = append(fixture.s.ValueSets, []string{"CROSSDOCK"})
 			edge := fixture.edgeByID("SUP-01-xd")

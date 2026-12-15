@@ -262,10 +262,12 @@ expect:
     reachableFrom: {role: hub, atLeast: 1}
 `)
 		Expect(err).NotTo(HaveOccurred())
-		view := network.New(&fixture.s).View(loaded.Settings(today), network.ViewOptions{})
-		expectation := expectationNamed(view, "reached")
 
-		// when / then
+		// when
+		view := network.New(&fixture.s).View(loaded.Settings(today), network.ViewOptions{})
+
+		// then
+		expectation := expectationNamed(view, "reached")
 		// No connection at all, so nothing is a hub and every facility a store.
 		Expect(expectation.Fails).To(Equal(network.MaxExpectationStores + 6))
 		Expect(expectation.Stores).To(HaveLen(network.MaxExpectationStores))
@@ -335,10 +337,12 @@ expect:
 		config := network.DefaultConfig()
 		config.Expect = []network.Expectation{{Name: "ghost", For: network.ExpectFor{Role: "store"},
 			ReachableFrom: &network.ExpectFrom{Role: "ghost", AtLeast: 1}}}
-		view := network.New(&fixture.s).View(config, network.ViewOptions{})
-		expectation := expectationNamed(view, "ghost")
 
-		// when / then
+		// when
+		view := network.New(&fixture.s).View(config, network.ViewOptions{})
+
+		// then
+		expectation := expectationNamed(view, "ghost")
 		// The finding names the expectation, not a store: it is the reason, and
 		// no store of the network is "ghost".
 		Expect(expectation.Skipped).To(ContainSubstring(`the role "ghost" is neither a built-in role nor defined under roles`))
@@ -354,10 +358,12 @@ expect:
 		config := network.DefaultConfig()
 		config.Expect = []network.Expectation{{Name: "ghost-for", For: network.ExpectFor{Role: "ghost"},
 			ReachableFrom: &network.ExpectFrom{Role: "hub", AtLeast: 1}}}
-		view := network.New(&fixture.s).View(config, network.ViewOptions{})
-		expectation := expectationNamed(view, "ghost-for")
 
-		// when / then
+		// when
+		view := network.New(&fixture.s).View(config, network.ViewOptions{})
+
+		// then
+		expectation := expectationNamed(view, "ghost-for")
 		Expect(expectation.Skipped).To(ContainSubstring(`the role "ghost" is neither a built-in role nor defined under roles`))
 		Expect(expectation.Targets).To(BeZero())
 		Expect(expectation.Fails).To(BeZero())
@@ -372,10 +378,12 @@ expect:
 		config.Expect = []network.Expectation{{Name: "ghost-and-has", For: network.ExpectFor{Role: "store"},
 			Has:           map[string]network.Predicate{"address.country": {In: []string{"XX"}}},
 			ReachableFrom: &network.ExpectFrom{Role: "ghost", AtLeast: 1}}}
-		view := network.New(&fixture.s).View(config, network.ViewOptions{})
-		expectation := expectationNamed(view, "ghost-and-has")
 
-		// when / then
+		// when
+		view := network.New(&fixture.s).View(config, network.ViewOptions{})
+
+		// then
+		expectation := expectationNamed(view, "ghost-and-has")
 		Expect(expectation.Skipped).NotTo(BeEmpty())
 		Expect(expectation.Fails).To(Equal(expectation.Targets), "every store fails the has, and the expectation is no store")
 		Expect(expectation.Stores).NotTo(ContainElement(HaveField("Store", "ghost-and-has")))
@@ -441,10 +449,10 @@ expect:
 		Expect(err).NotTo(HaveOccurred())
 		fixture := europe()
 		config := loaded.Settings(today)
-		view := network.New(&fixture.s).View(config, network.ViewOptions{})
+		report := network.New(&fixture.s).Check(config)
 
 		// when
-		report := network.New(&fixture.s).Check(config)
+		view := network.New(&fixture.s).View(config, network.ViewOptions{})
 
 		// then
 		Expect(view.Expectations).To(HaveLen(2))

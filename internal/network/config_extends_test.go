@@ -378,11 +378,12 @@ var _ = Describe("a config file that extends a base", func() {
 		func(text, path, message string) {
 			// when
 			_, err := parse(text)
+			schemaErr := schemaValidates(text)
 
 			// then
 			Expect(problems(err)).To(ConsistOf(And(
 				HaveField("Path", path), HaveField("Message", ContainSubstring(message)), HaveField("Line", 2))))
-			Expect(schemaValidates(text)).NotTo(Succeed())
+			Expect(schemaErr).NotTo(Succeed())
 		},
 		Entry("an expectAppend in a file that extends nothing",
 			"version: 1\nexpectAppend: []\n", "expectAppend", "this file extends none: write expect"),
@@ -416,14 +417,14 @@ var _ = Describe("a config file that extends a base", func() {
 			"  - {name: one-day, for: {role: store}, profiles: [{tags: {}, categories: [{tenantCategoryId: dangerous-goods}]}], " +
 			"reachableFrom: {role: hub, atLeast: 1, maxTransitDays: 1}}\n")
 		Expect(err).NotTo(HaveOccurred())
-
 		var out strings.Builder
-		Expect(loaded.WriteYAML(&out)).To(Succeed())
 
 		// when
-		back, err := parse(out.String())
+		writeErr := loaded.WriteYAML(&out)
 
 		// then
+		Expect(writeErr).To(Succeed())
+		back, err := parse(out.String())
 		Expect(err).NotTo(HaveOccurred(), out.String())
 		Expect(asJSON(back.File)).To(Equal(asJSON(loaded.File)))
 		Expect(schemaValidates(out.String())).To(Succeed())

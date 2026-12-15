@@ -191,20 +191,22 @@ var _ = Describe("an expectation on facility data (has)", func() {
 			It("is refused by the decoder and by its JSON Schema: "+name, func() {
 				// when
 				_, err := parse(text)
+				schemaErr := schemaValidates(text)
 
 				// then
 				Expect(err).To(HaveOccurred(), "the decoder")
-				Expect(schemaValidates(text)).NotTo(Succeed(), "the schema")
+				Expect(schemaErr).NotTo(Succeed(), "the schema")
 			})
 		}
 		for name, text := range accepted {
 			It("is accepted by the decoder and by its JSON Schema: "+name, func() {
 				// when
 				_, err := parse(text)
+				schemaErr := schemaValidates(text)
 
 				// then
 				Expect(err).NotTo(HaveOccurred(), "the decoder")
-				Expect(schemaValidates(text)).To(Succeed(), "the schema")
+				Expect(schemaErr).To(Succeed(), "the schema")
 			})
 		}
 	})
@@ -547,23 +549,27 @@ var _ = Describe("an expectation on facility data (has)", func() {
 		})
 
 		It("accepts a field some facility carries", func() {
-			// when
+			// given
 			loaded, err := parse(crossdockListed)
-
-			// then
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(loaded.Unmatched(network.New(&crossdockWorld().s))).To(BeEmpty())
+			// when
+			got := loaded.Unmatched(network.New(&crossdockWorld().s))
+
+			// then
+			Expect(got).To(BeEmpty())
 		})
 
 		It("accepts the country of the address", func() {
-			// when
+			// given
 			loaded, err := parse(hasBlock("address.country: {equals: DE}"))
-
-			// then
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(loaded.Unmatched(network.New(&crossdockWorld().s))).To(BeEmpty())
+			// when
+			got := loaded.Unmatched(network.New(&crossdockWorld().s))
+
+			// then
+			Expect(got).To(BeEmpty())
 		})
 	})
 })

@@ -251,13 +251,15 @@ var _ = Describe("user-defined roles", func() {
 		})
 
 		It("says nothing about a custom role that selects a facility", func() {
-			// when
+			// given
 			loaded, err := parse(shopRoles)
-
-			// then
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(loaded.Unmatched(network.New(&shopNetwork().s))).To(BeEmpty())
+			// when
+			got := loaded.Unmatched(network.New(&shopNetwork().s))
+
+			// then
+			Expect(got).To(BeEmpty())
 		})
 	})
 

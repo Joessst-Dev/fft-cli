@@ -110,14 +110,17 @@ var _ = Describe("resolving a connection for an order profile", func() {
 			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextFacility, ber1ID)}},
 			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextFacility, ber2ID)}},
 		))
-
-		// when
 		edges := graph.Snapshot().Edges
 
+		// when
+		first := labels(graph, graph.Reach(&edges[0], profile()).Targets)
+		second := labels(graph, graph.Reach(&edges[1], profile()).Targets)
+		again := labels(graph, graph.Reach(&edges[0], profile()).Targets)
+
 		// then
-		Expect(labels(graph, graph.Reach(&edges[0], profile()).Targets)).To(Equal([]string{"BER-01"}))
-		Expect(labels(graph, graph.Reach(&edges[1], profile()).Targets)).To(Equal([]string{"BER-02"}))
-		Expect(labels(graph, graph.Reach(&edges[0], profile()).Targets)).To(Equal([]string{"BER-01"}))
+		Expect(first).To(Equal([]string{"BER-01"}))
+		Expect(second).To(Equal([]string{"BER-02"}))
+		Expect(again).To(Equal([]string{"BER-01"}))
 	})
 })
 

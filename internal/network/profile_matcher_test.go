@@ -224,10 +224,12 @@ var _ = Describe("a profile matcher that names categories and the recipient", fu
 		It("reads a whole matcher that is an alias", func() {
 			// given
 			text := oneDay("    profiles:\n      - &m {tags: {orderType: restock}, categories: [CROSSDOCK]}\n      - *m\n")
-			loaded, err := parse(text)
-			Expect(err).NotTo(HaveOccurred())
 
-			// when / then
+			// when
+			loaded, err := parse(text)
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
 			Expect(loaded.Expect[0].Profiles[1]).To(Equal(loaded.Expect[0].Profiles[0]))
 			Expect(loaded.Expect[0].Profiles[1].Categories).To(Equal([]string{crossdock}))
 		})

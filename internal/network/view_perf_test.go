@@ -76,10 +76,13 @@ var _ = Describe("a large network's view", func() {
 	It("adds up to what reach lists for every neighbourhood and kind of order, however connections exclude", func() {
 		// given
 		dimensions := largeShape{suppliers: 250, hubs: 2, stores: 40, profiles: 9, patterns: 12}
+		captured, config := largeNetwork(dimensions)
+		graph := network.New(captured)
+		report := graph.Check(config)
+		reached := viewSpecReachedTallies(graph, report)
 
 		// when
-		graph, config, view := viewOf(dimensions)
-		report := graph.Check(config)
+		view := graph.View(config, network.ViewOptions{FFTVersion: "1.2.3"})
 
 		// then
 		Expect(view.Neighbourhoods).NotTo(BeEmpty())
@@ -87,8 +90,7 @@ var _ = Describe("a large network's view", func() {
 			i, ok := graph.Locate(label)
 			Expect(ok).To(BeTrue())
 			for profileIndex, counted := range report.Profiles {
-				want := viewPerfSpecReached(graph, report, i, counted.Profile)
-				viewPerfSpecExpectBundles(view, label, profileIndex, counted.Profile, want)
+				viewPerfSpecExpectBundles(view, label, profileIndex, counted.Profile, reached[i][profileIndex])
 			}
 		}
 	})

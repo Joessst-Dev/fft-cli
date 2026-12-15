@@ -289,10 +289,12 @@ var _ = Describe("a view's transit filter", func() {
 				fixture.edge("b"+store, "HUB-01", to(id(store)), onlyFor("bulky")).timed("b"+store, bulky[i])
 			}
 			fixture.s.OrderProfiles = promise().s.OrderProfiles
-			view := fixture.view()
-			matrix := matrixOf(view, network.KindHub)
 
-			// when / then
+			// when
+			view := fixture.view()
+
+			// then
+			matrix := matrixOf(view, network.KindHub)
 			Expect(matrix.Folds).To(Equal([][]int{{0, 1}}))
 			Expect(matrix.Within[slices.Index(view.TransitLimits, 2)].Folds).To(Equal([][]int{{0}, {1}}), why)
 			Expect(matrix.Within[slices.Index(view.TransitLimits, 5)].Folds).To(Equal([][]int{{0, 1}}))
@@ -331,12 +333,13 @@ var _ = Describe("a view's transit filter", func() {
 var _ = Describe("a rendered report's transit filter", func() {
 	It("carries the limits and each matrix's counts at them to the page", func() {
 		// given
-		page := render(promise().with(promiseConfig(4)))
+		view := promise().with(promiseConfig(4))
 
 		// when
-		data := viewData.FindStringSubmatch(page)[1]
+		page := render(view)
 
 		// then
+		data := viewData.FindStringSubmatch(page)[1]
 		Expect(data).To(ContainSubstring(`"transitLimits":[1,2,3,4,5]`))
 		Expect(data).To(ContainSubstring(`"within":[{"have":`))
 		Expect(page).To(ContainSubstring(`"Reached within"`))

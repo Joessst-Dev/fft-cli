@@ -378,12 +378,9 @@ var _ = Describe("Network.MeasureCoverage", func() {
 
 			// when
 			table, err := graph.MeasureCoverage(config, network.CoverageQuery{From: fromHubs(), MaxTransitDays: maxDays, Missing: true})
-
-			// then
-			Expect(err).NotTo(HaveOccurred())
-			Expect(table.Rows).NotTo(BeEmpty())
-
-			for _, row := range table.Rows {
+			// The expectation each row stands in for can only be written from the row.
+			expected := make([][]network.Finding, len(table.Rows))
+			for i, row := range table.Rows {
 				_, value, _ := strings.Cut(row.Profile, "=")
 				check := config
 				check.Rules = []string{network.RuleExpect}
@@ -394,8 +391,15 @@ var _ = Describe("Network.MeasureCoverage", func() {
 					ReachableFrom: &network.ExpectFrom{Facilities: []string{row.Source}, AtLeast: 1,
 						MaxTransitDays: maxDays},
 				}}
+				expected[i] = graph.Check(check).Findings
+			}
 
-				findings := graph.Check(check).Findings
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(table.Rows).NotTo(BeEmpty())
+
+			for i, row := range table.Rows {
+				findings := expected[i]
 				subjects := []string{}
 				for _, issue := range findings {
 					subjects = append(subjects, issue.Subject)
