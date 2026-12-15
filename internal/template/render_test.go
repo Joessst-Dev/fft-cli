@@ -98,18 +98,18 @@ var _ = Describe("rendering a template", func() {
 	It("refuses before it writes anything, so a failed render half-applies nothing", func() {
 		// given
 		loaded := order()
+
+		// when / then
+		// A sequence: the second render reads the template the failed one was handed.
 		_, err := template.Render(loaded, []template.Set{
 			{Key: "email", Value: "a@b.de"},
 			{Key: "order.consumer.email.first", Value: "x"},
 		})
 		Expect(err).To(HaveOccurred())
 
-		// when
 		// The template it was rendered from is untouched, so the next render is
 		// not working from a body the failed one already edited.
 		rendered, err := template.Render(loaded, []template.Set{{Key: "email", Value: "a@b.de"}})
-
-		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(rendered)).To(ContainSubstring(`"email": "a@b.de"`))
 	})

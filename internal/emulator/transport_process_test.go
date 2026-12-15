@@ -266,17 +266,14 @@ var _ = Describe("a transport component", func() {
 	It("plans and sends across the process boundary", func() {
 		// given
 		transports, _, log := newSet(fakeNormal)
+		envelope := []byte(`{"event":"ORDER_CREATED","eventId":"abc"}`)
 
+		// when / then
+		// A sequence: the plan is checked before the send that uses it.
 		planned, err := transports[targetGoogleCloudPubSub].plan(map[string]any{"topicId": "orders"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(planned.label).To(Equal("spec/orders"))
-		envelope := []byte(`{"event":"ORDER_CREATED","eventId":"abc"}`)
-
-		// when
-		err = planned.send(context.Background(), "ORDER_CREATED", envelope)
-
-		// then
-		Expect(err).To(Succeed())
+		Expect(planned.send(context.Background(), "ORDER_CREATED", envelope)).To(Succeed())
 		// The child echoed what it received to stderr, so this proves the envelope
 		// crossed intact rather than merely that the call returned nil.
 		Eventually(log.String).Should(ContainSubstring(`sent ORDER_CREATED {"event":"ORDER_CREATED","eventId":"abc"}`))

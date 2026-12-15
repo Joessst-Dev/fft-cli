@@ -244,10 +244,8 @@ var _ = Describe("the Templates screen", func() {
 		})
 
 		It("goes back to the list with esc, and ignores a show that answers after", func() {
-			// given
-			driver.press("enter", "esc")
-
 			// when
+			driver.press("enter", "esc")
 			driver.finish(ok(rushDoc), "template", "show", "rush")
 
 			// then

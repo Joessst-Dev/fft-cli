@@ -64,14 +64,13 @@ var _ = Describe("scoping an expectation to some order profiles", func() {
 			loaded, err := parse(oneDay("    profiles:\n      - {orderType: [restock], channel: [web, app]}\n"))
 			Expect(err).NotTo(HaveOccurred())
 
+			// when / then
+			// A sequence of two writes of the same profiles, each checked as it is made.
 			asJSON, err := json.Marshal(loaded.Expect[0].Profiles)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(asJSON).To(MatchJSON(`[{"orderType":"restock","channel":["web","app"]}]`))
 
-			// when
 			asYAML, err := yaml.Marshal(loaded.Expect[0].Profiles)
-
-			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(asYAML)).To(Equal("- channel:\n    - web\n    - app\n  orderType: restock\n"))
 		})

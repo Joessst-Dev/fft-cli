@@ -105,15 +105,13 @@ var _ = Describe("the template store", func() {
 
 	Describe("writing and reading", func() {
 		It("round-trips a template", func() {
-			// given
-			path, err := store.Write("rush", template.ScopeUser, sample("staging"))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(path).To(Equal(filepath.Join(dataDir, "fft", "templates", "rush.json")))
-
 			// when
+			path, writeErr := store.Write("rush", template.ScopeUser, sample("staging"))
 			saved, err := store.Resolve("rush")
 
 			// then
+			Expect(writeErr).NotTo(HaveOccurred())
+			Expect(path).To(Equal(filepath.Join(dataDir, "fft", "templates", "rush.json")))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(saved.Name).To(Equal("rush"))
 			Expect(saved.Scope).To(Equal(template.ScopeUser))
@@ -161,16 +159,16 @@ var _ = Describe("the template store", func() {
 		It("keeps a 19-digit id exact across the round trip", func() {
 			// given
 			body := decode(`{"order":{"id":9007199254740993}}`)
-			_, err := store.Write("big", template.ScopeUser, &template.Template{
+
+			// when
+			_, writeErr := store.Write("big", template.ScopeUser, &template.Template{
 				SchemaVersion: template.Version,
 				Body:          body,
 			})
-			Expect(err).NotTo(HaveOccurred())
-
-			// when
 			saved, err := store.Resolve("big")
 
 			// then
+			Expect(writeErr).NotTo(HaveOccurred())
 			Expect(err).NotTo(HaveOccurred())
 			rendered, err := template.Render(saved.Template, nil)
 			Expect(err).NotTo(HaveOccurred())

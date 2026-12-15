@@ -248,12 +248,13 @@ var _ = Describe("Store", func() {
 			// given
 			fftConfig := sampleConfig()
 			fftConfig.Settings.NoKeyring = true
-			Expect(store.Save(fftConfig)).To(Succeed())
 
 			// when
+			saveErr := store.Save(fftConfig)
 			reloaded, err := store.Load()
 
 			// then
+			Expect(saveErr).To(Succeed())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(reloaded.Settings.NoKeyring).To(BeTrue())
 		})

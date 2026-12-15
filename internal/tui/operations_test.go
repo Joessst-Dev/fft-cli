@@ -240,7 +240,7 @@ var _ = Describe("the Operations screen", func() {
 
 	Describe("the hints a later release fills in", func() {
 		It("shows how often an operation was used", func() {
-			// when
+			// given
 			driver.m.operations.hint = func(operation Operation) opHint {
 				if operation.ID == "getPickJob" {
 					return opHint{uses: 7}
@@ -248,9 +248,13 @@ var _ = Describe("the Operations screen", func() {
 				return opHint{}
 			}
 
+			// when
+			usedRow := driver.row("getPickJob")
+			unusedRow := driver.row("addPickJob")
+
 			// then
-			Expect(driver.row("getPickJob")).To(ContainSubstring("★7"))
-			Expect(driver.row("addPickJob")).NotTo(ContainSubstring("★"))
+			Expect(usedRow).To(ContainSubstring("★7"))
+			Expect(unusedRow).NotTo(ContainSubstring("★"))
 		})
 
 		It("keeps an operation the user appears to lack a permission for selectable", func() {
