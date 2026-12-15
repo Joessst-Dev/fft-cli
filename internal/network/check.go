@@ -1411,7 +1411,8 @@ func (n *Network) namedSetFinding(judge *namedSetJudge, i int) (Finding, bool) {
 
 // shortfall is, for the target at i and the members others, the profiles too
 // few of them reach it for, the members that miss it for one of those, and
-// the fewest that reach it for any.
+// the fewest that reach it for any. missing is the judge's scratch set, which
+// the next call clears: read it before asking about the next target.
 func (judge *namedSetJudge) shortfall(others []int, i int) (failing []string, missing map[int]bool, least int) {
 	missing = judge.missing
 	clear(missing)

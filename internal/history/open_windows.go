@@ -84,10 +84,10 @@ func tightenDir(string) error { return nil }
 
 func tightenFile(*os.File, fs.FileInfo) error { return nil }
 
-// retryShared runs attempt until it succeeds or fails for a reason other than one
-// of transient, and reports busy when shareWait passed with attempt still blocked
-// by one. Whether being blocked is a failure is the caller's to decide, so the error is
-// handed back as it came and the judgement is left there.
+// retryShared runs attempt until it succeeds or fails for a reason other than
+// one of transient, and reports busy when shareWait passed with attempt still
+// blocked by one. Whether being blocked is a failure is the caller's to decide,
+// so the error is handed back as it came and the judgement is left there.
 func retryShared(attempt func() error, transient ...error) (busy bool, err error) {
 	deadline := time.Now().Add(shareWait)
 	for {
