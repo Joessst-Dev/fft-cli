@@ -28,9 +28,13 @@ description: How to write and fix specs in fft — Ginkgo v2 + Gomega BDD style,
   `It("tests the error path")`.
 - Every `It` body and every `DescribeTable` function is split into three blocks, in this order,
   each opened by its comment on its own line and separated by a blank line: `// given` (the fake
-  tenant, files, flags), `// when` (exactly the one call under test, its outcome kept in a named
-  variable such as `exit := harness.run(...)`), `// then` (the assertions and nothing else). Leave
-  out `// given` when there is nothing to set up; `BeforeEach` setup is the given of every `It`. When
+  tenant, files, flags, and any `Expect` on a precondition the spec relies on), `// when`
+  (exactly the one call under test, its outcome kept in a named variable such as
+  `exit := harness.run(...)`), `// then` (the assertions, and reads of what the when produced,
+  such as `put := api.calls[1]` or decoding `harness.out()`; nothing that starts another run or
+  calls the code under test again). Leave out `// given` when there is nothing to set up;
+  `BeforeEach` setup is the given of every `It`, and an `It` that only reads what its `BeforeEach`
+  computed labels that read as its when. When
   the call and its assertion cannot be pulled apart, or a spec is a sequence of steps each checked
   before the next runs (several `harness.run`s in turn, a run of key presses), write one
   `// when / then` block. A single `harness.run(...)` is always separable. In a table,
