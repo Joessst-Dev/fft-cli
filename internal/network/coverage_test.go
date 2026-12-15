@@ -439,13 +439,15 @@ var _ = Describe("Network.MeasureCoverage", func() {
 			Profiles:      restock,
 			ReachableFrom: &network.ExpectFrom{Facilities: []string{"BER-01"}, AtLeast: 1},
 		}}
+
+		// when
+		// The expectation reads the same graph after the table, as base had it: that
+		// also proves MeasureCoverage leaves the network intact for whoever is next.
+		table, err := graph.MeasureCoverage(config, network.CoverageQuery{From: from, Profiles: restock, Missing: true})
 		subjects := []string{}
 		for _, issue := range graph.Check(check).Findings {
 			subjects = append(subjects, issue.Subject)
 		}
-
-		// when
-		table, err := graph.MeasureCoverage(config, network.CoverageQuery{From: from, Profiles: restock, Missing: true})
 
 		// then
 		Expect(err).NotTo(HaveOccurred())

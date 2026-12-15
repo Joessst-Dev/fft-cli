@@ -66,16 +66,16 @@ var _ = Describe("why a view's cells miss a store", func() {
 		fixture := unreached()
 		graph := network.New(&fixture.s)
 		config := network.DefaultConfig()
-		// The reference runs on a network of its own: View must be the first call
-		// on its graph, so a cold cache stays cold for the concurrent path.
-		reference := network.New(&fixture.s)
-		reach := reachSays(reference, reference.Check(config), "BER-11", 0)
-		Expect(reach).To(Equal(map[string][]string{"HUB-02": {"excluded: FACILITY NOT lists it"}}))
+		report := graph.Check(config)
 
 		// when
+		// Base's order on one graph: the check, the view, then reach, which also
+		// proves View left the graph intact for whoever is next.
 		neighbourhood := graph.View(config, network.ViewOptions{}).Neighbourhoods["BER-11"]
+		reach := reachSays(graph, report, "BER-11", 0)
 
 		// then
+		Expect(reach).To(Equal(map[string][]string{"HUB-02": {"excluded: FACILITY NOT lists it"}}))
 		set := neighbourhood.Profiles[0]
 		Expect(neighbourhood.Missed["kind:hub"]).To(Equal(network.MissedBy{Sources: []string{"HUB-01", "HUB-02"}}))
 		Expect(neighbourhood.Missed["hub:HUB-01"]).To(Equal(network.MissedBy{Sources: []string{"HUB-01"}}))

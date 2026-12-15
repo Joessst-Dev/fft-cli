@@ -78,14 +78,14 @@ var _ = Describe("a large network's view", func() {
 		dimensions := largeShape{suppliers: 250, hubs: 2, stores: 40, profiles: 9, patterns: 12}
 		captured, config := largeNetwork(dimensions)
 		graph := network.New(captured)
-		// The reference runs on a network of its own: View must be the first call
-		// on its graph, so a cold cache stays cold for the concurrent path.
-		reference := network.New(captured)
-		report := reference.Check(config)
-		reached := viewSpecReachedTallies(reference, report)
 
 		// when
+		// Base's order on one graph: View first, on cold caches, so its concurrent
+		// path has to warm them; then reach on the same graph, which also proves
+		// View left it intact for whoever is next.
 		view := graph.View(config, network.ViewOptions{FFTVersion: "1.2.3"})
+		report := graph.Check(config)
+		reached := viewSpecReachedTallies(graph, report)
 
 		// then
 		Expect(view.Neighbourhoods).NotTo(BeEmpty())

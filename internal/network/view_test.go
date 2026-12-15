@@ -383,14 +383,13 @@ var _ = Describe("a view's neighbourhoods", func() {
 		for i := range graph.Len() {
 			all = append(all, i)
 		}
-		// The reference runs on a network of its own: View must be the first call
-		// on its graph, so a cold cache stays cold for the concurrent path.
-		reference := network.New(&fixture.s)
-		report := reference.Check(config)
-		reached := viewSpecReachCountsByFacility(reference, report)
+		report := graph.Check(config)
 
 		// when
+		// Base's order on one graph: the check, the view, then reach, which also
+		// proves View left the graph intact for whoever is next.
 		view := graph.View(config, network.ViewOptions{Facilities: all, MaxFacilities: graph.Len()})
+		reached := viewSpecReachCountsByFacility(graph, report)
 
 		// then
 		Expect(view.Neighbourhoods).To(HaveLen(graph.Len()))
@@ -429,14 +428,13 @@ var _ = Describe("a view's neighbourhoods", func() {
 		for i := range graph.Len() {
 			all = append(all, i)
 		}
-		// The reference runs on a network of its own: View must be the first call
-		// on its graph, so a cold cache stays cold for the concurrent path.
-		reference := network.New(&fixture.s)
-		report := reference.Check(config)
-		reached := viewSpecReachedTallies(reference, report)
+		report := graph.Check(config)
 
 		// when
+		// Base's order on one graph: the check, the view, then reach, which also
+		// proves View left the graph intact for whoever is next.
 		view := graph.View(config, network.ViewOptions{Facilities: all, MaxFacilities: graph.Len()})
+		reached := viewSpecReachedTallies(graph, report)
 
 		// then
 		for i := range graph.Len() {

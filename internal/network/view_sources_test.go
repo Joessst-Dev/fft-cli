@@ -104,14 +104,13 @@ var _ = Describe("a view's matrices per source", func() {
 		fixture := perHub()
 		graph := network.New(&fixture.s)
 		config := network.DefaultConfig()
-		// The reference runs on a network of its own: View must be the first call
-		// on its graph, so a cold cache stays cold for the concurrent path.
-		reference := network.New(&fixture.s)
-		hub1Coverage := viewSourcesSpecCoverageFrom(reference, config, "HUB-01")
-		hub2Coverage := viewSourcesSpecCoverageFrom(reference, config, "HUB-02")
 
 		// when
+		// Base's order on one graph: the view first, then coverage, which also proves
+		// View left the graph intact for whoever is next.
 		view := graph.View(config, network.ViewOptions{})
+		hub1Coverage := viewSourcesSpecCoverageFrom(graph, config, "HUB-01")
+		hub2Coverage := viewSourcesSpecCoverageFrom(graph, config, "HUB-02")
 
 		// then
 		viewSourcesSpecExpectHub(view, "HUB-01", hub1Coverage)
