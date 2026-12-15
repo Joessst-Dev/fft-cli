@@ -43,9 +43,9 @@ description: How to write and fix specs in fft — Ginkgo v2 + Gomega BDD style,
   spec proves. Likewise, a label never reorders calls on a shared object, and the snapshot or
   config the subject was handed is shared even when the reference builds its own network from
   it: before the subject, a reference warms a shared graph's caches; after it, the reference
-  would show a subject that wrote to the graph, snapshot or config it was handed. Keep the
-  order, and put the reference in `// when` if it has to follow. In a table, the `Entry`
-  parameters are the given.
+  would show a subject's write to the graph, snapshot or config that changes what the reference
+  measures. Keep the order, and put the reference in `// when` if it has to follow. In a table,
+  the `Entry` parameters are the given.
 - `DescribeTable`/`Entry` only for genuine input permutations (see "refusing a value the API would
   reject" in `facility_test.go`).
 - Clean up with `DeferCleanup`, not teardown by convention. Wait with `Eventually`/`Consistently`,

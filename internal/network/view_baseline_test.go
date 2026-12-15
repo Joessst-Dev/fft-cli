@@ -180,7 +180,8 @@ var _ = Describe("a view compared with a baseline", func() {
 
 			// when
 			// The findings are counted after the comparison: the baseline shares
-			// their evidence maps, so a comparison that wrote to them would show here.
+			// their evidence maps, so a comparison that rewrote which expectation a
+			// finding is of would show here.
 			view, comparison := compared(fixture, config, held(append(base, fixed)...))
 			name := dropped.Evidence["expectation"].(string)
 			fails := 0
