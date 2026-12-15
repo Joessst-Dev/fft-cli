@@ -245,7 +245,7 @@ func (stores *expectStores) rows() (failing, suppressedOnly []ViewExpectStore) {
 	return failing, suppressedOnly
 }
 
-// expectationOf is the name of the expectation finding is about, if it is an
+// expectationOf is the name of the expectation that finding is about, if it is an
 // expectation's: the same evidence a suppression matches it by.
 func expectationOf(finding Finding) (string, bool) {
 	if finding.Rule != RuleExpect {

@@ -1660,7 +1660,8 @@ func (lf *LoadedFile) notHubProblems(network *Network, name string, sel *Selecto
 }
 
 // pinnedNotHub is a problem at path for each of pins, the role's pinned
-// facilities, that is the facility at, which ref lists as not a hub.
+// facilities, that resolves to the facility at index at, which ref lists as not
+// a hub.
 func (lf *LoadedFile) pinnedNotHub(network *Network, path, ref string, at int, name string, pins []string) []Problem {
 	var out []Problem
 	for j, pin := range pins {

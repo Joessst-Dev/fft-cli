@@ -139,7 +139,7 @@ type FirebaseTokenSource struct {
 var _ TokenSource = (*FirebaseTokenSource)(nil)
 var _ Renewer = (*FirebaseTokenSource)(nil)
 
-// NewFirebaseTokenSource returns the TokenSource for project. The password is
+// NewFirebaseTokenSource returns a TokenSource for the given project. The password is
 // read from store at the moment it is needed, rather than held in this struct for
 // the lifetime of the process.
 func NewFirebaseTokenSource(client *Client, project config.Project, store secrets.Store, now func() time.Time) *FirebaseTokenSource {
