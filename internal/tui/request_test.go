@@ -780,12 +780,12 @@ var _ = Describe("the Request screen", func() {
 			driver.env["FFT_PASSWORD"] = "hunter2"
 			driver.env["fft_api_key"] = "AIzaSyExample"
 			driver.env["PATH"] = "/usr/bin"
-			driver.press("e")
 
 			// when
-			env := driver.editor.cmds[0].Env
+			driver.press("e")
 
 			// then
+			env := driver.editor.cmds[0].Env
 			Expect(env).NotTo(BeNil(), "a nil Env inherits everything")
 			Expect(env).To(ContainElements("PATH=/usr/bin", "EDITOR=fake-editor --wait"))
 			Expect(env).NotTo(ContainElement(ContainSubstring("hunter2")))

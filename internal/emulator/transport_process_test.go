@@ -363,9 +363,9 @@ var _ = Describe("a transport component", func() {
 			TransportEnv: map[string]string{envFakeTransport: fakeNormal},
 			Log:          log,
 		})
+		DeferCleanup(func() { _ = closeTransports(transports) })
 
 		// then
-		DeferCleanup(func() { _ = closeTransports(transports) })
 		Expect(transports).To(HaveKey(targetGoogleCloudPubSub))
 
 		// The loser said so, and the target it lost still resolves — to the winner, a

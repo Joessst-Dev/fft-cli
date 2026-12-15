@@ -129,20 +129,20 @@ var _ = Describe("the generated commands", func() {
 	Describe("a generated command", func() {
 		It("calls the endpoint its operation names", func() {
 			// given
-			fakeTenant := answers(`{"id":"pj-1"}`)
+			recorder := answers(`{"id":"pj-1"}`)
 
 			// when
 			exit := harness.run("picking", "get-pick-job", "--pick-job-id", "pj-1")
 
 			// then
 			Expect(exit).To(Equal(exitcode.OK))
-			Expect(fakeTenant.only().Method).To(Equal(http.MethodGet))
-			Expect(fakeTenant.only().Path).To(Equal("/api/pickjobs/pj-1"))
+			Expect(recorder.only().Method).To(Equal(http.MethodGet))
+			Expect(recorder.only().Path).To(Equal("/api/pickjobs/pj-1"))
 		})
 
 		It("exits 2 without sending anything when a required flag is missing", func() {
 			// given
-			fakeTenant := answers(`{}`)
+			recorder := answers(`{}`)
 
 			// when
 			code := harness.run("picking", "get-pick-job")
@@ -150,12 +150,12 @@ var _ = Describe("the generated commands", func() {
 			// then
 			Expect(code).To(Equal(exitcode.Usage))
 			Expect(harness.errOut()).To(ContainSubstring("pickJobId"))
-			Expect(fakeTenant.calls).To(BeEmpty(), "a request was sent although the required flag was missing")
+			Expect(recorder.calls).To(BeEmpty(), "a request was sent although the required flag was missing")
 		})
 
 		It("encodes a comma-joined array flag the way the spec says", func() {
 			// given
-			fakeTenant := answers(`{"stowJobs":[]}`)
+			recorder := answers(`{"stowJobs":[]}`)
 
 			// when
 			exit := harness.run("stowing", "get-stow-jobs",
@@ -163,12 +163,12 @@ var _ = Describe("the generated commands", func() {
 
 			// then
 			Expect(exit).To(Equal(exitcode.OK))
-			Expect(fakeTenant.only().RawQuery).To(Equal("status=OPEN%2CIN_PROGRESS"))
+			Expect(recorder.only().RawQuery).To(Equal("status=OPEN%2CIN_PROGRESS"))
 		})
 
 		It("encodes a repeated array flag the way the spec says", func() {
 			// given
-			fakeTenant := answers(`{"serviceJobs":[]}`)
+			recorder := answers(`{"serviceJobs":[]}`)
 
 			// when
 			exit := harness.run("service", "get-service-jobs",
@@ -176,19 +176,19 @@ var _ = Describe("the generated commands", func() {
 
 			// then
 			Expect(exit).To(Equal(exitcode.OK))
-			Expect(fakeTenant.only().RawQuery).To(Equal("status=OPEN&status=IN_PROGRESS"))
+			Expect(recorder.only().RawQuery).To(Equal("status=OPEN&status=IN_PROGRESS"))
 		})
 
 		It("refuses an enum value the API does not have", func() {
 			// given
-			fakeTenant := answers(`{}`)
+			recorder := answers(`{}`)
 
 			// when
 			code := harness.run("stowing", "get-stow-jobs", "--status", "OPNE")
 
 			// then
 			Expect(code).To(Equal(exitcode.Usage))
-			Expect(fakeTenant.calls).To(BeEmpty())
+			Expect(recorder.calls).To(BeEmpty())
 		})
 
 		It("sends a zero the user asked for, rather than reading it as 'not given'", func() {
@@ -196,44 +196,45 @@ var _ = Describe("the generated commands", func() {
 			// The flag guard is Changed(), never the value. `--size 0` is a request for
 			// zero results; a zero-value guard would silently drop it and the API would
 			// apply its own default instead.
-			fakeTenant := answers(`{"pickJobs":[]}`)
+			recorder := answers(`{"pickJobs":[]}`)
 
 			// when
 			exit := harness.run("picking", "query-pick-jobs", "--size", "0")
 
 			// then
 			Expect(exit).To(Equal(exitcode.OK))
-			Expect(fakeTenant.only().RawQuery).To(ContainSubstring("size=0"))
+			Expect(recorder.only().RawQuery).To(ContainSubstring("size=0"))
 		})
 
 		It("sends a false the user asked for", func() {
 			// given
-			fakeTenant := answers(`{"pickJobs":[]}`)
+			recorder := answers(`{"pickJobs":[]}`)
 
 			// when
 			exit := harness.run("picking", "query-pick-jobs", "--anonymized=false")
 
 			// then
 			Expect(exit).To(Equal(exitcode.OK))
-			Expect(fakeTenant.only().RawQuery).To(ContainSubstring("anonymized=false"))
+			Expect(recorder.only().RawQuery).To(ContainSubstring("anonymized=false"))
 		})
 
 		It("sends nothing at all for a flag the user did not give", func() {
 			// given
-			fakeTenant := answers(`{"pickJobs":[]}`)
+			recorder := answers(`{"pickJobs":[]}`)
 
 			// when
 			exit := harness.run("picking", "query-pick-jobs")
 
 			// then
 			Expect(exit).To(Equal(exitcode.OK))
-			Expect(fakeTenant.only().RawQuery).To(BeEmpty())
+			Expect(recorder.only().RawQuery).To(BeEmpty())
 		})
 
 		It("marks its required flags as required, and its optional ones as not", func() {
-			// when / then
+			// when
 			cmd := resolve("picking", "get-pick-job")
 
+			// then
 			usage := cmd.Flags().Lookup("pick-job-id").Usage
 			Expect(usage).To(ContainSubstring("required"))
 
@@ -260,14 +261,14 @@ var _ = Describe("the generated commands", func() {
 			printed := harness.out()
 			Expect(json.Valid([]byte(printed))).To(BeTrue())
 
-			fakeTenant := answers(`{"id":"pj-1"}`)
+			recorder := answers(`{"id":"pj-1"}`)
 
 			_, err := harness.stdin.WriteString(printed)
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(harness.run("picking", "add-pick-job", "--file", "-")).To(Equal(exitcode.OK))
-			Expect(fakeTenant.only().Method).To(Equal(http.MethodPost))
-			Expect(fakeTenant.only().json()).To(HaveKey("pickLineItems"))
+			Expect(recorder.only().Method).To(Equal(http.MethodPost))
+			Expect(recorder.only().json()).To(HaveKey("pickLineItems"))
 		})
 
 		It("has no --example on an operation that takes no body", func() {

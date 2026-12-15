@@ -57,11 +57,14 @@ var _ = Describe("the emulator pane", func() {
 	})
 
 	It("copies the recipe with c, which is not an fft command", func() {
-		// when
+		// given
 		open(emulatorInstalled)
 
+		// when
+		copied := clipboard(driver.press("c"))
+
 		// then
-		Expect(clipboard(driver.press("c"))).To(ContainSubstring("export FFT_FIREBASE_API_KEY=emulator"))
+		Expect(copied).To(ContainSubstring("export FFT_FIREBASE_API_KEY=emulator"))
 	})
 
 	Describe("running it", func() {

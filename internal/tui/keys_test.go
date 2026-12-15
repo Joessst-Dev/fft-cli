@@ -375,11 +375,14 @@ var _ = Describe("the key legend", func() {
 	})
 
 	It("quits at once when nothing is running", func() {
-		// when
+		// given
 		driver.press("?")
 
+		// when
+		quit := quits(driver.press("q"))
+
 		// then
-		Expect(quits(driver.press("q"))).To(BeTrue())
+		Expect(quit).To(BeTrue())
 	})
 
 	It("asks before quitting while a command runs, and is still open after a no", func() {

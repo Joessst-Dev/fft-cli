@@ -92,24 +92,33 @@ var _ = Describe("a view compared with a baseline", func() {
 		})
 
 		It("marks each finding of the list as 'check --baseline' marks it, in the same order", func() {
-			// when / then
-			Expect(marks(view)).To(Equal(statuses(comparison)))
+			// when
+			marked := marks(view)
+
+			// then
+			Expect(marked).To(Equal(statuses(comparison)))
 			Expect(view.FindingList[0].Baseline).To(Equal(network.BaselineNew))
 			Expect(view.FindingList[1].Baseline).To(Equal(network.BaselineUnchanged))
 		})
 
 		It("counts what 'check --baseline' counts", func() {
-			// when / then
-			Expect(view.Baseline.Counts).To(Equal(comparison.Counts))
-			Expect(view.Baseline.Counts.New).To(Equal(1))
-			Expect(view.Baseline.Counts.Resolved).To(Equal(1))
+			// when
+			counts := view.Baseline.Counts
+
+			// then
+			Expect(counts).To(Equal(comparison.Counts))
+			Expect(counts.New).To(Equal(1))
+			Expect(counts.Resolved).To(Equal(1))
 		})
 
 		It("lists the resolved finding as the baseline had it, and names its facilities", func() {
-			// when / then
-			Expect(view.Baseline.Resolved).To(HaveLen(1))
-			Expect(view.Baseline.Resolved[0].Finding).To(Equal(gone))
-			Expect(view.Baseline.Resolved[0].Baseline).To(BeEmpty(), "a resolved finding is listed apart, not marked")
+			// when
+			resolved := view.Baseline.Resolved
+
+			// then
+			Expect(resolved).To(HaveLen(1))
+			Expect(resolved[0].Finding).To(Equal(gone))
+			Expect(resolved[0].Baseline).To(BeEmpty(), "a resolved finding is listed apart, not marked")
 			Expect(view.Facilities).To(HaveKey("VIE-05"))
 			Expect(view.Facilities).To(HaveKey("VIE-06"), "every facility the finding lists, as for a current one")
 		})

@@ -306,12 +306,10 @@ var _ = Describe("the Network screen", func() {
 			// given
 			driver.press("p")
 
-			// when
+			// when / then
 			driver.finish(Result{ExitCode: 0, Stdout: []byte(`{"project":"staging"}`),
 				Stderr: []byte("Report written to /cache/network/staging.report.html; open it in a browser.\n")},
 				"network", "report")
-
-			// then
 			Expect(driver.view()).To(ContainSubstring("Report written to /cache/network/staging.report.html"))
 			Expect(strings.Count(driver.view(), "Report written to")).To(Equal(1), "said once, not again in the notes")
 			Expect(clipboard(driver.press("y"))).To(Equal("/cache/network/staging.report.html"))

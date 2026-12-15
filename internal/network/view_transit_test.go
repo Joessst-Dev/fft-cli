@@ -224,9 +224,10 @@ var _ = Describe("a view's transit filter", func() {
 	})
 
 	It("lists no store whose transit is within every limit", func() {
-		// when / then
+		// when
 		ber := sourceMatrix(view, "hub:HUB-01").Cells[indexOfPeer(view, "DE")][0]
 
+		// then
 		Expect(ber.Have).To(Equal(5))
 		Expect(ber.Transit).To(Equal(&network.Transit{Min: 1, Max: 1}))
 		Expect(ber.Beyond).To(BeNil())
@@ -238,9 +239,10 @@ var _ = Describe("a view's transit filter", func() {
 	})
 
 	It("folds the columns at a limit only where the stores reached within it and their transit agree", func() {
-		// when / then
+		// when
 		hub1 := sourceMatrix(view, "hub:HUB-01")
 
+		// then
 		Expect(hub1.Folds).To(Equal([][]int{{0, 1}}), "the same stores, in the same 4 to 5 days")
 		Expect(hub1.Within[limit(2)].Folds).To(Equal([][]int{{0}, {1}}),
 			"VIE-01 and VIE-02 are both beyond, but in four days for one kind of order and five for the other")

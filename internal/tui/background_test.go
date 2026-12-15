@@ -132,11 +132,14 @@ var _ = Describe("the terminal's background", func() {
 		)
 
 		It("gives back a key that cannot be part of it", func() {
-			// when
+			// given
 			driver.press("1")
 
+			// when
+			quit := quits(driver.press("q"))
+
 			// then
-			Expect(quits(driver.press("q"))).To(BeTrue())
+			Expect(quit).To(BeTrue())
 		})
 
 		It("stops being dropped after a moment, even without its terminator", func() {

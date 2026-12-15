@@ -251,13 +251,13 @@ var _ = Describe("the read-only gate's coverage of the command tree", func() {
 // as opposed to the FFT_* one CI uses — pointing at a fake tenant, and returns the
 // tenant so a spec can prove what did and did not reach it.
 func (c *cli) readOnlyProject(readOnly bool) *tenant {
-	fakeAPI := &tenant{}
+	recorder := &tenant{}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		Expect(err).NotTo(HaveOccurred())
 
-		fakeAPI.record(call{Method: r.Method, Path: r.URL.Path, Body: body})
+		recorder.record(call{Method: r.Method, Path: r.URL.Path, Body: body})
 
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"facilities":[],"total":0}`))
@@ -275,16 +275,16 @@ func (c *cli) readOnlyProject(readOnly bool) *tenant {
 	})
 	Expect(c.deps.Config.Save(fftConfig)).To(Succeed())
 
-	return fakeAPI
+	return recorder
 }
 
 var _ = Describe("a read-only project", func() {
 	var harness *cli
-	var fakeAPI *tenant
+	var recorder *tenant
 
 	BeforeEach(func() {
 		harness = newCLI()
-		fakeAPI = harness.readOnlyProject(true)
+		recorder = harness.readOnlyProject(true)
 	})
 
 	// The point of the whole feature: the write is refused, and — the part that
@@ -296,7 +296,7 @@ var _ = Describe("a read-only project", func() {
 
 			// then
 			Expect(code).To(Equal(exitcode.ReadOnly))
-			Expect(fakeAPI.calls).To(BeEmpty(), "a read-only project sent a request")
+			Expect(recorder.calls).To(BeEmpty(), "a read-only project sent a request")
 			Expect(harness.errOut()).To(ContainSubstring(`project "prod" is read-only`))
 		},
 		Entry("delete", "facility", "delete", "f1", "--yes"),
@@ -323,7 +323,7 @@ var _ = Describe("a read-only project", func() {
 
 		// then
 		Expect(exit).To(Equal(exitcode.ReadOnly))
-		Expect(fakeAPI.calls).To(BeEmpty())
+		Expect(recorder.calls).To(BeEmpty())
 		Expect(harness.stdin.Len()).NotTo(BeZero(), "the refused create consumed stdin anyway")
 	})
 
@@ -333,8 +333,8 @@ var _ = Describe("a read-only project", func() {
 
 		// then
 		Expect(code).To(Equal(exitcode.OK))
-		Expect(fakeAPI.only().Method).To(Equal(http.MethodPost))
-		Expect(fakeAPI.only().Path).To(Equal("/api/facilities/search"))
+		Expect(recorder.only().Method).To(Equal(http.MethodPost))
+		Expect(recorder.only().Path).To(Equal("/api/facilities/search"))
 	})
 
 	It("still runs a read through fft api", func() {
@@ -343,7 +343,7 @@ var _ = Describe("a read-only project", func() {
 
 		// then
 		Expect(exit).To(Equal(exitcode.OK))
-		Expect(fakeAPI.calls).To(HaveLen(1))
+		Expect(recorder.calls).To(HaveLen(1))
 	})
 
 	It("still prints a sample body for a write it would refuse to send", func() {
@@ -353,7 +353,7 @@ var _ = Describe("a read-only project", func() {
 		// then
 		Expect(exit).To(Equal(exitcode.OK))
 		Expect(harness.out()).NotTo(BeEmpty())
-		Expect(fakeAPI.calls).To(BeEmpty())
+		Expect(recorder.calls).To(BeEmpty())
 	})
 
 	It("still prints the help for a write it would refuse to send", func() {
@@ -362,7 +362,7 @@ var _ = Describe("a read-only project", func() {
 
 		// then
 		Expect(exit).To(Equal(exitcode.OK))
-		Expect(fakeAPI.calls).To(BeEmpty())
+		Expect(recorder.calls).To(BeEmpty())
 	})
 
 	It("names the way out", func() {
@@ -401,7 +401,7 @@ var _ = Describe("a read-only project", func() {
 
 		// then
 		Expect(code).To(Equal(exitcode.Usage))
-		Expect(fakeAPI.calls).To(BeEmpty())
+		Expect(recorder.calls).To(BeEmpty())
 	})
 
 	When("--read-only=false tries to loosen it", func() {
@@ -411,7 +411,7 @@ var _ = Describe("a read-only project", func() {
 
 			// then
 			Expect(code).To(Equal(exitcode.Usage))
-			Expect(fakeAPI.calls).To(BeEmpty())
+			Expect(recorder.calls).To(BeEmpty())
 			Expect(harness.errOut()).To(ContainSubstring("cannot loosen"))
 		})
 	})
@@ -419,11 +419,11 @@ var _ = Describe("a read-only project", func() {
 
 var _ = Describe("a writable project", func() {
 	var harness *cli
-	var fakeAPI *tenant
+	var recorder *tenant
 
 	BeforeEach(func() {
 		harness = newCLI()
-		fakeAPI = harness.readOnlyProject(false)
+		recorder = harness.readOnlyProject(false)
 	})
 
 	It("deletes, as it always did", func() {
@@ -432,7 +432,7 @@ var _ = Describe("a writable project", func() {
 
 		// then
 		Expect(exit).To(Equal(exitcode.OK))
-		Expect(fakeAPI.only().Method).To(Equal(http.MethodDelete))
+		Expect(recorder.only().Method).To(Equal(http.MethodDelete))
 	})
 
 	When("--read-only is given for one invocation", func() {
@@ -442,7 +442,7 @@ var _ = Describe("a writable project", func() {
 
 			// then
 			Expect(code).To(Equal(exitcode.ReadOnly))
-			Expect(fakeAPI.calls).To(BeEmpty())
+			Expect(recorder.calls).To(BeEmpty())
 			Expect(harness.errOut()).To(ContainSubstring("Drop --read-only"))
 		})
 
@@ -471,11 +471,11 @@ var _ = Describe("a writable project", func() {
 
 var _ = Describe("FFT_READ_ONLY", func() {
 	var harness *cli
-	var fakeAPI *tenant
+	var recorder *tenant
 
 	BeforeEach(func() {
 		harness = newCLI()
-		fakeAPI = harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		recorder = harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"facilities":[],"total":0}`))
 		})
@@ -488,7 +488,7 @@ var _ = Describe("FFT_READ_ONLY", func() {
 
 		// then
 		Expect(code).To(Equal(exitcode.ReadOnly))
-		Expect(fakeAPI.calls).To(BeEmpty())
+		Expect(recorder.calls).To(BeEmpty())
 		Expect(harness.errOut()).To(ContainSubstring("Unset FFT_READ_ONLY"))
 	})
 
@@ -498,7 +498,7 @@ var _ = Describe("FFT_READ_ONLY", func() {
 
 		// then
 		Expect(exit).To(Equal(exitcode.OK))
-		Expect(fakeAPI.only().Method).To(Equal(http.MethodPost))
+		Expect(recorder.only().Method).To(Equal(http.MethodPost))
 	})
 
 	It("cannot be loosened by --read-only=false", func() {
@@ -507,7 +507,7 @@ var _ = Describe("FFT_READ_ONLY", func() {
 
 		// then
 		Expect(code).To(Equal(exitcode.Usage))
-		Expect(fakeAPI.calls).To(BeEmpty())
+		Expect(recorder.calls).To(BeEmpty())
 	})
 
 	// It is a policy, not a credential: on its own it must not conjure a project out

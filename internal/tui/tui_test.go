@@ -1147,43 +1147,52 @@ var _ = Describe("the UI", func() {
 
 	Describe("copying the equivalent command", func() {
 		It("puts the focused action's command on the clipboard and says so", func() {
-			// when
+			// given
 			driver.loaded(twoProjects, validToken)
 
+			// when
+			copied := clipboard(driver.press("y"))
+
 			// then
-			Expect(clipboard(driver.press("y"))).To(Equal("fft project use staging"))
+			Expect(copied).To(Equal("fft project use staging"))
 			Expect(driver.view()).To(ContainSubstring("Copied: fft project use staging"))
 		})
 
 		It("refuses to copy a command no shell quoting keeps intact, and marks it", func() {
-			// when
+			// given
 			driver.loaded(`[{"name":"it's","active":true,"baseUrl":"https://a.example.com","credential":"keyring"}]`,
 				`{"project":"it's","store":"keyring","signIn":"password","token":"valid","expiresAt":"2026-07-12T12:42:00Z"}`)
 
-			// then
+			// when / then
 			Expect(driver.view()).To(ContainSubstring(`$ fft project use 'it'\''s'  (cannot be copied safely)`))
 			Expect(clipboard(driver.press("y"))).To(BeEmpty())
 			Expect(driver.view()).To(ContainSubstring("This command cannot be copied safely"))
 		})
 
 		It("says when there is nothing to copy", func() {
-			// when
+			// given
 			// The Request screen, before an operation has been chosen.
 			driver.press("3")
 
+			// when
+			copied := clipboard(driver.press("y"))
+
 			// then
-			Expect(clipboard(driver.press("y"))).To(BeEmpty())
+			Expect(copied).To(BeEmpty())
 			Expect(driver.view()).To(ContainSubstring("Nothing to copy here."))
 		})
 	})
 
 	Describe("quitting", func() {
 		It("quits at once when nothing is running", func() {
-			// when
+			// given
 			driver.loaded(twoProjects, validToken)
 
+			// when
+			quit := quits(driver.press("q"))
+
 			// then
-			Expect(quits(driver.press("q"))).To(BeTrue())
+			Expect(quit).To(BeTrue())
 		})
 
 		When("commands are still running", func() {
@@ -1197,11 +1206,14 @@ var _ = Describe("the UI", func() {
 			})
 
 			It("quits on yes", func() {
-				// when
+				// given
 				driver.press("q")
 
+				// when
+				quit := quits(driver.press("y"))
+
 				// then
-				Expect(quits(driver.press("y"))).To(BeTrue())
+				Expect(quit).To(BeTrue())
 			})
 
 			It("quits on a second ctrl+c", func() {
@@ -1214,11 +1226,9 @@ var _ = Describe("the UI", func() {
 		It("leaves a q typed into a form in the form, and still quits on ctrl+c", func() {
 			// given
 			driver.loaded(twoProjects, validToken)
-
-			// when
 			driver.press("a")
 
-			// then
+			// when / then
 			Expect(quits(driver.press("q"))).To(BeFalse())
 			Expect(driver.view()).To(MatchRegexp(`Name\s+q`))
 			Expect(quits(driver.press("ctrl+c"))).To(BeTrue())
@@ -1235,10 +1245,13 @@ var _ = Describe("the UI", func() {
 	})
 
 	It("stops waiting once the runner has shut down", func() {
-		// when
+		// given
 		driver.loaded(twoProjects, validToken)
 
+		// when
+		next := driver.send(runnerClosedMsg{})
+
 		// then
-		Expect(driver.send(runnerClosedMsg{})).To(BeNil())
+		Expect(next).To(BeNil())
 	})
 })

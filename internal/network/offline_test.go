@@ -60,25 +60,28 @@ var _ = Describe("offline-ref states", func() {
 		})
 
 		It("says since when a facility is closed and how many connections still lead to it", func() {
-			// when / then
+			// when
 			issue := finding(report, network.RuleOfflineRef, "OLD-01")
 
+			// then
 			Expect(issue.Detail).To(Equal("closed since 2025-03-31, 2 connections still lead to it"))
 			Expect(issue.Next).To(ContainSubstring("dead weight"))
 		})
 
 		It("says a facility that closes later needs nothing yet", func() {
-			// when / then
+			// when
 			issue := finding(report, network.RuleOfflineRef, "LATER-01")
 
+			// then
 			Expect(issue.Detail).To(Equal("offline until it closes on 2027-01-15, and 1 connection still leads to it"))
 			Expect(issue.Next).To(ContainSubstring("nothing needs doing"))
 		})
 
 		It("suggests setting the field on a facility without a date, and keeps today's detail", func() {
-			// when / then
+			// when
 			issue := finding(report, network.RuleOfflineRef, "NODATE-01")
 
+			// then
 			Expect(issue.Detail).To(Equal("it is offline, and 1 connection still lead to it"), "as without closedSince")
 			Expect(issue.Next).To(ContainSubstring("customAttributes.closingDate"))
 		})

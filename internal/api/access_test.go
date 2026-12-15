@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -139,31 +140,35 @@ var knownMutatingPOSTs = []string{
 var _ = Describe("Mutates", func() {
 	Describe("the method law", func() {
 		It("never calls a GET, HEAD or OPTIONS a mutation", func() {
-			// when
+			// given
 			operations := Operations()
 
-			// then
+			// when
+			var writes []string
 			for _, operation := range operations {
-				switch operation.Method {
-				case http.MethodGet, http.MethodHead, http.MethodOptions:
-					Expect(operation.Mutates()).To(BeFalse(),
-						"%s %s %s reads, but was classified as a write", operation.ID, operation.Method, operation.Path)
+				if slices.Contains([]string{http.MethodGet, http.MethodHead, http.MethodOptions}, operation.Method) && operation.Mutates() {
+					writes = append(writes, operation.ID+" "+operation.Method+" "+operation.Path)
 				}
 			}
+
+			// then
+			Expect(writes).To(BeEmpty(), "these read, but were classified as writes")
 		})
 
 		It("always calls a PUT, PATCH or DELETE a mutation", func() {
-			// when
+			// given
 			operations := Operations()
 
-			// then
+			// when
+			var reads []string
 			for _, operation := range operations {
-				switch operation.Method {
-				case http.MethodPut, http.MethodPatch, http.MethodDelete:
-					Expect(operation.Mutates()).To(BeTrue(),
-						"%s %s %s writes, but was classified as a read", operation.ID, operation.Method, operation.Path)
+				if slices.Contains([]string{http.MethodPut, http.MethodPatch, http.MethodDelete}, operation.Method) && !operation.Mutates() {
+					reads = append(reads, operation.ID+" "+operation.Method+" "+operation.Path)
 				}
 			}
+
+			// then
+			Expect(reads).To(BeEmpty(), "these write, but were classified as reads")
 		})
 	})
 
