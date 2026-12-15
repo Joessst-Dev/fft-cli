@@ -77,14 +77,16 @@ var _ = Describe("a profile that declares categories and a recipient", func() {
 			// given
 			graph := network.New(snapshot(edgeSpec))
 			edge := &graph.Snapshot().Edges[0]
-			ber, ok := graph.Locate("BER-01")
-			Expect(ok).To(BeTrue())
 
 			// when
+			// The store is looked up after Applies, on the same graph, so an Applies
+			// that disturbed the graph's index would lose it.
 			applied, _ := graph.Applies(edge, orderProfile)
+			ber, ok := graph.Locate("BER-01")
 			reason := graph.Explain(edge, ber, orderProfile)
 
 			// then
+			Expect(ok).To(BeTrue())
 			Expect(applied).To(Equal(verdict))
 			// Applies and Explain must give the same answer.
 			Expect(reason.Conditional).To(Equal(verdict == network.Conditional))
