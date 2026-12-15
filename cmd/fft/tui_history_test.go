@@ -37,17 +37,17 @@ var _ = Describe("the TUI's request history", func() {
 		It("reads what the runs recorded, and says recording is on", func() {
 			// given
 			runner := harness.newRunner()
+
+			// when / then
+			// Read before and after a run: recording is on from the start, and
+			// the run is what fills it.
 			entries, off := read(runner)
 			Expect(entries).To(BeEmpty())
 			Expect(off).To(BeEmpty())
 
 			id := start(runner, tui.Invocation{Args: []string{"facility", "list", "--status", "ONLINE"}})
 			Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
-
-			// when
 			entries, _ = read(runner)
-
-			// then
 			Expect(entries).To(ConsistOf(And(
 				HaveField("Project", "prod"),
 				HaveField("OperationID", "searchFacility"),

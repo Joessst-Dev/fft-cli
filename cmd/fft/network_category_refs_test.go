@@ -129,9 +129,9 @@ var _ = Describe("fft network: a category named by its tenantCategoryId", func()
 		reportProfile := func(config, name string) network.ViewProfile {
 			GinkgoHelper()
 			Expect(harness.run("network", "report", "--snapshot", snapshot, "--config", config, "-o", "json")).To(Equal(exitcode.OK))
-			var view network.View
-			Expect(json.Unmarshal([]byte(harness.out()), &view)).To(Succeed())
-			for _, profile := range view.Profiles {
+			var reported network.View
+			Expect(json.Unmarshal([]byte(harness.out()), &reported)).To(Succeed())
+			for _, profile := range reported.Profiles {
 				if profile.Alias == name {
 					return profile
 				}

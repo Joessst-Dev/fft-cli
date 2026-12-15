@@ -232,14 +232,12 @@ var _ = Describe("the generated commands", func() {
 
 		It("marks its required flags as required, and its optional ones as not", func() {
 			// when
-			cmd := resolve("picking", "get-pick-job")
+			requiredUsage := resolve("picking", "get-pick-job").Flags().Lookup("pick-job-id").Usage
+			optionalUsage := resolve("picking", "query-pick-jobs").Flags().Lookup("size").Usage
 
 			// then
-			usage := cmd.Flags().Lookup("pick-job-id").Usage
-			Expect(usage).To(ContainSubstring("required"))
-
-			cmd = resolve("picking", "query-pick-jobs")
-			Expect(cmd.Flags().Lookup("size").Usage).NotTo(ContainSubstring("required"))
+			Expect(requiredUsage).To(ContainSubstring("required"))
+			Expect(optionalUsage).NotTo(ContainSubstring("required"))
 		})
 
 		It("says in the flag's own help how a list is encoded", func() {

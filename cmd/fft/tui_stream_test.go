@@ -226,16 +226,14 @@ var _ = Describe("the component registry inside the TUI", func() {
 		root := before.Root()
 		breakComponentRoot(root)
 
-		runner.rescanComponents()
-
-		after := runner.components.Load()
-		Expect(after).To(BeIdenticalTo(before), "a failed rescan must keep the last good registry")
-
 		// when
-		_, found = after.Lookup("weather")
+		runner.rescanComponents()
+		after := runner.components.Load()
+		_, stillFound := after.Lookup("weather")
 
 		// then
-		Expect(found).To(BeTrue())
+		Expect(after).To(BeIdenticalTo(before), "a failed rescan must keep the last good registry")
+		Expect(stillFound).To(BeTrue())
 	})
 
 	It("does nothing when components are disabled", func() {

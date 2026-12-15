@@ -212,15 +212,14 @@ var _ = Describe("the TUI's catalog of operations", func() {
 			// given
 			claims := operationCommands(root)
 			Expect(claims["searchFacility"]).To(HaveLen(2), "the spec needs a read two curated commands send")
-
-			// when
 			operation, ok := api.LookupOperation("searchFacility")
-
-			// then
 			Expect(ok).To(BeTrue())
 			Expect(operation.Mutates()).To(BeFalse())
 
+			// when
 			cmd := ops["searchFacility"].Command
+
+			// then
 			Expect(cmd.Path).To(Equal([]string{"facility", "search"}))
 			Expect(cmd.Curated).To(BeTrue())
 			Expect(cmd.Table).To(BeTrue())
@@ -365,13 +364,14 @@ var _ = Describe("the TUI's catalog of operations", func() {
 	})
 
 	It("carries what the spec says about each operation", func() {
-		// when
+		// given
 		operation, ok := api.LookupOperation("deleteFacility")
-
-		// then
 		Expect(ok).To(BeTrue())
 
+		// when
 		got := ops["deleteFacility"]
+
+		// then
 		Expect(got.Method).To(Equal(http.MethodDelete))
 		Expect(got.Path).To(Equal(operation.Path))
 		Expect(got.Summary).To(Equal(operation.Summary))
@@ -386,15 +386,14 @@ var _ = Describe("the TUI's catalog of operations", func() {
 			opID := get.Annotations[annotationOperationID]
 			Expect(opID).NotTo(BeEmpty())
 
-			got := ops[opID].Command
-			Expect(got.Path).To(Equal([]string{"facility", "get"}))
-			Expect(got.Curated).To(BeTrue())
-			Expect(got.Table).To(BeTrue())
-
 			// when
+			got := ops[opID].Command
 			twin := commandName(api.Operation{ID: opID})
 
 			// then
+			Expect(got.Path).To(Equal([]string{"facility", "get"}))
+			Expect(got.Curated).To(BeTrue())
+			Expect(got.Table).To(BeTrue())
 			Expect(get.Parent().Commands()).NotTo(ContainElement(HaveField("Use", twin)),
 				"the generated twin was registered")
 		})
@@ -467,27 +466,27 @@ var _ = Describe("the TUI's catalog of operations", func() {
 				},
 			}
 
+			// when
 			generated := newGeneratedCmd(deps, operation, reservedFlags(root))
 			cmd := describeCommand(generated, operation, map[string]bool{})
-			Expect(cmd.Curated).To(BeFalse())
-			Expect(cmd.Args).To(BeEmpty())
-
-			// when
 			flag := flagNamed(cmd, kebab(operation.Params[0].Name))
 
 			// then
+			Expect(cmd.Curated).To(BeFalse())
+			Expect(cmd.Args).To(BeEmpty())
 			Expect(flag.Required).To(BeTrue())
 			Expect(flag.Enum).To(Equal(operation.Params[0].Enum))
 		})
 
 		It("takes the body's requirement from the spec, and its example from the spec's sample", func() {
-			// when
+			// given
 			operation, ok := api.LookupOperation("addPickJob")
-
-			// then
 			Expect(ok).To(BeTrue())
 
+			// when
 			got := ops["addPickJob"]
+
+			// then
 			Expect(got.Command.Body).To(BeTrue())
 			Expect(got.Command.BodyRequired).To(Equal(operation.BodyRequired))
 			Expect(got.Command.Example).To(BeFalse())
@@ -628,13 +627,13 @@ var _ = Describe("the TUI's table of a curated command", func() {
 			Expect(harness.run(append(slices.Clone(args), "-o", "table")...)).To(Equal(exitcode.OK), harness.errOut())
 			shell := harness.out()
 			Expect(shell).NotTo(BeEmpty())
+			Expect(harness.run(append(slices.Clone(args), "-o", "json")...)).To(Equal(exitcode.OK), harness.errOut())
+			document := []byte(harness.out())
 
 			// when
-			exit := harness.run(append(slices.Clone(args), "-o", "json")...)
+			table, err := renderTable(path, document)
 
 			// then
-			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
-			table, err := renderTable(path, []byte(harness.out()))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(table).To(Equal(shell))
 		},

@@ -12,9 +12,9 @@ import (
 	"github.com/Joessst-Dev/fft-cli/internal/exitcode"
 )
 
-// upsertFile builds a bulk payload of count SINGLE_FACILITY entries, article ids a-0…
-func upsertFile(count int) string {
-	entries := make([]string, count)
+// upsertFile builds a bulk payload of entryCount SINGLE_FACILITY entries, article ids a-0…
+func upsertFile(entryCount int) string {
+	entries := make([]string, entryCount)
 	for i := range entries {
 		entries[i] = fmt.Sprintf(
 			`{"targetingStrategy":"SINGLE_FACILITY","tenantArticleId":"a-%d","title":"Article %d",

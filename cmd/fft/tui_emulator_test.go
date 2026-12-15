@@ -61,9 +61,11 @@ var _ = Describe("the environment a TUI run is given", func() {
 		// having taught it the name.
 		GinkgoT().Setenv("FFT_SOME_FUTURE_VAR", "should-not-leak")
 
+		// when
 		lookup := maskedEnv(config.EmulatorEnv("http://localhost:8080"))
-
 		project, ok, err := config.FromEnv(lookup)
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ok).To(BeTrue())
 		Expect(project.BaseURL).To(Equal("http://localhost:8080"))
@@ -88,12 +90,9 @@ var _ = Describe("the environment a TUI run is given", func() {
 			Expect(value).To(Equal(os.Getenv(name)))
 		}
 
-		// when
 		// The actual fail-closed rule: an FFT_ variable maskedEnv does not know by
 		// name is hidden too, not merely the ones this spec happens to set above.
 		_, hasFuture := lookup("FFT_SOME_FUTURE_VAR")
-
-		// then
 		Expect(hasFuture).To(BeFalse(), "an FFT_ variable the recipe and the pass-through list both leave out must stay hidden")
 	})
 })
@@ -399,10 +398,10 @@ var _ = Describe("the commands a TUI session never redirects", func() {
 				walk(sub, append(slices.Clone(path), sub.Name()))
 			}
 		}
-		walk(runner.catalog, nil)
+		underProject := func(line string) bool { return line == "project" || strings.HasPrefix(line, "project ") }
 
 		// when
-		underProject := func(line string) bool { return line == "project" || strings.HasPrefix(line, "project ") }
+		walk(runner.catalog, nil)
 
 		// then
 		Expect(managed).NotTo(BeEmpty())

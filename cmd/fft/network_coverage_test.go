@@ -190,13 +190,13 @@ var _ = Describe("fft network coverage", func() {
 
 	It("names the first stores of a long list of missing ones, and counts the rest", func() {
 		// given
-		fixture := coverageSnapshot()
+		scanned := coverageSnapshot()
 		for i := 0; i < 12; i++ {
 			label := "SHOP-" + string(rune('A'+i))
-			fixture.Facilities = append(fixture.Facilities, network.Facility{ID: "id-" + label, TenantFacilityID: label,
+			scanned.Facilities = append(scanned.Facilities, network.Facility{ID: "id-" + label, TenantFacilityID: label,
 				Type: network.TypeManaged, Status: network.StatusOnline, Country: "FR"})
 		}
-		Expect(network.Save(snapshot, fixture)).To(Succeed())
+		Expect(network.Save(snapshot, scanned)).To(Succeed())
 
 		// when
 		exit := coverage("--from", "HUB-01", "--for", "address.country=FR", "--missing", "--profiles", "orderType=express")
@@ -305,10 +305,10 @@ var _ = Describe("fft network coverage", func() {
 
 	It("lists the sources by name when they were selected, and warns about the offline ones", func() {
 		// given
-		fixture := coverageSnapshot()
-		fixture.Facilities = append(fixture.Facilities, network.Facility{ID: "id-OLD-01", TenantFacilityID: "OLD-01",
+		scanned := coverageSnapshot()
+		scanned.Facilities = append(scanned.Facilities, network.Facility{ID: "id-OLD-01", TenantFacilityID: "OLD-01",
 			Type: network.TypeManaged, Status: "OFFLINE", Country: "DE"})
-		Expect(network.Save(snapshot, fixture)).To(Succeed())
+		Expect(network.Save(snapshot, scanned)).To(Succeed())
 
 		// when
 		exit := coverage("--from", "HUB-01,OLD-01", "--profiles", "orderType=restock")
@@ -322,11 +322,11 @@ var _ = Describe("fft network coverage", func() {
 
 	It("prints [] and exits 0 when nothing is left to measure", func() {
 		// given
-		fixture := coverageSnapshot()
-		fixture.Scope = network.ScopeManaged
-		fixture.Facilities = append(fixture.Facilities, network.Facility{ID: "id-SUP-01", TenantFacilityID: "SUP-01",
+		scanned := coverageSnapshot()
+		scanned.Scope = network.ScopeManaged
+		scanned.Facilities = append(scanned.Facilities, network.Facility{ID: "id-SUP-01", TenantFacilityID: "SUP-01",
 			Type: network.TypeSupplier, Status: network.StatusOnline, Country: "DE"})
-		Expect(network.Save(snapshot, fixture)).To(Succeed())
+		Expect(network.Save(snapshot, scanned)).To(Succeed())
 
 		// when
 		exit := coverage("--from", "SUP-01", "-o", "json")

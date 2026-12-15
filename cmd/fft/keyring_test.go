@@ -134,11 +134,11 @@ var _ = Describe("the advice given when there is no keychain", func() {
 
 	It("says why there is no keychain, when the machine is WSL", func() {
 		// when
-		onWSL := keyringHint(true, "/tmp/config.yaml")
+		wslHint := keyringHint(true, "/tmp/config.yaml")
 		elsewhere := keyringHint(false, "/tmp/config.yaml")
 
 		// then
-		Expect(onWSL).To(ContainSubstring("WSL"))
+		Expect(wslHint).To(ContainSubstring("WSL"))
 		Expect(elsewhere).NotTo(ContainSubstring("WSL"))
 	})
 

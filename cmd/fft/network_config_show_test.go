@@ -135,7 +135,7 @@ expect:
 
 	It("exits 3 with --resolved when a category does not resolve, and prints nothing", func() {
 		// given
-		snapshotPath := tenantSnapshot("s.json.gz", hazmatID)
+		snapshotFile := tenantSnapshot("s.json.gz", hazmatID)
 		Expect(os.WriteFile(file("fft-network.base.yaml"),
 			[]byte(`version: 1
 profiles:
@@ -146,7 +146,7 @@ profiles:
 
 		// when
 		exit := harness.run("network", "config", "show", "--config", file("fft-network.test.yaml"),
-			"--resolved", "--snapshot", snapshotPath)
+			"--resolved", "--snapshot", snapshotFile)
 
 		// then
 		Expect(exit).To(Equal(exitcode.Config))

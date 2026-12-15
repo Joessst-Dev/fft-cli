@@ -55,20 +55,17 @@ var _ = Describe("a question a command asks in the TUI", func() {
 	}
 
 	It("is the command's own question, asked in the UI, with the word it must be answered with", func() {
-		// given
+		// when / then
+		// Each step is checked before the next: nothing may be deleted until the
+		// question is answered.
 		id := start(runner, deleteFacility)
 		question := awaitQuestion(runner, id)
-
 		Expect(question.Text).To(Equal("Delete facility urn:fft:facility:tenantFacilityId:BER-01? This cannot be undone."))
 		Expect(question.Confirm).To(Equal("delete"))
 		Expect(api.recorded()).To(BeEmpty(), "the facility was deleted before anyone answered")
 
 		runner.Answer(id, question.ID, true)
-
-		// when
 		result := awaitDone(runner, id)[id]
-
-		// then
 		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
 		Expect(deletes()).To(HaveLen(1))
 		Expect(string(result.Stderr)).To(ContainSubstring("This cannot be undone. [y/N]: y"))
