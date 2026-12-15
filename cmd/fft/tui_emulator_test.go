@@ -358,8 +358,11 @@ projects:
       firebaseApiKey: AIzaSyLegacy
       email: bot@ocff-acme-prd.com
 `), 0o600)).To(Succeed())
-
 		runner := harness.newRunner()
+
+		// when / then
+		// Two runs in turn, each checked before the next: the streaming run must
+		// leave the file alone before the ordinary run may sweep it.
 		id := start(runner, tui.Invocation{Args: []string{"project", "list"}, Stream: true})
 		Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
 
@@ -370,11 +373,8 @@ projects:
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(ContainSubstring("firebaseApiKey"))
 
-		// when
 		// Deferred, not dropped: the next ordinary run holds the lock and does it.
 		id = start(runner, tui.Invocation{Args: []string{"project", "list"}})
-
-		// then
 		Expect(awaitDone(runner, id)[id].ExitCode).To(Equal(exitcode.OK))
 		Expect(harness.secrets.Snapshot()).To(HaveKeyWithValue("fft:legacy:apiKey", "AIzaSyLegacy"))
 	})
