@@ -131,9 +131,9 @@ type operationsScreen struct {
 }
 
 func newOperationsScreen(shared *session, theme styles, nav navigator, cat Catalog) *operationsScreen {
-	operations := &operationsScreen{s: shared, st: theme, nav: nav, keys: newOperationKeys(), hint: noHints}
+	screen := &operationsScreen{s: shared, st: theme, nav: nav, keys: newOperationKeys(), hint: noHints}
 
-	operationList := list.New(catalogItems(cat), opDelegate{o: operations}, 0, 0)
+	operationList := list.New(catalogItems(cat), opDelegate{o: screen}, 0, 0)
 	operationList.SetShowTitle(false)
 	operationList.SetShowHelp(false)
 	operationList.SetStatusBarItemName("operation", "operations")
@@ -148,8 +148,8 @@ func newOperationsScreen(shared *session, theme styles, nav navigator, cat Catal
 	operationList.KeyMap.ForceQuit = key.NewBinding()
 	operationList.KeyMap.ShowFullHelp = key.NewBinding()
 	operationList.KeyMap.CloseFullHelp = key.NewBinding()
-	operations.list = operationList
-	return operations
+	screen.list = operationList
+	return screen
 }
 
 // catalogItems is a list item for every operation of cat, group by group.
@@ -478,8 +478,8 @@ func (d opDelegate) Render(out io.Writer, model list.Model, index int, item list
 	if !ok {
 		return
 	}
-	operations, operation := d.o, it.op
-	theme := operations.st
+	screen, operation := d.o, it.op
+	theme := screen.st
 	selected := index == model.Index()
 
 	// A tag is written on the first row of its group, and on the first row of a
@@ -492,7 +492,7 @@ func (d opDelegate) Render(out io.Writer, model list.Model, index int, item list
 		}
 	}
 
-	hint := operations.hint(operation)
+	hint := screen.hint(operation)
 	star := ""
 	if hint.uses > 0 {
 		star = " ★" + strconv.Itoa(hint.uses)
@@ -504,7 +504,7 @@ func (d opDelegate) Render(out io.Writer, model list.Model, index int, item list
 	}
 	line := marker +
 		pad(output.SanitizeCell(tag), opTagWidth) + " " +
-		operations.badges(operation) + " " +
+		screen.badges(operation) + " " +
 		pad(output.SanitizeCell(operation.ID), opIDWidth) +
 		star + "  " +
 		output.SanitizeCell(operation.Summary)

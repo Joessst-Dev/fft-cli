@@ -29,11 +29,11 @@ func notFound(request *fiber.Ctx, collection, id string) error {
 // envelope carrying both the version the request sent and the one the store holds,
 // so the CLI can tell the user exactly how stale they were.
 func writeConflict(request *fiber.Ctx, requestVersion, version int) error {
-	sent, value := int64(requestVersion), int64(version)
+	sent, stored := int64(requestVersion), int64(version)
 	return writeErrors(request, fiber.StatusConflict, []api.ErrorInner{{
 		Summary:        "version conflict",
 		RequestVersion: &sent,
-		Version:        &value,
+		Version:        &stored,
 	}})
 }
 

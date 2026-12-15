@@ -411,6 +411,6 @@ func mapString(document map[string]any, key string) string {
 // subMap reads a nested object from a decoded document, nil when absent or not an
 // object.
 func subMap(document map[string]any, key string) map[string]any {
-	subscription, _ := document[key].(map[string]any)
-	return subscription
+	nested, _ := document[key].(map[string]any)
+	return nested
 }

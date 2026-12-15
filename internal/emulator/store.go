@@ -274,11 +274,11 @@ func cloneDoc(doc entityDoc) entityDoc {
 	if err != nil {
 		return entityDoc{}
 	}
-	var docs entityDoc
+	var clone entityDoc
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.UseNumber()
-	if err := decoder.Decode(&docs); err != nil {
+	if err := decoder.Decode(&clone); err != nil {
 		return entityDoc{}
 	}
-	return docs
+	return clone
 }
