@@ -516,10 +516,12 @@ var _ = Describe("Diff", func() {
 				Expect(err).NotTo(HaveOccurred())
 				return rowOf(table, "HUB-01", "DE", "(no tags)")
 			}
-			baseRow, otherRow := want(&fixture.s), want(other)
 
 			// when
+			// The references read both snapshots after Diff: that also proves Diff
+			// leaves its inputs intact.
 			diff := diffOf(&fixture.s, other)
+			baseRow, otherRow := want(&fixture.s), want(other)
 
 			// then
 			Expect(diff.Reach).To(HaveLen(1))
@@ -660,16 +662,18 @@ var _ = Describe("Diff", func() {
 				other.ItemCategories = []network.ItemCategory{{ID: "HAZMAT-OTHER", TenantID: dangerousGoods}}
 				text := declaredFile("{name: Hazmat, categories: [tenant:" + dangerousGoods + "]}")
 				baseConfig, otherConfig := declared(base, text), declared(&world{s: *other}, text)
-				table, err := network.New(&base.s).MeasureCoverage(baseConfig, network.CoverageQuery{From: fromHubs()})
-				Expect(err).NotTo(HaveOccurred())
-				Expect(table.Rows).To(ConsistOf(HaveField("Reached", 5)), "the spec would pass for nothing if the profile reached no store")
 
 				// when
+				// Coverage reads the base snapshot after Diff, so a Diff that rewrote
+				// it would show up as a profile that reaches nothing.
 				diff := diffWith(&base.s, other, baseConfig, otherConfig)
+				table, err := network.New(&base.s).MeasureCoverage(baseConfig, network.CoverageQuery{From: fromHubs()})
 
 				// then
 				// The same kind of order reaches the same stores, though the ids differ.
 				Expect(diff.Reach).To(BeEmpty())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(table.Rows).To(ConsistOf(HaveField("Reached", 5)), "the spec would pass for nothing if the profile reached no store")
 			})
 
 			It("labels an unnamed profile by its tenant: category, not a platform id", func() {

@@ -449,10 +449,12 @@ expect:
 		Expect(err).NotTo(HaveOccurred())
 		fixture := europe()
 		config := loaded.Settings(today)
-		report := network.New(&fixture.s).Check(config)
 
 		// when
+		// The check reads the config after the view: that also proves View leaves
+		// it intact.
 		view := network.New(&fixture.s).View(config, network.ViewOptions{})
+		report := network.New(&fixture.s).Check(config)
 
 		// then
 		Expect(view.Expectations).To(HaveLen(2))
