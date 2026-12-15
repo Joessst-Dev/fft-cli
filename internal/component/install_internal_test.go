@@ -118,17 +118,16 @@ var _ = Describe("isRegularFile", func() {
 		dir := GinkgoT().TempDir()
 		real := filepath.Join(dir, "real")
 		Expect(os.WriteFile(real, []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+
+		// when / then
+		// The real file is checked before the link is tried, so a host that cannot
+		// make symlinks still proves the half it can.
+		Expect(isRegularFile(real)).To(BeTrue())
+
 		link := filepath.Join(dir, "link")
 		if err := os.Symlink(real, link); err != nil {
 			Skip("symlinks unsupported here: " + err.Error())
 		}
-
-		// when
-		realIsRegular := isRegularFile(real)
-		linkIsRegular := isRegularFile(link)
-
-		// then
-		Expect(realIsRegular).To(BeTrue())
-		Expect(linkIsRegular).To(BeFalse())
+		Expect(isRegularFile(link)).To(BeFalse())
 	})
 })

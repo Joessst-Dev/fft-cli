@@ -162,37 +162,37 @@ var _ = Describe("a view's transit filter", func() {
 				Expect(cell.Untimed).To(Equal(row.Untimed), "%s %s %s", hub, row.Group, row.Profile)
 			}
 		}
-		vie := sourceMatrix(view, "hub:HUB-01").Cells[indexOfPeer(view, "AT")][0]
-		Expect(vie.Transit).To(Equal(&network.Transit{Min: 4, Max: 5}))
+		viennaCell := sourceMatrix(view, "hub:HUB-01").Cells[indexOfPeer(view, "AT")][0]
+		Expect(viennaCell.Transit).To(Equal(&network.Transit{Min: 4, Max: 5}))
 	})
 
 	It("lists the stores reached only beyond a limit apart from the ones not reached, slowest first", func() {
 		// when / then
-		hub1 := sourceMatrix(view, "hub:HUB-01")
-		at, std := indexOfPeer(view, "AT"), indexOfProfile(view, "orderType=standard")
-		cell := hub1.Cells[at][std]
+		firstHub := sourceMatrix(view, "hub:HUB-01")
+		austria, standard := indexOfPeer(view, "AT"), indexOfProfile(view, "orderType=standard")
+		cell := firstHub.Cells[austria][standard]
 		Expect(cell.Missing).To(Equal([]string{"VIE-03", "VIE-04"}))
 		Expect(cell.Beyond).To(Equal([]network.BeyondStore{{Store: "VIE-02", Days: 5}, {Store: "VIE-01", Days: 4}}))
-		Expect(hub1.Within[limit(2)].Have[at][std]).To(Equal(0))
-		Expect(beyondStores(cell, hub1.Within[limit(2)].Have[at][std])).To(Equal([]string{"VIE-02", "VIE-01"}))
-		Expect(beyondStores(cell, hub1.Within[limit(4)].Have[at][std])).To(Equal([]string{"VIE-02"}))
-		Expect(beyondStores(cell, hub1.Within[limit(5)].Have[at][std])).To(BeEmpty())
+		Expect(firstHub.Within[limit(2)].Have[austria][standard]).To(Equal(0))
+		Expect(beyondStores(cell, firstHub.Within[limit(2)].Have[austria][standard])).To(Equal([]string{"VIE-02", "VIE-01"}))
+		Expect(beyondStores(cell, firstHub.Within[limit(4)].Have[austria][standard])).To(Equal([]string{"VIE-02"}))
+		Expect(beyondStores(cell, firstHub.Within[limit(5)].Have[austria][standard])).To(BeEmpty())
 		Expect(view.Facilities).To(HaveKey("VIE-01"))
 
 		// A store only a connection without a transit time reaches no limit
 		// counts: such stores are counted, and the list skips them.
 		hubs := matrixOf(view, network.KindHub)
-		vie := hubs.Cells[at][std]
-		Expect(vie.Have).To(Equal(4))
-		Expect(vie.Untimed).To(Equal(2))
-		Expect(vie.Transit).To(Equal(&network.Transit{Min: 4, Max: 5}))
-		Expect(vie.Beyond).To(Equal([]network.BeyondStore{{Store: "VIE-02", Days: 5}, {Store: "VIE-01", Days: 4}}))
-		Expect(hubs.Within[limit(4)].Have[at][std]).To(Equal(1))
-		Expect(beyondStores(vie, hubs.Within[limit(4)].Have[at][std])).To(Equal([]string{"VIE-02"}))
+		viennaCell := hubs.Cells[austria][standard]
+		Expect(viennaCell.Have).To(Equal(4))
+		Expect(viennaCell.Untimed).To(Equal(2))
+		Expect(viennaCell.Transit).To(Equal(&network.Transit{Min: 4, Max: 5}))
+		Expect(viennaCell.Beyond).To(Equal([]network.BeyondStore{{Store: "VIE-02", Days: 5}, {Store: "VIE-01", Days: 4}}))
+		Expect(hubs.Within[limit(4)].Have[austria][standard]).To(Equal(1))
+		Expect(beyondStores(viennaCell, hubs.Within[limit(4)].Have[austria][standard])).To(Equal([]string{"VIE-02"}))
 
 		// Stores as slow as each other in the order of their ids.
-		hub2 := sourceMatrix(view, "hub:HUB-02").Cells[indexOfPeer(view, "DE")][std]
-		Expect(hub2.Beyond).To(Equal([]network.BeyondStore{{Store: "BER-01", Days: 2}, {Store: "BER-02", Days: 2},
+		secondHubCell := sourceMatrix(view, "hub:HUB-02").Cells[indexOfPeer(view, "DE")][standard]
+		Expect(secondHubCell.Beyond).To(Equal([]network.BeyondStore{{Store: "BER-01", Days: 2}, {Store: "BER-02", Days: 2},
 			{Store: "BER-03", Days: 2}, {Store: "BER-04", Days: 2}}))
 	})
 
@@ -208,9 +208,9 @@ var _ = Describe("a view's transit filter", func() {
 
 		// when / then
 		hubs := matrixOf(view, network.KindHub)
-		at, std := indexOfPeer(view, "AT"), indexOfProfile(view, "orderType=standard")
-		cell := hubs.Cells[at][std]
-		Expect(beyondStores(cell, hubs.Within[limit(4)].Have[at][std])).To(Equal([]string{"VIE-02"}))
+		austria, standard := indexOfPeer(view, "AT"), indexOfProfile(view, "orderType=standard")
+		cell := hubs.Cells[austria][standard]
+		Expect(beyondStores(cell, hubs.Within[limit(4)].Have[austria][standard])).To(Equal([]string{"VIE-02"}))
 		Expect(cell.Flagged).To(BeZero())
 	})
 
@@ -240,14 +240,14 @@ var _ = Describe("a view's transit filter", func() {
 
 	It("folds the columns at a limit only where the stores reached within it and their transit agree", func() {
 		// when
-		hub1 := sourceMatrix(view, "hub:HUB-01")
+		firstHub := sourceMatrix(view, "hub:HUB-01")
 
 		// then
-		Expect(hub1.Folds).To(Equal([][]int{{0, 1}}), "the same stores, in the same 4 to 5 days")
-		Expect(hub1.Within[limit(2)].Folds).To(Equal([][]int{{0}, {1}}),
+		Expect(firstHub.Folds).To(Equal([][]int{{0, 1}}), "the same stores, in the same 4 to 5 days")
+		Expect(firstHub.Within[limit(2)].Folds).To(Equal([][]int{{0}, {1}}),
 			"VIE-01 and VIE-02 are both beyond, but in four days for one kind of order and five for the other")
-		Expect(hub1.Within[limit(4)].Folds).To(Equal([][]int{{0}, {1}}), "VIE-01 within four days for one, VIE-02 for the other")
-		Expect(hub1.Within[limit(5)].Folds).To(Equal([][]int{{0, 1}}))
+		Expect(firstHub.Within[limit(4)].Folds).To(Equal([][]int{{0}, {1}}), "VIE-01 within four days for one, VIE-02 for the other")
+		Expect(firstHub.Within[limit(5)].Folds).To(Equal([][]int{{0, 1}}))
 	})
 
 	It("does not fold at a limit columns that differ in stores the capped list leaves out", func() {
@@ -358,15 +358,15 @@ func viewTransitSpecExpectWithin(graph *network.Network, config network.Config, 
 	Expect(table.Rows).To(HaveLen(len(view.Peers) * len(view.Profiles)))
 	for _, row := range table.Rows {
 		groupIndex, profileIndex := indexOfPeer(view, row.Group), indexOfProfile(view, row.Profile)
-		at := fmt.Sprintf("%s within %g, %s %s", hub, transitLimit, row.Group, row.Profile)
+		label := fmt.Sprintf("%s within %g, %s %s", hub, transitLimit, row.Group, row.Profile)
 		cell := matrix.Cells[groupIndex][profileIndex]
-		Expect(matrix.Within[limitIndex].Have[groupIndex][profileIndex]).To(Equal(row.Reached), at)
+		Expect(matrix.Within[limitIndex].Have[groupIndex][profileIndex]).To(Equal(row.Reached), label)
 		// Not reached within the limit: not reached at all, reached
 		// only through untimed connections, or only beyond it. The
 		// untimed ones are counted, not named.
 		named := append(slices.Clone(cell.Missing), beyondStores(cell, matrix.Within[limitIndex].Have[groupIndex][profileIndex])...)
-		Expect(row.Missing).To(ContainElements(named), at)
-		Expect(row.Missing).To(HaveLen(len(named)+cell.Untimed), at)
+		Expect(row.Missing).To(ContainElements(named), label)
+		Expect(row.Missing).To(HaveLen(len(named)+cell.Untimed), label)
 	}
 }
 

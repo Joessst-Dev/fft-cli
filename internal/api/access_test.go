@@ -188,28 +188,32 @@ var _ = Describe("Mutates", func() {
 		It("classifies every POST in the spec exactly once", func() {
 			// given
 			known := mutating()
-
-			// when
 			operations := Operations()
 
-			// then
+			// when
+			var both, unclassified, disagreeing []string
 			for _, operation := range operations {
 				if operation.Method != http.MethodPost {
 					continue
 				}
-
 				read, write := readPOSTs[operation.ID], known[operation.ID]
-
-				Expect(read && write).To(BeFalse(),
-					"%q is in both readPOSTs and knownMutatingPOSTs; it cannot be both", operation.ID)
-				Expect(read || write).To(BeTrue(),
-					"the spec has a POST this build has never classified: %q (%s). Add it to readPOSTs "+
-						"if it reads, or to knownMutatingPOSTs if it writes — and do not guess from the name",
-					operation.ID, operation.Path)
-
-				Expect(operation.Mutates()).To(Equal(write),
-					"%q is classified %v by the lists and %v by Mutates()", operation.ID, write, operation.Mutates())
+				if read && write {
+					both = append(both, operation.ID)
+				}
+				if !read && !write {
+					unclassified = append(unclassified, operation.ID+" ("+operation.Path+")")
+				}
+				if operation.Mutates() != write {
+					disagreeing = append(disagreeing, operation.ID)
+				}
 			}
+
+			// then
+			Expect(both).To(BeEmpty(), "in both readPOSTs and knownMutatingPOSTs; an operation cannot be both")
+			Expect(unclassified).To(BeEmpty(),
+				"the spec has POSTs this build has never classified. Add each to readPOSTs "+
+					"if it reads, or to knownMutatingPOSTs if it writes — and do not guess from the name")
+			Expect(disagreeing).To(BeEmpty(), "classified one way by the lists and the other by Mutates()")
 		})
 
 		// An upstream rename that orphans an entry must be loud. Fail-closed would

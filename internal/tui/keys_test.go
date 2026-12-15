@@ -30,9 +30,9 @@ func (h *harness) hintRows() []string {
 
 // shortHelp is each key the hint offers right now, as the hint spells it.
 func (h *harness) shortHelp() []string {
-	help := h.m.bindings()
+	offered := h.m.bindings()
 	var items []string
-	for _, binding := range slices.Concat(help.local, help.global) {
+	for _, binding := range slices.Concat(offered.local, offered.global) {
 		if help := binding.Help(); help.Key != "" {
 			items = append(items, help.Key+" "+help.Desc)
 		}

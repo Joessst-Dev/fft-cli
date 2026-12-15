@@ -406,9 +406,9 @@ var _ = Describe("a transport component", func() {
 				TransportEnv: map[string]string{}, // no SPEC_TRANSPORT value
 				Log:          log,
 			})
+			DeferCleanup(func() { _ = closeTransports(transports) })
 
 			// then
-			DeferCleanup(func() { _ = closeTransports(transports) })
 			Expect(transports).NotTo(HaveKey(targetGoogleCloudPubSub))
 			Expect(reasons[targetGoogleCloudPubSub]).To(HavePrefix("off ("))
 			Expect(log.String()).To(BeEmpty())

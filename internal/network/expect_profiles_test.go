@@ -335,11 +335,15 @@ var _ = Describe("an upper bound on an expectation scoped to some order profiles
 	})
 
 	It("finds nothing when the scoped profile keeps within the bound", func() {
-		// when / then
+		// given
 		text := pinnedHub + "expect:\n  - name: transfer-stays-out\n    for: {role: store}\n" +
 			"    profiles:\n      - {orderType: transfer}\n" +
 			"    reachableFrom: {role: hub, atMost: 0}\n"
 
-		Expect(subjects(checkWith(scopedWorld(), text), network.RuleExpect)).To(BeEmpty())
+		// when
+		report := checkWith(scopedWorld(), text)
+
+		// then
+		Expect(subjects(report, network.RuleExpect)).To(BeEmpty())
 	})
 })
