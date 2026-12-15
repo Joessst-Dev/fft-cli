@@ -434,6 +434,8 @@ var _ = Describe("the TUI's command runner", func() {
 		DescribeTable("waits for every run in flight to finish",
 			func(invocation tui.Invocation) {
 				// when / then
+				// A sequence: the exclusive run must be seen held while the run in flight
+				// lasts, before that run is released.
 				alone := start(runner, invocation)
 				awaitState(runner, alone, tui.RunRunning)
 

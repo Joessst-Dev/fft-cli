@@ -452,9 +452,9 @@ var _ = Describe("the config file", func() {
 			// given
 			text := "version: 1\nrules: [connection-never-delivers, connection-no-cutoff, connection-cost-outlier]\n" +
 				"expect:\n  - {name: x, for: {role: store}, reachableFrom: {role: hub, atLeast: 1, maxCost: 4.5}}\n"
+			decodeErr := parseErr(text)
 
 			// when
-			decodeErr := parseErr(text)
 			schemaErr := schemaValidates(text)
 
 			// then

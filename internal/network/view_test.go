@@ -1099,10 +1099,8 @@ suppress:
 	})
 
 	It("carries the last day, not whether it is near: the view holds no clock", func() {
-		// given
-		view, _ := draw()
-
 		// when
+		view, _ := draw()
 		encoded, err := json.Marshal(view.Suppressions[2])
 
 		// then

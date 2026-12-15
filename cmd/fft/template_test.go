@@ -190,14 +190,15 @@ var _ = Describe("fft template", func() {
 			})
 
 			It("wins over the operation a body piped from show carried", func() {
-				// when / then
-				// The save with --operation is the subject: each save and show is checked
-				// before the next one reads what it left.
+				// given
 				Expect(harness.run("template", "save", "fac", "--from", "addFacility")).To(Equal(exitcode.OK))
 				Expect(harness.run("template", "show", "fac", "-o", "json")).To(Equal(exitcode.OK))
 				shown := harness.out()
-
 				harness.stdin.WriteString(shown)
+
+				// when / then
+				// The save with --operation is the subject; its exit is checked before the
+				// show that reads what it recorded.
 				Expect(harness.run("template", "save", "copy", "--operation", "addOrder", "--file", "-")).
 					To(Equal(exitcode.OK), harness.errOut())
 				Expect(harness.run("template", "show", "copy", "-o", "json")).To(Equal(exitcode.OK))
@@ -1032,13 +1033,14 @@ var _ = Describe("fft template", func() {
 		})
 
 		It("lets an explicit --param/--require replace the params carried in from show, rather than merge", func() {
-			// when / then
-			// The save with --param is the subject: each step is checked before the
-			// render reads what it saved.
+			// given
 			Expect(harness.run("template", "show", "rush", "-o", "json")).To(Equal(exitcode.OK))
 			shown := harness.out()
-
 			harness.stdin.WriteString(shown)
+
+			// when / then
+			// The save with --param is the subject; its exit is checked before the
+			// render reads what it saved.
 			// No --require is passed this time, so the one carried in from rush's
 			// envelope must not survive alongside it.
 			Expect(harness.run("template", "save", "copy", "--file", "-",
