@@ -80,9 +80,9 @@ var _ = Describe("a large network's view", func() {
 		graph := network.New(captured)
 
 		// when
-		// Base's order on one graph: View first, on cold caches, so its concurrent
-		// path has to warm them; then reach on the same graph, which also proves
-		// View left it intact for whoever is next.
+		// View first, on cold caches, so its concurrent path has to warm them; then
+		// reach on the same graph, which also proves View left it intact for
+		// whoever is next.
 		view := graph.View(config, network.ViewOptions{FFTVersion: "1.2.3"})
 		report := graph.Check(config)
 		reached := viewSpecReachedTallies(graph, report)

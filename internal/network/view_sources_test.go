@@ -106,8 +106,8 @@ var _ = Describe("a view's matrices per source", func() {
 		config := network.DefaultConfig()
 
 		// when
-		// Base's order on one graph: the view first, then coverage, which also proves
-		// View left the graph intact for whoever is next.
+		// The view first, then coverage on the same graph: the counts must agree
+		// with coverage asked after the view has run, not before it.
 		view := graph.View(config, network.ViewOptions{})
 		hub1Coverage := viewSourcesSpecCoverageFrom(graph, config, "HUB-01")
 		hub2Coverage := viewSourcesSpecCoverageFrom(graph, config, "HUB-02")

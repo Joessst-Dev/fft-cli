@@ -386,8 +386,8 @@ var _ = Describe("a view's neighbourhoods", func() {
 		report := graph.Check(config)
 
 		// when
-		// Base's order on one graph: the check, the view, then reach, which also
-		// proves View left the graph intact for whoever is next.
+		// The check, the view, then reach, all on one graph: the rows must agree
+		// with reach asked after the view has run, not before it.
 		view := graph.View(config, network.ViewOptions{Facilities: all, MaxFacilities: graph.Len()})
 		reached := viewSpecReachCountsByFacility(graph, report)
 
@@ -431,8 +431,8 @@ var _ = Describe("a view's neighbourhoods", func() {
 		report := graph.Check(config)
 
 		// when
-		// Base's order on one graph: the check, the view, then reach, which also
-		// proves View left the graph intact for whoever is next.
+		// The check, the view, then reach, all on one graph: the rows must agree
+		// with reach asked after the view has run, not before it.
 		view := graph.View(config, network.ViewOptions{Facilities: all, MaxFacilities: graph.Len()})
 		reached := viewSpecReachedTallies(graph, report)
 
@@ -1171,7 +1171,7 @@ func viewSpecReachCounts(rows []network.ReachRow) map[viewPerfSpecKey]int {
 
 // viewSpecReachCountsByFacility is viewSpecReachCounts for every facility, by its
 // index, and every kind of order the check counted, by the profile's index:
-// reach's answer, taken before the view is drawn.
+// reach's answer, taken on the same graph after the view is drawn.
 func viewSpecReachCountsByFacility(graph *network.Network, report network.Report) [][]map[viewPerfSpecKey]int {
 	reached := make([][]map[viewPerfSpecKey]int, graph.Len())
 	for i := range graph.Len() {

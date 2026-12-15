@@ -69,8 +69,8 @@ var _ = Describe("why a view's cells miss a store", func() {
 		report := graph.Check(config)
 
 		// when
-		// Base's order on one graph: the check, the view, then reach, which also
-		// proves View left the graph intact for whoever is next.
+		// The check, the view, then reach, all on one graph: the view must agree
+		// with reach asked after it has run, not before it.
 		neighbourhood := graph.View(config, network.ViewOptions{}).Neighbourhoods["BER-11"]
 		reach := reachSays(graph, report, "BER-11", 0)
 
@@ -94,9 +94,10 @@ var _ = Describe("why a view's cells miss a store", func() {
 
 		// when
 		view := graph.View(config, network.ViewOptions{})
+		reach := viewMissedSpecReachByLabel(graph, report, view)
 
 		// then
-		Expect(viewMissedSpecAgreeWithReach(graph, report, view)).To(BeNumerically(">", 10))
+		Expect(viewMissedSpecAgreeWithReach(report, view, reach)).To(BeNumerically(">", 10))
 	})
 
 	It("explains a store only for the matrices whose cells name it", func() {
@@ -205,15 +206,27 @@ var _ = Describe("why a view's cells miss a store", func() {
 	})
 })
 
+// viewMissedSpecReachByLabel is reachSays for every neighbourhood the view
+// drew and every profile the check counted, asked after the view has run.
+func viewMissedSpecReachByLabel(graph *network.Network, report network.Report, view network.View) map[string][]map[string][]string {
+	GinkgoHelper()
+	reach := map[string][]map[string][]string{}
+	for label := range view.Neighbourhoods {
+		for profileIndex := range report.Profiles {
+			reach[label] = append(reach[label], reachSays(graph, report, label, profileIndex))
+		}
+	}
+	return reach
+}
+
 // viewMissedSpecAgreeWithReach holds every source a matrix names on a line of
 // its own to what reach says of it, and counts the sources it held.
-func viewMissedSpecAgreeWithReach(graph *network.Network, report network.Report, view network.View) int {
+func viewMissedSpecAgreeWithReach(report network.Report, view network.View, reach map[string][]map[string][]string) int {
 	GinkgoHelper()
 	checked := 0
 	for label, neighbourhood := range view.Neighbourhoods {
 		for profileIndex := range report.Profiles {
-			reach := reachSays(graph, report, label, profileIndex)
-			checked += viewMissedSpecAgreeForSet(neighbourhood, neighbourhood.Profiles[profileIndex], label, reach)
+			checked += viewMissedSpecAgreeForSet(neighbourhood, neighbourhood.Profiles[profileIndex], label, reach[label][profileIndex])
 		}
 	}
 	return checked

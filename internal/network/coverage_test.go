@@ -441,8 +441,8 @@ var _ = Describe("Network.MeasureCoverage", func() {
 		}}
 
 		// when
-		// The expectation reads the same graph after the table, as base had it: that
-		// also proves MeasureCoverage leaves the network intact for whoever is next.
+		// The expectation reads the same graph after the table: that also proves
+		// MeasureCoverage leaves the network intact for whoever is next.
 		table, err := graph.MeasureCoverage(config, network.CoverageQuery{From: from, Profiles: restock, Missing: true})
 		subjects := []string{}
 		for _, issue := range graph.Check(check).Findings {
