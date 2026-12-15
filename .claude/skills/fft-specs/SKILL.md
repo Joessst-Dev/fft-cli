@@ -40,7 +40,9 @@ description: How to write and fix specs in fft — Ginkgo v2 + Gomega BDD style,
   `// when / then` block. A single `harness.run(...)` is always separable. Never gather the steps
   of a sequence into one `// when` to empty the `then`: when a step must run after an earlier
   step's check (a quiet window, a kill that may land late), moving it forward changes what the
-  spec proves. In a table,
+  spec proves. Likewise, a label never reorders calls on a shared object: a reference computed
+  on the graph under test before the subject warms its caches, and after it proves the subject
+  left the graph intact. Keep the order, and put the reference in `// when` if it has to follow. In a table,
   the `Entry` parameters are the given.
 - `DescribeTable`/`Entry` only for genuine input permutations (see "refusing a value the API would
   reject" in `facility_test.go`).
