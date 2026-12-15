@@ -137,11 +137,14 @@ var _ = Describe("running headless from the environment", func() {
 
 		It("never prints the token on stdout", func() {
 			// when / then
-			// A sequence of commands, each checked before the next runs.
+			// A sequence: run resets stdout, so each command's output is checked before the next.
 			Expect(harness.run("auth", "whoami", "-o", "json")).To(Equal(exitcode.OK))
-			Expect(harness.run("auth", "status", "-o", "json")).To(Equal(exitcode.OK))
-			Expect(harness.run("project", "list", "-o", "json")).To(Equal(exitcode.OK))
+			Expect(harness.out()).NotTo(ContainSubstring(token))
 
+			Expect(harness.run("auth", "status", "-o", "json")).To(Equal(exitcode.OK))
+			Expect(harness.out()).NotTo(ContainSubstring(token))
+
+			Expect(harness.run("project", "list", "-o", "json")).To(Equal(exitcode.OK))
 			Expect(harness.out()).NotTo(ContainSubstring(token))
 		})
 

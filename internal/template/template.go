@@ -239,9 +239,11 @@ func (e *ChangedError) Hint() string {
 // Render applies the declared defaults and then the given overrides, and returns
 // the finished body as JSON.
 //
-// Everything that can fail is resolved before the first write lands: a mistyped
-// path or a missing required parameter fails against an untouched body, so there
-// is never a half-applied render for a caller to wonder about.
+// What can be checked up front is: a mistyped key or a missing required
+// parameter fails before anything is written. A path that fails only as it is
+// written (through a scalar, by a non-index into an array, or past an array's
+// end) fails on a copy, so the caller's template is never touched and no
+// half-applied body is ever returned.
 func Render(template *Template, sets []Set) ([]byte, error) {
 	type override struct {
 		path  Path
