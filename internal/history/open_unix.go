@@ -57,9 +57,9 @@ func tightenDir(dir string) error {
 
 // tightenFile does the same for the open history file, which a restore or a
 // touch may have left readable by others.
-func tightenFile(f *os.File, info fs.FileInfo) error {
+func tightenFile(file *os.File, info fs.FileInfo) error {
 	if perm := info.Mode().Perm(); perm&private != 0 {
-		return f.Chmod(perm &^ private)
+		return file.Chmod(perm &^ private)
 	}
 	return nil
 }

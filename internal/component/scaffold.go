@@ -81,9 +81,9 @@ type File struct {
 // Build renders the component's files, or reports why the manifest it would carry is
 // not one fft would accept.
 func (s Scaffold) Build() ([]File, error) {
-	m := s.manifest()
+	manifest := s.manifest()
 
-	data, err := marshalManifest(m)
+	data, err := marshalManifest(manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +109,7 @@ func (s Scaffold) Build() ([]File, error) {
 
 // manifest is the component.yaml the scaffold carries.
 func (s Scaffold) manifest() Manifest {
-	m := Manifest{
+	manifest := Manifest{
 		APIVersion:  APIVersion,
 		Name:        s.Name,
 		Version:     "0.1.0",
@@ -127,7 +127,7 @@ func (s Scaffold) manifest() Manifest {
 		if session == "" {
 			session = SessionNone
 		}
-		m.Commands = []Command{{
+		manifest.Commands = []Command{{
 			Name:    s.Name,
 			Short:   fmt.Sprintf("%s — describe what this command does", s.Name),
 			Session: session,
@@ -136,9 +136,9 @@ func (s Scaffold) manifest() Manifest {
 			Mutates: session == SessionWrite,
 		}}
 	case KindTransport:
-		m.Targets = []string{placeholderTarget}
+		manifest.Targets = []string{placeholderTarget}
 	}
-	return m
+	return manifest
 }
 
 // execName is the executable's base name, which the exec path and every skeleton
@@ -170,25 +170,25 @@ func (s Scaffold) skeleton() ([]File, error) {
 // render substitutes the tokens a skeleton carries. The set is tiny on purpose — a
 // scaffold is source somebody is about to edit, and a template that did more would
 // leave less that reads like code they wrote.
-func (s Scaffold) render(tmpl string) string {
-	r := strings.NewReplacer(
+func (s Scaffold) render(template string) string {
+	replacer := strings.NewReplacer(
 		"{{name}}", s.Name,
 		"{{exec}}", s.execName(),
 		"{{target}}", placeholderTarget,
 	)
-	return r.Replace(tmpl)
+	return replacer.Replace(template)
 }
 
 // goMod is a Go skeleton's module file. A command needs no dependency; a transport
 // requires fft for the protocol package, pinned when the fft that generated it was a
 // release and left to `go mod tidy` when it was not.
 func (s Scaffold) goMod() string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "module %s\n\ngo 1.25\n", s.Name)
+	var builder strings.Builder
+	fmt.Fprintf(&builder, "module %s\n\ngo 1.25\n", s.Name)
 	if s.Kind == KindTransport && s.FFTRequire != "" {
-		fmt.Fprintf(&b, "\nrequire %s %s\n", modulePath, s.FFTRequire)
+		fmt.Fprintf(&builder, "\nrequire %s %s\n", modulePath, s.FFTRequire)
 	}
-	return b.String()
+	return builder.String()
 }
 
 // modulePath is fft's own module, which a Go transport imports transportproto from.

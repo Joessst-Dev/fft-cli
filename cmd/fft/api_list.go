@@ -61,9 +61,9 @@ func newAPIListCmd(deps *Deps) *cobra.Command {
 			}
 
 			var matched []api.Operation
-			for _, op := range ops {
-				if matches(op, search) {
-					matched = append(matched, op)
+			for _, operation := range ops {
+				if matches(operation, search) {
+					matched = append(matched, operation)
 				}
 			}
 
@@ -85,9 +85,9 @@ func newAPIListCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&tag, "tag", "", "Only operations with this tag (substring, case-insensitive)")
-	f.StringVar(&search, "search", "", "Only operations whose id, path or summary contains this")
+	flags := cmd.Flags()
+	flags.StringVar(&tag, "tag", "", "Only operations with this tag (substring, case-insensitive)")
+	flags.StringVar(&search, "search", "", "Only operations whose id, path or summary contains this")
 
 	if err := cmd.RegisterFlagCompletionFunc("tag", completeTag); err != nil {
 		panic("register --tag completion: " + err.Error())
@@ -101,31 +101,31 @@ func completeTag(*cobra.Command, []string, string) ([]string, cobra.ShellCompDir
 }
 
 // matches reports whether an operation answers a --search term.
-func matches(op api.Operation, term string) bool {
+func matches(operation api.Operation, term string) bool {
 	if term == "" {
 		return true
 	}
 
 	needle := strings.ToLower(strings.TrimSpace(term))
-	return strings.Contains(strings.ToLower(op.ID), needle) ||
-		strings.Contains(strings.ToLower(op.Path), needle) ||
-		strings.Contains(strings.ToLower(op.Summary), needle)
+	return strings.Contains(strings.ToLower(operation.ID), needle) ||
+		strings.Contains(strings.ToLower(operation.Path), needle) ||
+		strings.Contains(strings.ToLower(operation.Summary), needle)
 }
 
 func listRows(deps *Deps, ops []api.Operation) output.Rows {
 	style := deps.Printer.Style()
 
 	rows := make([][]string, 0, len(ops))
-	for _, op := range ops {
-		summary := op.Summary
-		if op.Deprecated {
+	for _, operation := range ops {
+		summary := operation.Summary
+		if operation.Deprecated {
 			summary = strings.TrimSpace(style.Yellow("(deprecated)") + " " + summary)
 		}
 
 		rows = append(rows, []string{
-			op.ID,
-			op.Method,
-			op.Path,
+			operation.ID,
+			operation.Method,
+			operation.Path,
 			field(style, summary),
 		})
 	}
@@ -138,25 +138,25 @@ func listRows(deps *Deps, ops []api.Operation) output.Rows {
 
 func views(root *cobra.Command, ops []api.Operation) []operationView {
 	out := make([]operationView, 0, len(ops))
-	for _, op := range ops {
-		out = append(out, view(root, op))
+	for _, operation := range ops {
+		out = append(out, view(root, operation))
 	}
 	return out
 }
 
-func view(root *cobra.Command, op api.Operation) operationView {
+func view(root *cobra.Command, operation api.Operation) operationView {
 	return operationView{
-		ID:          op.ID,
-		Method:      op.Method,
-		Path:        op.Path,
-		Summary:     op.Summary,
-		Description: op.Description,
-		Tags:        op.Tags,
-		Permissions: op.Permissions,
-		Params:      op.Params,
-		HasBody:     op.HasBody,
-		SampleBody:  op.SampleBody,
-		Deprecated:  op.Deprecated,
-		Command:     commandPath(root, op),
+		ID:          operation.ID,
+		Method:      operation.Method,
+		Path:        operation.Path,
+		Summary:     operation.Summary,
+		Description: operation.Description,
+		Tags:        operation.Tags,
+		Permissions: operation.Permissions,
+		Params:      operation.Params,
+		HasBody:     operation.HasBody,
+		SampleBody:  operation.SampleBody,
+		Deprecated:  operation.Deprecated,
+		Command:     commandPath(root, operation),
 	}
 }

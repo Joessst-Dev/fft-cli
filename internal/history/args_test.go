@@ -10,9 +10,12 @@ import (
 var _ = Describe("the arguments an entry records", func() {
 	DescribeTable("are written the way a shell would take them, and read back as given",
 		func(positional, flags, recorded []string) {
-			Expect(history.Args(positional, flags)).To(Equal(recorded))
-
+			// when
+			args := history.Args(positional, flags)
 			gotPositional, gotFlags := history.SplitArgs(recorded)
+
+			// then
+			Expect(args).To(Equal(recorded))
 			Expect(gotPositional).To(Equal(positional))
 			Expect(gotFlags).To(Equal(flags))
 		},
@@ -37,20 +40,31 @@ var _ = Describe("the arguments an entry records", func() {
 	)
 
 	It("redacts what it records, a dashed argument as strictly as a flag", func() {
-		Expect(history.Args([]string{"--token=abc"}, []string{`--data={"a":1}`})).
-			To(Equal([]string{"--data=<redacted>", "--", "--token=<redacted>"}))
+		// when
+		args := history.Args([]string{"--token=abc"}, []string{`--data={"a":1}`})
+
+		// then
+		Expect(args).To(Equal([]string{"--data=<redacted>", "--", "--token=<redacted>"}))
 	})
 
 	It("reads an entry written before the separator was", func() {
+		// when
 		positional, flags := history.SplitArgs([]string{"getPickJob", "--param=pickJobId=<redacted>", "--all"})
+
+		// then
 		Expect(positional).To(Equal([]string{"getPickJob"}))
 		Expect(flags).To(Equal([]string{"--param=pickJobId=<redacted>", "--all"}))
 	})
 
 	It("leaves the recorded slice alone", func() {
+		// given
 		recorded := []string{"--all", "--", "--BER-01"}
+
+		// when
 		positional, _ := history.SplitArgs(recorded)
 		positional[0] = "changed"
+
+		// then
 		Expect(recorded).To(Equal([]string{"--all", "--", "--BER-01"}))
 	})
 })

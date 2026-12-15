@@ -240,11 +240,11 @@ func Installed(root string) (Meta, bool, error) {
 // the update check: a developer running what they are working on does not need
 // telling to reinstall it. A skill with no stamp at all predates stamping, and is
 // not current: that is the install that most needs the hint.
-func Current(m Meta) bool {
+func Current(meta Meta) bool {
 	if !buildinfo.IsRelease() {
 		return true
 	}
-	return m.Version() == buildinfo.Version
+	return meta.Version() == buildinfo.Version
 }
 
 // UserDir is ~/.claude/skills: where Claude Code looks for a personal skill.
@@ -263,9 +263,9 @@ func UserDir() (string, error) {
 // ProjectDir is ./.claude/skills: the skill for one project, which Claude Code
 // prefers over the personal one when it is working in that directory.
 func ProjectDir() (string, error) {
-	wd, err := os.Getwd()
+	workingDir, err := os.Getwd()
 	if err != nil {
 		return "", fmt.Errorf("locate the current directory: %w", err)
 	}
-	return filepath.Join(wd, ".claude", "skills"), nil
+	return filepath.Join(workingDir, ".claude", "skills"), nil
 }

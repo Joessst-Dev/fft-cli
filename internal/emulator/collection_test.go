@@ -10,28 +10,53 @@ import (
 var _ = Describe("collection inference", func() {
 	Describe("arrayKey", func() {
 		It("finds the array property in a list envelope", func() {
-			Expect(arrayKey(`{"facilities":[{"id":"a"}],"total":1}`, "facilities")).To(Equal("facilities"))
+			// when
+			key := arrayKey(`{"facilities":[{"id":"a"}],"total":1}`, "facilities")
+
+			// then
+			Expect(key).To(Equal("facilities"))
 		})
 
 		It("skips pageInfo and finds the entities in a search envelope", func() {
-			Expect(arrayKey(`{"pageInfo":{"hasNextPage":false},"facilities":[]}`, "facilities")).To(Equal("facilities"))
+			// when
+			key := arrayKey(`{"pageInfo":{"hasNextPage":false},"facilities":[]}`, "facilities")
+
+			// then
+			Expect(key).To(Equal("facilities"))
 		})
 
 		It("returns nothing when the response carries no array", func() {
-			Expect(arrayKey(`{"id":"a","version":1}`, "facilities")).To(BeEmpty())
-			Expect(arrayKey("", "facilities")).To(BeEmpty())
+			// when
+			fromObject := arrayKey(`{"id":"a","version":1}`, "facilities")
+			fromNothing := arrayKey("", "facilities")
+
+			// then
+			Expect(fromObject).To(BeEmpty())
+			Expect(fromNothing).To(BeEmpty())
 		})
 
 		It("prefers the array matching the collection name over sorted order", func() {
+			// given
 			// "reasons" < "rerouteDescriptions" alphabetically, but the collection is
 			// "reroutedescriptions" — the real getRerouteDescriptions shape.
 			body := `{"reasons":[{"id":"r"}],"rerouteDescriptions":[{"id":"d"}]}`
-			Expect(arrayKey(body, "reroutedescriptions")).To(Equal("rerouteDescriptions"))
+
+			// when
+			key := arrayKey(body, "reroutedescriptions")
+
+			// then
+			Expect(key).To(Equal("rerouteDescriptions"))
 		})
 
 		It("falls back to sorted order when no array matches the collection name", func() {
+			// given
 			body := `{"reasons":[{"id":"r"}],"rerouteDescriptions":[{"id":"d"}]}`
-			Expect(arrayKey(body, "somethingElse")).To(Equal("reasons"))
+
+			// when
+			key := arrayKey(body, "somethingElse")
+
+			// then
+			Expect(key).To(Equal("reasons"))
 		})
 	})
 
@@ -47,9 +72,12 @@ var _ = Describe("collection inference", func() {
 
 		DescribeTable("resolves a collection's items-key from the spec",
 			func(collection, wantKey string) {
-				m, ok := metas[collection]
+				// when
+				meta, ok := metas[collection]
+
+				// then
 				Expect(ok).To(BeTrue(), "no metadata inferred for %q", collection)
-				Expect(m.itemsKey).To(Equal(wantKey))
+				Expect(meta.itemsKey).To(Equal(wantKey))
 			},
 			Entry("facilities", "facilities", "facilities"),
 			Entry("listings", "listings", "listings"),

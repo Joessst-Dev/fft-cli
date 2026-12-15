@@ -89,23 +89,23 @@ var sensitiveHeaders = map[string]bool{
 	"set-cookie":          true,
 }
 
-// Redact removes from s the API key, any password or token it carries, and any of
+// Redact removes from text the API key, any password or token it carries, and any of
 // the extra secrets given that appear in it verbatim.
 //
 // Very short extras are left alone: replacing every occurrence of a three-letter
 // password would mangle the message into uselessness, and the message is the only
 // thing the user has to go on.
-func Redact(s string, extra ...string) string {
+func Redact(text string, extra ...string) string {
 	for _, secret := range extra {
 		if len(secret) < 8 {
 			continue
 		}
-		s = strings.ReplaceAll(s, secret, Redacted)
+		text = strings.ReplaceAll(text, secret, Redacted)
 	}
 
-	s = keyParam.ReplaceAllString(s, "${1}"+Redacted)
-	s = jsonSecret.ReplaceAllString(s, `"${1}"${2}"`+Redacted+`"`)
-	return formSecret.ReplaceAllString(s, "${1}="+Redacted)
+	text = keyParam.ReplaceAllString(text, "${1}"+Redacted)
+	text = jsonSecret.ReplaceAllString(text, `"${1}"${2}"`+Redacted+`"`)
+	return formSecret.ReplaceAllString(text, "${1}="+Redacted)
 }
 
 // Transport logs every request it carries, and the response to it, to w.
@@ -126,21 +126,21 @@ type Transport struct {
 
 var _ http.RoundTripper = (*Transport)(nil)
 
-// New returns a Transport logging to w. A nil base means http.DefaultTransport.
-func New(w io.Writer, base http.RoundTripper) *Transport {
-	return &Transport{w: w, base: base, now: time.Now}
+// New returns a Transport logging to out. A nil base means http.DefaultTransport.
+func New(out io.Writer, base http.RoundTripper) *Transport {
+	return &Transport{w: out, base: base, now: time.Now}
 }
 
 // RoundTrip implements http.RoundTripper.
-func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *Transport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if t.w == nil {
-		return t.roundTrip(req)
+		return t.roundTrip(request)
 	}
 
-	t.logRequest(req)
+	t.logRequest(request)
 
 	start := t.now()
-	res, err := t.roundTrip(req)
+	response, err := t.roundTrip(request)
 	elapsed := t.now().Sub(start).Round(time.Millisecond)
 
 	if err != nil {
@@ -148,58 +148,66 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 
-	t.logResponse(res, elapsed)
-	return res, nil
+	t.logResponse(response, elapsed)
+	return response, nil
 }
 
-func (t *Transport) roundTrip(req *http.Request) (*http.Response, error) {
+func (t *Transport) roundTrip(request *http.Request) (*http.Response, error) {
 	if t.base != nil {
-		return t.base.RoundTrip(req)
+		return t.base.RoundTrip(request)
 	}
-	return http.DefaultTransport.RoundTrip(req)
+	return http.DefaultTransport.RoundTrip(request)
 }
 
-func (t *Transport) logRequest(req *http.Request) {
-	var b strings.Builder
+func (t *Transport) logRequest(request *http.Request) {
+	var dump strings.Builder
 	// Redacted() masks a password in the URL's userinfo (user:pass@host); Redact
 	// then takes out the ?key= and anything handed to it verbatim.
-	fmt.Fprintf(&b, "> %s %s\n", req.Method, Redact(req.URL.Redacted()))
-	writeHeaders(&b, ">", req.Header)
+	fmt.Fprintf(&dump, "> %s %s\n", request.Method, Redact(request.URL.Redacted()))
+	writeHeaders(&dump, ">", request.Header)
 
-	// req.Body is a one-shot reader that belongs to the transport underneath; only
-	// GetBody may be read, and only the standard library sets it — for a body it
-	// knows how to replay.
-	if req.GetBody != nil {
-		body, err := req.GetBody()
-		if err == nil {
-			defer body.Close()
-			if snippet, ok := read(body); ok {
-				fmt.Fprintf(&b, "> %s\n", snippet)
-			}
-		}
+	// request.Body is a one-shot reader that belongs to the transport underneath;
+	// only GetBody may be read, and only the standard library sets it — for a body
+	// it knows how to replay.
+	if snippet, ok := requestBodySnippet(request); ok {
+		fmt.Fprintf(&dump, "> %s\n", snippet)
 	}
 
-	t.print(b.String())
+	t.print(dump.String())
 }
 
-func (t *Transport) logResponse(res *http.Response, elapsed time.Duration) {
-	var b strings.Builder
-	fmt.Fprintf(&b, "< %s (in %s)\n", res.Status, elapsed)
-	writeHeaders(&b, "<", res.Header)
+// requestBodySnippet renders the request body for the log from a replay of it,
+// reporting false when there is no body that can be replayed.
+func requestBodySnippet(request *http.Request) (string, bool) {
+	if request.GetBody == nil {
+		return "", false
+	}
+	body, err := request.GetBody()
+	if err != nil {
+		return "", false
+	}
+	defer body.Close()
+	return read(body)
+}
+
+func (t *Transport) logResponse(response *http.Response, elapsed time.Duration) {
+	var dump strings.Builder
+	fmt.Fprintf(&dump, "< %s (in %s)\n", response.Status, elapsed)
+	writeHeaders(&dump, "<", response.Header)
 
 	// The body belongs to the caller. Only the part that is logged is buffered; the
 	// rest still streams, so a --debug run of a large page does not hold it all in
 	// memory.
-	head, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
+	head, err := io.ReadAll(io.LimitReader(response.Body, maxBody+1))
 	if err == nil {
 		if snippet, ok := snippet(head); ok {
-			fmt.Fprintf(&b, "< %s\n", snippet)
+			fmt.Fprintf(&dump, "< %s\n", snippet)
 		}
-		res.Body = &joinedBody{head: bytes.NewReader(head), rest: res.Body}
+		response.Body = &joinedBody{head: bytes.NewReader(head), rest: response.Body}
 	}
 
-	b.WriteString("\n")
-	t.print(b.String())
+	dump.WriteString("\n")
+	t.print(dump.String())
 }
 
 // joinedBody re-attaches the bytes the logger read to the ones still on the wire.
@@ -209,23 +217,23 @@ type joinedBody struct {
 	rest io.ReadCloser
 }
 
-func (b *joinedBody) Read(p []byte) (int, error) {
+func (b *joinedBody) Read(buffer []byte) (int, error) {
 	if b.head.Len() > 0 {
-		return b.head.Read(p)
+		return b.head.Read(buffer)
 	}
-	return b.rest.Read(p)
+	return b.rest.Read(buffer)
 }
 
 func (b *joinedBody) Close() error { return b.rest.Close() }
 
-func writeHeaders(b *strings.Builder, prefix string, h http.Header) {
+func writeHeaders(dump *strings.Builder, prefix string, header http.Header) {
 	// Sorted, so that two runs of the same command produce a diffable dump.
-	for _, name := range slices.Sorted(maps.Keys(h)) {
-		value := strings.Join(h.Values(name), ", ")
+	for _, name := range slices.Sorted(maps.Keys(header)) {
+		value := strings.Join(header.Values(name), ", ")
 		if sensitiveHeaders[strings.ToLower(name)] {
 			value = Redacted
 		}
-		fmt.Fprintf(b, "%s %s: %s\n", prefix, name, Redact(value))
+		fmt.Fprintf(dump, "%s %s: %s\n", prefix, name, Redact(value))
 	}
 }
 
@@ -249,23 +257,23 @@ func snippet(raw []byte) (string, bool) {
 	// Redact runs on the whole buffer *before* it is truncated: a secret value
 	// whose closing quote falls past the cut would otherwise slip through the
 	// pattern (which needs the pair) and print up to where the buffer ended.
-	s := Redact(strings.Join(strings.Fields(string(raw)), " "))
+	rendered := Redact(strings.Join(strings.Fields(string(raw)), " "))
 	if len(raw) > maxBody {
-		if len(s) > maxBody {
-			s = s[:maxBody]
+		if len(rendered) > maxBody {
+			rendered = rendered[:maxBody]
 		}
-		s += " … (truncated)"
+		rendered += " … (truncated)"
 	}
-	return s, true
+	return rendered, true
 }
 
-func (t *Transport) print(s string) {
+func (t *Transport) print(text string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
 	// A failed write to the debug stream is not worth failing the command over: the
 	// user asked for a trace, not for a guarantee.
-	_, _ = io.WriteString(t.w, s)
+	_, _ = io.WriteString(t.w, text)
 }
 
 func (t *Transport) printf(format string, args ...any) {

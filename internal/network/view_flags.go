@@ -42,63 +42,71 @@ type flagRef struct {
 // An expectation's lower bound is such a finding; its upper bound (a store
 // reached by too many) and its has (data a store lacks) are not, and carry no
 // "want" in their evidence.
-func (n *Network) flags(cfg Config, r Report) flagIndex {
-	x := flagIndex{sets: []flagSet{{all: true}}, at: map[flagAt][]flagRef{}}
+func (n *Network) flags(config Config, report Report) flagIndex {
+	out := flagIndex{sets: []flagSet{{all: true}}, at: map[flagAt][]flagRef{}}
 	kinds := map[string]int{}
-	for _, k := range []Kind{KindHub, KindSupplier} {
-		set, _ := r.Roles.set(string(k))
-		kinds[string(k)] = len(x.sets)
-		x.sets = append(x.sets, flagSet{sources: set, matrix: "kind:" + string(k)})
+	for _, kind := range []Kind{KindHub, KindSupplier} {
+		set, _ := report.Roles.set(string(kind))
+		kinds[string(kind)] = len(out.sets)
+		out.sets = append(out.sets, flagSet{sources: set, matrix: "kind:" + string(kind)})
 	}
 	expects := map[string]int{}
-	for _, exp := range cfg.Expect {
-		rf := exp.reach()
+	for _, exp := range config.Expect {
+		from := exp.reach()
 		if !exp.ReachableFrom.given() {
 			continue
 		}
 		// The same sources the check judged the expectation by. One it could
 		// not read is reported by the check as it is, and flags nothing here.
-		sources, _, err := n.coverageSources(rf.end(), r.Roles)
+		sources, _, err := n.coverageSources(from.end(), report.Roles)
 		if err != nil {
 			continue
 		}
 		matrix := "expect:" + exp.Name
-		switch _, custom := r.Roles.Custom[rf.Role]; {
-		case rf.Role != "" && custom:
-			matrix = "role:" + rf.Role
-		case rf.Role != "":
-			matrix = "kind:" + rf.Role
+		switch _, custom := report.Roles.Custom[from.Role]; {
+		case from.Role != "" && custom:
+			matrix = "role:" + from.Role
+		case from.Role != "":
+			matrix = "kind:" + from.Role
 		}
-		expects[exp.Name] = len(x.sets)
-		x.sets = append(x.sets, flagSet{sources: sources, matrix: matrix})
+		expects[exp.Name] = len(out.sets)
+		out.sets = append(out.sets, flagSet{sources: sources, matrix: matrix})
 	}
 
-	for _, f := range r.Findings {
-		set := -1
-		switch f.Rule {
-		case RuleNoSource:
-			set = 0
-		case RulePeerCoverage:
-			k, _ := f.Evidence["kind"].(string)
-			if s, ok := kinds[k]; ok {
-				set = s
-			}
-		case RuleExpect:
-			name, _ := f.Evidence["expectation"].(string)
-			_, short := f.Evidence["want"]
-			if s, ok := expects[name]; ok && short {
-				set = s
-			}
-		}
+	for _, finding := range report.Findings {
+		set := flaggedSet(finding, kinds, expects)
 		if set < 0 {
 			continue
 		}
-		for _, p := range f.Profiles {
-			at := flagAt{f.Subject, p}
-			x.at[at] = append(x.at[at], flagRef{f.Rule, set})
+		for _, profile := range finding.Profiles {
+			at := flagAt{finding.Subject, profile}
+			out.at[at] = append(out.at[at], flagRef{finding.Rule, set})
 		}
 	}
-	return x
+	return out
+}
+
+// flaggedSet is the index of the set of sources finding reports a store as
+// not reached from, or -1 when it reports no such store. kinds and expects
+// index the sets by kind and by expectation name.
+func flaggedSet(finding Finding, kinds, expects map[string]int) int {
+	set := -1
+	switch finding.Rule {
+	case RuleNoSource:
+		set = 0
+	case RulePeerCoverage:
+		kindName, _ := finding.Evidence["kind"].(string)
+		if found, ok := kinds[kindName]; ok {
+			set = found
+		}
+	case RuleExpect:
+		name, _ := finding.Evidence["expectation"].(string)
+		_, short := finding.Evidence["want"]
+		if found, ok := expects[name]; ok && short {
+			set = found
+		}
+	}
+	return set
 }
 
 // hits says, set by set, whether a finding about it flags a matrix of these
@@ -106,8 +114,8 @@ func (n *Network) flags(cfg Config, r Report) flagIndex {
 // each of aliases).
 func (x flagIndex) hits(sources Bitset, matrix string, aliases ...string) []bool {
 	out := make([]bool, len(x.sets))
-	for i, s := range x.sets {
-		out[i] = s.all || s.matrix == matrix || slices.Contains(aliases, s.matrix) || intersects(s.sources, sources)
+	for i, set := range x.sets {
+		out[i] = set.all || set.matrix == matrix || slices.Contains(aliases, set.matrix) || intersects(set.sources, sources)
 	}
 	return out
 }
@@ -115,7 +123,7 @@ func (x flagIndex) hits(sources Bitset, matrix string, aliases ...string) []bool
 // count adds the store to the cell's flags when a finding hit reports it for
 // this kind of order. A store two rules report counts once in Flagged, and
 // under each rule in FlaggedBy.
-func (x flagIndex) count(c *Cell, hit []bool, label, profile string) {
+func (x flagIndex) count(cell *Cell, hit []bool, label, profile string) {
 	var rules []string
 	for _, ref := range x.at[flagAt{label, profile}] {
 		if hit[ref.set] && !slices.Contains(rules, ref.rule) {
@@ -125,18 +133,18 @@ func (x flagIndex) count(c *Cell, hit []bool, label, profile string) {
 	if len(rules) == 0 {
 		return
 	}
-	c.Flagged++
-	if c.FlaggedBy == nil {
-		c.FlaggedBy = map[string]int{}
+	cell.Flagged++
+	if cell.FlaggedBy == nil {
+		cell.FlaggedBy = map[string]int{}
 	}
 	for _, rule := range rules {
-		c.FlaggedBy[rule]++
+		cell.FlaggedBy[rule]++
 	}
 }
 
-func intersects(a, b Bitset) bool {
-	for i := range min(len(a), len(b)) {
-		if a[i]&b[i] != 0 {
+func intersects(left, right Bitset) bool {
+	for i := range min(len(left), len(right)) {
+		if left[i]&right[i] != 0 {
 			return true
 		}
 	}

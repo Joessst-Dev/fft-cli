@@ -128,8 +128,8 @@ type emulatorPane struct {
 	failure *failure
 }
 
-func newEmulatorPane(s *session, st styles) *emulatorPane {
-	return &emulatorPane{s: s, st: st, keys: newEmulatorKeys(), port: emulatorPort,
+func newEmulatorPane(shared *session, theme styles) *emulatorPane {
+	return &emulatorPane{s: shared, st: theme, keys: newEmulatorKeys(), port: emulatorPort,
 		log: newLineLog(emulatorLogLines, emulatorPartialLimit)}
 }
 
@@ -159,8 +159,8 @@ func (e *emulatorPane) baseURL() string {
 // same four lines, and they follow from the port alone.
 func (e *emulatorPane) recipe() string {
 	lines := make([]string, 0, 4)
-	for _, v := range config.EmulatorEnv(e.baseURL()) {
-		lines = append(lines, "export "+v.Name+"="+v.Value)
+	for _, envVar := range config.EmulatorEnv(e.baseURL()) {
+		lines = append(lines, "export "+envVar.Name+"="+envVar.Value)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -169,13 +169,13 @@ func (e *emulatorPane) startArgs() []string {
 	return []string{"emulator", "--port", strconv.Itoa(e.port)}
 }
 
-func (e *emulatorPane) update(msg tea.KeyPressMsg) tea.Cmd {
+func (e *emulatorPane) update(keyMessage tea.KeyPressMsg) tea.Cmd {
 	switch {
-	case key.Matches(msg, e.keys.close):
+	case key.Matches(keyMessage, e.keys.close):
 		e.open = false
-	case key.Matches(msg, e.keys.toggle):
+	case key.Matches(keyMessage, e.keys.toggle):
 		return e.toggle()
-	case key.Matches(msg, e.keys.copy):
+	case key.Matches(keyMessage, e.keys.copy):
 		return tea.SetClipboard(e.recipe())
 	}
 	return nil
@@ -195,7 +195,7 @@ func (e *emulatorPane) toggle() tea.Cmd {
 
 // use points the session at the emulator, starting it first if it is not running.
 // It reports what the user should be told about that, and the work it started.
-func (e *emulatorPane) use() (notice string, f *failure, cmd tea.Cmd) {
+func (e *emulatorPane) use() (notice string, failed *failure, cmd tea.Cmd) {
 	if e.running() {
 		switch {
 		case e.s.usingEmulator():
@@ -263,14 +263,14 @@ func (e *emulatorPane) start() (tea.Cmd, bool) {
 	}
 
 	args := e.startArgs()
-	a := action{inv: Invocation{Args: args, Stream: true}, display: commandLine(args)}
+	act := action{inv: Invocation{Args: args, Stream: true}, display: commandLine(args)}
 	e.state = emulatorStarting
 	e.log.reset()
 	e.failure = nil
 	e.notice = "Starting the emulator…"
 
 	var id RunID
-	id, cmd := e.s.launch(a, func(r Result) tea.Cmd {
+	id, cmd := e.s.launch(act, func(result Result) tea.Cmd {
 		if e.run != id {
 			// A later start owns the pane now; this one's ending says nothing about it.
 			return nil
@@ -280,7 +280,7 @@ func (e *emulatorPane) start() (tea.Cmd, bool) {
 		// was still holding has to be shown now or not at all.
 		e.log.flush()
 		switch {
-		case r.ExitCode == exitcode.OK, r.ExitCode == exitcode.Interrupted:
+		case result.ExitCode == exitcode.OK, result.ExitCode == exitcode.Interrupted:
 			// Interrupted is how a server that was told to stop ends.
 			e.state = emulatorStopped
 			e.notice = "The emulator has stopped."
@@ -299,7 +299,7 @@ func (e *emulatorPane) start() (tea.Cmd, bool) {
 			// why pressing enter did nothing.
 			e.state = emulatorFailed
 			e.notice = ""
-			e.failure = &failure{what: "running the emulator", result: r}
+			e.failure = &failure{what: "running the emulator", result: result}
 		}
 		e.useWhenReady = false
 		if e.s.usingEmulator() && e.afterStop != nil {
@@ -317,29 +317,36 @@ func (e *emulatorPane) start() (tea.Cmd, bool) {
 // observe takes a chunk of the emulator's output. Both streams go to the same log:
 // the emulator says everything it has to say on stderr, and a line that did arrive
 // on stdout is still something the user should see where they are looking.
-func (e *emulatorPane) observe(c *Chunk) tea.Cmd {
+func (e *emulatorPane) observe(chunk *Chunk) tea.Cmd {
 	var cmd tea.Cmd
-	for _, line := range e.log.write(c) {
+	for _, line := range e.log.write(chunk) {
 		if e.state == emulatorStarting && strings.Contains(line, emulatorReady) {
-			e.state = emulatorRunning
-			e.notice = "The emulator is listening on " + e.baseURL() + "."
-			if e.useWhenReady {
-				// Only now: the line is printed by the ready callback, after the listen
-				// succeeded, so pointing the session here means it is pointed at a port
-				// that answers. And only if nothing has been selected since it was asked
-				// for — a user who started the emulator and then chose a project meant
-				// the project. selections, not switches: an unrelated invalidation (a
-				// project removed out from under the current selection, say) must not
-				// silently cancel an arm the user never contradicted.
-				stillWanted := e.armedAt == e.s.selections
-				e.useWhenReady = false
-				if stillWanted {
-					cmd = e.useNow()
-				}
-			}
+			cmd = e.listening()
 		}
 	}
 	return cmd
+}
+
+// listening takes the line that says the emulator is ready.
+func (e *emulatorPane) listening() tea.Cmd {
+	e.state = emulatorRunning
+	e.notice = "The emulator is listening on " + e.baseURL() + "."
+	if !e.useWhenReady {
+		return nil
+	}
+	// Only now: the line is printed by the ready callback, after the listen
+	// succeeded, so pointing the session here means it is pointed at a port
+	// that answers. And only if nothing has been selected since it was asked
+	// for — a user who started the emulator and then chose a project meant
+	// the project. selections, not switches: an unrelated invalidation (a
+	// project removed out from under the current selection, say) must not
+	// silently cancel an arm the user never contradicted.
+	stillWanted := e.armedAt == e.s.selections
+	e.useWhenReady = false
+	if !stillWanted {
+		return nil
+	}
+	return e.useNow()
 }
 
 func (e *emulatorPane) bindings() []key.Binding {
@@ -375,56 +382,56 @@ func (e *emulatorPane) stateText() string {
 }
 
 func (e *emulatorPane) view(width, height int) string {
-	st := e.st
-	lines := []string{st.title.Render("Emulator"), ""}
+	theme := e.st
+	lines := []string{theme.title.Render("Emulator"), ""}
 
 	status := "Status: " + e.stateText()
 	switch e.state {
 	case emulatorRunning:
-		lines = append(lines, st.okText.Render(status))
+		lines = append(lines, theme.okText.Render(status))
 	case emulatorFailed:
-		lines = append(lines, st.errorText.Render(status))
+		lines = append(lines, theme.errorText.Render(status))
 	default:
-		lines = append(lines, st.dim.Render(status))
+		lines = append(lines, theme.dim.Render(status))
 	}
 
 	session := "Session: not using it — press 1, then enter on the emulator row"
-	style := st.dim
+	style := theme.dim
 	if e.s.usingEmulator() {
-		session, style = "Session: using it — every request goes to "+e.s.emulator, st.okText
+		session, style = "Session: using it — every request goes to "+e.s.emulator, theme.okText
 	}
 	lines = append(lines, style.Render(session))
 
 	yes, known := e.installed()
 	switch {
 	case !known:
-		lines = append(lines, st.dim.Render("Component: reading the list…"))
+		lines = append(lines, theme.dim.Render("Component: reading the list…"))
 	case yes:
-		lines = append(lines, st.dim.Render("Component: installed"))
+		lines = append(lines, theme.dim.Render("Component: installed"))
 	default:
-		lines = append(lines, st.warnText.Render(
+		lines = append(lines, theme.warnText.Render(
 			"Component: not installed — press 8 for Components, then a to install it."))
 	}
 
-	lines = append(lines, "", st.dim.Render("Point another shell at it:"))
+	lines = append(lines, "", theme.dim.Render("Point another shell at it:"))
 	for _, line := range strings.Split(e.recipe(), "\n") {
 		lines = append(lines, "  "+line)
 	}
 
 	lines = append(lines, "")
 	if e.notice != "" {
-		lines = append(lines, wrap(st.okText.Render(output.SanitizeCell(e.notice)), width))
+		lines = append(lines, wrap(theme.okText.Render(output.SanitizeCell(e.notice)), width))
 	}
 	if e.failure != nil {
-		lines = append(lines, e.failure.view(st, width))
+		lines = append(lines, e.failure.view(theme, width))
 	}
 
 	// Whatever rows are left go to the log, newest last.
-	lines = append(lines, st.dim.Render("Output"))
+	lines = append(lines, theme.dim.Render("Output"))
 	room := max(height-len(lines), 0)
 	log := e.log.tail(room)
 	if len(log) == 0 && room > 0 {
-		log = []string{st.dim.Render("(nothing yet)")}
+		log = []string{theme.dim.Render("(nothing yet)")}
 	}
 	for _, line := range log {
 		lines = append(lines, clip(line, width))

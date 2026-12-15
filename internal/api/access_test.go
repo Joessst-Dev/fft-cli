@@ -1,7 +1,9 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -139,23 +141,35 @@ var knownMutatingPOSTs = []string{
 var _ = Describe("Mutates", func() {
 	Describe("the method law", func() {
 		It("never calls a GET, HEAD or OPTIONS a mutation", func() {
-			for _, op := range Operations() {
-				switch op.Method {
-				case http.MethodGet, http.MethodHead, http.MethodOptions:
-					Expect(op.Mutates()).To(BeFalse(),
-						"%s %s %s reads, but was classified as a write", op.ID, op.Method, op.Path)
+			// given
+			operations := Operations()
+
+			// when
+			var writes []string
+			for _, operation := range operations {
+				if slices.Contains([]string{http.MethodGet, http.MethodHead, http.MethodOptions}, operation.Method) && operation.Mutates() {
+					writes = append(writes, operation.ID+" "+operation.Method+" "+operation.Path)
 				}
 			}
+
+			// then
+			Expect(writes).To(BeEmpty(), "these read, but were classified as writes")
 		})
 
 		It("always calls a PUT, PATCH or DELETE a mutation", func() {
-			for _, op := range Operations() {
-				switch op.Method {
-				case http.MethodPut, http.MethodPatch, http.MethodDelete:
-					Expect(op.Mutates()).To(BeTrue(),
-						"%s %s %s writes, but was classified as a read", op.ID, op.Method, op.Path)
+			// given
+			operations := Operations()
+
+			// when
+			var reads []string
+			for _, operation := range operations {
+				if slices.Contains([]string{http.MethodPut, http.MethodPatch, http.MethodDelete}, operation.Method) && !operation.Mutates() {
+					reads = append(reads, operation.ID+" "+operation.Method+" "+operation.Path)
 				}
 			}
+
+			// then
+			Expect(reads).To(BeEmpty(), "these write, but were classified as reads")
 		})
 	})
 
@@ -165,51 +179,61 @@ var _ = Describe("Mutates", func() {
 	// nobody has classified; both is a contradiction.
 	Describe("the POST census", func() {
 		mutating := func() map[string]bool {
-			m := make(map[string]bool, len(knownMutatingPOSTs))
+			byID := make(map[string]bool, len(knownMutatingPOSTs))
 			for _, id := range knownMutatingPOSTs {
-				m[id] = true
+				byID[id] = true
 			}
-			return m
+			return byID
 		}
 
 		It("classifies every POST in the spec exactly once", func() {
+			// given
 			known := mutating()
+			operations := Operations()
 
-			for _, op := range Operations() {
-				if op.Method != http.MethodPost {
+			// when
+			var both, unclassified, disagreeing []string
+			for _, operation := range operations {
+				if operation.Method != http.MethodPost {
 					continue
 				}
-
-				read, write := readPOSTs[op.ID], known[op.ID]
-
-				Expect(read && write).To(BeFalse(),
-					"%q is in both readPOSTs and knownMutatingPOSTs; it cannot be both", op.ID)
-				Expect(read || write).To(BeTrue(),
-					"the spec has a POST this build has never classified: %q (%s). Add it to readPOSTs "+
-						"if it reads, or to knownMutatingPOSTs if it writes — and do not guess from the name",
-					op.ID, op.Path)
-
-				Expect(op.Mutates()).To(Equal(write),
-					"%q is classified %v by the lists and %v by Mutates()", op.ID, write, op.Mutates())
+				read, write := readPOSTs[operation.ID], known[operation.ID]
+				if read && write {
+					both = append(both, operation.ID)
+				}
+				if !read && !write {
+					unclassified = append(unclassified, operation.ID+" ("+operation.Path+")")
+				}
+				if operation.Mutates() != write {
+					disagreeing = append(disagreeing, fmt.Sprintf("%s (lists: %v, Mutates(): %v)", operation.ID, write, operation.Mutates()))
+				}
 			}
+
+			// then
+			Expect(both).To(BeEmpty(), "in both readPOSTs and knownMutatingPOSTs; an operation cannot be both")
+			Expect(unclassified).To(BeEmpty(),
+				"the spec has POSTs this build has never classified. Add each to readPOSTs "+
+					"if it reads, or to knownMutatingPOSTs if it writes — and do not guess from the name")
+			Expect(disagreeing).To(BeEmpty(), "classified one way by the lists and the other by Mutates()")
 		})
 
 		// An upstream rename that orphans an entry must be loud. Fail-closed would
 		// otherwise silently downgrade a renamed read to a write, and the only symptom
 		// would be a search that stopped working on a read-only project.
 		It("has no entry that the spec no longer has as a POST", func() {
+			// when / then
 			for id := range readPOSTs {
-				op, ok := LookupOperation(id)
+				operation, ok := LookupOperation(id)
 				Expect(ok).To(BeTrue(), "readPOSTs names %q, which the spec does not have", id)
-				Expect(op.Method).To(Equal(http.MethodPost),
-					"readPOSTs names %q, which the spec now serves as %s", id, op.Method)
+				Expect(operation.Method).To(Equal(http.MethodPost),
+					"readPOSTs names %q, which the spec now serves as %s", id, operation.Method)
 			}
 
 			for _, id := range knownMutatingPOSTs {
-				op, ok := LookupOperation(id)
+				operation, ok := LookupOperation(id)
 				Expect(ok).To(BeTrue(), "knownMutatingPOSTs names %q, which the spec does not have", id)
-				Expect(op.Method).To(Equal(http.MethodPost),
-					"knownMutatingPOSTs names %q, which the spec now serves as %s", id, op.Method)
+				Expect(operation.Method).To(Equal(http.MethodPost),
+					"knownMutatingPOSTs names %q, which the spec now serves as %s", id, operation.Method)
 			}
 		})
 
@@ -224,11 +248,12 @@ var _ = Describe("Mutates", func() {
 		// the strength of exactly that reading, and the spec guards it with
 		// CARRIER_WRITE. It is a mutation here now because of this check.
 		It("allowlists no POST that the spec guards with a write permission", func() {
+			// when / then
 			for id := range readPOSTs {
-				op, ok := LookupOperation(id)
+				operation, ok := LookupOperation(id)
 				Expect(ok).To(BeTrue())
 
-				for _, permission := range op.Permissions {
+				for _, permission := range operation.Permissions {
 					Expect(permission).To(HaveSuffix("_READ"),
 						"%q is in readPOSTs, but the spec guards it with %q. Either it writes — move it to "+
 							"knownMutatingPOSTs — or say here why the spec is wrong", id, permission)
@@ -237,12 +262,15 @@ var _ = Describe("Mutates", func() {
 		})
 
 		It("accounts for all 164 of the spec's POSTs", func() {
+			// when
 			var posts int
-			for _, op := range Operations() {
-				if op.Method == http.MethodPost {
+			for _, operation := range Operations() {
+				if operation.Method == http.MethodPost {
 					posts++
 				}
 			}
+
+			// then
 			Expect(posts).To(Equal(len(readPOSTs) + len(knownMutatingPOSTs)))
 			// Pin the literal in the spec's own name too: the check above is purely
 			// relational and would stay green even if this description's number drifted.
@@ -255,9 +283,15 @@ var _ = Describe("Mutates", func() {
 	// any of them on the wrong side, so they are pinned individually.
 	DescribeTable("the operations that read like the opposite of what they are",
 		func(id string, mutates bool) {
-			op, ok := LookupOperation(id)
+			// given
+			operation, ok := LookupOperation(id)
 			Expect(ok).To(BeTrue())
-			Expect(op.Mutates()).To(Equal(mutates))
+
+			// when
+			classified := operation.Mutates()
+
+			// then
+			Expect(classified).To(Equal(mutates))
 		},
 		Entry("postDeliveryPromise reserves stock and creates a PROMISED order", "postDeliveryPromise", true),
 		Entry("createSimulationOrder persists the simulation", "createSimulationOrder", true),
@@ -278,9 +312,15 @@ var _ = Describe("Mutates", func() {
 	// values, never Go identifiers, and this pins that the whole chain tolerates them.
 	DescribeTable("the operationIds that are not identifiers",
 		func(id string) {
-			op, ok := LookupOperation(id)
+			// given
+			operation, ok := LookupOperation(id)
 			Expect(ok).To(BeTrue(), "the spec no longer has %q", id)
-			Expect(op.Mutates()).To(BeTrue())
+
+			// when
+			classified := operation.Mutates()
+
+			// then
+			Expect(classified).To(BeTrue())
 		},
 		Entry("Post StowJob Actions", "Post StowJob Actions"),
 		Entry("Patch InboundProcess", "Patch InboundProcess"),
@@ -289,11 +329,19 @@ var _ = Describe("Mutates", func() {
 
 	Describe("failing closed", func() {
 		It("calls a method it has never seen a mutation", func() {
-			Expect(Operation{ID: "trace", Method: "TRACE"}.Mutates()).To(BeTrue())
+			// when
+			classified := Operation{ID: "trace", Method: "TRACE"}.Mutates()
+
+			// then
+			Expect(classified).To(BeTrue())
 		})
 
 		It("calls a POST it has never seen a mutation", func() {
-			Expect(Operation{ID: "somethingNobodyHasClassified", Method: http.MethodPost}.Mutates()).To(BeTrue())
+			// when
+			classified := Operation{ID: "somethingNobodyHasClassified", Method: http.MethodPost}.Mutates()
+
+			// then
+			Expect(classified).To(BeTrue())
 		})
 	})
 })

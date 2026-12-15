@@ -139,12 +139,12 @@ var commandsWithoutOperation = map[string]string{
 func addressableCommands(root *cobra.Command) []*cobra.Command {
 	var out []*cobra.Command
 
-	var walk func(c *cobra.Command)
-	walk = func(c *cobra.Command) {
-		if c.Runnable() && (len(c.Commands()) == 0 || acceptsArgs(c)) {
-			out = append(out, c)
+	var walk func(cmd *cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		if cmd.Runnable() && (len(cmd.Commands()) == 0 || acceptsArgs(cmd)) {
+			out = append(out, cmd)
 		}
-		for _, sub := range c.Commands() {
+		for _, sub := range cmd.Commands() {
 			walk(sub)
 		}
 	}
@@ -155,11 +155,11 @@ func addressableCommands(root *cobra.Command) []*cobra.Command {
 
 // acceptsArgs reports whether the command would accept a positional argument, by
 // offering it one. A command group rejects it (cobra.NoArgs); `fft api` takes it.
-func acceptsArgs(c *cobra.Command) bool {
-	if c.Args == nil {
+func acceptsArgs(cmd *cobra.Command) bool {
+	if cmd.Args == nil {
 		return true
 	}
-	return c.Args(c, []string{"probe"}) == nil
+	return cmd.Args(cmd, []string{"probe"}) == nil
 }
 
 var _ = Describe("the read-only gate's coverage of the command tree", func() {
@@ -170,6 +170,7 @@ var _ = Describe("the read-only gate's coverage of the command tree", func() {
 	})
 
 	It("annotates every command that can address an operation, unless it is excused", func() {
+		// when / then
 		for _, cmd := range addressableCommands(root) {
 			path := cmd.CommandPath()
 			if _, excused := commandsWithoutOperation[path]; excused {
@@ -205,11 +206,13 @@ var _ = Describe("the read-only gate's coverage of the command tree", func() {
 	// Both directions. Without this, an excuse outlives the command it excused, and
 	// the next command to take that name inherits a hole in the gate.
 	It("excuses no command that the tree does not have", func() {
+		// when
 		paths := make(map[string]bool)
 		for _, cmd := range addressableCommands(root) {
 			paths[cmd.CommandPath()] = true
 		}
 
+		// then
 		for path := range commandsWithoutOperation {
 			Expect(paths).To(HaveKey(path),
 				"commandsWithoutOperation excuses %q, which is not a command any more", path)
@@ -217,6 +220,7 @@ var _ = Describe("the read-only gate's coverage of the command tree", func() {
 	})
 
 	It("annotates every command with an operation the spec actually has", func() {
+		// when / then
 		for _, cmd := range addressableCommands(root) {
 			ids := cmd.Annotations[annotationOperations]
 			if id, ok := cmd.Annotations[annotationOperationID]; ok {
@@ -234,6 +238,7 @@ var _ = Describe("the read-only gate's coverage of the command tree", func() {
 	})
 
 	It("never gives a command both annotations, which would leave one of them unread", func() {
+		// when / then
 		for _, cmd := range addressableCommands(root) {
 			_, one := cmd.Annotations[annotationOperationID]
 			_, several := cmd.Annotations[annotationOperations]
@@ -246,51 +251,53 @@ var _ = Describe("the read-only gate's coverage of the command tree", func() {
 // as opposed to the FFT_* one CI uses — pointing at a fake tenant, and returns the
 // tenant so a spec can prove what did and did not reach it.
 func (c *cli) readOnlyProject(readOnly bool) *tenant {
-	t := &tenant{}
+	recorder := &tenant{}
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		Expect(err).NotTo(HaveOccurred())
 
-		t.record(call{Method: r.Method, Path: r.URL.Path, Body: body})
+		recorder.record(call{Method: r.Method, Path: r.URL.Path, Body: body})
 
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"facilities":[],"total":0}`))
 	}))
-	DeferCleanup(srv.Close)
+	DeferCleanup(server.Close)
 
-	cfg := config.New()
-	cfg.ActiveProject = "prod"
-	cfg.Upsert(config.Project{
+	fftConfig := config.New()
+	fftConfig.ActiveProject = "prod"
+	fftConfig.Upsert(config.Project{
 		Name:           "prod",
-		BaseURL:        srv.URL,
+		BaseURL:        server.URL,
 		FirebaseAPIKey: "AIzaSyExample",
 		Email:          "bot@ocff-acme-prod.com",
 		ReadOnly:       readOnly,
 	})
-	Expect(c.deps.Config.Save(cfg)).To(Succeed())
+	Expect(c.deps.Config.Save(fftConfig)).To(Succeed())
 
-	return t
+	return recorder
 }
 
 var _ = Describe("a read-only project", func() {
-	var c *cli
-	var t *tenant
+	var harness *cli
+	var recorder *tenant
 
 	BeforeEach(func() {
-		c = newCLI()
-		t = c.readOnlyProject(true)
+		harness = newCLI()
+		recorder = harness.readOnlyProject(true)
 	})
 
 	// The point of the whole feature: the write is refused, and — the part that
 	// matters more than the exit code — nothing was sent.
 	DescribeTable("refuses a command that would change the tenant",
 		func(args ...string) {
-			code := c.run(args...)
+			// when
+			code := harness.run(args...)
 
+			// then
 			Expect(code).To(Equal(exitcode.ReadOnly))
-			Expect(t.calls).To(BeEmpty(), "a read-only project sent a request")
-			Expect(c.errOut()).To(ContainSubstring(`project "prod" is read-only`))
+			Expect(recorder.calls).To(BeEmpty(), "a read-only project sent a request")
+			Expect(harness.errOut()).To(ContainSubstring(`project "prod" is read-only`))
 		},
 		Entry("delete", "facility", "delete", "f1", "--yes"),
 		Entry("patch", "facility", "patch", "f1", "--name", "x"),
@@ -308,55 +315,79 @@ var _ = Describe("a read-only project", func() {
 	// The gate runs before the body is read, so a create whose body is on stdin is
 	// refused rather than left blocking on a pipe it was never going to send.
 	It("refuses a create without reading the body it was given", func() {
-		c.stdin.WriteString(`{"name":"x"}`)
+		// given
+		harness.stdin.WriteString(`{"name":"x"}`)
 
-		Expect(c.run("facility", "create", "--file", "-")).To(Equal(exitcode.ReadOnly))
+		// when
+		exit := harness.run("facility", "create", "--file", "-")
 
-		Expect(t.calls).To(BeEmpty())
-		Expect(c.stdin.Len()).NotTo(BeZero(), "the refused create consumed stdin anyway")
+		// then
+		Expect(exit).To(Equal(exitcode.ReadOnly))
+		Expect(recorder.calls).To(BeEmpty())
+		Expect(harness.stdin.Len()).NotTo(BeZero(), "the refused create consumed stdin anyway")
 	})
 
 	It("still runs a search, which is a POST", func() {
-		code := c.run("facility", "list")
+		// when
+		code := harness.run("facility", "list")
 
+		// then
 		Expect(code).To(Equal(exitcode.OK))
-		Expect(t.only().Method).To(Equal(http.MethodPost))
-		Expect(t.only().Path).To(Equal("/api/facilities/search"))
+		Expect(recorder.only().Method).To(Equal(http.MethodPost))
+		Expect(recorder.only().Path).To(Equal("/api/facilities/search"))
 	})
 
 	It("still runs a read through fft api", func() {
-		Expect(c.run("api", "searchPickJob", "--data", "{}")).To(Equal(exitcode.OK))
-		Expect(t.calls).To(HaveLen(1))
+		// when
+		exit := harness.run("api", "searchPickJob", "--data", "{}")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(recorder.calls).To(HaveLen(1))
 	})
 
 	It("still prints a sample body for a write it would refuse to send", func() {
-		Expect(c.run("api", "addPickJob", "--example")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("api", "addPickJob", "--example")
 
-		Expect(c.out()).NotTo(BeEmpty())
-		Expect(t.calls).To(BeEmpty())
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.out()).NotTo(BeEmpty())
+		Expect(recorder.calls).To(BeEmpty())
 	})
 
 	It("still prints the help for a write it would refuse to send", func() {
-		Expect(c.run("facility", "delete", "--help")).To(Equal(exitcode.OK))
-		Expect(t.calls).To(BeEmpty())
+		// when
+		exit := harness.run("facility", "delete", "--help")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(recorder.calls).To(BeEmpty())
 	})
 
 	It("names the way out", func() {
-		c.run("facility", "delete", "f1", "--yes")
+		// when
+		harness.run("facility", "delete", "f1", "--yes")
 
-		Expect(c.errOut()).To(ContainSubstring("fft project read-only prod --off"))
+		// then
+		Expect(harness.errOut()).To(ContainSubstring("fft project read-only prod --off"))
 	})
 
 	// A refused write must cost nothing: no sign-in, no keychain, no token. The
 	// gate runs before any of that, and this is what proves it.
 	It("mints no token", func() {
+		// given
 		minted := false
-		c.deps.NewTokenSource = func(config.Project, secrets.Store, func() time.Time, io.Writer) (auth.TokenSource, error) {
+		harness.deps.NewTokenSource = func(config.Project, secrets.Store, func() time.Time, io.Writer) (auth.TokenSource, error) {
 			minted = true
 			return auth.StaticTokenSource(testIDToken), nil
 		}
 
-		Expect(c.run("facility", "delete", "f1", "--yes")).To(Equal(exitcode.ReadOnly))
+		// when
+		exit := harness.run("facility", "delete", "f1", "--yes")
+
+		// then
+		Expect(exit).To(Equal(exitcode.ReadOnly))
 		Expect(minted).To(BeFalse(), "a refused write signed in anyway")
 	})
 
@@ -365,102 +396,133 @@ var _ = Describe("a read-only project", func() {
 	// agent whose skill says exit 10 means "ask the user" — off to argue about a
 	// permission they do not need, over a command that could never have been sent.
 	It("calls a self-contradictory command line a usage error, not a refused write", func() {
-		code := c.run("api", "addPickJob", "--file", "job.json", "--data", "{}")
+		// when
+		code := harness.run("api", "addPickJob", "--file", "job.json", "--data", "{}")
 
+		// then
 		Expect(code).To(Equal(exitcode.Usage))
-		Expect(t.calls).To(BeEmpty())
+		Expect(recorder.calls).To(BeEmpty())
 	})
 
 	When("--read-only=false tries to loosen it", func() {
 		It("refuses, rather than quietly honouring the flag", func() {
-			code := c.run("facility", "delete", "f1", "--yes", "--read-only=false")
+			// when
+			code := harness.run("facility", "delete", "f1", "--yes", "--read-only=false")
 
+			// then
 			Expect(code).To(Equal(exitcode.Usage))
-			Expect(t.calls).To(BeEmpty())
-			Expect(c.errOut()).To(ContainSubstring("cannot loosen"))
+			Expect(recorder.calls).To(BeEmpty())
+			Expect(harness.errOut()).To(ContainSubstring("cannot loosen"))
 		})
 	})
 })
 
 var _ = Describe("a writable project", func() {
-	var c *cli
-	var t *tenant
+	var harness *cli
+	var recorder *tenant
 
 	BeforeEach(func() {
-		c = newCLI()
-		t = c.readOnlyProject(false)
+		harness = newCLI()
+		recorder = harness.readOnlyProject(false)
 	})
 
 	It("deletes, as it always did", func() {
-		Expect(c.run("facility", "delete", "f1", "--yes")).To(Equal(exitcode.OK))
-		Expect(t.only().Method).To(Equal(http.MethodDelete))
+		// when
+		exit := harness.run("facility", "delete", "f1", "--yes")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(recorder.only().Method).To(Equal(http.MethodDelete))
 	})
 
 	When("--read-only is given for one invocation", func() {
 		It("refuses the write", func() {
-			code := c.run("facility", "delete", "f1", "--yes", "--read-only")
+			// when
+			code := harness.run("facility", "delete", "f1", "--yes", "--read-only")
 
+			// then
 			Expect(code).To(Equal(exitcode.ReadOnly))
-			Expect(t.calls).To(BeEmpty())
-			Expect(c.errOut()).To(ContainSubstring("Drop --read-only"))
+			Expect(recorder.calls).To(BeEmpty())
+			Expect(harness.errOut()).To(ContainSubstring("Drop --read-only"))
 		})
 
 		It("persists nothing: the project is writable again on the next run", func() {
-			Expect(c.run("facility", "delete", "f1", "--yes", "--read-only")).To(Equal(exitcode.ReadOnly))
+			// given
+			Expect(harness.run("facility", "delete", "f1", "--yes", "--read-only")).To(Equal(exitcode.ReadOnly))
 
-			Expect(c.run("facility", "delete", "f1", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "delete", "f1", "--yes")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 		})
 	})
 
 	// --read-only=false is only ever refused when it would loosen something. On a
 	// project that was writable anyway it asks for nothing it does not already have.
 	It("accepts --read-only=false as the no-op it is", func() {
-		Expect(c.run("facility", "delete", "f1", "--yes", "--read-only=false")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("facility", "delete", "f1", "--yes", "--read-only=false")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 	})
 })
 
 var _ = Describe("FFT_READ_ONLY", func() {
-	var c *cli
-	var t *tenant
+	var harness *cli
+	var recorder *tenant
 
 	BeforeEach(func() {
-		c = newCLI()
-		t = c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		harness = newCLI()
+		recorder = harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"facilities":[],"total":0}`))
 		})
-		c.setenv(config.EnvReadOnly, "1")
+		harness.setenv(config.EnvReadOnly, "1")
 	})
 
 	It("refuses a write in the headless project", func() {
-		code := c.run("picking", "add-pick-job", "--data", "{}")
+		// when
+		code := harness.run("picking", "add-pick-job", "--data", "{}")
 
+		// then
 		Expect(code).To(Equal(exitcode.ReadOnly))
-		Expect(t.calls).To(BeEmpty())
-		Expect(c.errOut()).To(ContainSubstring("Unset FFT_READ_ONLY"))
+		Expect(recorder.calls).To(BeEmpty())
+		Expect(harness.errOut()).To(ContainSubstring("Unset FFT_READ_ONLY"))
 	})
 
 	It("still searches", func() {
-		Expect(c.run("facility", "list")).To(Equal(exitcode.OK))
-		Expect(t.only().Method).To(Equal(http.MethodPost))
+		// when
+		exit := harness.run("facility", "list")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(recorder.only().Method).To(Equal(http.MethodPost))
 	})
 
 	It("cannot be loosened by --read-only=false", func() {
-		code := c.run("picking", "add-pick-job", "--data", "{}", "--read-only=false")
+		// when
+		code := harness.run("picking", "add-pick-job", "--data", "{}", "--read-only=false")
 
+		// then
 		Expect(code).To(Equal(exitcode.Usage))
-		Expect(t.calls).To(BeEmpty())
+		Expect(recorder.calls).To(BeEmpty())
 	})
 
 	// It is a policy, not a credential: on its own it must not conjure a project out
 	// of nothing, and it must not stop fft configuring itself.
 	It("does not on its own make fft headless", func() {
-		c = newCLI()
-		c.setenv(config.EnvReadOnly, "1")
+		// given
+		harness = newCLI()
+		harness.setenv(config.EnvReadOnly, "1")
 
-		Expect(addStaging(c, "s3cret")).To(Equal(exitcode.OK))
+		// when
+		exit := addStaging(harness, "s3cret")
 
-		_, err := os.Stat(c.configPath)
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		_, err := os.Stat(harness.configPath)
 		Expect(err).NotTo(HaveOccurred())
 	})
 })

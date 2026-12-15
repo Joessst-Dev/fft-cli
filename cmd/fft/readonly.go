@@ -61,7 +61,7 @@ func (d *Deps) guard(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	op, ok := api.LookupOperation(id)
+	operation, ok := api.LookupOperation(id)
 	if !ok {
 		// An annotation naming an operation the spec does not have is a build defect,
 		// and the tree-walk spec exists to catch it. Until it does, the command must
@@ -69,7 +69,7 @@ func (d *Deps) guard(cmd *cobra.Command, args []string) error {
 		// this whole file is here to avoid.
 		return fmt.Errorf("%s is annotated with the operation %q, which the API spec does not have", cmd.CommandPath(), id)
 	}
-	return d.guardOperation(cmd, op)
+	return d.guardOperation(cmd, operation)
 }
 
 // guardOperations gates a command that sends several operations: it is refused
@@ -77,11 +77,11 @@ func (d *Deps) guard(cmd *cobra.Command, args []string) error {
 // reason [Deps.guard] gives for one.
 func (d *Deps) guardOperations(cmd *cobra.Command, ids string) error {
 	for id := range strings.SplitSeq(ids, ",") {
-		op, ok := api.LookupOperation(strings.TrimSpace(id))
+		operation, ok := api.LookupOperation(strings.TrimSpace(id))
 		if !ok {
 			return fmt.Errorf("%s is annotated with the operation %q, which the API spec does not have", cmd.CommandPath(), id)
 		}
-		if err := d.guardOperation(cmd, op); err != nil {
+		if err := d.guardOperation(cmd, operation); err != nil {
 			return err
 		}
 	}
@@ -128,23 +128,23 @@ func (d *Deps) guardComponent(cmd *cobra.Command, name string, args []string) er
 		d.ReadOnlyFlag = ptr(true)
 	}
 
-	if op, ok := d.mutatingClaim(cmd); ok {
-		return d.guardOperation(cmd, op)
+	if operation, ok := d.mutatingClaim(cmd); ok {
+		return d.guardOperation(cmd, operation)
 	}
 	if cmd.Annotations[annotationComponentMutates] != "true" {
 		return nil
 	}
 
-	p, err := d.ActiveProject()
+	project, err := d.ActiveProject()
 	if err != nil {
 		return err
 	}
 
-	source, blocked := d.readOnlySource(p)
+	source, blocked := d.readOnlySource(project)
 	if !blocked {
 		return nil
 	}
-	return &componentReadOnlyError{component: name, command: cmd.CommandPath(), project: p.Name, source: source}
+	return &componentReadOnlyError{component: name, command: cmd.CommandPath(), project: project.Name, source: source}
 }
 
 // readOnlyRequested reports whether --read-only appears among a component's arguments,
@@ -170,9 +170,9 @@ func readOnlyRequested(args []string) bool {
 // write.
 func (d *Deps) mutatingClaim(cmd *cobra.Command) (api.Operation, bool) {
 	for _, id := range componentClaims(cmd) {
-		op, ok := api.LookupOperation(id)
-		if ok && op.Mutates() {
-			return op, true
+		operation, ok := api.LookupOperation(id)
+		if ok && operation.Mutates() {
+			return operation, true
 		}
 	}
 	return api.Operation{}, false
@@ -200,16 +200,16 @@ func (e *componentReadOnlyError) ExitCode() int { return exitcode.ReadOnly }
 
 func (e *componentReadOnlyError) Hint() string { return readOnlyHint(e.source, e.project) }
 
-// guardOperation refuses op when the project, the environment or the session is
+// guardOperation refuses operation when the project, the environment or the session is
 // read-only.
 //
 // The order of the checks is the contract, and every step of it is load-bearing.
-func (d *Deps) guardOperation(cmd *cobra.Command, op api.Operation) error {
+func (d *Deps) guardOperation(cmd *cobra.Command, operation api.Operation) error {
 	// A read is never gated — and it is answered first so that resolving the project
 	// stays the business of the command that needs one. Otherwise `fft facility list`
 	// with no active project would fail *here*, and this gate would become the thing
 	// that decides what "no active project" means.
-	if !op.Mutates() {
+	if !operation.Mutates() {
 		return nil
 	}
 
@@ -227,13 +227,13 @@ func (d *Deps) guardOperation(cmd *cobra.Command, op api.Operation) error {
 	// answer. So a command with no project at all fails with the usual config error
 	// (exit 3) rather than being told about a flag — which is the right order: the
 	// missing project is the thing wrong with that command line.
-	p, err := d.ActiveProject()
+	project, err := d.ActiveProject()
 	if err != nil {
 		// The same config error the command itself would have raised a moment later.
 		return err
 	}
 
-	source, blocked := d.readOnlySource(p)
+	source, blocked := d.readOnlySource(project)
 
 	// Tighten-only. --read-only=false is not a request fft grants: a guardrail that a
 	// flag can switch off is a guardrail that a copied-and-pasted command line
@@ -243,7 +243,7 @@ func (d *Deps) guardOperation(cmd *cobra.Command, op api.Operation) error {
 		switch source {
 		case sourceProject:
 			return exitcode.UsageError{Err: fmt.Errorf(
-				"--read-only=false cannot loosen project %q, which is configured read-only", p.Name)}
+				"--read-only=false cannot loosen project %q, which is configured read-only", project.Name)}
 		case sourceEnv:
 			return exitcode.UsageError{Err: fmt.Errorf(
 				"--read-only=false cannot loosen %s, which is set", config.EnvReadOnly)}
@@ -256,7 +256,7 @@ func (d *Deps) guardOperation(cmd *cobra.Command, op api.Operation) error {
 	if !blocked {
 		return nil
 	}
-	return &readOnlyError{op: op, project: p.Name, source: source}
+	return &readOnlyError{op: operation, project: project.Name, source: source}
 }
 
 // readOnlySource is where the refusal came from, and there may be more than one.
@@ -268,11 +268,11 @@ func (d *Deps) guardOperation(cmd *cobra.Command, op api.Operation) error {
 // only ever read-only because FFT_READ_ONLY made it so — it has no config entry, so
 // telling its user to run `fft project read-only env --off` would send them looking
 // for a project that exists nowhere.
-func (d *Deps) readOnlySource(p config.Project) (readOnlySource, bool) {
+func (d *Deps) readOnlySource(project config.Project) (readOnlySource, bool) {
 	switch {
-	case p.ReadOnly && !p.Ephemeral:
+	case project.ReadOnly && !project.Ephemeral:
 		return sourceProject, true
-	case p.ReadOnly, d.ReadOnlyEnv:
+	case project.ReadOnly, d.ReadOnlyEnv:
 		// An ephemeral project is read-only only because the environment said so.
 		return sourceEnv, true
 	case d.ui != nil && d.ui.readOnly:
@@ -291,8 +291,8 @@ func (d *Deps) readOnlySource(p config.Project) (readOnlySource, bool) {
 // Asked *for* it: --example=false is a flag given and a request not made, so the
 // value is read rather than merely its Changed bit.
 func exampleWanted(cmd *cobra.Command) bool {
-	f := cmd.Flags().Lookup("example")
-	return f != nil && f.Value.String() == "true"
+	flag := cmd.Flags().Lookup("example")
+	return flag != nil && flag.Value.String() == "true"
 }
 
 // readOnlySource is what made the project read-only, which is what decides the hint.

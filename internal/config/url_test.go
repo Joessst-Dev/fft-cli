@@ -10,8 +10,10 @@ import (
 var _ = Describe("NormalizeBaseURL", func() {
 	DescribeTable("accepting a base URL",
 		func(raw, want string) {
+			// when
 			got, err := config.NormalizeBaseURL(raw)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal(want))
 		},
@@ -31,8 +33,10 @@ var _ = Describe("NormalizeBaseURL", func() {
 
 	DescribeTable("rejecting a base URL",
 		func(raw string, wantMessage string) {
+			// when
 			_, err := config.NormalizeBaseURL(raw)
 
+			// then
 			Expect(err).To(MatchError(ContainSubstring(wantMessage)))
 		},
 		Entry("refuses plain http to a real host, which would leak the bearer token",
@@ -50,6 +54,8 @@ var _ = Describe("NormalizeBaseURL", func() {
 		// The check that rejects credentials must not itself print them: config errors
 		// reach the terminal unredacted, and this runs before the scheme/host errors
 		// that quote the raw URL.
+
+		// when / then
 		for _, raw := range []string{
 			"https://admin:SUPERSECRET@acme.api.fulfillmenttools.com",
 			"http://admin:SUPERSECRET@acme.api.fulfillmenttools.com",

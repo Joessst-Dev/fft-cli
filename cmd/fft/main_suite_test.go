@@ -56,16 +56,16 @@ type cli struct {
 }
 
 func newCLI() *cli {
-	c := &cli{
+	harness := &cli{
 		stdin:      &bytes.Buffer{},
 		secrets:    secrets.NewMem(),
 		configPath: filepath.Join(GinkgoT().TempDir(), "fft", "config.yaml"),
 	}
 
-	c.deps = &Deps{
-		Config:  config.NewStore(c.configPath),
-		Secrets: c.secrets,
-		In:      c.stdin,
+	harness.deps = &Deps{
+		Config:  config.NewStore(harness.configPath),
+		Secrets: harness.secrets,
+		In:      harness.stdin,
 
 		// The retry policy is the real one but for the sleep, which returns at once:
 		// a spec that proves a 502 is retried should cost microseconds, not the
@@ -79,8 +79,8 @@ func newCLI() *cli {
 		// Firebase sign-in plugs into, so replacing them here replaces every
 		// outbound identity request in the whole command tree — and a spec that
 		// cares about verification (see project_test.go) overrides them again.
-		Verify: func(_ context.Context, p config.Project, _ string, _ io.Writer) (string, error) {
-			return p.Email, nil
+		Verify: func(_ context.Context, project config.Project, _ string, _ io.Writer) (string, error) {
+			return project.Email, nil
 		},
 		NewTokenSource: func(config.Project, secrets.Store, func() time.Time, io.Writer) (auth.TokenSource, error) {
 			return auth.StaticTokenSource(testIDToken), nil
@@ -89,7 +89,7 @@ func newCLI() *cli {
 
 	hermeticEnv()
 
-	return c
+	return harness
 }
 
 // hermeticEnv gives the spec an environment fft has never seen before.
@@ -198,14 +198,14 @@ func (c *cli) headless() {
 func (c *cli) fakeAPI(handler http.HandlerFunc) *[]*http.Request {
 	var seen []*http.Request
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r.Clone(r.Context()))
 		handler(w, r)
 	}))
-	DeferCleanup(srv.Close)
+	DeferCleanup(server.Close)
 
 	c.headless()
-	c.setenv(config.EnvBaseURL, srv.URL)
+	c.setenv(config.EnvBaseURL, server.URL)
 
 	return &seen
 }
@@ -239,10 +239,10 @@ type tenant struct {
 	calls []call
 }
 
-func (t *tenant) record(c call) {
+func (t *tenant) record(received call) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.calls = append(t.calls, c)
+	t.calls = append(t.calls, received)
 }
 
 // recorded is a copy of the calls so far, safe to take while requests are still
@@ -256,13 +256,13 @@ func (t *tenant) recorded() []call {
 // fakeTenant starts the tenant and points the commands at it. handle answers each
 // request; body is what the request carried.
 func (c *cli) fakeTenant(handle func(w http.ResponseWriter, r *http.Request, body []byte)) *tenant {
-	t := &tenant{}
+	api := &tenant{}
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		Expect(err).NotTo(HaveOccurred())
 
-		t.record(call{
+		api.record(call{
 			Method:   r.Method,
 			Path:     r.URL.Path,
 			Query:    r.URL.Query(),
@@ -271,12 +271,12 @@ func (c *cli) fakeTenant(handle func(w http.ResponseWriter, r *http.Request, bod
 		})
 		handle(w, r, body)
 	}))
-	DeferCleanup(srv.Close)
+	DeferCleanup(server.Close)
 
 	c.headless()
-	c.setenv(config.EnvBaseURL, srv.URL)
+	c.setenv(config.EnvBaseURL, server.URL)
 
-	return t
+	return api
 }
 
 // only asserts that exactly one request was made, and returns it.

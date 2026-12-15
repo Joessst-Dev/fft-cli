@@ -19,7 +19,7 @@ import (
 //	HUB-01, express: BER-01 in a day, BER-02 in two; VIE-02, with no transit time
 //	HUB-02, either:  every store in four days
 func coverageWorld() *world {
-	w := newWorld().hub("HUB-01").hub("HUB-02").stores("BER", "DE", 3).stores("VIE", "AT", 2).
+	fixture := newWorld().hub("HUB-01").hub("HUB-02").stores("BER", "DE", 3).stores("VIE", "AT", 2).
 		edge("h1-restock", "HUB-01", except(network.TypeManaged, "VIE-02"), in(network.ContextTag, "restock")).
 		edge("h1-express-1", "HUB-01", to(id("BER-01")), in(network.ContextTag, "express")).
 		edge("h1-express-2", "HUB-01", to(id("BER-02")), in(network.ContextTag, "express")).
@@ -29,64 +29,66 @@ func coverageWorld() *world {
 		"h1-restock": {Min: 1, Max: 1}, "h1-express-1": {Min: 1, Max: 1},
 		"h1-express-2": {Min: 2, Max: 2}, "h2": {Min: 3, Max: 4},
 	}
-	for k := range w.s.Edges {
-		if t, ok := timed[w.s.Edges[k].ID]; ok {
-			w.s.Edges[k].Transit = &t
+	for edgeIndex := range fixture.s.Edges {
+		if transit, ok := timed[fixture.s.Edges[edgeIndex].ID]; ok {
+			fixture.s.Edges[edgeIndex].Transit = &transit
 		}
 	}
-	return w
+	return fixture
 }
 
 // coverageConfig pins the hubs and declares the two kinds of order, named.
 func coverageConfig() network.Config {
-	cfg := network.DefaultConfig()
-	cfg.Hub = &network.Selector{Facilities: []string{"HUB-01", "HUB-02"}}
+	config := network.DefaultConfig()
+	config.Hub = &network.Selector{Facilities: []string{"HUB-01", "HUB-02"}}
 	restock, express := profile("restock"), profile("express")
 	restock.Alias, express.Alias = "restock", "express"
-	cfg.Declared = []network.Profile{restock, express}
-	return cfg
+	config.Declared = []network.Profile{restock, express}
+	return config
 }
 
 func fromHubs() network.ConnectionEnd { return network.ConnectionEnd{Role: "hub"} }
 
 // measure runs a query and fails the spec when it is refused.
-func measure(w *world, cfg network.Config, q network.CoverageQuery) network.CoverageTable {
+func measure(fixture *world, config network.Config, query network.CoverageQuery) network.CoverageTable {
 	GinkgoHelper()
-	t, err := network.New(&w.s).MeasureCoverage(cfg, q)
+	table, err := network.New(&fixture.s).MeasureCoverage(config, query)
 	Expect(err).NotTo(HaveOccurred())
-	return t
+	return table
 }
 
 // rowOf finds the row of one source, group and profile.
-func rowOf(t network.CoverageTable, source, group, profile string) network.CoverageRow {
+func rowOf(table network.CoverageTable, source, group, profile string) network.CoverageRow {
 	GinkgoHelper()
-	for _, r := range t.Rows {
-		if r.Source == source && r.Group == group && r.Profile == profile {
-			return r
+	for _, row := range table.Rows {
+		if row.Source == source && row.Group == group && row.Profile == profile {
+			return row
 		}
 	}
-	Fail(fmt.Sprintf("no row for %s, %s, %s in %d rows", source, group, profile, len(t.Rows)))
+	Fail(fmt.Sprintf("no row for %s, %s, %s in %d rows", source, group, profile, len(table.Rows)))
 	return network.CoverageRow{}
 }
 
-func days(d float64) *float64 { return &d }
+func days(value float64) *float64 { return &value }
 
 var _ = Describe("Network.MeasureCoverage", func() {
 	It("counts the stores of each group a source reaches, per profile", func() {
-		t := measure(coverageWorld(), coverageConfig(), network.CoverageQuery{From: fromHubs()})
+		// when
+		table := measure(coverageWorld(), coverageConfig(), network.CoverageQuery{From: fromHubs()})
 
-		Expect(t.Sources).To(Equal([]string{"HUB-01", "HUB-02"}))
-		Expect(t.Rows).To(HaveLen(2 * 2 * 2))
+		// then
+		Expect(table.Sources).To(Equal([]string{"HUB-01", "HUB-02"}))
+		Expect(table.Rows).To(HaveLen(2 * 2 * 2))
 
 		// Every row is the source's, the group's and the profile's, in that order.
-		Expect(t.Rows[0]).To(HaveField("Source", "HUB-01"))
-		Expect(t.Rows[0]).To(HaveField("Group", "DE"), "the largest group first")
-		Expect(t.Rows[0]).To(HaveField("Profile", "orderType=restock"))
-		Expect(t.Rows[0]).To(HaveField("Name", "restock"))
+		Expect(table.Rows[0]).To(HaveField("Source", "HUB-01"))
+		Expect(table.Rows[0]).To(HaveField("Group", "DE"), "the largest group first")
+		Expect(table.Rows[0]).To(HaveField("Profile", "orderType=restock"))
+		Expect(table.Rows[0]).To(HaveField("Name", "restock"))
 
 		counts := func(source, group, profile string) string {
-			r := rowOf(t, source, group, profile)
-			return fmt.Sprintf("%d/%d", r.Reached, r.Size)
+			row := rowOf(table, source, group, profile)
+			return fmt.Sprintf("%d/%d", row.Reached, row.Size)
 		}
 		Expect(counts("HUB-01", "DE", "orderType=restock")).To(Equal("3/3"))
 		Expect(counts("HUB-01", "AT", "orderType=restock")).To(Equal("2/2"))
@@ -97,80 +99,97 @@ var _ = Describe("Network.MeasureCoverage", func() {
 	})
 
 	It("gives the smallest and largest transit ceiling among the reached stores", func() {
-		t := measure(coverageWorld(), coverageConfig(), network.CoverageQuery{From: fromHubs()})
+		// when
+		table := measure(coverageWorld(), coverageConfig(), network.CoverageQuery{From: fromHubs()})
 
-		Expect(rowOf(t, "HUB-01", "DE", "orderType=express").Transit).To(Equal(&network.Transit{Min: 1, Max: 2}))
-		Expect(rowOf(t, "HUB-01", "DE", "orderType=restock").Transit).To(Equal(&network.Transit{Min: 1, Max: 1}))
+		// then
+		Expect(rowOf(table, "HUB-01", "DE", "orderType=express").Transit).To(Equal(&network.Transit{Min: 1, Max: 2}))
+		Expect(rowOf(table, "HUB-01", "DE", "orderType=restock").Transit).To(Equal(&network.Transit{Min: 1, Max: 1}))
 		// A transit time is the longest one the connection declares, which is what
 		// maxTransitDays compares: a 3-to-4-day connection is a 4-day one.
-		Expect(rowOf(t, "HUB-02", "DE", "orderType=restock").Transit).To(Equal(&network.Transit{Min: 4, Max: 4}))
+		Expect(rowOf(table, "HUB-02", "DE", "orderType=restock").Transit).To(Equal(&network.Transit{Min: 4, Max: 4}))
 	})
 
 	It("counts a store reached only through a connection without transit as untimed", func() {
-		t := measure(coverageWorld(), coverageConfig(), network.CoverageQuery{From: fromHubs()})
+		// when
+		table := measure(coverageWorld(), coverageConfig(), network.CoverageQuery{From: fromHubs()})
 
+		// then
 		// VIE-01 is a day away for restock, VIE-02 is reached with no transit time.
-		restock := rowOf(t, "HUB-01", "AT", "orderType=restock")
+		restock := rowOf(table, "HUB-01", "AT", "orderType=restock")
 		Expect(restock.Reached).To(Equal(2))
 		Expect(restock.Untimed).To(Equal(1))
 		Expect(restock.Transit).To(Equal(&network.Transit{Min: 1, Max: 1}))
 
 		// For express, the only store reached is that one: there is no transit.
-		express := rowOf(t, "HUB-01", "AT", "orderType=express")
+		express := rowOf(table, "HUB-01", "AT", "orderType=express")
 		Expect(express.Reached).To(Equal(1))
 		Expect(express.Untimed).To(Equal(1))
 		Expect(express.Transit).To(BeNil())
 
-		Expect(rowOf(t, "HUB-01", "DE", "orderType=restock").Untimed).To(BeZero())
+		Expect(rowOf(table, "HUB-01", "DE", "orderType=restock").Untimed).To(BeZero())
 	})
 
 	It("leaves the source out of its own group", func() {
-		w := coverageWorld()
-		w.edge("st", "BER-01", to(id("BER-02")))
-		t := measure(w, coverageConfig(), network.CoverageQuery{From: network.ConnectionEnd{Facilities: []string{"BER-01"}}})
+		// given
+		fixture := coverageWorld()
+		fixture.edge("st", "BER-01", to(id("BER-02")))
 
-		r := rowOf(t, "BER-01", "DE", "orderType=restock")
-		Expect(r.Size).To(Equal(2), "BER-02 and BER-03")
-		Expect(r.Reached).To(Equal(1), "BER-02")
+		// when
+		table := measure(fixture, coverageConfig(), network.CoverageQuery{From: network.ConnectionEnd{Facilities: []string{"BER-01"}}})
+
+		// then
+		row := rowOf(table, "BER-01", "DE", "orderType=restock")
+		Expect(row.Size).To(Equal(2), "BER-02 and BER-03")
+		Expect(row.Reached).To(Equal(1), "BER-02")
 	})
 
 	It("names the missing stores only when asked", func() {
-		w, cfg := coverageWorld(), coverageConfig()
+		// given
+		fixture, config := coverageWorld(), coverageConfig()
 
-		Expect(rowOf(measure(w, cfg, network.CoverageQuery{From: fromHubs()}), "HUB-01", "DE", "orderType=express").Missing).
+		Expect(rowOf(measure(fixture, config, network.CoverageQuery{From: fromHubs()}), "HUB-01", "DE", "orderType=express").Missing).
 			To(BeEmpty())
 
-		t := measure(w, cfg, network.CoverageQuery{From: fromHubs(), Missing: true})
-		Expect(rowOf(t, "HUB-01", "DE", "orderType=express").Missing).To(Equal([]string{"BER-03"}))
-		Expect(rowOf(t, "HUB-01", "AT", "orderType=express").Missing).To(Equal([]string{"VIE-01"}))
-		Expect(rowOf(t, "HUB-01", "DE", "orderType=restock").Missing).To(BeEmpty())
+		// when
+		table := measure(fixture, config, network.CoverageQuery{From: fromHubs(), Missing: true})
+
+		// then
+		Expect(rowOf(table, "HUB-01", "DE", "orderType=express").Missing).To(Equal([]string{"BER-03"}))
+		Expect(rowOf(table, "HUB-01", "AT", "orderType=express").Missing).To(Equal([]string{"VIE-01"}))
+		Expect(rowOf(table, "HUB-01", "DE", "orderType=restock").Missing).To(BeEmpty())
 	})
 
 	It("lists every store as missing for a source with no connection", func() {
-		w := coverageWorld()
-		w.hub("HUB-03")
-		cfg := coverageConfig()
-		cfg.Hub.Facilities = append(cfg.Hub.Facilities, "HUB-03")
+		// given
+		fixture := coverageWorld()
+		fixture.hub("HUB-03")
+		config := coverageConfig()
+		config.Hub.Facilities = append(config.Hub.Facilities, "HUB-03")
 
-		t := measure(w, cfg, network.CoverageQuery{From: fromHubs(), Missing: true})
+		// when
+		table := measure(fixture, config, network.CoverageQuery{From: fromHubs(), Missing: true})
 
-		r := rowOf(t, "HUB-03", "DE", "orderType=restock")
-		Expect(r).To(HaveField("Reached", 0))
-		Expect(r).To(HaveField("Size", 3))
-		Expect(r.Missing).To(Equal([]string{"BER-01", "BER-02", "BER-03"}))
-		Expect(r.Transit).To(BeNil())
+		// then
+		row := rowOf(table, "HUB-03", "DE", "orderType=restock")
+		Expect(row).To(HaveField("Reached", 0))
+		Expect(row).To(HaveField("Size", 3))
+		Expect(row.Missing).To(Equal([]string{"BER-01", "BER-02", "BER-03"}))
+		Expect(row.Transit).To(BeNil())
 	})
 
 	Describe("--max-transit-days", func() {
 		DescribeTable("counts only connections that arrive in time",
-			func(d float64, group, profile string, reached int, transit *network.Transit) {
-				t := measure(coverageWorld(), coverageConfig(),
-					network.CoverageQuery{From: fromHubs(), MaxTransitDays: &d})
+			func(maxDays float64, group, profile string, reached int, transit *network.Transit) {
+				// when
+				table := measure(coverageWorld(), coverageConfig(),
+					network.CoverageQuery{From: fromHubs(), MaxTransitDays: &maxDays})
 
-				r := rowOf(t, "HUB-01", group, profile)
-				Expect(r.Reached).To(Equal(reached))
-				Expect(r.Transit).To(Equal(transit))
-				Expect(r.Untimed).To(BeZero(), "a connection without a transit time never arrives in time")
+				// then
+				row := rowOf(table, "HUB-01", group, profile)
+				Expect(row.Reached).To(Equal(reached))
+				Expect(row.Transit).To(Equal(transit))
+				Expect(row.Untimed).To(BeZero(), "a connection without a transit time never arrives in time")
 			},
 			Entry("one day, express to Germany", 1.0, "DE", "orderType=express", 1, &network.Transit{Min: 1, Max: 1}),
 			Entry("two days, express to Germany", 2.0, "DE", "orderType=express", 2, &network.Transit{Min: 1, Max: 2}),
@@ -181,20 +200,24 @@ var _ = Describe("Network.MeasureCoverage", func() {
 
 	When("--profiles narrows the profiles", func() {
 		It("evaluates only the matching ones", func() {
-			t := measure(coverageWorld(), coverageConfig(), network.CoverageQuery{
+			// when
+			table := measure(coverageWorld(), coverageConfig(), network.CoverageQuery{
 				From: fromHubs(), Profiles: []network.ProfileMatcher{tagged("orderType", "express")}})
 
-			Expect(t.Profiles).To(HaveLen(1))
-			Expect(t.Rows).To(HaveLen(2 * 2))
-			for _, r := range t.Rows {
-				Expect(r.Profile).To(Equal("orderType=express"))
+			// then
+			Expect(table.Profiles).To(HaveLen(1))
+			Expect(table.Rows).To(HaveLen(2 * 2))
+			for _, row := range table.Rows {
+				Expect(row.Profile).To(Equal("orderType=express"))
 			}
 		})
 
 		It("refuses a matcher that matches none, naming the profiles there are", func() {
+			// when
 			_, err := network.New(&coverageWorld().s).MeasureCoverage(coverageConfig(), network.CoverageQuery{
 				From: fromHubs(), Profiles: []network.ProfileMatcher{tagged("orderType", "bulky")}})
 
+			// then
 			Expect(errors.Is(err, network.ErrBadQuery)).To(BeTrue())
 			Expect(err).To(MatchError(ContainSubstring("orderType=restock; orderType=express")))
 		})
@@ -202,21 +225,27 @@ var _ = Describe("Network.MeasureCoverage", func() {
 
 	Describe("--for", func() {
 		It("counts only the facilities the query is about", func() {
-			t := measure(coverageWorld(), coverageConfig(), network.CoverageQuery{From: fromHubs(),
+			// when
+			table := measure(coverageWorld(), coverageConfig(), network.CoverageQuery{From: fromHubs(),
 				For: network.ExpectFor{Role: "store", Where: map[string]string{"address.country": "AT"}}})
 
-			Expect(t.Groups).To(HaveLen(1))
-			Expect(t.Groups[0].Key).To(Equal("AT"))
+			// then
+			Expect(table.Groups).To(HaveLen(1))
+			Expect(table.Groups[0].Key).To(Equal("AT"))
 		})
 
 		It("groups by the field asked for", func() {
-			w := coverageWorld()
-			w.s.Facilities[2].PostalCode = "10115"
-			t := measure(w, coverageConfig(), network.CoverageQuery{From: fromHubs(), By: "address.postalCode"})
+			// given
+			fixture := coverageWorld()
+			fixture.s.Facilities[2].PostalCode = "10115"
 
+			// when
+			table := measure(fixture, coverageConfig(), network.CoverageQuery{From: fromHubs(), By: "address.postalCode"})
+
+			// then
 			keys := []string{}
-			for _, g := range t.Groups {
-				keys = append(keys, fmt.Sprintf("%s:%d", g.Key, g.Size))
+			for _, group := range table.Groups {
+				keys = append(keys, fmt.Sprintf("%s:%d", group.Key, group.Size))
 			}
 			Expect(keys).To(Equal([]string{"(none):4", "10115:1"}))
 		})
@@ -224,75 +253,101 @@ var _ = Describe("Network.MeasureCoverage", func() {
 
 	Context("a selector that picks an offline facility", func() {
 		It("lists it as offline and gives it no rows", func() {
-			w := coverageWorld().facility("OLD-01", network.TypeManaged, "OFFLINE", "DE")
+			// given
+			fixture := coverageWorld().facility("OLD-01", network.TypeManaged, "OFFLINE", "DE")
 
-			t := measure(w, coverageConfig(), network.CoverageQuery{
+			// when
+			table := measure(fixture, coverageConfig(), network.CoverageQuery{
 				From: network.ConnectionEnd{Facilities: []string{"HUB-01", "OLD-01"}}})
 
-			Expect(t.Sources).To(Equal([]string{"HUB-01"}))
-			Expect(t.Offline).To(Equal([]string{"OLD-01"}))
-			for _, r := range t.Rows {
-				Expect(r.Source).To(Equal("HUB-01"))
+			// then
+			Expect(table.Sources).To(Equal([]string{"HUB-01"}))
+			Expect(table.Offline).To(Equal([]string{"OLD-01"}))
+			for _, row := range table.Rows {
+				Expect(row.Source).To(Equal("HUB-01"))
 			}
 		})
 	})
 
 	Context("a scoped snapshot", func() {
 		It("drops sources whose connections were not read, and says why", func() {
-			w := coverageWorld().supplier("SUP-01")
-			w.s.Scope = network.ScopeManaged
+			// given
+			fixture := coverageWorld().supplier("SUP-01")
+			fixture.s.Scope = network.ScopeManaged
 
-			t := measure(w, coverageConfig(), network.CoverageQuery{
+			// when
+			table := measure(fixture, coverageConfig(), network.CoverageQuery{
 				From: network.ConnectionEnd{Facilities: []string{"HUB-01", "SUP-01"}}})
 
-			Expect(t.Sources).To(Equal([]string{"HUB-01"}))
-			Expect(t.Unread).To(And(ContainSubstring("--scope managed"), ContainSubstring("1 supplier")))
+			// then
+			Expect(table.Sources).To(Equal([]string{"HUB-01"}))
+			Expect(table.Unread).To(And(ContainSubstring("--scope managed"), ContainSubstring("1 supplier")))
 		})
 
 		It("says nothing on a complete snapshot", func() {
-			Expect(measure(coverageWorld(), coverageConfig(), network.CoverageQuery{From: fromHubs()}).Unread).To(BeEmpty())
+			// when
+			table := measure(coverageWorld(), coverageConfig(), network.CoverageQuery{From: fromHubs()})
+
+			// then
+			Expect(table.Unread).To(BeEmpty())
 		})
 	})
 
 	It("groups the stores as InferPeers does", func() {
-		w, cfg := coverageWorld(), coverageConfig()
-		w.facility("NOV-01", network.TypeManaged, network.StatusOnline, "")
-		w.stores("PAR", "FR", 3)
-		n := network.New(&w.s)
+		// given
+		fixture, config := coverageWorld(), coverageConfig()
+		fixture.facility("NOV-01", network.TypeManaged, network.StatusOnline, "")
+		fixture.stores("PAR", "FR", 3)
+		graph := network.New(&fixture.s)
 
+		// when / then
 		for _, by := range []string{"", "address.postalCode"} {
-			c := cfg
-			c.PeerBy = by
-			table, err := n.MeasureCoverage(cfg, network.CoverageQuery{From: fromHubs(), By: by})
+			copied := config
+			copied.PeerBy = by
+			table, err := graph.MeasureCoverage(config, network.CoverageQuery{From: fromHubs(), By: by})
 			Expect(err).NotTo(HaveOccurred())
 
-			peers := n.InferPeers(c, table.Roles)
+			peers := graph.InferPeers(copied, table.Roles)
 			Expect(table.Groups).To(HaveLen(len(peers)))
-			for i, g := range peers {
-				Expect(table.Groups[i].Key).To(Equal(g.Key))
-				Expect(table.Groups[i].Size).To(Equal(g.Size))
+			for i, group := range peers {
+				Expect(table.Groups[i].Key).To(Equal(group.Key))
+				Expect(table.Groups[i].Size).To(Equal(group.Size))
 			}
 		}
 	})
 
 	It("takes the peer field from the config when the query names none", func() {
-		cfg := coverageConfig()
-		cfg.PeerBy = "address.postalCode"
+		// given
+		config := coverageConfig()
+		config.PeerBy = "address.postalCode"
 
-		Expect(measure(coverageWorld(), cfg, network.CoverageQuery{From: fromHubs()}).By).To(Equal("address.postalCode"))
+		// when
+		table := measure(coverageWorld(), config, network.CoverageQuery{From: fromHubs()})
+
+		// then
+		Expect(table.By).To(Equal("address.postalCode"))
 	})
 
 	It("makes a row's key out of its source, group and profile", func() {
-		r := network.CoverageRow{Source: "HUB-01", Group: "DE", Profile: "orderType=restock", Reached: 3}
+		// given
+		row := network.CoverageRow{Source: "HUB-01", Group: "DE", Profile: "orderType=restock", Reached: 3}
+		unreached := network.CoverageRow{Source: "HUB-01", Group: "DE", Profile: "orderType=restock"}
 
-		Expect(r.Key()).To(Equal("HUB-01\x00DE\x00orderType=restock"))
-		Expect(network.CoverageRow{Source: "HUB-01", Group: "DE", Profile: "orderType=restock"}.Key()).To(Equal(r.Key()))
+		// when
+		key := row.Key()
+		unreachedKey := unreached.Key()
+
+		// then
+		Expect(key).To(Equal("HUB-01\x00DE\x00orderType=restock"))
+		Expect(unreachedKey).To(Equal(key))
 	})
 
 	DescribeTable("refuses a query it cannot run",
-		func(q network.CoverageQuery, message string) {
-			_, err := network.New(&coverageWorld().s).MeasureCoverage(coverageConfig(), q)
+		func(query network.CoverageQuery, message string) {
+			// when
+			_, err := network.New(&coverageWorld().s).MeasureCoverage(coverageConfig(), query)
 
+			// then
 			Expect(errors.Is(err, network.ErrBadQuery)).To(BeTrue(), "%v", err)
 			Expect(err).To(MatchError(ContainSubstring(message)))
 		},
@@ -319,15 +374,17 @@ var _ = Describe("Network.MeasureCoverage", func() {
 	// would report, so a table can stand in for writing the expectations.
 	DescribeTable("agrees with the equivalent reachableFrom expectation",
 		func(maxDays *float64) {
-			w, cfg := coverageWorld(), coverageConfig()
-			n := network.New(&w.s)
-			table, err := n.MeasureCoverage(cfg, network.CoverageQuery{From: fromHubs(), MaxTransitDays: maxDays, Missing: true})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(table.Rows).NotTo(BeEmpty())
+			// given
+			fixture, config := coverageWorld(), coverageConfig()
+			graph := network.New(&fixture.s)
 
-			for _, row := range table.Rows {
+			// when
+			table, err := graph.MeasureCoverage(config, network.CoverageQuery{From: fromHubs(), MaxTransitDays: maxDays, Missing: true})
+			// The expectation each row stands in for can only be written from the row.
+			expected := make([][]network.Finding, len(table.Rows))
+			for i, row := range table.Rows {
 				_, value, _ := strings.Cut(row.Profile, "=")
-				check := cfg
+				check := config
 				check.Rules = []string{network.RuleExpect}
 				check.Expect = []network.Expectation{{
 					Name:     "equivalent",
@@ -336,11 +393,18 @@ var _ = Describe("Network.MeasureCoverage", func() {
 					ReachableFrom: &network.ExpectFrom{Facilities: []string{row.Source}, AtLeast: 1,
 						MaxTransitDays: maxDays},
 				}}
+				expected[i] = graph.Check(check).Findings
+			}
 
-				findings := n.Check(check).Findings
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(table.Rows).NotTo(BeEmpty())
+
+			for i, row := range table.Rows {
+				findings := expected[i]
 				subjects := []string{}
-				for _, f := range findings {
-					subjects = append(subjects, f.Subject)
+				for _, issue := range findings {
+					subjects = append(subjects, issue.Subject)
 				}
 
 				Expect(row.Size-row.Reached).To(Equal(len(findings)), "%s", row.Key())
@@ -361,17 +425,13 @@ var _ = Describe("Network.MeasureCoverage", func() {
 	// leaves it out of the count. The stores supplying stores case hits it on every
 	// row, so the difference is pinned rather than left to the documentation.
 	It("leaves a source out of the group it is in, where the equivalent expectation reports it", func() {
-		w, cfg := coverageWorld(), coverageConfig()
-		w.edge("st", "BER-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-02")})
-		n := network.New(&w.s)
+		// given
+		fixture, config := coverageWorld(), coverageConfig()
+		fixture.edge("st", "BER-01", network.Target{Type: network.TypeManaged, FacilityRef: id("BER-02")})
+		graph := network.New(&fixture.s)
 		from := network.ConnectionEnd{Facilities: []string{"BER-01"}}
 		restock := []network.ProfileMatcher{tagged("orderType", "restock")}
-
-		table, err := n.MeasureCoverage(cfg, network.CoverageQuery{From: from, Profiles: restock, Missing: true})
-		Expect(err).NotTo(HaveOccurred())
-		row := rowOf(table, "BER-01", "DE", "orderType=restock")
-
-		check := cfg
+		check := config
 		check.Rules = []string{network.RuleExpect}
 		check.Expect = []network.Expectation{{
 			Name:          "equivalent",
@@ -379,11 +439,19 @@ var _ = Describe("Network.MeasureCoverage", func() {
 			Profiles:      restock,
 			ReachableFrom: &network.ExpectFrom{Facilities: []string{"BER-01"}, AtLeast: 1},
 		}}
+
+		// when
+		// The expectation reads the same graph after the table: that also proves
+		// MeasureCoverage leaves the network intact for whoever is next.
+		table, err := graph.MeasureCoverage(config, network.CoverageQuery{From: from, Profiles: restock, Missing: true})
 		subjects := []string{}
-		for _, f := range n.Check(check).Findings {
-			subjects = append(subjects, f.Subject)
+		for _, issue := range graph.Check(check).Findings {
+			subjects = append(subjects, issue.Subject)
 		}
 
+		// then
+		Expect(err).NotTo(HaveOccurred())
+		row := rowOf(table, "BER-01", "DE", "orderType=restock")
 		Expect(row.Size).To(Equal(2), "BER-02 and BER-03: the source is not counted")
 		Expect(row.Reached).To(Equal(1))
 		Expect(row.Missing).To(Equal([]string{"BER-03"}))

@@ -70,29 +70,25 @@ func confirmingFunctions() []string {
 	entries, err := os.ReadDir(".")
 	Expect(err).NotTo(HaveOccurred())
 
-	fset := token.NewFileSet()
+	fileSet := token.NewFileSet()
 	var funcs []*ast.FuncDecl
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || filepath.Ext(name) != ".go" || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		file, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+		file, err := parser.ParseFile(fileSet, name, nil, parser.SkipObjectResolution)
 		Expect(err).NotTo(HaveOccurred())
-		for _, decl := range file.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
-				funcs = append(funcs, fn)
-			}
-		}
+		funcs = append(funcs, confirmsSpecFuncDecls(file)...)
 	}
 
 	found := make(map[string]bool)
 	for {
 		before := len(found)
-		for _, fn := range funcs {
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if readsAssumeYes(n) || callsHelperOf(n, found) {
-					found[fn.Name.Name] = true
+		for _, declared := range funcs {
+			ast.Inspect(declared.Body, func(node ast.Node) bool {
+				if readsAssumeYes(node) || callsHelperOf(node, found) {
+					found[declared.Name.Name] = true
 				}
 				return true
 			})
@@ -104,19 +100,30 @@ func confirmingFunctions() []string {
 	}
 }
 
-func readsAssumeYes(n ast.Node) bool {
-	sel, ok := n.(*ast.SelectorExpr)
-	return ok && sel.Sel.Name == "AssumeYes"
+// confirmsSpecFuncDecls returns the functions of file that have a body.
+func confirmsSpecFuncDecls(file *ast.File) []*ast.FuncDecl {
+	var funcs []*ast.FuncDecl
+	for _, decl := range file.Decls {
+		if funcDecl, ok := decl.(*ast.FuncDecl); ok && funcDecl.Body != nil {
+			funcs = append(funcs, funcDecl)
+		}
+	}
+	return funcs
 }
 
-// callsHelperOf reports whether n calls a package-level function named in names
+func readsAssumeYes(node ast.Node) bool {
+	selector, ok := node.(*ast.SelectorExpr)
+	return ok && selector.Sel.Name == "AssumeYes"
+}
+
+// callsHelperOf reports whether node calls a package-level function named in names
 // that asks on its caller's behalf.
 //
 // A command's constructor is not such a function, and neither is complete: every
 // parent command calls its children's constructors, and every command runs
 // complete, so following either would mark the whole tree.
-func callsHelperOf(n ast.Node, names map[string]bool) bool {
-	call, ok := n.(*ast.CallExpr)
+func callsHelperOf(node ast.Node, names map[string]bool) bool {
+	call, ok := node.(*ast.CallExpr)
 	if !ok {
 		return false
 	}
@@ -136,13 +143,18 @@ var _ = Describe("commands that ask before they act", func() {
 	})
 
 	It("names the command behind every function that decides whether to ask", func() {
-		for _, fn := range confirmingFunctions() {
-			Expect(confirmers).To(HaveKey(fn),
-				"%s decides whether to ask: add it to confirmers with its command, and annotate that command with annotationConfirms", fn)
+		// when
+		functions := confirmingFunctions()
+
+		// then
+		for _, function := range functions {
+			Expect(confirmers).To(HaveKey(function),
+				"%s decides whether to ask: add it to confirmers with its command, and annotate that command with annotationConfirms", function)
 		}
 	})
 
 	It("marks every one of them", func() {
+		// when / then
 		for _, path := range confirmers {
 			if path == "" {
 				continue
@@ -155,6 +167,7 @@ var _ = Describe("commands that ask before they act", func() {
 	})
 
 	It("asks for a typed word before anything that cannot be undone", func() {
+		// given
 		var walk func(*cobra.Command)
 		walk = func(cmd *cobra.Command) {
 			defer func() {
@@ -169,17 +182,20 @@ var _ = Describe("commands that ask before they act", func() {
 			Expect(word).To(Or(Equal(confirmsYes), MatchRegexp(`^[a-z]+$`)),
 				"%s: annotationConfirms is confirmsYes, or the one word the user types", cmd.CommandPath())
 
-			op, hasOp := operationOf(cmd)
-			irreversible := (hasOp && op.Method == http.MethodDelete) || cmd.CommandPath() == "fft listing purge"
+			operation, hasOp := operationOf(cmd)
+			irreversible := (hasOp && operation.Method == http.MethodDelete) || cmd.CommandPath() == "fft listing purge"
 			if irreversible {
 				Expect(word).NotTo(Equal(confirmsYes),
 					"%s cannot be undone: name the word the user must type in annotationConfirms", cmd.CommandPath())
 			}
 		}
+
+		// when / then
 		walk(root)
 	})
 
 	It("marks no other command", func() {
+		// given
 		marked := slices.Collect(maps.Values(confirmers))
 		var walk func(*cobra.Command)
 		walk = func(cmd *cobra.Command) {
@@ -191,6 +207,8 @@ var _ = Describe("commands that ask before they act", func() {
 				walk(child)
 			}
 		}
+
+		// when / then
 		walk(root)
 	})
 })

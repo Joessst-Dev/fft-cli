@@ -109,38 +109,38 @@ func newNetworkSnapshotCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&out, "out", "", "Write the snapshot here instead of the project's file in the cache directory")
-	f.BoolVar(&resume, "resume", false, "Continue a crawl that stopped, from the facilities it had already read")
-	f.IntVar(&concurrency, "concurrency", network.DefaultConcurrency,
+	flags := cmd.Flags()
+	flags.StringVar(&out, "out", "", "Write the snapshot here instead of the project's file in the cache directory")
+	flags.BoolVar(&resume, "resume", false, "Continue a crawl that stopped, from the facilities it had already read")
+	flags.IntVar(&concurrency, "concurrency", network.DefaultConcurrency,
 		"How many facilities' connections to read at once (at most "+strconv.Itoa(network.MaxConcurrency)+")")
-	f.IntVar(&decisionLogs, "decision-logs", client.MaxSize,
+	flags.IntVar(&decisionLogs, "decision-logs", client.MaxSize,
 		"How many recent routing decision logs to read; 0 skips them and the orders")
-	f.BoolVar(&noOrders, "no-orders", false, "Do not read the orders the decision logs name (their tags make up the order profiles)")
-	f.StringVar(&scope, "scope", network.ScopeAll,
+	flags.BoolVar(&noOrders, "no-orders", false, "Do not read the orders the decision logs name (their tags make up the order profiles)")
+	flags.StringVar(&scope, "scope", network.ScopeAll,
 		"Whose connections to read: "+strings.Join(network.Scopes, " or ")+" (managed facilities' only)")
 	registerEnumCompletion(cmd, "scope", network.Scopes)
 
 	return cmd
 }
 
-func runNetworkSnapshot(cmd *cobra.Command, deps *Deps, o network.CrawlOptions) error {
-	project, src, err := deps.tokenSource()
+func runNetworkSnapshot(cmd *cobra.Command, deps *Deps, options network.CrawlOptions) error {
+	project, source, err := deps.tokenSource()
 	if err != nil {
 		return err
 	}
-	c, err := deps.apiClient(project, src)
+	apiClient, err := deps.apiClient(project, source)
 	if err != nil {
 		return err
 	}
 
-	o.Source = network.Source{Project: project.Name, BaseURL: project.BaseURL}
-	if o.Out == "" {
-		if o.Out, err = defaultSnapshotPath(deps, o.Source); err != nil {
+	options.Source = network.Source{Project: project.Name, BaseURL: project.BaseURL}
+	if options.Out == "" {
+		if options.Out, err = defaultSnapshotPath(deps, options.Source); err != nil {
 			return err
 		}
 	}
-	if _, renewable := src.(auth.Renewer); !renewable {
+	if _, renewable := source.(auth.Renewer); !renewable {
 		deps.Printer.Warnf("this session's token cannot be renewed, and a crawl can outlast it. " +
 			"If it expires, the crawl stops; take a new token and run again with --resume.")
 	}
@@ -148,30 +148,30 @@ func runNetworkSnapshot(cmd *cobra.Command, deps *Deps, o network.CrawlOptions) 
 	ctx, cancel := snapshotContext(cmd, deps)
 	defer cancel()
 
-	o.FFTVersion = buildinfo.Version
-	o.Progress = cmd.ErrOrStderr()
+	options.FFTVersion = buildinfo.Version
+	options.Progress = cmd.ErrOrStderr()
 	// The client's back-off seam doubles as the crawl's, so a spec that proves a
 	// throttled crawl carries on does not wait out a minute's pause to do it.
-	o.Sleep = deps.Retry.Sleep
+	options.Sleep = deps.Retry.Sleep
 
-	s, err := network.Crawl(ctx, c, o)
+	snapshot, err := network.Crawl(ctx, apiClient, options)
 	if errors.Is(err, context.Canceled) {
 		// Ctrl-C exits quietly, so the hint the error carries would never be shown.
-		if _, statErr := os.Stat(o.Out + network.JournalSuffix); statErr == nil {
-			deps.Printer.Notef("Interrupted. Run again with --resume to continue from %s.", o.Out+network.JournalSuffix)
+		if _, statErr := os.Stat(options.Out + network.JournalSuffix); statErr == nil {
+			deps.Printer.Notef("Interrupted. Run again with --resume to continue from %s.", options.Out+network.JournalSuffix)
 		}
 	}
 	if err != nil {
 		return err
 	}
-	return renderSnapshotSummary(deps, o.Out, s)
+	return renderSnapshotSummary(deps, options.Out, snapshot)
 }
 
 // snapshotContext bounds the crawl by --timeout when the user set one, and by
 // [snapshotTimeout] otherwise.
 func snapshotContext(cmd *cobra.Command, deps *Deps) (context.Context, context.CancelFunc) {
 	explicit := rootFlagChanged(cmd, "timeout") || (deps.ui != nil && deps.ui.timeout != nil)
-	if v, ok := deps.env()("FFT_TIMEOUT"); ok && strings.TrimSpace(v) != "" {
+	if timeout, ok := deps.env()("FFT_TIMEOUT"); ok && strings.TrimSpace(timeout) != "" {
 		explicit = true
 	}
 	if explicit {
@@ -204,25 +204,25 @@ type snapshotSummary struct {
 	Duration      string    `json:"duration" yaml:"duration"`
 }
 
-func renderSnapshotSummary(deps *Deps, path string, s *network.Snapshot) error {
+func renderSnapshotSummary(deps *Deps, path string, snapshot *network.Snapshot) error {
 	sum := snapshotSummary{
 		Path:          path,
-		CreatedAt:     s.CreatedAt,
-		Scope:         s.ScopeName(),
-		Facilities:    len(s.Facilities),
-		Connections:   len(s.Edges),
-		ValueSets:     len(s.ValueSets),
-		Groups:        len(s.Groups),
-		Tags:          len(s.Tags),
-		Strategies:    len(s.Strategies),
-		DecisionLogs:  len(s.DecisionLogs),
-		OrderProfiles: len(s.OrderProfiles),
-		Resumed:       s.Stats.Resumed,
-		Pauses:        s.Stats.Pauses,
-		Duration:      s.Stats.Duration.Round(time.Second).String(),
+		CreatedAt:     snapshot.CreatedAt,
+		Scope:         snapshot.ScopeName(),
+		Facilities:    len(snapshot.Facilities),
+		Connections:   len(snapshot.Edges),
+		ValueSets:     len(snapshot.ValueSets),
+		Groups:        len(snapshot.Groups),
+		Tags:          len(snapshot.Tags),
+		Strategies:    len(snapshot.Strategies),
+		DecisionLogs:  len(snapshot.DecisionLogs),
+		OrderProfiles: len(snapshot.OrderProfiles),
+		Resumed:       snapshot.Stats.Resumed,
+		Pauses:        snapshot.Stats.Pauses,
+		Duration:      snapshot.Stats.Duration.Round(time.Second).String(),
 	}
-	for _, f := range s.Facilities {
-		if f.Online() {
+	for _, facility := range snapshot.Facilities {
+		if facility.Online() {
 			sum.Online++
 		}
 	}
@@ -238,6 +238,6 @@ func renderSnapshotSummary(deps *Deps, path string, s *network.Snapshot) error {
 	if deps.Printer.Format() == output.Table {
 		deps.Printer.Notef("Snapshot written to %s (%s).", path, sum.Duration)
 	}
-	describeScope(deps, s)
+	describeScope(deps, snapshot)
 	return deps.Printer.Render(table, sum)
 }

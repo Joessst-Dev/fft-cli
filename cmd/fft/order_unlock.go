@@ -49,9 +49,9 @@ func newOrderUnlockCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&targetTime, "target-time", "", "Set this delivery targetTime while unlocking (RFC 3339)")
-	version.register(f)
+	flags := cmd.Flags()
+	flags.StringVar(&targetTime, "target-time", "", "Set this delivery targetTime while unlocking (RFC 3339)")
+	version.register(flags)
 
 	return cmd
 }

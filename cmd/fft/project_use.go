@@ -30,20 +30,20 @@ func runProjectUse(deps *Deps, name string) error {
 		return err
 	}
 
-	cfg, err := deps.LoadConfig()
+	projectConfig, err := deps.LoadConfig()
 	if err != nil {
 		return err
 	}
 
 	// Resolve rather than Find, so that an unknown name produces the same
 	// "here are the projects you do have" error as every other command.
-	project, err := cfg.Resolve(name)
+	project, err := projectConfig.Resolve(name)
 	if err != nil {
 		return err
 	}
 
-	cfg.ActiveProject = project.Name
-	if err := deps.SaveConfig(cfg); err != nil {
+	projectConfig.ActiveProject = project.Name
+	if err := deps.SaveConfig(projectConfig); err != nil {
 		return err
 	}
 
@@ -68,14 +68,14 @@ func completeProjectNames(deps *Deps) func(*cobra.Command, []string, string) ([]
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 
-		cfg, err := deps.LoadConfig()
+		projectConfig, err := deps.LoadConfig()
 		if err != nil {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 
-		names := make([]string, 0, len(cfg.Projects))
-		for _, p := range cfg.Projects {
-			names = append(names, p.Name)
+		names := make([]string, 0, len(projectConfig.Projects))
+		for _, project := range projectConfig.Projects {
+			names = append(names, project.Name)
 		}
 		return names, cobra.ShellCompDirectiveNoFileComp
 	}

@@ -18,22 +18,22 @@ import (
 type dialog interface {
 	// update handles a key or a paste. It returns whether the dialog is finished,
 	// and what answering it started.
-	update(msg tea.Msg) (finished bool, cmd tea.Cmd)
+	update(message tea.Msg) (finished bool, cmd tea.Cmd)
 	// view draws the dialog width columns wide, and within height rows where it
 	// can; 0 is a height nobody knows.
-	view(st styles, width, height int) string
+	view(theme styles, width, height int) string
 	bindings() []key.Binding
 
 	// equivalent is the command a yes would run, empty when a yes runs nothing yet.
 	equivalent() shellCommand
 }
 
-// updateDialog hands msg to the dialog in slot and closes it once it is answered.
+// updateDialog hands message to the dialog in slot and closes it once it is answered.
 // An answer may have opened the next question; only this one is closed.
-func updateDialog(slot *dialog, msg tea.Msg) tea.Cmd {
-	d := *slot
-	finished, cmd := d.update(msg)
-	if finished && *slot == d {
+func updateDialog(slot *dialog, message tea.Msg) tea.Cmd {
+	current := *slot
+	finished, cmd := current.update(message)
+	if finished && *slot == current {
 		*slot = nil
 	}
 	return cmd
@@ -78,14 +78,14 @@ type armedDialog struct {
 	shown time.Time
 }
 
-// armed wraps d. A dialog opened by the key the user just pressed is in front of
+// armed wraps inner. A dialog opened by the key the user just pressed is in front of
 // them at once, and shown is set; one that waits its turn is shown later, by arm.
-func armed(d dialog, now func() time.Time, shown bool) *armedDialog {
-	a := &armedDialog{dialog: d, now: now}
+func armed(inner dialog, now func() time.Time, shown bool) *armedDialog {
+	wrapped := &armedDialog{dialog: inner, now: now}
 	if shown {
-		a.arm()
+		wrapped.arm()
 	}
-	return a
+	return wrapped
 }
 
 // arm notes that the dialog now has the keyboard. Only the first call counts.
@@ -95,11 +95,11 @@ func (a *armedDialog) arm() {
 	}
 }
 
-func (a *armedDialog) update(msg tea.Msg) (bool, tea.Cmd) {
+func (a *armedDialog) update(message tea.Msg) (bool, tea.Cmd) {
 	if a.shown.IsZero() || a.now().Sub(a.shown) < armDelay {
 		return false, nil
 	}
-	return a.dialog.update(msg)
+	return a.dialog.update(message)
 }
 
 // confirmDialog asks a yes/no question. No is the default: enter declines, and
@@ -119,8 +119,8 @@ type confirmDialog struct {
 	preview *bodyPreview
 }
 
-func (d *confirmDialog) update(msg tea.Msg) (bool, tea.Cmd) {
-	keyMsg, isKey := msg.(tea.KeyPressMsg)
+func (d *confirmDialog) update(message tea.Msg) (bool, tea.Cmd) {
+	keyMsg, isKey := message.(tea.KeyPressMsg)
 	switch {
 	case !isKey:
 		// Pasted text answers nothing: only a key pressed on purpose may say yes.
@@ -132,14 +132,14 @@ func (d *confirmDialog) update(msg tea.Msg) (bool, tea.Cmd) {
 	return false, nil
 }
 
-func (d *confirmDialog) view(st styles, width, height int) string {
-	top := dialogTop(st, d.question, d.notes, d.detail)
+func (d *confirmDialog) view(theme styles, width, height int) string {
+	top := dialogTop(theme, d.question, d.notes, d.detail)
 	var bottom []string
 	if !d.command.empty() {
-		bottom = append(bottom, "", st.dim.Render("runs: "+output.SanitizeCell(d.command.String())))
+		bottom = append(bottom, "", theme.dim.Render("runs: "+output.SanitizeCell(d.command.String())))
 	}
 	bottom = append(bottom, "", "y yes · n no")
-	return framed(st, width, height, top, d.preview, bottom)
+	return framed(theme, width, height, top, d.preview, bottom)
 }
 
 func (d *confirmDialog) bindings() []key.Binding { return []key.Binding{yesKey, noKey} }
@@ -169,10 +169,10 @@ type typeNameDialog struct {
 	preview *bodyPreview
 }
 
-func newTypeNameDialog(st styles, question, detail, name string, command shellCommand, onMatch func() tea.Cmd) *typeNameDialog {
+func newTypeNameDialog(theme styles, question, detail, name string, command shellCommand, onMatch func() tea.Cmd) *typeNameDialog {
 	in := textinput.New()
 	in.Prompt = "> "
-	in.SetStyles(st.input)
+	in.SetStyles(theme.input)
 	in.Focus()
 	return &typeNameDialog{
 		question: question,
@@ -184,8 +184,8 @@ func newTypeNameDialog(st styles, question, detail, name string, command shellCo
 	}
 }
 
-func (d *typeNameDialog) update(msg tea.Msg) (bool, tea.Cmd) {
-	keyMsg, isKey := msg.(tea.KeyPressMsg)
+func (d *typeNameDialog) update(message tea.Msg) (bool, tea.Cmd) {
+	keyMsg, isKey := message.(tea.KeyPressMsg)
 	switch {
 	case !isKey:
 		// A pasted name is typed, not submitted: enter is still the user's to press.
@@ -199,23 +199,23 @@ func (d *typeNameDialog) update(msg tea.Msg) (bool, tea.Cmd) {
 		return true, d.onMatch()
 	}
 	var cmd tea.Cmd
-	d.input, cmd = d.input.Update(msg)
+	d.input, cmd = d.input.Update(message)
 	d.mismatch = false
 	return false, cmd
 }
 
-func (d *typeNameDialog) view(st styles, width, height int) string {
-	top := dialogTop(st, d.question, d.notes, d.detail)
+func (d *typeNameDialog) view(theme styles, width, height int) string {
+	top := dialogTop(theme, d.question, d.notes, d.detail)
 	bottom := []string{"", "Type " + output.SanitizeCell(d.name) + " to confirm.", d.input.View()}
 	if d.mismatch {
 		what := d.what
 		if what == "" {
 			what = "name"
 		}
-		bottom = append(bottom, st.errorText.Render("That is not the "+what+"; nothing was sent."))
+		bottom = append(bottom, theme.errorText.Render("That is not the "+what+"; nothing was sent."))
 	}
-	bottom = append(bottom, "", st.dim.Render("runs: "+output.SanitizeCell(d.command.String())), "", "enter confirm · esc cancel")
-	return framed(st, width, height, top, d.preview, bottom)
+	bottom = append(bottom, "", theme.dim.Render("runs: "+output.SanitizeCell(d.command.String())), "", "enter confirm · esc cancel")
+	return framed(theme, width, height, top, d.preview, bottom)
 }
 
 func (d *typeNameDialog) bindings() []key.Binding { return []key.Binding{submitKey, cancelKey} }
@@ -225,10 +225,10 @@ func (d *typeNameDialog) equivalent() shellCommand { return d.command }
 // dialogTop is the lines a question opens with: the question, the notes it is
 // about, and its detail. A question can name a project, and a project name comes
 // from the config file, which may have been edited by hand.
-func dialogTop(st styles, question string, notes []string, detail string) []string {
-	top := []string{st.title.Render(output.SanitizeCell(question))}
+func dialogTop(theme styles, question string, notes []string, detail string) []string {
+	top := []string{theme.title.Render(output.SanitizeCell(question))}
 	for _, note := range notes {
-		top = append(top, st.warnText.Render(output.SanitizeCell(note)))
+		top = append(top, theme.warnText.Render(output.SanitizeCell(note)))
 	}
 	if detail != "" {
 		top = append(top, output.SanitizeCell(detail))
@@ -239,20 +239,20 @@ func dialogTop(st styles, question string, notes []string, detail string) []stri
 // framed draws a dialog's lines in its box, with the start of the body it is
 // about between top and bottom: as many lines of it as keep the whole dialog
 // within height rows, so that the answer keys are never cut off.
-func framed(st styles, width, height int, top []string, p *bodyPreview, bottom []string) string {
-	box := st.dialog.Width(dialogWidth(width))
+func framed(theme styles, width, height int, top []string, preview *bodyPreview, bottom []string) string {
+	box := theme.dialog.Width(dialogWidth(width))
 	draw := func(rows []string) string {
 		return box.Render(strings.Join(slices.Concat(top, rows, bottom), "\n"))
 	}
-	if p == nil {
+	if preview == nil {
 		return draw(nil)
 	}
 	inner := dialogWidth(width) - box.GetHorizontalFrameSize()
 	room := previewLines
 	if height > 0 {
-		room = min(room, max(height-lipgloss.Height(draw(p.rows(st, inner, 0))), 0))
+		room = min(room, max(height-lipgloss.Height(draw(preview.rows(theme, inner, 0))), 0))
 	}
-	return draw(p.rows(st, inner, room))
+	return draw(preview.rows(theme, inner, room))
 }
 
 // previewLines is as much of a body as a question shows: enough to see what it
@@ -284,21 +284,21 @@ func newBodyPreview(body []byte, source string) *bodyPreview {
 }
 
 // rows is the preview with at most room of the body's lines, each cut to width.
-func (p *bodyPreview) rows(st styles, width, room int) []string {
+func (p *bodyPreview) rows(theme styles, width, room int) []string {
 	title := fmt.Sprintf("The body, %d bytes", p.size)
 	if p.source != "" {
 		title += ", from the " + p.source
 	}
-	rows := []string{"", wrap(st.dim.Render(output.SanitizeCell(title)+":"), width)}
+	rows := []string{"", wrap(theme.dim.Render(output.SanitizeCell(title)+":"), width)}
 	shown := min(room, len(p.head))
 	for _, line := range p.head[:shown] {
 		rows = append(rows, clip(line, width))
 	}
 	switch more := p.lines - shown; {
 	case more == 1:
-		rows = append(rows, st.dim.Render("… 1 more line"))
+		rows = append(rows, theme.dim.Render("… 1 more line"))
 	case more > 1:
-		rows = append(rows, st.dim.Render(fmt.Sprintf("… %d more lines", more)))
+		rows = append(rows, theme.dim.Render(fmt.Sprintf("… %d more lines", more)))
 	}
 	return rows
 }

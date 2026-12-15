@@ -37,33 +37,38 @@ func (n *Network) viewIndex(peers []PeerGroup) *ViewIndex {
 	for i := range order {
 		order[i] = i
 	}
-	slices.SortStableFunc(order, func(a, b int) int {
-		return strings.Compare(n.Facility(a).Label(), n.Facility(b).Label())
+	slices.SortStableFunc(order, func(left, right int) int {
+		return strings.Compare(n.Facility(left).Label(), n.Facility(right).Label())
 	})
 
-	x := &ViewIndex{
+	index := &ViewIndex{
 		Labels: make([]string, count), Names: make([]string, count),
 		Types: make([]int, count), TypeNames: []string{}, Peers: make([]int, count),
 	}
 	typeAt := map[string]int{}
-	for k, i := range order {
-		f := n.Facility(i)
-		t, ok := typeAt[f.Type]
+	for position, i := range order {
+		facility := n.Facility(i)
+		typeIndex, ok := typeAt[facility.Type]
 		if !ok {
-			t = len(x.TypeNames)
-			typeAt[f.Type] = t
-			x.TypeNames = append(x.TypeNames, f.Type)
+			typeIndex = len(index.TypeNames)
+			typeAt[facility.Type] = typeIndex
+			index.TypeNames = append(index.TypeNames, facility.Type)
 		}
-		x.Labels[k], x.Types[k], x.Peers[k] = f.Label(), t, -1
-		if f.Name != f.Label() {
-			x.Names[k] = f.Name
-		}
-		for p, pg := range peers {
-			if pg.members.Has(i) {
-				x.Peers[k] = p
-				break
-			}
+		index.Labels[position], index.Types[position], index.Peers[position] = facility.Label(), typeIndex, peerGroupOf(peers, i)
+		if facility.Name != facility.Label() {
+			index.Names[position] = facility.Name
 		}
 	}
-	return x
+	return index
+}
+
+// peerGroupOf is the index of the first peer group the facility at i is a
+// store of, or -1 when it is in none.
+func peerGroupOf(peers []PeerGroup, i int) int {
+	for groupIndex, peerGroup := range peers {
+		if peerGroup.members.Has(i) {
+			return groupIndex
+		}
+	}
+	return -1
 }

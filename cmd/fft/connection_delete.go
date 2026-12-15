@@ -41,7 +41,7 @@ func newConnectionDeleteCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -64,7 +64,7 @@ func newConnectionDeleteCmd(deps *Deps) *cobra.Command {
 			// buy.
 			what := fmt.Sprintf("connection %s", id)
 			if !deps.AssumeYes {
-				who, err := lookupConnection(ctx, c, source, id)
+				who, err := lookupConnection(ctx, apiClient, source, id)
 				if err != nil {
 					return err
 				}
@@ -83,8 +83,8 @@ func newConnectionDeleteCmd(deps *Deps) *cobra.Command {
 			}
 
 			// A DELETE is idempotent, so Do may safely retry it on a dropped connection.
-			if _, err := c.Do(ctx, "delete connection "+id, func(ctx context.Context) (*http.Response, error) {
-				return c.API().DeleteFacilityConnection(ctx, source, id)
+			if _, err := apiClient.Do(ctx, "delete connection "+id, func(ctx context.Context) (*http.Response, error) {
+				return apiClient.API().DeleteFacilityConnection(ctx, source, id)
 			}); err != nil {
 				return err
 			}

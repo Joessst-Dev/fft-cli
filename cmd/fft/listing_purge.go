@@ -52,7 +52,7 @@ func newListingPurgeCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -73,7 +73,7 @@ func newListingPurgeCmd(deps *Deps) *cobra.Command {
 			//   - the facility's *name*, because "Purge all 4813 listings of facility
 			//     8f14e45f-ceea-467a-9575-25a1b5c8b3a1?" is not a question anyone can answer
 			//     safely, and "of facility Berlin Mitte (BER-01)?" is.
-			target, err := lookupFacility(ctx, c, facility)
+			target, err := lookupFacility(ctx, apiClient, facility)
 			if err != nil {
 				return err
 			}
@@ -86,7 +86,7 @@ func newListingPurgeCmd(deps *Deps) *cobra.Command {
 			// It is fetched even under --yes, because it is also what the notice
 			// afterwards reports, and because a purge that says how much it destroyed is
 			// the only record the user will have.
-			count, err := countListings(ctx, c, target.ID)
+			count, err := countListings(ctx, apiClient, target.ID)
 			if err != nil {
 				return err
 			}
@@ -106,9 +106,9 @@ func newListingPurgeCmd(deps *Deps) *cobra.Command {
 				return nil
 			}
 
-			if _, err := c.Do(ctx, "purge the listings of facility "+ref,
+			if _, err := apiClient.Do(ctx, "purge the listings of facility "+ref,
 				func(ctx context.Context) (*http.Response, error) {
-					return c.API().DeleteListingsOfFacility(ctx, ref)
+					return apiClient.API().DeleteListingsOfFacility(ctx, ref)
 				}); err != nil {
 				return err
 			}
@@ -134,13 +134,13 @@ func newListingPurgeCmd(deps *Deps) *cobra.Command {
 // an absent one means the API did not answer the question it was asked, and
 // purging on the strength of a number we do not have is not something to do
 // quietly.
-func countListings(ctx context.Context, c *client.Client, facilityID string) (int, error) {
+func countListings(ctx context.Context, apiClient *client.Client, facilityID string) (int, error) {
 	payload := client.ListingSearchPayload{
 		Query: listingFacilityQuery(facilityID),
 		Size:  ptr(1),
 	}.WithTotal()
 
-	page, err := client.Search(ctx, c, client.ListingSearch[json.RawMessage](), payload)
+	page, err := client.Search(ctx, apiClient, client.ListingSearch[json.RawMessage](), payload)
 	if err != nil {
 		return 0, fmt.Errorf("count the listings of facility %s: %w", facilityID, err)
 	}

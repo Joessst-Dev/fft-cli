@@ -20,29 +20,44 @@ var _ = Describe("webhookTransport", func() {
 		local := newWebhookTransport(false)
 
 		It("labels a delivery with the callback URL", func() {
-			d, err := local.plan(webhookTarget("http://localhost:3000/hook"))
+			// when
+			planned, err := local.plan(webhookTarget("http://localhost:3000/hook"))
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect(d.label).To(Equal("http://localhost:3000/hook"))
+			Expect(planned.label).To(Equal("http://localhost:3000/hook"))
 		})
 
 		It("refuses a target with no callbackUrl", func() {
+			// when
 			_, err := local.plan(map[string]any{"type": targetWebhook})
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("no callbackUrl")))
 		})
 
 		It("refuses a scheme that is not http or https", func() {
+			// when
 			_, err := local.plan(webhookTarget("ftp://localhost/hook"))
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("not http or https")))
 		})
 
 		It("refuses a URL with no host", func() {
+			// when
 			_, err := local.plan(webhookTarget("http:///hook"))
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("no host")))
 		})
 
 		DescribeTable("accepts a host that can only be local",
 			func(url string) {
+				// when
 				_, err := local.plan(webhookTarget(url))
+
+				// then
 				Expect(err).NotTo(HaveOccurred())
 			},
 			Entry("loopback address", "http://127.0.0.1:3000/hook"),
@@ -55,7 +70,10 @@ var _ = Describe("webhookTransport", func() {
 		)
 
 		It("refuses a remote host, naming the flag that would allow it", func() {
+			// when
 			_, err := local.plan(webhookTarget("https://example.com/hook"))
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("--webhook-allow-remote")))
 		})
 
@@ -64,7 +82,10 @@ var _ = Describe("webhookTransport", func() {
 			// wave it through — and a POST there with attacker-chosen headers is a
 			// blind-SSRF read of instance credentials.
 			func(url string) {
+				// when
 				_, err := local.plan(webhookTarget(url))
+
+				// then
 				Expect(err).To(HaveOccurred())
 			},
 			Entry("IMDS v4", "http://169.254.169.254/latest/meta-data/"),
@@ -77,7 +98,10 @@ var _ = Describe("webhookTransport", func() {
 		)
 
 		It("accepts a remote host once widened", func() {
+			// when
 			_, err := newWebhookTransport(true).plan(webhookTarget("https://example.com/hook"))
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
 		})
 	})
@@ -95,18 +119,19 @@ var _ = Describe("webhookTransport", func() {
 			transport = newWebhookTransport(false)
 			requests, bodies, status = make(chan *http.Request, 1), make(chan []byte, 1), http.StatusOK
 
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
 				requests <- r
 				bodies <- body
 				w.WriteHeader(status)
 			}))
-			DeferCleanup(srv.Close)
-			endpoint = srv.URL + "/hook"
+			DeferCleanup(server.Close)
+			endpoint = server.URL + "/hook"
 		})
 
 		It("POSTs the envelope as JSON with the target's headers", func() {
-			d, err := transport.plan(map[string]any{
+			// given
+			planned, err := transport.plan(map[string]any{
 				"type":        targetWebhook,
 				"callbackUrl": endpoint,
 				"headers": []any{
@@ -115,29 +140,38 @@ var _ = Describe("webhookTransport", func() {
 				},
 			})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(d.send(context.Background(), "ORDER_CREATED", []byte(`{"event":"ORDER_CREATED"}`))).To(Succeed())
 
-			req := <-requests
-			Expect(req.Method).To(Equal(http.MethodPost))
-			Expect(req.Header.Get("Content-Type")).To(Equal("application/json"))
-			Expect(req.Header.Get("Authorization")).To(Equal("Basic dXNlcg=="))
-			Expect(req.Header.Get("X-Tenant")).To(Equal("acme"))
+			// when
+			err = planned.send(context.Background(), "ORDER_CREATED", []byte(`{"event":"ORDER_CREATED"}`))
+
+			// then
+			Expect(err).To(Succeed())
+			request := <-requests
+			Expect(request.Method).To(Equal(http.MethodPost))
+			Expect(request.Header.Get("Content-Type")).To(Equal("application/json"))
+			Expect(request.Header.Get("Authorization")).To(Equal("Basic dXNlcg=="))
+			Expect(request.Header.Get("X-Tenant")).To(Equal("acme"))
 			Expect(<-bodies).To(MatchJSON(`{"event":"ORDER_CREATED"}`))
 		})
 
 		It("reports a non-2xx answer as a failed delivery", func() {
+			// given
 			status = http.StatusInternalServerError
-
-			d, err := transport.plan(webhookTarget(endpoint))
+			planned, err := transport.plan(webhookTarget(endpoint))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(d.send(context.Background(), "ORDER_CREATED", []byte(`{}`))).
-				To(MatchError(ContainSubstring("500")))
+
+			// when
+			err = planned.send(context.Background(), "ORDER_CREATED", []byte(`{}`))
+
+			// then
+			Expect(err).To(MatchError(ContainSubstring("500")))
 		})
 
 		// The local-host check is worth nothing if a local endpoint can answer 302 and
 		// have the delivery walked to a remote host, so the refusal to follow redirects
 		// is asserted rather than left to a comment.
 		It("does not follow a redirect out of the local network", func() {
+			// given
 			var remote atomic.Int64
 			elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				remote.Add(1)
@@ -148,11 +182,14 @@ var _ = Describe("webhookTransport", func() {
 				http.Redirect(w, r, elsewhere.URL+"/hook", http.StatusFound)
 			}))
 			DeferCleanup(bounce.Close)
-
-			d, err := transport.plan(webhookTarget(bounce.URL + "/hook"))
+			planned, err := transport.plan(webhookTarget(bounce.URL + "/hook"))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(d.send(context.Background(), "ORDER_CREATED", []byte(`{}`))).
-				To(MatchError(ContainSubstring("302")))
+
+			// when
+			err = planned.send(context.Background(), "ORDER_CREATED", []byte(`{}`))
+
+			// then
+			Expect(err).To(MatchError(ContainSubstring("302")))
 			Expect(remote.Load()).To(BeZero())
 		})
 	})
@@ -162,8 +199,11 @@ var _ = Describe("webhookTransport", func() {
 	// even when the textual isLocalHost check did not.
 	Describe("allowDial", func() {
 		DescribeTable("in local mode",
-			func(addr string, allowed bool) {
-				err := newWebhookTransport(false).allowDial(addr)
+			func(address string, allowed bool) {
+				// when
+				err := newWebhookTransport(false).allowDial(address)
+
+				// then
 				if allowed {
 					Expect(err).NotTo(HaveOccurred())
 				} else {
@@ -178,11 +218,19 @@ var _ = Describe("webhookTransport", func() {
 		)
 
 		It("still refuses the metadata endpoint even when widened", func() {
-			Expect(newWebhookTransport(true).allowDial("169.254.169.254:80")).To(HaveOccurred())
+			// when
+			err := newWebhookTransport(true).allowDial("169.254.169.254:80")
+
+			// then
+			Expect(err).To(HaveOccurred())
 		})
 
 		It("allows a public address once widened", func() {
-			Expect(newWebhookTransport(true).allowDial("8.8.8.8:443")).NotTo(HaveOccurred())
+			// when
+			err := newWebhookTransport(true).allowDial("8.8.8.8:443")
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
 		})
 	})
 })

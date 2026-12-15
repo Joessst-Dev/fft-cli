@@ -98,8 +98,8 @@ type componentsScreen struct {
 	prompt *installPrompt
 }
 
-func newComponentsScreen(s *session, st styles) *componentsScreen {
-	return &componentsScreen{s: s, st: st, keys: newComponentKeys()}
+func newComponentsScreen(shared *session, theme styles) *componentsScreen {
+	return &componentsScreen{s: shared, st: theme, keys: newComponentKeys()}
 }
 
 func (c *componentsScreen) focused() bool { return c.prompt != nil }
@@ -120,9 +120,9 @@ func (c *componentsScreen) component(name string) (componentRow, bool) {
 	if !c.loaded {
 		return componentRow{}, false
 	}
-	for _, r := range c.rows {
-		if r.Name == name {
-			return r, true
+	for _, row := range c.rows {
+		if row.Name == name {
+			return row, true
 		}
 	}
 	return componentRow{}, true
@@ -136,17 +136,17 @@ func (c *componentsScreen) load(background bool) tea.Cmd {
 	gen := c.gen
 
 	args := []string{"component", "list"}
-	a := action{inv: Invocation{Args: args, Background: background}, display: commandLine(args)}
-	return c.s.start(a, func(r Result) tea.Cmd {
+	act := action{inv: Invocation{Args: args, Background: background}, display: commandLine(args)}
+	return c.s.start(act, func(result Result) tea.Cmd {
 		if gen != c.gen {
 			return nil
 		}
-		if r.ExitCode != exitcode.OK {
-			c.fail("listing the components", r)
+		if result.ExitCode != exitcode.OK {
+			c.fail("listing the components", result)
 			return nil
 		}
 		var rows []componentRow
-		if err := json.Unmarshal(r.Stdout, &rows); err != nil {
+		if err := json.Unmarshal(result.Stdout, &rows); err != nil {
 			c.fail("reading the component list", errorResult(err))
 			return nil
 		}
@@ -164,14 +164,14 @@ func (c *componentsScreen) succeed(notice string) {
 	c.notice, c.failure = notice, nil
 }
 
-func (c *componentsScreen) fail(what string, r Result) {
+func (c *componentsScreen) fail(what string, result Result) {
 	c.notice = ""
-	c.failure = &failure{what: what, result: r}
+	c.failure = &failure{what: what, result: result}
 }
 
-func (c *componentsScreen) update(msg tea.Msg) tea.Cmd {
+func (c *componentsScreen) update(message tea.Msg) tea.Cmd {
 	if c.prompt != nil {
-		switch ev, cmd := c.prompt.update(msg); ev {
+		switch event, cmd := c.prompt.update(message); event {
 		case formCancelled:
 			c.prompt = nil
 			return nil
@@ -182,35 +182,35 @@ func (c *componentsScreen) update(msg tea.Msg) tea.Cmd {
 		}
 	}
 
-	keyMsg, isKey := msg.(tea.KeyPressMsg)
+	keyMsg, isKey := message.(tea.KeyPressMsg)
 	if !isKey {
 		return nil
 	}
 	return c.listKey(keyMsg)
 }
 
-func (c *componentsScreen) listKey(msg tea.KeyPressMsg) tea.Cmd {
+func (c *componentsScreen) listKey(keyMessage tea.KeyPressMsg) tea.Cmd {
 	row, ok := c.selected()
 	switch {
-	case key.Matches(msg, c.keys.back):
+	case key.Matches(keyMessage, c.keys.back):
 		c.detail = false
-	case key.Matches(msg, c.keys.up):
+	case key.Matches(keyMessage, c.keys.up):
 		c.cursor--
 		c.selected()
-	case key.Matches(msg, c.keys.down):
+	case key.Matches(keyMessage, c.keys.down):
 		c.cursor++
 		c.selected()
-	case key.Matches(msg, c.keys.reload):
+	case key.Matches(keyMessage, c.keys.reload):
 		return c.load(false)
-	case key.Matches(msg, c.keys.install):
+	case key.Matches(keyMessage, c.keys.install):
 		c.prompt = newInstallPrompt(c.st, suggestedSource(row, ok))
 	case !ok:
 		return nil
-	case key.Matches(msg, c.keys.info):
+	case key.Matches(keyMessage, c.keys.info):
 		c.detail = !c.detail
-	case key.Matches(msg, c.keys.upgrade):
+	case key.Matches(keyMessage, c.keys.upgrade):
 		return c.lifecycle("upgrade", row)
-	case key.Matches(msg, c.keys.remove):
+	case key.Matches(keyMessage, c.keys.remove):
 		return c.lifecycle("remove", row)
 	}
 	return nil
@@ -234,13 +234,13 @@ func (c *componentsScreen) lifecycle(verb string, row componentRow) tea.Cmd {
 		return nil
 	}
 	args := nounArgs("component", verb, row.Name)
-	a := action{inv: Invocation{Args: args}, display: commandLine(args)}
+	act := action{inv: Invocation{Args: args}, display: commandLine(args)}
 	c.succeed(gerund(verb) + " " + row.Name + "…")
 
 	var id RunID
-	id, cmd := c.s.launch(a, func(r Result) tea.Cmd {
+	id, cmd := c.s.launch(act, func(result Result) tea.Cmd {
 		switch {
-		case r.ExitCode == exitcode.OK:
+		case result.ExitCode == exitcode.OK:
 			c.succeed(pastTense(verb) + " " + row.Name + ".")
 		case id != 0 && c.s.wasDeclined(id):
 			// The command asked, and the user said no: nothing happened, and that is
@@ -248,7 +248,7 @@ func (c *componentsScreen) lifecycle(verb string, row componentRow) tea.Cmd {
 			c.succeed("Nothing was changed.")
 			return nil
 		default:
-			c.fail(strings.ToLower(gerund(verb))+" "+row.Name, r)
+			c.fail(strings.ToLower(gerund(verb))+" "+row.Name, result)
 		}
 		// Either way the root may have changed — an upgrade that failed half way
 		// leaves the old version — so the list is read again.
@@ -258,33 +258,33 @@ func (c *componentsScreen) lifecycle(verb string, row componentRow) tea.Cmd {
 }
 
 func (c *componentsScreen) install() tea.Cmd {
-	src := c.prompt.value()
-	if src == "" {
+	source := c.prompt.value()
+	if source == "" {
 		c.prompt.problem = "Name a component to install, or a directory to install from."
 		return nil
 	}
-	args := installArgs(src)
-	a := action{inv: Invocation{Args: args}, display: commandLine(args)}
+	args := installArgs(source)
+	act := action{inv: Invocation{Args: args}, display: commandLine(args)}
 
 	// Closed as the install is sent, not when it answers. `component install` asks
 	// before it unpacks anything, and a question cannot be put to someone who is
 	// inside a form: the form has the keyboard, so the question would wait behind it
 	// for a form that is waiting on the question. Its work is done once submitted.
 	c.prompt = nil
-	c.succeed("Installing " + src + "…")
+	c.succeed("Installing " + source + "…")
 
 	var id RunID
-	id, cmd := c.s.launch(a, func(r Result) tea.Cmd {
+	id, cmd := c.s.launch(act, func(result Result) tea.Cmd {
 		switch {
-		case r.ExitCode == exitcode.OK:
+		case result.ExitCode == exitcode.OK:
 			// The runner re-reads the component root after an install, so the commands it
 			// adds are in the tree the very next run builds; see cliRunner.rescanComponents.
-			c.succeed("Installed " + src + ".")
+			c.succeed("Installed " + source + ".")
 		case id != 0 && c.s.wasDeclined(id):
 			c.succeed("Nothing was installed.")
 			return nil
 		default:
-			c.fail("installing "+src, r)
+			c.fail("installing "+source, result)
 		}
 		return c.load(true)
 	})
@@ -297,20 +297,20 @@ func (c *componentsScreen) install() tea.Cmd {
 // — and becomes --path; anything else is a name or an owner/repo[@version] and
 // goes as the argument. The two cannot be told apart otherwise, since owner/repo
 // has a slash in it exactly like a relative path does.
-func installArgs(src string) []string {
-	if isLocalPath(src) {
-		return []string{"component", "install", "--path", src}
+func installArgs(source string) []string {
+	if isLocalPath(source) {
+		return []string{"component", "install", "--path", source}
 	}
-	return nounArgs("component", "install", src)
+	return nounArgs("component", "install", source)
 }
 
-func isLocalPath(src string) bool {
+func isLocalPath(source string) bool {
 	switch {
-	case strings.HasPrefix(src, "./"), strings.HasPrefix(src, "../"):
+	case strings.HasPrefix(source, "./"), strings.HasPrefix(source, "../"):
 		return true
-	case strings.HasPrefix(src, "/"), strings.HasPrefix(src, "~"):
+	case strings.HasPrefix(source, "/"), strings.HasPrefix(source, "~"):
 		return true
-	case src == ".", src == "..":
+	case source == ".", source == "..":
 		return true
 	}
 	return false
@@ -342,31 +342,31 @@ func (c *componentsScreen) bindings() []key.Binding {
 	if c.prompt != nil {
 		return c.prompt.bindings()
 	}
-	k := c.keys
+	keys := c.keys
 	if c.detail {
-		return []key.Binding{k.back, k.install, k.upgrade, k.remove}
+		return []key.Binding{keys.back, keys.install, keys.upgrade, keys.remove}
 	}
-	return []key.Binding{k.up, k.info, k.install, k.upgrade, k.remove, k.reload}
+	return []key.Binding{keys.up, keys.info, keys.install, keys.upgrade, keys.remove, keys.reload}
 }
 
 func (c *componentsScreen) legend() []legendSection {
-	k := c.keys
+	keys := c.keys
 	main := legendSection{entries: []legendEntry{
-		{of: k.up, desc: "select a component"},
-		{of: k.info, desc: "show everything the manifest says about it, and back"},
-		{of: k.install, desc: "install one (fft component install)"},
-		{of: k.upgrade, desc: "upgrade the selected one (fft component upgrade)"},
-		{of: k.remove, desc: "remove the selected one (fft component remove)"},
-		{of: k.reload, desc: "read the list again"},
-		{of: k.back, desc: "close the details"},
+		{of: keys.up, desc: "select a component"},
+		{of: keys.info, desc: "show everything the manifest says about it, and back"},
+		{of: keys.install, desc: "install one (fft component install)"},
+		{of: keys.upgrade, desc: "upgrade the selected one (fft component upgrade)"},
+		{of: keys.remove, desc: "remove the selected one (fft component remove)"},
+		{of: keys.reload, desc: "read the list again"},
+		{of: keys.back, desc: "close the details"},
 	}}
-	f := newInstallPromptKeys()
+	form := newInstallPromptKeys()
 	return []legendSection{main, {
 		title:   "In the install form",
 		compact: true,
 		entries: []legendEntry{
-			{of: k.submit, desc: "install what is typed"},
-			{of: f.cancel, desc: "cancel"},
+			{of: keys.submit, desc: "install what is typed"},
+			{of: form.cancel, desc: "cancel"},
 		},
 	}}
 }
@@ -390,18 +390,18 @@ func (c *componentsScreen) equivalent() shellCommand {
 // enforce: it cuts the body to the rows there are, and this screen has nothing
 // that needs to know how many that is.
 func (c *componentsScreen) view(width, _ int) string {
-	st := c.st
+	theme := c.st
 	if c.prompt != nil {
-		return c.prompt.view(st, width)
+		return c.prompt.view(theme, width)
 	}
 
-	lines := []string{st.title.Render("Components")}
+	lines := []string{theme.title.Render("Components")}
 	lines = append(lines, "")
 
 	row, ok := c.selected()
 	switch {
 	case !c.loaded && c.failure == nil:
-		lines = append(lines, st.dim.Render("Loading components…"))
+		lines = append(lines, theme.dim.Render("Loading components…"))
 	case c.loaded && len(c.rows) == 0:
 		lines = append(lines, "No components are installed. Press a to install one.")
 	case c.detail && ok:
@@ -412,10 +412,10 @@ func (c *componentsScreen) view(width, _ int) string {
 
 	lines = append(lines, "")
 	if c.notice != "" {
-		lines = append(lines, wrap(st.okText.Render(output.SanitizeCell(c.notice)), width))
+		lines = append(lines, wrap(theme.okText.Render(output.SanitizeCell(c.notice)), width))
 	}
 	if c.failure != nil {
-		lines = append(lines, c.failure.view(st, width))
+		lines = append(lines, c.failure.view(theme, width))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -425,14 +425,14 @@ var componentColumns = []string{"NAME", "KIND", "VERSION", "STATUS", "ORIGIN", "
 func (c *componentsScreen) table(width int) []string {
 	cells := make([][]string, 0, len(c.rows)+1)
 	cells = append(cells, componentColumns)
-	for _, r := range c.rows {
+	for _, row := range c.rows {
 		cells = append(cells, []string{
-			output.SanitizeCell(r.Name),
-			output.SanitizeCell(r.Kind),
-			output.SanitizeCell(r.Version),
-			output.SanitizeCell(r.Status),
-			output.SanitizeCell(r.Origin),
-			output.SanitizeCell(r.Source),
+			output.SanitizeCell(row.Name),
+			output.SanitizeCell(row.Kind),
+			output.SanitizeCell(row.Version),
+			output.SanitizeCell(row.Status),
+			output.SanitizeCell(row.Origin),
+			output.SanitizeCell(row.Source),
 		})
 	}
 	return tableRows(c.st, cells, c.cursor, width)
@@ -441,15 +441,15 @@ func (c *componentsScreen) table(width int) []string {
 // detailView is everything the manifest says about row. It is the document
 // `fft component info` prints, drawn from the row already read.
 func (c *componentsScreen) detailView(row componentRow, width int) []string {
-	st := c.st
-	lines := []string{st.title.Render(output.SanitizeCell(row.Name))}
+	theme := c.st
+	lines := []string{theme.title.Render(output.SanitizeCell(row.Name))}
 	if row.Description != "" {
 		lines = append(lines, wrap(output.SanitizeCell(row.Description), width), "")
 	}
 
 	field := func(label, value string) {
 		if value != "" {
-			lines = append(lines, st.dim.Render(label+": ")+output.SanitizeCell(value))
+			lines = append(lines, theme.dim.Render(label+": ")+output.SanitizeCell(value))
 		}
 	}
 	field("Kind", row.Kind)
@@ -465,7 +465,7 @@ func (c *componentsScreen) detailView(row componentRow, width int) []string {
 	}
 
 	if !row.installed() {
-		lines = append(lines, "", wrap(st.warnText.Render(
+		lines = append(lines, "", wrap(theme.warnText.Render(
 			"Not installed. Press a to install it; until then its commands are in the tree only to explain themselves."), width))
 	}
 	return lines

@@ -97,8 +97,8 @@ var knownCollections = []string{
 func specSegments() map[string]bool {
 	segments := map[string]bool{}
 
-	for _, op := range api.Operations() {
-		rest, ok := strings.CutPrefix(op.Path, "/api/")
+	for _, operation := range api.Operations() {
+		rest, ok := strings.CutPrefix(operation.Path, "/api/")
 		if !ok {
 			continue
 		}
@@ -115,11 +115,13 @@ func specSegments() map[string]bool {
 var _ = Describe("classify", func() {
 	Describe("the single-segment census", func() {
 		It("classifies every top-level path in the spec exactly once", func() {
+			// given
 			known := map[string]bool{}
 			for _, name := range knownCollections {
 				known[name] = true
 			}
 
+			// when
 			var unclassified []string
 			for name := range specSegments() {
 				if !known[name] && !singletons[name] {
@@ -127,6 +129,7 @@ var _ = Describe("classify", func() {
 				}
 			}
 
+			// then
 			Expect(unclassified).To(BeEmpty(),
 				"the spec has grown a top-level path nobody has classified: add it to "+
 					"knownCollections if it is a page of entities, or to singletons in route.go "+
@@ -134,8 +137,10 @@ var _ = Describe("classify", func() {
 		})
 
 		It("has no entry the spec no longer addresses", func() {
+			// when
 			segments := specSegments()
 
+			// then
 			for _, name := range knownCollections {
 				Expect(segments).To(HaveKey(name), "knownCollections names a path the spec dropped")
 			}
@@ -145,7 +150,10 @@ var _ = Describe("classify", func() {
 		})
 
 		It("puts no path in both lists, and none in one of them twice", func() {
+			// given
 			seen := map[string]bool{}
+
+			// when / then
 			for _, name := range knownCollections {
 				Expect(singletons).NotTo(HaveKey(name))
 				Expect(seen).NotTo(HaveKey(name), "knownCollections lists %q twice", name)
@@ -159,36 +167,39 @@ var _ = Describe("classify", func() {
 	// asserted to actually route statelessly, and a collection to still reach the
 	// store.
 	It("serves every singleton statelessly, and a collection from the store", func() {
+		// given
 		routed := map[string]bool{}
 
-		for _, op := range api.Operations() {
-			coll, _, kind := classify(op)
+		// when / then
+		for _, operation := range api.Operations() {
+			collection, _, kind := classify(operation)
 
-			if name, ok := strings.CutPrefix(op.Path, "/api/"); ok && singletons[name] {
-				Expect(kind).To(Equal(kindStateless), "%s must not be served from the store", op.Path)
+			if name, ok := strings.CutPrefix(operation.Path, "/api/"); ok && singletons[name] {
+				Expect(kind).To(Equal(kindStateless), "%s must not be served from the store", operation.Path)
 				routed[name] = true
 				continue
 			}
 
-			if op.Path == "/api/facilities" && op.Method == "GET" {
+			if operation.Path == "/api/facilities" && operation.Method == "GET" {
 				Expect(kind).To(Equal(kindList))
-				Expect(coll).To(Equal("facilities"))
+				Expect(collection).To(Equal("facilities"))
 			}
 		}
-
 		Expect(routed).To(HaveLen(len(singletons)), "a singleton the spec no longer addresses went unasserted")
 	})
 
 	// A singleton is only an improvement if the spec has something to answer with:
 	// with no sample, stateless means 204, which trades one wrong shape for another.
 	It("gives every singleton a sample to answer with", func() {
+		// when
 		samples := map[string]string{}
-		for _, op := range api.Operations() {
-			if name, ok := strings.CutPrefix(op.Path, "/api/"); ok && singletons[name] {
-				samples[name] = op.SampleResponse
+		for _, operation := range api.Operations() {
+			if name, ok := strings.CutPrefix(operation.Path, "/api/"); ok && singletons[name] {
+				samples[name] = operation.SampleResponse
 			}
 		}
 
+		// then
 		for name := range singletons {
 			Expect(samples[name]).NotTo(BeEmpty(),
 				"%q has no SampleResponse, so serving it statelessly would answer 204", name)

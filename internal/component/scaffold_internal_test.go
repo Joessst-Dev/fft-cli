@@ -18,16 +18,9 @@ var _ = Describe("scaffold command secret masking", func() {
 	// and a new language that forgets one is caught because this drives the real
 	// Build path.
 	It("names every scaffoldSecretEnv variable, as a whole word, in every language", func() {
+		// when / then
 		for _, lang := range supportedLangs {
-			files, err := Scaffold{Name: "widget", Kind: KindCommand, Lang: lang}.Build()
-			Expect(err).NotTo(HaveOccurred(), "lang %s", lang)
-
-			var body string
-			for _, f := range files {
-				if f.Name == "bin/fft-widget" || f.Name == "main.go" {
-					body = string(f.Data)
-				}
-			}
+			body := commandSource(lang)
 			Expect(body).NotTo(BeEmpty(), "lang %s produced no executable source", lang)
 
 			for _, name := range scaffoldSecretEnv {
@@ -45,6 +38,7 @@ var _ = Describe("scaffold command secret masking", func() {
 	// every runner. The go/python/node templates rest on the structural guard above;
 	// running each would need its toolchain present and is left to a manual check.
 	It("actually redacts the credential values when the shell scaffold runs", func() {
+		// given
 		if runtime.GOOS == "windows" {
 			Skip("no POSIX shell to run the scaffold with")
 		}
@@ -53,27 +47,47 @@ var _ = Describe("scaffold command secret masking", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		script := filepath.Join(GinkgoT().TempDir(), "fft-widget")
-		for _, f := range files {
-			if f.Name == "bin/fft-widget" {
-				Expect(os.WriteFile(script, f.Data, 0o755)).To(Succeed())
+		for _, file := range files {
+			if file.Name == "bin/fft-widget" {
+				Expect(os.WriteFile(script, file.Data, 0o755)).To(Succeed())
 			}
 		}
 
-		cmd := exec.Command("/bin/sh", script)
-		cmd.Env = append(os.Environ(),
+		shell := exec.Command("/bin/sh", script)
+		shell.Env = append(os.Environ(),
 			"FFT_ID_TOKEN=SECRET-ID",
 			"FFT_REFRESH_TOKEN=SECRET-REFRESH",
 			"FFT_PASSWORD=SECRET-PW",
 			"FFT_FIREBASE_API_KEY=SECRET-KEY",
 			"FFT_PROJECT_ID=acme", // not a secret — must pass through unredacted
 		)
-		out, err := cmd.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), string(out))
 
-		Expect(string(out)).To(ContainSubstring("<redacted>"))
-		Expect(string(out)).To(ContainSubstring("FFT_PROJECT_ID=acme"))
+		// when
+		output, err := shell.CombinedOutput()
+
+		// then
+		Expect(err).NotTo(HaveOccurred(), string(output))
+		Expect(string(output)).To(ContainSubstring("<redacted>"))
+		Expect(string(output)).To(ContainSubstring("FFT_PROJECT_ID=acme"))
 		for _, secret := range []string{"SECRET-ID", "SECRET-REFRESH", "SECRET-PW", "SECRET-KEY"} {
-			Expect(string(out)).NotTo(ContainSubstring(secret), "the shell scaffold leaked a credential value")
+			Expect(string(output)).NotTo(ContainSubstring(secret), "the shell scaffold leaked a credential value")
 		}
 	})
 })
+
+// commandSource builds a command scaffold in lang and returns its executable's source:
+// the script itself, or main.go for a compiled language.
+func commandSource(lang string) string {
+	GinkgoHelper()
+
+	files, err := Scaffold{Name: "widget", Kind: KindCommand, Lang: lang}.Build()
+	Expect(err).NotTo(HaveOccurred(), "lang %s", lang)
+
+	var body string
+	for _, file := range files {
+		if file.Name == "bin/fft-widget" || file.Name == "main.go" {
+			body = string(file.Data)
+		}
+	}
+	return body
+}

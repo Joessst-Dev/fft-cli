@@ -23,7 +23,7 @@ func newRoutingStrategyGetCmd(deps *Deps) *cobra.Command {
 		Annotations: map[string]string{annotationOperationID: "getRoutingStrategy"},
 
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -31,7 +31,7 @@ func newRoutingStrategyGetCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			raw, err := getStrategy(ctx, c, args[0])
+			raw, err := getStrategy(ctx, apiClient, args[0])
 			if err != nil {
 				return err
 			}

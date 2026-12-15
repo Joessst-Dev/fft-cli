@@ -48,16 +48,7 @@ func newTemplateRemoveCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 			if !exists {
-				if hint := templateScopeHint(store, name, scope.scope()); hint != nil {
-					return hint
-				}
-				// store.Remove below builds the NotFoundError, since it already knows
-				// every template name for the "did you mean" — but return straight to
-				// it rather than falling into the confirmation prompt further down,
-				// which would ask to delete a file that was never there and mask the
-				// not-found exit code behind a "no terminal to confirm" one instead.
-				_, err := store.Remove(name, scope.scope())
-				return err
+				return missingTemplateError(store, name, scope.scope())
 			}
 
 			path, err := store.Path(name, scope.scope())
@@ -65,14 +56,7 @@ func newTemplateRemoveCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			question := fmt.Sprintf("Remove the template %s (%s)?", name, path)
-			if scope.scope() == template.ScopeProject {
-				question = fmt.Sprintf(
-					"Remove the project template %s (%s)? It may be committed to this repository.",
-					name, path)
-			}
-
-			ok, err := confirmDestructive(deps, question)
+			ok, err := confirmDestructive(deps, removeTemplateQuestion(name, path, scope.scope()))
 			if err != nil {
 				return err
 			}
@@ -96,4 +80,28 @@ func newTemplateRemoveCmd(deps *Deps) *cobra.Command {
 
 	scope.register(cmd, "Remove from")
 	return cmd
+}
+
+// missingTemplateError is why a template that is not there cannot be removed.
+func missingTemplateError(store *template.Store, name string, scope template.Scope) error {
+	if hint := templateScopeHint(store, name, scope); hint != nil {
+		return hint
+	}
+	// store.Remove builds the NotFoundError, since it already knows every
+	// template name for the "did you mean" — but the caller returns straight to
+	// it rather than falling into the confirmation prompt, which would ask to
+	// delete a file that was never there and mask the not-found exit code behind
+	// a "no terminal to confirm" one instead.
+	_, err := store.Remove(name, scope)
+	return err
+}
+
+// removeTemplateQuestion is what remove asks before it deletes the file.
+func removeTemplateQuestion(name, path string, scope template.Scope) string {
+	if scope == template.ScopeProject {
+		return fmt.Sprintf(
+			"Remove the project template %s (%s)? It may be committed to this repository.",
+			name, path)
+	}
+	return fmt.Sprintf("Remove the template %s (%s)?", name, path)
 }

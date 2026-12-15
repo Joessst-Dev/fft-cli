@@ -52,52 +52,52 @@ type tokenKey struct {
 	name, baseURL, email, firebaseAPIKey string
 }
 
-func tokenKeyOf(p config.Project) tokenKey {
-	return tokenKey{name: p.Name, baseURL: p.BaseURL, email: p.Email, firebaseAPIKey: p.FirebaseAPIKey}
+func tokenKeyOf(project config.Project) tokenKey {
+	return tokenKey{name: project.Name, baseURL: project.BaseURL, email: project.Email, firebaseAPIKey: project.FirebaseAPIKey}
 }
 
-// source returns the session's token source for p, building it with build the
-// first time p asks.
+// source returns the session's token source for project, building it with build the
+// first time project asks.
 //
 // Building reads the credential store, which on macOS may raise a keychain dialog,
-// so the runs that ask for p meanwhile wait for the one build rather than raising
+// so the runs that ask for project meanwhile wait for the one build rather than raising
 // a dialog each. They wait without the lock: a build that waits on the user must
 // not hold up a project switch, or a run for another project.
-func (t *sessionTokens) source(p config.Project, build func() (auth.TokenSource, error)) (auth.TokenSource, error) {
-	key := tokenKeyOf(p)
+func (t *sessionTokens) source(project config.Project, build func() (auth.TokenSource, error)) (auth.TokenSource, error) {
+	key := tokenKeyOf(project)
 
 	t.mu.Lock()
-	if src, ok := t.sources[key]; ok {
+	if source, ok := t.sources[key]; ok {
 		t.mu.Unlock()
-		return src, nil
+		return source, nil
 	}
-	if b, ok := t.building[key]; ok {
+	if inFlight, ok := t.building[key]; ok {
 		t.mu.Unlock()
-		<-b.done
-		return b.src, b.err
+		<-inFlight.done
+		return inFlight.src, inFlight.err
 	}
-	b := &tokenBuild{done: make(chan struct{}), generation: t.generation}
+	newBuild := &tokenBuild{done: make(chan struct{}), generation: t.generation}
 	if t.building == nil {
 		t.building = make(map[tokenKey]*tokenBuild)
 	}
-	t.building[key] = b
+	t.building[key] = newBuild
 	t.mu.Unlock()
 
-	b.src, b.err = build()
+	newBuild.src, newBuild.err = build()
 
 	t.mu.Lock()
-	if t.building[key] == b {
+	if t.building[key] == newBuild {
 		delete(t.building, key)
 	}
-	if b.err == nil && b.generation == t.generation {
+	if newBuild.err == nil && newBuild.generation == t.generation {
 		if t.sources == nil {
 			t.sources = make(map[tokenKey]auth.TokenSource)
 		}
-		t.sources[key] = b.src
+		t.sources[key] = newBuild.src
 	}
 	t.mu.Unlock()
-	close(b.done)
-	return b.src, b.err
+	close(newBuild.done)
+	return newBuild.src, newBuild.err
 }
 
 // forget drops every token source. A run already holding one, or waiting for one

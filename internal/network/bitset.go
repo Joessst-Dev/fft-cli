@@ -11,72 +11,72 @@ import "math/bits"
 type Bitset []uint64
 
 // NewBitset is an empty set able to hold the indices 0..n-1.
-func NewBitset(n int) Bitset { return make(Bitset, (n+63)/64) }
+func NewBitset(size int) Bitset { return make(Bitset, (size+63)/64) }
 
 // Set adds i.
 func (b Bitset) Set(i int) { b[i/64] |= 1 << (uint(i) % 64) }
 
 // Has reports whether i is in the set.
 func (b Bitset) Has(i int) bool {
-	w := i / 64
-	return i >= 0 && w < len(b) && b[w]&(1<<(uint(i)%64)) != 0
+	wordIndex := i / 64
+	return i >= 0 && wordIndex < len(b) && b[wordIndex]&(1<<(uint(i)%64)) != 0
 }
 
 // Clone is a copy that shares nothing with b.
 func (b Bitset) Clone() Bitset { return append(Bitset(nil), b...) }
 
-// And keeps only what o also holds.
-func (b Bitset) And(o Bitset) {
+// And keeps only what other also holds.
+func (b Bitset) And(other Bitset) {
 	for i := range b {
-		if i < len(o) {
-			b[i] &= o[i]
+		if i < len(other) {
+			b[i] &= other[i]
 		} else {
 			b[i] = 0
 		}
 	}
 }
 
-// AndNot removes everything o holds.
-func (b Bitset) AndNot(o Bitset) {
-	for i := range min(len(b), len(o)) {
-		b[i] &^= o[i]
+// AndNot removes everything other holds.
+func (b Bitset) AndNot(other Bitset) {
+	for i := range min(len(b), len(other)) {
+		b[i] &^= other[i]
 	}
 }
 
-// Or adds everything o holds. b must be at least as long as o, which every set
+// Or adds everything other holds. b must be at least as long as other, which every set
 // built for one [Network] is.
-func (b Bitset) Or(o Bitset) {
-	for i := range min(len(b), len(o)) {
-		b[i] |= o[i]
+func (b Bitset) Or(other Bitset) {
+	for i := range min(len(b), len(other)) {
+		b[i] |= other[i]
 	}
 }
 
 // Count is the number of members.
 func (b Bitset) Count() int {
-	n := 0
-	for _, w := range b {
-		n += bits.OnesCount64(w)
+	count := 0
+	for _, word := range b {
+		count += bits.OnesCount64(word)
 	}
-	return n
+	return count
 }
 
 // Empty reports whether the set has no members.
 func (b Bitset) Empty() bool {
-	for _, w := range b {
-		if w != 0 {
+	for _, word := range b {
+		if word != 0 {
 			return false
 		}
 	}
 	return true
 }
 
-// Each calls fn with every member, in ascending order.
-func (b Bitset) Each(fn func(i int)) {
-	for wi, w := range b {
-		for w != 0 {
-			t := bits.TrailingZeros64(w)
-			fn(wi*64 + t)
-			w &= w - 1
+// Each calls visit with every member, in ascending order.
+func (b Bitset) Each(visit func(i int)) {
+	for wordIndex, word := range b {
+		for word != 0 {
+			t := bits.TrailingZeros64(word)
+			visit(wordIndex*64 + t)
+			word &= word - 1
 		}
 	}
 }
@@ -84,13 +84,13 @@ func (b Bitset) Each(fn func(i int)) {
 // First is up to limit members, in ascending order, without visiting the rest.
 func (b Bitset) First(limit int) []int {
 	out := make([]int, 0, limit)
-	for wi, w := range b {
-		for w != 0 {
-			if len(out) == limit {
-				return out
-			}
-			out = append(out, wi*64+bits.TrailingZeros64(w))
-			w &= w - 1
+	for wordIndex, word := range b {
+		for word != 0 && len(out) < limit {
+			out = append(out, wordIndex*64+bits.TrailingZeros64(word))
+			word &= word - 1
+		}
+		if len(out) == limit {
+			return out
 		}
 	}
 	return out

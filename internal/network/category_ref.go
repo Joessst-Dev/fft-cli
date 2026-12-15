@@ -35,52 +35,59 @@ type CategoryList []string
 const categoryFormHint = "a category is an id, tenant:<tenantCategoryId>, or {tenantCategoryId: <id>}"
 
 // UnmarshalYAML reads each entry in either form.
-func (l *CategoryList) UnmarshalYAML(n *yaml.Node) error {
-	n = resolveAlias(n)
-	if n.Kind != yaml.SequenceNode {
+func (l *CategoryList) UnmarshalYAML(node *yaml.Node) error {
+	node = resolveAlias(node)
+	if node.Kind != yaml.SequenceNode {
 		// Let the decoder say what it says about any other misplaced value.
 		var ids []string
-		return n.Decode(&ids)
+		return node.Decode(&ids)
 	}
-	out := make(CategoryList, 0, len(n.Content))
-	for _, item := range n.Content {
-		item = resolveAlias(item)
-		if item.Kind != yaml.MappingNode {
-			var id string
-			if err := item.Decode(&id); err != nil {
-				return err
-			}
-			out = append(out, id)
-			continue
+	out := make(CategoryList, 0, len(node.Content))
+	for _, item := range node.Content {
+		category, err := decodeCategoryNode(resolveAlias(item))
+		if err != nil {
+			return err
 		}
-		var ref string
-		seen := false
-		for i := 0; i+1 < len(item.Content); i += 2 {
-			k, v := item.Content[i], resolveAlias(item.Content[i+1])
-			if k.Value != "tenantCategoryId" {
-				return fmt.Errorf("line %d: %s: %s is not a field of it", k.Line, categoryFormHint, k.Value)
-			}
-			// Walking the mapping by hand bypasses yaml.v3's duplicate-key refusal,
-			// and the last key would otherwise win: in a suppression that silently
-			// changes which connections are switched off.
-			if seen {
-				return fmt.Errorf("line %d: %s: tenantCategoryId is given more than once", k.Line, categoryFormHint)
-			}
-			seen = true
-			if err := v.Decode(&ref); err != nil {
-				return err
-			}
-		}
-		out = append(out, TenantCategoryPrefix+ref)
+		out = append(out, category)
 	}
 	*l = out
 	return nil
 }
 
+// decodeCategoryNode reads one entry of a [CategoryList], in either form.
+func decodeCategoryNode(item *yaml.Node) (string, error) {
+	if item.Kind != yaml.MappingNode {
+		var id string
+		if err := item.Decode(&id); err != nil {
+			return "", err
+		}
+		return id, nil
+	}
+	var ref string
+	seen := false
+	for i := 0; i+1 < len(item.Content); i += 2 {
+		keyNode, valueNode := item.Content[i], resolveAlias(item.Content[i+1])
+		if keyNode.Value != "tenantCategoryId" {
+			return "", fmt.Errorf("line %d: %s: %s is not a field of it", keyNode.Line, categoryFormHint, keyNode.Value)
+		}
+		// Walking the mapping by hand bypasses yaml.v3's duplicate-key refusal,
+		// and the last key would otherwise win: in a suppression that silently
+		// changes which connections are switched off.
+		if seen {
+			return "", fmt.Errorf("line %d: %s: tenantCategoryId is given more than once", keyNode.Line, categoryFormHint)
+		}
+		seen = true
+		if err := valueNode.Decode(&ref); err != nil {
+			return "", err
+		}
+	}
+	return TenantCategoryPrefix + ref, nil
+}
+
 // UnmarshalJSON reads each entry in either form.
-func (l *CategoryList) UnmarshalJSON(b []byte) error {
+func (l *CategoryList) UnmarshalJSON(data []byte) error {
 	var items []json.RawMessage
-	if err := json.Unmarshal(b, &items); err != nil {
+	if err := json.Unmarshal(data, &items); err != nil {
 		return err
 	}
 	if items == nil {
@@ -89,46 +96,54 @@ func (l *CategoryList) UnmarshalJSON(b []byte) error {
 	}
 	out := make(CategoryList, 0, len(items))
 	for _, item := range items {
-		if t := bytes.TrimSpace(item); len(t) == 0 || t[0] != '{' {
-			var id string
-			if err := json.Unmarshal(item, &id); err != nil {
-				return err
-			}
-			out = append(out, id)
-			continue
+		category, err := decodeCategoryJSON(item)
+		if err != nil {
+			return err
 		}
-		var ref struct {
-			TenantCategoryID string `json:"tenantCategoryId"`
-		}
-		dec := json.NewDecoder(bytes.NewReader(item))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&ref); err != nil {
-			return fmt.Errorf("%s: %w", categoryFormHint, err)
-		}
-		out = append(out, TenantCategoryPrefix+ref.TenantCategoryID)
+		out = append(out, category)
 	}
 	*l = out
 	return nil
 }
 
-// tenantCategory reports whether c names a category by its tenantCategoryId,
-// and which.
-func tenantCategory(c string) (string, bool) {
-	return strings.CutPrefix(c, TenantCategoryPrefix)
+// decodeCategoryJSON reads one entry of a [CategoryList], in either form.
+func decodeCategoryJSON(item json.RawMessage) (string, error) {
+	if trimmed := bytes.TrimSpace(item); len(trimmed) == 0 || trimmed[0] != '{' {
+		var id string
+		if err := json.Unmarshal(item, &id); err != nil {
+			return "", err
+		}
+		return id, nil
+	}
+	var ref struct {
+		TenantCategoryID string `json:"tenantCategoryId"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(item))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&ref); err != nil {
+		return "", fmt.Errorf("%s: %w", categoryFormHint, err)
+	}
+	return TenantCategoryPrefix + ref.TenantCategoryID, nil
 }
 
-// isTenantCategory reports whether c is still a tenantCategoryId reference.
-func isTenantCategory(c string) bool {
-	_, ok := tenantCategory(c)
+// tenantCategory reports whether category names a category by its tenantCategoryId,
+// and which.
+func tenantCategory(category string) (string, bool) {
+	return strings.CutPrefix(category, TenantCategoryPrefix)
+}
+
+// isTenantCategory reports whether category is still a tenantCategoryId reference.
+func isTenantCategory(category string) bool {
+	_, ok := tenantCategory(category)
 	return ok
 }
 
 // categoryProblem is what is wrong with one category as written, or "".
-func categoryProblem(c string) string {
-	if strings.TrimSpace(c) == "" {
+func categoryProblem(category string) string {
+	if strings.TrimSpace(category) == "" {
 		return "is empty: name a category id"
 	}
-	ref, ok := tenantCategory(c)
+	ref, ok := tenantCategory(category)
 	switch {
 	case !ok:
 		return ""
@@ -149,45 +164,12 @@ func categoryProblem(c string) string {
 //
 // It is the config's last check against the snapshot before anything uses it:
 // every caller that runs a check with the file runs it first.
-func (lf *LoadedFile) ResolveCategories(n *Network) []Problem {
-	var out []Problem
-	resolved, unread := false, false
-	byTenant := n.itemCategoriesByTenantID()
-	resolve := func(path string, list []string) {
-		for i, c := range list {
-			ref, ok := tenantCategory(c)
-			if !ok || categoryProblem(c) != "" {
-				continue
-			}
-			at := fmt.Sprintf("%s.categories[%d]", path, i)
-			if !n.snap.ItemCategoriesRead {
-				// Once is enough: every other reference fails the same way, and
-				// for the same reason.
-				if !unread {
-					out = append(out, Problem{Line: lf.line(at), Path: at, Message: "the snapshot has no item categories " +
-						"to resolve " + c + " against: take a new one with fft network snapshot (reading them needs CATEGORY_READ)"})
-				}
-				unread = true
-				continue
-			}
-			switch ids := byTenant[ref]; len(ids) {
-			case 0:
-				out = append(out, Problem{Line: lf.line(at), Path: at,
-					Message: fmt.Sprintf("no item category in the snapshot has the tenantCategoryId %s", ref)})
-			case 1:
-				list[i] = ids[0]
-				resolved = true
-			default:
-				out = append(out, Problem{Line: lf.line(at), Path: at,
-					Message: fmt.Sprintf("%d item categories in the snapshot have the tenantCategoryId %s: %s; name one by its id",
-						len(ids), ref, strings.Join(ids, ", "))})
-			}
-		}
-	}
-
-	if p := lf.Profiles; p != nil {
-		for i := range p.Declared {
-			resolve(fmt.Sprintf("profiles.declared[%d]", i), p.Declared[i].Categories)
+func (lf *LoadedFile) ResolveCategories(network *Network) []Problem {
+	resolver := &categoryResolver{lf: lf, network: network, byTenant: network.itemCategoriesByTenantID()}
+	resolve := resolver.resolve
+	if profiles := lf.Profiles; profiles != nil {
+		for i := range profiles.Declared {
+			resolve(fmt.Sprintf("profiles.declared[%d]", i), profiles.Declared[i].Categories)
 		}
 	}
 	for i := range lf.Expect {
@@ -196,17 +178,62 @@ func (lf *LoadedFile) ResolveCategories(n *Network) []Problem {
 		}
 	}
 	for i := range lf.Suppress {
-		if m := lf.Suppress[i].Connection; m != nil {
-			resolve(fmt.Sprintf("suppress[%d].connection", i), m.Categories)
+		if match := lf.Suppress[i].Connection; match != nil {
+			resolve(fmt.Sprintf("suppress[%d].connection", i), match.Categories)
 		}
 	}
 	// Two profiles may turn out to be one once their ids are known, which only
 	// Validate's one-profile-one-name check can tell. Nothing else it checks
 	// can have changed, and the file passed it when it was read.
-	if len(out) == 0 && resolved {
+	out := resolver.out
+	if len(out) == 0 && resolver.resolved {
 		out = lf.Validate()
 	}
 	return lf.locate(out)
+}
+
+// categoryResolver is what [LoadedFile.ResolveCategories] carries from one
+// category list of the file to the next.
+type categoryResolver struct {
+	lf       *LoadedFile
+	network  *Network
+	byTenant map[string][]string
+	out      []Problem
+	resolved bool
+	unread   bool
+}
+
+// resolve replaces the tenantCategoryId references of one list, in place.
+func (resolver *categoryResolver) resolve(path string, list []string) {
+	for i, category := range list {
+		ref, ok := tenantCategory(category)
+		if !ok || categoryProblem(category) != "" {
+			continue
+		}
+		at := fmt.Sprintf("%s.categories[%d]", path, i)
+		// Once is enough: every other reference fails the same way, and
+		// for the same reason.
+		if !resolver.network.snap.ItemCategoriesRead && !resolver.unread {
+			resolver.out = append(resolver.out, Problem{Line: resolver.lf.line(at), Path: at, Message: "the snapshot has no item categories " +
+				"to resolve " + category + " against: take a new one with fft network snapshot (reading them needs CATEGORY_READ)"})
+		}
+		if !resolver.network.snap.ItemCategoriesRead {
+			resolver.unread = true
+			continue
+		}
+		switch ids := resolver.byTenant[ref]; len(ids) {
+		case 0:
+			resolver.out = append(resolver.out, Problem{Line: resolver.lf.line(at), Path: at,
+				Message: fmt.Sprintf("no item category in the snapshot has the tenantCategoryId %s", ref)})
+		case 1:
+			list[i] = ids[0]
+			resolver.resolved = true
+		default:
+			resolver.out = append(resolver.out, Problem{Line: resolver.lf.line(at), Path: at,
+				Message: fmt.Sprintf("%d item categories in the snapshot have the tenantCategoryId %s: %s; name one by its id",
+					len(ids), ref, strings.Join(ids, ", "))})
+		}
+	}
 }
 
 // UsesTenantCategories reports whether the file names any category by its
@@ -215,15 +242,17 @@ func (lf *LoadedFile) UsesTenantCategories() bool {
 	uses := func(list []string) bool {
 		return slices.ContainsFunc(list, isTenantCategory)
 	}
-	if p := lf.Profiles; p != nil && slices.ContainsFunc(p.Declared, func(d DeclaredProfile) bool { return uses(d.Categories) }) {
+	if profiles := lf.Profiles; profiles != nil && slices.ContainsFunc(profiles.Declared, func(declared DeclaredProfile) bool { return uses(declared.Categories) }) {
 		return true
 	}
-	for _, e := range lf.Expect {
-		if slices.ContainsFunc(e.Profiles, func(m ProfileMatcher) bool { return uses(m.Categories) }) {
+	for _, expectation := range lf.Expect {
+		if slices.ContainsFunc(expectation.Profiles, func(matcher ProfileMatcher) bool { return uses(matcher.Categories) }) {
 			return true
 		}
 	}
-	return slices.ContainsFunc(lf.Suppress, func(s Suppression) bool { return s.Connection != nil && uses(s.Connection.Categories) })
+	return slices.ContainsFunc(lf.Suppress, func(suppression Suppression) bool {
+		return suppression.Connection != nil && uses(suppression.Connection.Categories)
+	})
 }
 
 // itemCategoriesByTenantID is the platform ids of the snapshot's item
@@ -232,9 +261,9 @@ func (lf *LoadedFile) UsesTenantCategories() bool {
 // reported rather than settled by order.
 func (n *Network) itemCategoriesByTenantID() map[string][]string {
 	out := map[string][]string{}
-	for _, c := range n.snap.ItemCategories {
-		if c.TenantID != "" {
-			out[c.TenantID] = append(out[c.TenantID], c.ID)
+	for _, category := range n.snap.ItemCategories {
+		if category.TenantID != "" {
+			out[category.TenantID] = append(out[category.TenantID], category.ID)
 		}
 	}
 	return out

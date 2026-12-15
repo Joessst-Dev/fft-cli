@@ -11,32 +11,32 @@ import (
 // hold the two byte for byte equal.
 var workers = runtime.GOMAXPROCS
 
-// forEach calls fn(i) for every i in [0, n), on up to GOMAXPROCS goroutines.
+// forEach calls work(i) for every i in [0, count), on up to GOMAXPROCS goroutines.
 //
-// fn must write only to the slot its index names (or take a lock): the callers
+// work must write only to the slot its index names (or take a lock): the callers
 // collect each result into a pre-sized slice and assemble the view from it in
 // index order afterwards, so the view never depends on which goroutine got
 // there first.
-func forEach(n int, fn func(i int)) {
-	w := min(n, workers(0))
-	if w <= 1 {
-		for i := range n {
-			fn(i)
+func forEach(count int, work func(i int)) {
+	workerCount := min(count, workers(0))
+	if workerCount <= 1 {
+		for i := range count {
+			work(i)
 		}
 		return
 	}
 	var next atomic.Int64
-	var wg sync.WaitGroup
-	for range w {
-		wg.Go(func() {
+	var waitGroup sync.WaitGroup
+	for range workerCount {
+		waitGroup.Go(func() {
 			for {
 				i := int(next.Add(1)) - 1
-				if i >= n {
+				if i >= count {
 					return
 				}
-				fn(i)
+				work(i)
 			}
 		})
 	}
-	wg.Wait()
+	waitGroup.Wait()
 }

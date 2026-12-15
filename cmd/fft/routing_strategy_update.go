@@ -55,7 +55,7 @@ func newRoutingStrategyUpdateCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -66,15 +66,15 @@ func newRoutingStrategyUpdateCmd(deps *Deps) *cobra.Command {
 			id := args[0]
 
 			get := func(ctx context.Context) (entityDoc, int, error) {
-				return getStrategyDoc(ctx, c, id)
+				return getStrategyDoc(ctx, apiClient, id)
 			}
 
 			// A PUT: whatever was read, the file wins. Which is why --if-version demands
 			// the whole strategy in the file — there is no read for a partial one to be
 			// merged into.
-			answer, err := putVersioned(ctx, c, "update routing strategy "+id, get, replaceWith(body), version.value(),
+			answer, err := putVersioned(ctx, apiClient, "update routing strategy "+id, get, replaceWith(body), version.value(),
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().PutRoutingStrategyWithBody(ctx, id, contentTypeJSON, body)
+					return apiClient.API().PutRoutingStrategyWithBody(ctx, id, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err
@@ -85,9 +85,9 @@ func newRoutingStrategyUpdateCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&file, "file", "", "JSON file holding the whole strategy ('-' for stdin)")
-	version.register(f)
+	flags := cmd.Flags()
+	flags.StringVar(&file, "file", "", "JSON file holding the whole strategy ('-' for stdin)")
+	version.register(flags)
 
 	return cmd
 }

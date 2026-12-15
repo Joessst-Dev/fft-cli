@@ -110,16 +110,16 @@ func newStyles(color bool) styles {
 
 // steadyCursor stops the text cursor blinking: a blink is a timer message several
 // times a second for as long as a field has focus, for no information at all.
-func steadyCursor(s textinput.Styles) textinput.Styles {
-	s.Cursor.Blink = false
-	return s
+func steadyCursor(inputStyles textinput.Styles) textinput.Styles {
+	inputStyles.Cursor.Blink = false
+	return inputStyles
 }
 
 func plainInputStyles() textinput.Styles {
-	s := textinput.DefaultDarkStyles()
+	inputStyles := textinput.DefaultDarkStyles()
 	plain := textinput.StyleState{}
-	s.Focused = plain
-	s.Blurred = plain
-	s.Cursor.Color = nil
-	return steadyCursor(s)
+	inputStyles.Focused = plain
+	inputStyles.Blurred = plain
+	inputStyles.Cursor.Color = nil
+	return steadyCursor(inputStyles)
 }

@@ -10,7 +10,11 @@ import (
 var _ = Describe("Sanitize", func() {
 	DescribeTable("stripping what a terminal would act on rather than draw",
 		func(in, want string) {
-			Expect(output.Sanitize(in)).To(Equal(want))
+			// when
+			sanitized := output.Sanitize(in)
+
+			// then
+			Expect(sanitized).To(Equal(want))
 		},
 		Entry("plain text is untouched", "harmless", "harmless"),
 		Entry("a carriage return that would overwrite the line above", "a\rb", "ab"),
@@ -28,7 +32,11 @@ var _ = Describe("Sanitize", func() {
 var _ = Describe("SanitizeCell", func() {
 	DescribeTable("keeping a value inside the one line its cell occupies",
 		func(in, want string) {
-			Expect(output.SanitizeCell(in)).To(Equal(want))
+			// when
+			sanitized := output.SanitizeCell(in)
+
+			// then
+			Expect(sanitized).To(Equal(want))
 		},
 		Entry("plain text is untouched", "harmless", "harmless"),
 		Entry("a newline that would forge a second row", "real\nforged", "real forged"),
@@ -39,6 +47,10 @@ var _ = Describe("SanitizeCell", func() {
 	)
 
 	It("strips rather than folds a carriage return, exactly as Sanitize does", func() {
-		Expect(output.SanitizeCell("a\rb")).To(Equal("ab"))
+		// when
+		sanitized := output.SanitizeCell("a\rb")
+
+		// then
+		Expect(sanitized).To(Equal("ab"))
 	})
 })

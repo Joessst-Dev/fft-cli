@@ -49,40 +49,40 @@ func WriteMode(path string, data []byte, file, dir os.FileMode) error {
 
 	// The temporary file must share a filesystem with the target, or the rename
 	// below degrades into a copy and stops being atomic. Same directory, then.
-	tmp, err := os.CreateTemp(parent, TempPrefix+"*")
+	tempFile, err := os.CreateTemp(parent, TempPrefix+"*")
 	if err != nil {
 		return fmt.Errorf("create a temporary file in %s: %w", parent, err)
 	}
-	tmpName := tmp.Name()
+	tempName := tempFile.Name()
 
 	// Everything from here on can fail, and every failure must take the
-	// temporary file with it. After a successful rename tmpName no longer
+	// temporary file with it. After a successful rename tempName no longer
 	// exists, so the remove becomes a no-op.
 	defer func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
+		_ = tempFile.Close()
+		_ = os.Remove(tempName)
 	}()
 
 	// os.CreateTemp always uses 0600, so this is the line — and the only line —
 	// that decides what the file ends up as. For a credential it keeps the file
 	// private and must not depend on a default; for a skill it is what makes the
 	// file readable at all.
-	if err := tmp.Chmod(file); err != nil {
-		return fmt.Errorf("set the mode of %s: %w", tmpName, err)
+	if err := tempFile.Chmod(file); err != nil {
+		return fmt.Errorf("set the mode of %s: %w", tempName, err)
 	}
-	if _, err := tmp.Write(data); err != nil {
-		return fmt.Errorf("write %s: %w", tmpName, err)
+	if _, err := tempFile.Write(data); err != nil {
+		return fmt.Errorf("write %s: %w", tempName, err)
 	}
 	// Flush to disk before the rename, so a crash cannot leave the directory
 	// entry pointing at a file whose contents never made it out of the cache.
-	if err := tmp.Sync(); err != nil {
-		return fmt.Errorf("flush %s: %w", tmpName, err)
+	if err := tempFile.Sync(); err != nil {
+		return fmt.Errorf("flush %s: %w", tempName, err)
 	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close %s: %w", tmpName, err)
+	if err := tempFile.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", tempName, err)
 	}
 
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := os.Rename(tempName, path); err != nil {
 		return fmt.Errorf("replace %s: %w", path, err)
 	}
 	return nil

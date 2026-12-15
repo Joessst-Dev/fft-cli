@@ -57,41 +57,41 @@ type tenant struct {
 	tokens  []string
 	bodies  [][]byte
 	queries []url.Values
-	handler func(w http.ResponseWriter, r *http.Request, n int)
+	handler func(w http.ResponseWriter, r *http.Request, attempt int)
 }
 
-func newTenant(handler func(w http.ResponseWriter, r *http.Request, n int)) *tenant {
-	t := &tenant{handler: handler}
-	t.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func newTenant(handler func(w http.ResponseWriter, r *http.Request, attempt int)) *tenant {
+	fakeTenant := &tenant{handler: handler}
+	fakeTenant.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		Expect(err).NotTo(HaveOccurred())
 
-		t.mu.Lock()
-		t.methods = append(t.methods, r.Method)
-		t.tokens = append(t.tokens, r.Header.Get("Authorization"))
-		t.bodies = append(t.bodies, body)
-		t.queries = append(t.queries, r.URL.Query())
-		n := len(t.methods)
-		t.mu.Unlock()
+		fakeTenant.mu.Lock()
+		fakeTenant.methods = append(fakeTenant.methods, r.Method)
+		fakeTenant.tokens = append(fakeTenant.tokens, r.Header.Get("Authorization"))
+		fakeTenant.bodies = append(fakeTenant.bodies, body)
+		fakeTenant.queries = append(fakeTenant.queries, r.URL.Query())
+		attempt := len(fakeTenant.methods)
+		fakeTenant.mu.Unlock()
 
-		t.handler(w, r, n)
+		fakeTenant.handler(w, r, attempt)
 	}))
-	DeferCleanup(t.Close)
-	return t
+	DeferCleanup(fakeTenant.Close)
+	return fakeTenant
 }
 
 // asked returns the query string of the nth request (counting from zero). A cursor
 // search carries its paging in the body and a GET list carries it in the query, so
 // the pagination specs of list.go assert on this where the search specs assert on
 // [tenant.sent].
-func (t *tenant) asked(n int) url.Values {
+func (t *tenant) asked(index int) url.Values {
 	GinkgoHelper()
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	Expect(n).To(BeNumerically("<", len(t.queries)), "the tenant was not sent that many requests")
-	return t.queries[n]
+	Expect(index).To(BeNumerically("<", len(t.queries)), "the tenant was not sent that many requests")
+	return t.queries[index]
 }
 
 func (t *tenant) hits() int { return len(t.seen()) }
@@ -110,17 +110,17 @@ func (t *tenant) bearers() []string {
 
 // sent decodes the body of the nth request (counting from zero), which is how the
 // pagination specs assert that the cursor was actually followed.
-func (t *tenant) sent(n int) searched {
+func (t *tenant) sent(index int) searched {
 	GinkgoHelper()
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
 	Expect(t.bodies).To(HaveLen(len(t.methods)))
-	Expect(n).To(BeNumerically("<", len(t.bodies)), "the tenant was not sent that many requests")
+	Expect(index).To(BeNumerically("<", len(t.bodies)), "the tenant was not sent that many requests")
 
 	var body searched
-	Expect(json.Unmarshal(t.bodies[n], &body)).To(Succeed())
+	Expect(json.Unmarshal(t.bodies[index], &body)).To(Succeed())
 	return body
 }
 
@@ -133,25 +133,25 @@ func (n *noWait) retry() client.Retry {
 	return client.Retry{
 		Base: time.Millisecond,
 		Max:  2 * time.Millisecond,
-		Sleep: func(ctx context.Context, d time.Duration) error {
-			n.slept = append(n.slept, d)
+		Sleep: func(ctx context.Context, delay time.Duration) error {
+			n.slept = append(n.slept, delay)
 			return ctx.Err()
 		},
 	}
 }
 
 // get is the simplest possible request through the client: GET /api/status.
-func get(c *client.Client) client.Doer {
+func get(apiClient *client.Client) client.Doer {
 	return func(ctx context.Context) (*http.Response, error) {
-		return c.API().Status(ctx)
+		return apiClient.API().Status(ctx)
 	}
 }
 
 // post is a create: POST /api/facilities. It is the request that must never be
 // sent twice.
-func post(c *client.Client) client.Doer {
+func post(apiClient *client.Client) client.Doer {
 	return func(ctx context.Context) (*http.Response, error) {
-		return c.API().AddFacility(ctx, api.AddFacilityJSONRequestBody{})
+		return apiClient.API().AddFacility(ctx, api.AddFacilityJSONRequestBody{})
 	}
 }
 
@@ -168,23 +168,23 @@ var _ = Describe("sending a request", func() {
 		policy = &noWait{}
 	})
 
-	newClient := func(t *tenant) *client.Client {
-		c, err := client.New(t.URL,
+	newClient := func(fakeTenant *tenant) *client.Client {
+		apiClient, err := client.New(fakeTenant.URL,
 			client.WithTokenSource(google),
 			client.WithRetry(policy.retry()))
 		Expect(err).NotTo(HaveOccurred())
-		return c
+		return apiClient
 	}
 
 	Describe("a token the API no longer accepts", func() {
 		// The 401 retry lives here and not in the RoundTripper: a RoundTripper is
 		// handed a body it has already consumed by the time the 401 comes back.
 		When("the first request is refused", func() {
-			var t *tenant
+			var fakeTenant *tenant
 
 			BeforeEach(func() {
-				t = newTenant(func(w http.ResponseWriter, _ *http.Request, n int) {
-					if n == 1 {
+				fakeTenant = newTenant(func(w http.ResponseWriter, _ *http.Request, attempt int) {
+					if attempt == 1 {
 						w.WriteHeader(http.StatusUnauthorized)
 						fmt.Fprint(w, `[{"summary":"the token has expired"}]`)
 						return
@@ -194,31 +194,40 @@ var _ = Describe("sending a request", func() {
 			})
 
 			It("refreshes the token and retries, and the second request succeeds", func() {
-				c := newClient(t)
+				// given
+				apiClient := newClient(fakeTenant)
 
-				res, err := c.Do(ctx, "check the status", get(c))
+				// when
+				result, err := apiClient.Do(ctx, "check the status", get(apiClient))
 
+				// then
 				Expect(err).NotTo(HaveOccurred())
-				Expect(res.Status).To(Equal(http.StatusOK))
+				Expect(result.Status).To(Equal(http.StatusOK))
 			})
 
 			It("goes back to the API exactly twice, and to the identity provider exactly once", func() {
-				c := newClient(t)
+				// given
+				apiClient := newClient(fakeTenant)
 
-				_, err := c.Do(ctx, "check the status", get(c))
+				// when
+				_, err := apiClient.Do(ctx, "check the status", get(apiClient))
 
+				// then
 				Expect(err).NotTo(HaveOccurred())
-				Expect(t.hits()).To(Equal(2))
+				Expect(fakeTenant.hits()).To(Equal(2))
 				Expect(google.renewals.Load()).To(BeEquivalentTo(1))
 			})
 
 			It("retries with the new token, not the one that was just refused", func() {
-				c := newClient(t)
+				// given
+				apiClient := newClient(fakeTenant)
 
-				_, err := c.Do(ctx, "check the status", get(c))
+				// when
+				_, err := apiClient.Do(ctx, "check the status", get(apiClient))
 
+				// then
 				Expect(err).NotTo(HaveOccurred())
-				Expect(t.bearers()).To(Equal([]string{"Bearer token-0", "Bearer token-1"}))
+				Expect(fakeTenant.bearers()).To(Equal([]string{"Bearer token-0", "Bearer token-1"}))
 			})
 		})
 
@@ -227,49 +236,58 @@ var _ = Describe("sending a request", func() {
 			// termination rather than about timing: a second 401 cannot reach the
 			// refresh branch at all, so there is no loop to get lucky with.
 			It("gives up after one retry rather than refreshing forever", func() {
-				t := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
+				// given
+				fakeTenant := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
 					w.WriteHeader(http.StatusUnauthorized)
 					fmt.Fprint(w, `[{"summary":"the token has expired"}]`)
 				})
-				c := newClient(t)
+				apiClient := newClient(fakeTenant)
 
-				_, err := c.Do(ctx, "check the status", get(c))
+				// when
+				_, err := apiClient.Do(ctx, "check the status", get(apiClient))
 
+				// then
 				Expect(err).To(MatchError(ContainSubstring("the token has expired")))
-				Expect(t.hits()).To(Equal(2))
+				Expect(fakeTenant.hits()).To(Equal(2))
 				Expect(google.renewals.Load()).To(BeEquivalentTo(1))
 			})
 
 			It("exits 4, so a script can tell an authentication failure from any other", func() {
-				t := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
+				// given
+				fakeTenant := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
 					w.WriteHeader(http.StatusUnauthorized)
 					fmt.Fprint(w, `[{"summary":"nope"}]`)
 				})
-				c := newClient(t)
+				apiClient := newClient(fakeTenant)
 
-				_, err := c.Do(ctx, "check the status", get(c))
+				// when
+				_, err := apiClient.Do(ctx, "check the status", get(apiClient))
 
+				// then
 				Expect(exitcode.FromError(err)).To(Equal(exitcode.Auth))
 			})
 		})
 
 		When("the token source has nothing to refresh from", func() {
 			It("surfaces the 401 rather than sending the same dead token twice", func() {
+				// given
 				// FFT_ID_TOKEN: a fixed string with no password and no refresh token
 				// behind it. Retrying it would be sending the identical request.
-				t := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
+				fakeTenant := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
 					w.WriteHeader(http.StatusUnauthorized)
 					fmt.Fprint(w, `[{"summary":"nope"}]`)
 				})
-				c, err := client.New(t.URL,
+				apiClient, err := client.New(fakeTenant.URL,
 					client.WithTokenSource(auth.StaticTokenSource("stale")),
 					client.WithRetry(policy.retry()))
 				Expect(err).NotTo(HaveOccurred())
 
-				_, err = c.Do(ctx, "check the status", get(c))
+				// when
+				_, err = apiClient.Do(ctx, "check the status", get(apiClient))
 
+				// then
 				Expect(exitcode.FromError(err)).To(Equal(exitcode.Auth))
-				Expect(t.hits()).To(Equal(1))
+				Expect(fakeTenant.hits()).To(Equal(1))
 			})
 		})
 	})
@@ -278,26 +296,30 @@ var _ = Describe("sending a request", func() {
 		// A 429 means the request provably did not happen, so it is safe to repeat
 		// whatever the method — including a create.
 		It("waits as long as Retry-After says, and retries a GET", func() {
-			t := newTenant(func(w http.ResponseWriter, _ *http.Request, n int) {
-				if n == 1 {
+			// given
+			fakeTenant := newTenant(func(w http.ResponseWriter, _ *http.Request, attempt int) {
+				if attempt == 1 {
 					w.Header().Set("Retry-After", "2")
 					w.WriteHeader(http.StatusTooManyRequests)
 					return
 				}
 				fmt.Fprint(w, `{"status":"OK"}`)
 			})
-			c := newClient(t)
+			apiClient := newClient(fakeTenant)
 
-			_, err := c.Do(ctx, "check the status", get(c))
+			// when
+			_, err := apiClient.Do(ctx, "check the status", get(apiClient))
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect(t.hits()).To(Equal(2))
+			Expect(fakeTenant.hits()).To(Equal(2))
 			Expect(policy.slept).To(Equal([]time.Duration{2 * time.Second}))
 		})
 
 		It("retries a POST too, because a 429 is a request that never ran", func() {
-			t := newTenant(func(w http.ResponseWriter, _ *http.Request, n int) {
-				if n == 1 {
+			// given
+			fakeTenant := newTenant(func(w http.ResponseWriter, _ *http.Request, attempt int) {
+				if attempt == 1 {
 					w.Header().Set("Retry-After", "1")
 					w.WriteHeader(http.StatusTooManyRequests)
 					return
@@ -305,40 +327,48 @@ var _ = Describe("sending a request", func() {
 				w.WriteHeader(http.StatusCreated)
 				fmt.Fprint(w, `{"name":"warehouse"}`)
 			})
-			c := newClient(t)
+			apiClient := newClient(fakeTenant)
 
-			res, err := c.Do(ctx, "create the facility", post(c))
+			// when
+			result, err := apiClient.Do(ctx, "create the facility", post(apiClient))
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect(res.Status).To(Equal(http.StatusCreated))
-			Expect(t.seen()).To(Equal([]string{http.MethodPost, http.MethodPost}))
+			Expect(result.Status).To(Equal(http.StatusCreated))
+			Expect(fakeTenant.seen()).To(Equal([]string{http.MethodPost, http.MethodPost}))
 			Expect(policy.slept).To(Equal([]time.Duration{time.Second}))
 		})
 
 		It("gives up after the third attempt rather than waiting forever", func() {
-			t := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
+			// given
+			fakeTenant := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
 				w.Header().Set("Retry-After", "1")
 				w.WriteHeader(http.StatusTooManyRequests)
 			})
-			c := newClient(t)
+			apiClient := newClient(fakeTenant)
 
-			_, err := c.Do(ctx, "check the status", get(c))
+			// when
+			_, err := apiClient.Do(ctx, "check the status", get(apiClient))
 
+			// then
 			Expect(err).To(HaveOccurred())
-			Expect(t.hits()).To(Equal(3))
+			Expect(fakeTenant.hits()).To(Equal(3))
 		})
 
 		It("does not sit out a rate limit measured in minutes; it says so instead", func() {
-			t := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
+			// given
+			fakeTenant := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
 				w.Header().Set("Retry-After", "600")
 				w.WriteHeader(http.StatusTooManyRequests)
 			})
-			c := newClient(t)
+			apiClient := newClient(fakeTenant)
 
-			_, err := c.Do(ctx, "check the status", get(c))
+			// when
+			_, err := apiClient.Do(ctx, "check the status", get(apiClient))
 
+			// then
 			Expect(err).To(MatchError(ContainSubstring("429")))
-			Expect(t.hits()).To(Equal(1))
+			Expect(fakeTenant.hits()).To(Equal(1))
 			Expect(policy.slept).To(BeEmpty())
 		})
 	})
@@ -348,39 +378,45 @@ var _ = Describe("sending a request", func() {
 		// and POST /api/stocks are creates: a 500 does not say the facility was not
 		// created, it says we were not told whether it was.
 		It("never retries a POST on a 500 — the resource may already exist", func() {
-			t := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
+			// given
+			fakeTenant := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
 				w.WriteHeader(http.StatusInternalServerError)
 				fmt.Fprint(w, `[{"summary":"internal error"}]`)
 			})
-			c := newClient(t)
+			apiClient := newClient(fakeTenant)
 
-			_, err := c.Do(ctx, "create the facility", post(c))
+			// when
+			_, err := apiClient.Do(ctx, "create the facility", post(apiClient))
 
+			// then
 			Expect(err).To(MatchError(ContainSubstring("internal error")))
-			Expect(t.hits()).To(Equal(1))
+			Expect(fakeTenant.hits()).To(Equal(1))
 			Expect(exitcode.FromError(err)).To(Equal(exitcode.Unavailable))
 		})
 
 		DescribeTable("retries the methods that may safely be repeated",
 			func(method string, want int) {
-				t := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
+				// given
+				fakeTenant := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
 					w.WriteHeader(http.StatusInternalServerError)
 					fmt.Fprint(w, `[{"summary":"internal error"}]`)
 				})
-				c := newClient(t)
+				apiClient := newClient(fakeTenant)
 
 				do := func(ctx context.Context) (*http.Response, error) {
-					req, err := http.NewRequestWithContext(ctx, method, t.URL+"/api/facilities/x", nil)
+					request, err := http.NewRequestWithContext(ctx, method, fakeTenant.URL+"/api/facilities/x", nil)
 					if err != nil {
 						return nil, err
 					}
-					return http.DefaultClient.Do(req)
+					return http.DefaultClient.Do(request)
 				}
 
-				_, err := c.Do(ctx, "act on the facility", do)
+				// when
+				_, err := apiClient.Do(ctx, "act on the facility", do)
 
+				// then
 				Expect(err).To(HaveOccurred())
-				Expect(t.hits()).To(Equal(want))
+				Expect(fakeTenant.hits()).To(Equal(want))
 			},
 			Entry("a GET reads, so repeating it changes nothing", http.MethodGet, 3),
 			Entry("a PUT is idempotent by definition", http.MethodPut, 3),
@@ -390,35 +426,41 @@ var _ = Describe("sending a request", func() {
 		)
 
 		It("succeeds on the retry when the API recovers", func() {
-			t := newTenant(func(w http.ResponseWriter, _ *http.Request, n int) {
-				if n == 1 {
+			// given
+			fakeTenant := newTenant(func(w http.ResponseWriter, _ *http.Request, attempt int) {
+				if attempt == 1 {
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
 				fmt.Fprint(w, `{"status":"OK"}`)
 			})
-			c := newClient(t)
+			apiClient := newClient(fakeTenant)
 
-			res, err := c.Do(ctx, "check the status", get(c))
+			// when
+			result, err := apiClient.Do(ctx, "check the status", get(apiClient))
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect(res.Status).To(Equal(http.StatusOK))
-			Expect(t.hits()).To(Equal(2))
+			Expect(result.Status).To(Equal(http.StatusOK))
+			Expect(fakeTenant.hits()).To(Equal(2))
 		})
 	})
 
 	Describe("a request that was cancelled", func() {
 		It("stops rather than backing off into a timeout that has already passed", func() {
-			t := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
+			// given
+			fakeTenant := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
 				w.WriteHeader(http.StatusInternalServerError)
 			})
-			c := newClient(t)
+			apiClient := newClient(fakeTenant)
 
 			cancelled, cancel := context.WithCancel(ctx)
 			cancel()
 
-			_, err := c.Do(cancelled, "check the status", get(c))
+			// when
+			_, err := apiClient.Do(cancelled, "check the status", get(apiClient))
 
+			// then
 			Expect(err).To(MatchError(context.Canceled))
 			Expect(exitcode.FromError(err)).To(Equal(exitcode.Interrupted))
 		})
@@ -426,18 +468,21 @@ var _ = Describe("sending a request", func() {
 
 	Describe("an answer that is not the documented envelope", func() {
 		It("reports a 502 of HTML as a 502, not as an unmarshal error", func() {
+			// given
 			// A CDN or a proxy in front of the tenant answers with an HTML error page.
 			// "invalid character '<' looking for beginning of value" tells the user
 			// nothing they can act on.
-			t := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
+			fakeTenant := newTenant(func(w http.ResponseWriter, _ *http.Request, _ int) {
 				w.Header().Set("Content-Type", "text/html")
 				w.WriteHeader(http.StatusBadGateway)
 				fmt.Fprint(w, "<html><body>502 Bad Gateway</body></html>")
 			})
-			c := newClient(t)
+			apiClient := newClient(fakeTenant)
 
-			_, err := c.Do(ctx, "check the status", get(c))
+			// when
+			_, err := apiClient.Do(ctx, "check the status", get(apiClient))
 
+			// then
 			var apiErr *client.APIError
 			Expect(errors.As(err, &apiErr)).To(BeTrue())
 			Expect(apiErr.Status).To(Equal(http.StatusBadGateway))
@@ -476,24 +521,27 @@ var _ = Describe("a request that never gets an answer", func() {
 		policy = &noWait{}
 	})
 
-	newClient := func(rt http.RoundTripper, src auth.TokenSource) *client.Client {
-		c, err := client.New("https://acme.api.fulfillmenttools.com",
-			client.WithTokenSource(src),
-			client.WithHTTPClient(&http.Client{Transport: rt}),
+	newClient := func(transport http.RoundTripper, source auth.TokenSource) *client.Client {
+		apiClient, err := client.New("https://acme.api.fulfillmenttools.com",
+			client.WithTokenSource(source),
+			client.WithHTTPClient(&http.Client{Transport: transport}),
 			client.WithRetry(policy.retry()))
 		Expect(err).NotTo(HaveOccurred())
-		return c
+		return apiClient
 	}
 
 	// A script backs off on 9 and gives up on 1, so a refused connection, a DNS
 	// failure or a proxy that is down must not look like a hard failure.
 	DescribeTable("exits 9, so a script knows to retry later, and still names the URL",
 		func(cause error) {
-			rt := &refusing{err: cause}
-			c := newClient(rt, &idp{})
+			// given
+			transport := &refusing{err: cause}
+			apiClient := newClient(transport, &idp{})
 
-			_, err := c.Do(ctx, "list the facilities", get(c))
+			// when
+			_, err := apiClient.Do(ctx, "list the facilities", get(apiClient))
 
+			// then
 			Expect(exitcode.FromError(err)).To(Equal(exitcode.Unavailable))
 			Expect(err).To(MatchError(ContainSubstring("list the facilities")))
 			Expect(err).To(MatchError(ContainSubstring("https://acme.api.fulfillmenttools.com/api/status")))
@@ -506,21 +554,27 @@ var _ = Describe("a request that never gets an answer", func() {
 	)
 
 	It("does not retry a failure it has no reason to think is transient", func() {
-		rt := &refusing{err: errors.New("dial tcp: connection refused")}
-		c := newClient(rt, &idp{})
+		// given
+		transport := &refusing{err: errors.New("dial tcp: connection refused")}
+		apiClient := newClient(transport, &idp{})
 
-		_, err := c.Do(ctx, "list the facilities", get(c))
+		// when
+		_, err := apiClient.Do(ctx, "list the facilities", get(apiClient))
 
+		// then
 		Expect(err).To(HaveOccurred())
-		Expect(rt.calls.Load()).To(BeEquivalentTo(1))
+		Expect(transport.calls.Load()).To(BeEquivalentTo(1))
 	})
 
 	It("keeps exit 4 and drops the URL when the cause is a token fft could not mint", func() {
+		// given
 		reauth := &auth.ReauthError{Project: "staging", Err: errors.New("the refresh token is dead")}
-		c := newClient(&refusing{err: errors.New("unreachable")}, brokenIDP{err: reauth})
+		apiClient := newClient(&refusing{err: errors.New("unreachable")}, brokenIDP{err: reauth})
 
-		_, err := c.Do(ctx, "list the facilities", get(c))
+		// when
+		_, err := apiClient.Do(ctx, "list the facilities", get(apiClient))
 
+		// then
 		Expect(exitcode.FromError(err)).To(Equal(exitcode.Auth))
 		Expect(err.Error()).NotTo(ContainSubstring("https://"))
 	})
@@ -528,43 +582,55 @@ var _ = Describe("a request that never gets an answer", func() {
 	// The token source runs inside the round trip, so http.Client wraps its failures
 	// in a *url.Error like a network error. A retry cannot unlock a keychain.
 	It("exits 1, not 9, when the token source fails locally without reaching the network", func() {
-		rt := &refusing{err: errors.New("unreachable")}
-		c := newClient(rt, brokenIDP{err: errors.New(`read the stored password for "staging": keychain is locked`)})
+		// given
+		transport := &refusing{err: errors.New("unreachable")}
+		apiClient := newClient(transport, brokenIDP{err: errors.New(`read the stored password for "staging": keychain is locked`)})
 
-		_, err := c.Do(ctx, "list the facilities", get(c))
+		// when
+		_, err := apiClient.Do(ctx, "list the facilities", get(apiClient))
 
+		// then
 		Expect(exitcode.FromError(err)).To(Equal(exitcode.General))
 		Expect(err).To(MatchError(ContainSubstring("keychain is locked")))
-		Expect(rt.calls.Load()).To(BeZero())
+		Expect(transport.calls.Load()).To(BeZero())
 	})
 
 	It("still exits 9 when the token source fails because the identity provider is unreachable", func() {
+		// given
 		netErr := &url.Error{Op: "Post", URL: "https://identitytoolkit.googleapis.com/v1/token", Err: errors.New("dial tcp: connection refused")}
-		c := newClient(&refusing{err: errors.New("unreachable")}, brokenIDP{err: fmt.Errorf("refresh the id token: %w", netErr)})
+		apiClient := newClient(&refusing{err: errors.New("unreachable")}, brokenIDP{err: fmt.Errorf("refresh the id token: %w", netErr)})
 
-		_, err := c.Do(ctx, "list the facilities", get(c))
+		// when
+		_, err := apiClient.Do(ctx, "list the facilities", get(apiClient))
 
+		// then
 		Expect(exitcode.FromError(err)).To(Equal(exitcode.Unavailable))
 	})
 
 	It("exits 130 when the user pressed ^C, not 9", func() {
+		// given
 		ctx, cancel := context.WithCancel(ctx)
 		cancel()
-		c := newClient(&refusing{err: context.Canceled}, &idp{})
+		apiClient := newClient(&refusing{err: context.Canceled}, &idp{})
 
-		_, err := c.Do(ctx, "list the facilities", get(c))
+		// when
+		_, err := apiClient.Do(ctx, "list the facilities", get(apiClient))
 
+		// then
 		Expect(exitcode.FromError(err)).To(Equal(exitcode.Interrupted))
 	})
 
 	It("exits 9 when --timeout ran out, because the answer may simply have been slow", func() {
+		// given
 		ctx, cancel := context.WithTimeout(ctx, time.Nanosecond)
 		DeferCleanup(cancel)
 		<-ctx.Done()
-		c := newClient(&refusing{err: context.DeadlineExceeded}, &idp{})
+		apiClient := newClient(&refusing{err: context.DeadlineExceeded}, &idp{})
 
-		_, err := c.Do(ctx, "list the facilities", get(c))
+		// when
+		_, err := apiClient.Do(ctx, "list the facilities", get(apiClient))
 
+		// then
 		Expect(errors.Is(err, context.DeadlineExceeded)).To(BeTrue())
 		Expect(exitcode.FromError(err)).To(Equal(exitcode.Unavailable))
 	})

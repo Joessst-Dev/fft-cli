@@ -131,13 +131,13 @@ func renderBulk(deps *Deps, noun string, results []bulkResult) error {
 	rows := make([][]string, 0, len(results))
 	counts := map[string]int{}
 
-	for _, r := range results {
-		counts[r.Status]++
+	for _, result := range results {
+		counts[result.Status]++
 		rows = append(rows, []string{
-			field(style, r.Key),
-			field(style, r.Facility),
-			bulkStatusCell(style, r.Status),
-			field(style, r.Reason),
+			field(style, result.Key),
+			field(style, result.Facility),
+			bulkStatusCell(style, result.Status),
+			field(style, result.Reason),
 		})
 	}
 
@@ -191,8 +191,8 @@ func reportAborted(deps *Deps, noun string, results []bulkResult) {
 func bulkSummary(counts map[string]int, total int, noun string) string {
 	var parts []string
 	for _, status := range []string{bulkCreated, bulkUpdated, bulkUnchanged, bulkFailed, bulkUnknown} {
-		if n := counts[status]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", n, strings.ToLower(status)))
+		if count := counts[status]; count > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", count, strings.ToLower(status)))
 		}
 	}
 

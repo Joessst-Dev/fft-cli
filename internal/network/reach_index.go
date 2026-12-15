@@ -39,15 +39,15 @@ type ctxInfo struct {
 // bundle states it.
 type verdict struct{ result, reason string }
 
-func verdictOf(r Reason) verdict {
+func verdictOf(reason Reason) verdict {
 	result := ResultExcluded
 	switch {
-	case r.Conditional:
+	case reason.Conditional:
 		result = ResultConditional
-	case r.Applies:
+	case reason.Applies:
 		result = ResultApplies
 	}
-	return verdict{result, BundleReason(r.Why)}
+	return verdict{result, BundleReason(reason.Why)}
 }
 
 // classIndex is a network's connections as edge classes, arranged to answer
@@ -80,7 +80,7 @@ type classIndex struct {
 // and indexes them for profiles, which are the kinds of order a bundle is asked
 // about by index.
 func (n *Network) edgeClasses(roles Roles, profiles []Profile) *classIndex {
-	ix := &classIndex{
+	index := &classIndex{
 		n: n, profiles: profiles,
 		wild: map[string][]*edgeBase{}, byRef: map[int][]*edgeBase{},
 		byFacility: map[int][]*edgeClass{}, byGroup: map[string][]*edgeClass{},
@@ -88,157 +88,212 @@ func (n *Network) edgeClasses(roles Roles, profiles []Profile) *classIndex {
 	size := len(n.snap.Facilities)
 	classes := map[string]*edgeClass{}
 	bases := map[string]*edgeBase{}
-	ctxIDs := map[string]int{}
-	for k := range n.snap.Edges {
-		e := &n.snap.Edges[k]
-		var ctxKey strings.Builder
-		for _, c := range e.Context {
-			ctxKey.WriteString(c.Type + " " + c.Operator + " " + strconv.Itoa(c.Values) + "\x00")
+	contextIDs := map[string]int{}
+	for edgeIndex := range n.snap.Edges {
+		edge := &n.snap.Edges[edgeIndex]
+		contextKey, baseKey, classKey := edgeKeys(edge)
+		base, ok := bases[baseKey]
+		if !ok {
+			base = index.addBase(edge, index.contextID(contextIDs, contextKey, edge.Context))
+			bases[baseKey] = base
 		}
-		baseKey := e.Target.Type + "\x00" + e.Target.FacilityRef + "\x00" + ctxKey.String()
-		var classKey strings.Builder
-		classKey.WriteString(baseKey + "\x01")
-		for _, ref := range e.Target.ExcludedFacilities {
-			classKey.WriteString(ref + "\x00")
-		}
-		classKey.WriteString("\x01")
-		for _, g := range e.Target.ExcludedGroups {
-			classKey.WriteString(g + "\x00")
+		class, ok := classes[classKey]
+		if !ok {
+			class = index.addClass(edge, base)
+			classes[classKey] = class
 		}
 
-		b, ok := bases[baseKey]
-		if !ok {
-			ctx, ok := ctxIDs[ctxKey.String()]
-			if !ok {
-				ctx = len(ix.ctxs)
-				ctxIDs[ctxKey.String()] = ctx
-				info := ctxInfo{entries: e.Context}
-				for _, c := range e.Context {
-					info.readsFacility = info.readsFacility || c.Type == ContextFacility || c.Type == ContextFacilityGroup
-				}
-				ix.ctxs = append(ix.ctxs, info)
-			}
-			b = &edgeBase{ctx: ctx}
-			bases[baseKey] = b
-			switch ref := e.Target.FacilityRef; {
-			case e.Target.Type == TypeCustomer:
-			case ref == "":
-				ix.wild[e.Target.Type] = append(ix.wild[e.Target.Type], b)
-			default:
-				if j, ok := n.refs[ref]; ok {
-					ix.byRef[j] = append(ix.byRef[j], b)
-				}
-			}
-		}
-		c, ok := classes[classKey.String()]
-		if !ok {
-			c = &edgeClass{rep: Edge{Target: e.Target, Context: e.Context}, base: b}
-			classes[classKey.String()] = c
-			b.classes = append(b.classes, c)
-			if e.Target.Type != TypeCustomer {
-				for _, ref := range e.Target.ExcludedFacilities {
-					if j, ok := n.refs[ref]; ok {
-						ix.byFacility[j] = append(ix.byFacility[j], c)
-					}
-				}
-				for _, g := range e.Target.ExcludedGroups {
-					ix.byGroup[g] = append(ix.byGroup[g], c)
-				}
-			}
-		}
-
-		src, ok := n.refs[e.Source]
+		source, ok := n.refs[edge.Source]
 		if !ok {
 			continue
 		}
-		kind, ok := roles.kind(src)
+		kind, ok := roles.kind(source)
 		if !ok {
 			continue
 		}
-		for _, byKind := range []*[3]*classKind{&c.byKind, &b.byKind} {
-			g := byKind[kindIndex[kind]]
-			if g == nil {
-				g = &classKind{perSource: map[int]int{}}
-				byKind[kindIndex[kind]] = g
-			}
-			g.add(src, e.Transit)
+		for _, byKind := range []*[3]*classKind{&class.byKind, &base.byKind} {
+			addToKind(byKind, kind, source, edge.Transit)
 		}
 	}
 
-	for _, b := range bases {
-		b.whole = []*edgeClass{{byKind: b.byKind}}
+	for _, base := range bases {
+		base.whole = []*edgeClass{{byKind: base.byKind}}
 	}
-	finish := func(byKind [3]*classKind) {
-		for _, g := range byKind {
-			if g == nil {
-				continue
-			}
-			slices.Sort(g.members)
-			g.counts = make([]int, len(g.members))
-			for j, src := range g.members {
-				g.counts[j] = g.perSource[src]
-			}
-			g.perSource = nil
-			if len(g.members) > (size+63)/64 {
-				g.sources = NewBitset(size)
-				for _, src := range g.members {
-					g.sources.Set(src)
-				}
-			}
+	for _, base := range bases {
+		finishKinds(base.byKind, size)
+	}
+	for _, class := range classes {
+		finishKinds(class.byKind, size)
+	}
+	index.rank = n.labelRanks(size)
+	index.fixed = make([][]verdict, len(profiles))
+	for profileIndex, profile := range profiles {
+		index.fixed[profileIndex] = n.fixedVerdicts(index.ctxs, profile)
+	}
+	return index
+}
+
+// edgeKeys are the keys edge's context, base and class are known by: what
+// connections that share one have in common.
+func edgeKeys(edge *Edge) (contextKey, baseKey, classKey string) {
+	var entries strings.Builder
+	for _, entry := range edge.Context {
+		entries.WriteString(entry.Type + " " + entry.Operator + " " + strconv.Itoa(entry.Values) + "\x00")
+	}
+	baseKey = edge.Target.Type + "\x00" + edge.Target.FacilityRef + "\x00" + entries.String()
+	var class strings.Builder
+	class.WriteString(baseKey + "\x01")
+	for _, ref := range edge.Target.ExcludedFacilities {
+		class.WriteString(ref + "\x00")
+	}
+	class.WriteString("\x01")
+	for _, group := range edge.Target.ExcludedGroups {
+		class.WriteString(group + "\x00")
+	}
+	return entries.String(), baseKey, class.String()
+}
+
+// contextID is the index in ctxs of the context known by key, whose entries
+// are entries, added on first sight; contextIDs holds the ones seen.
+func (ix *classIndex) contextID(contextIDs map[string]int, key string, entries []ContextEntry) int {
+	contextIndex, ok := contextIDs[key]
+	if ok {
+		return contextIndex
+	}
+	contextIndex = len(ix.ctxs)
+	contextIDs[key] = contextIndex
+	info := ctxInfo{entries: entries}
+	for _, entry := range entries {
+		info.readsFacility = info.readsFacility || entry.Type == ContextFacility || entry.Type == ContextFacilityGroup
+	}
+	ix.ctxs = append(ix.ctxs, info)
+	return contextIndex
+}
+
+// addBase is a new base of edge's, with the context at contextIndex, indexed
+// by what it targets.
+func (ix *classIndex) addBase(edge *Edge, contextIndex int) *edgeBase {
+	base := &edgeBase{ctx: contextIndex}
+	switch ref := edge.Target.FacilityRef; {
+	case edge.Target.Type == TypeCustomer:
+	case ref == "":
+		ix.wild[edge.Target.Type] = append(ix.wild[edge.Target.Type], base)
+	default:
+		if j, ok := ix.n.refs[ref]; ok {
+			ix.byRef[j] = append(ix.byRef[j], base)
 		}
 	}
-	for _, b := range bases {
-		finish(b.byKind)
+	return base
+}
+
+// addClass is a new class of edge's in base, indexed by what it excludes.
+func (ix *classIndex) addClass(edge *Edge, base *edgeBase) *edgeClass {
+	class := &edgeClass{rep: Edge{Target: edge.Target, Context: edge.Context}, base: base}
+	base.classes = append(base.classes, class)
+	if edge.Target.Type == TypeCustomer {
+		return class
 	}
-	for _, c := range classes {
-		finish(c.byKind)
+	for _, ref := range edge.Target.ExcludedFacilities {
+		if j, ok := ix.n.refs[ref]; ok {
+			ix.byFacility[j] = append(ix.byFacility[j], class)
+		}
 	}
+	for _, group := range edge.Target.ExcludedGroups {
+		ix.byGroup[group] = append(ix.byGroup[group], class)
+	}
+	return class
+}
+
+// addToKind folds one connection from source, a facility of kind, into the
+// aggregate byKind holds for that kind.
+func addToKind(byKind *[3]*classKind, kind Kind, source int, transit *Transit) {
+	aggregate := byKind[kindIndex[kind]]
+	if aggregate == nil {
+		aggregate = &classKind{perSource: map[int]int{}}
+		byKind[kindIndex[kind]] = aggregate
+	}
+	aggregate.add(source, transit)
+}
+
+// finishKinds finishes each aggregate of byKind once every connection is in,
+// size being the network's facility count.
+func finishKinds(byKind [3]*classKind, size int) {
+	for _, aggregate := range byKind {
+		if aggregate != nil {
+			aggregate.finish(size)
+		}
+	}
+}
+
+// finish sorts the members, turns perSource into counts, and holds the
+// members as a set too when there are enough of them.
+func (g *classKind) finish(size int) {
+	slices.Sort(g.members)
+	g.counts = make([]int, len(g.members))
+	for j, member := range g.members {
+		g.counts[j] = g.perSource[member]
+	}
+	g.perSource = nil
+	if len(g.members) <= (size+63)/64 {
+		return
+	}
+	g.sources = NewBitset(size)
+	for _, member := range g.members {
+		g.sources.Set(member)
+	}
+}
+
+// labelRanks is classIndex.rank, for a network of size facilities.
+func (n *Network) labelRanks(size int) []int {
 	byLabel := make([]int, size)
 	for i := range byLabel {
 		byLabel[i] = i
 	}
-	slices.SortStableFunc(byLabel, func(a, b int) int { return strings.Compare(n.Facility(a).Label(), n.Facility(b).Label()) })
-	ix.rank = make([]int, size)
+	slices.SortStableFunc(byLabel, func(left, right int) int { return strings.Compare(n.Facility(left).Label(), n.Facility(right).Label()) })
+	rank := make([]int, size)
 	for j, i := range byLabel {
 		if j > 0 && n.Facility(i).Label() == n.Facility(byLabel[j-1]).Label() {
-			ix.rank[i] = ix.rank[byLabel[j-1]]
+			rank[i] = rank[byLabel[j-1]]
 		} else {
-			ix.rank[i] = j
+			rank[i] = j
 		}
 	}
-	ix.fixed = make([][]verdict, len(profiles))
-	for k, p := range profiles {
-		ix.fixed[k] = make([]verdict, len(ix.ctxs))
-		for c, info := range ix.ctxs {
-			if !info.readsFacility {
-				ix.fixed[k][c] = verdictOf(n.explainContext(info.entries, 0, p))
-			}
+	return rank
+}
+
+// fixedVerdicts is the verdict for profile of each of ctxs that does not read
+// a facility list, and the zero verdict for the ones that do.
+func (n *Network) fixedVerdicts(ctxs []ctxInfo, profile Profile) []verdict {
+	fixed := make([]verdict, len(ctxs))
+	for contextIndex, info := range ctxs {
+		if !info.readsFacility {
+			fixed[contextIndex] = verdictOf(n.explainContext(info.entries, 0, profile))
 		}
 	}
-	return ix
+	return fixed
 }
 
 // kindIndex is a kind's place in [bundleKinds], and in an edge class's byKind.
 var kindIndex = map[Kind]int{KindHub: 0, KindSupplier: 1, KindStore: 2}
 
-// own is how many of the members are connections from src.
-func (g *classKind) own(src int) int {
-	if j, ok := slices.BinarySearch(g.members, src); ok {
+// own is how many of the members are connections from source.
+func (g *classKind) own(source int) int {
+	if j, ok := slices.BinarySearch(g.members, source); ok {
 		return g.counts[j]
 	}
 	return 0
 }
 
-// add folds one connection from src into the aggregate.
-func (g *classKind) add(src int, t *Transit) {
+// add folds one connection from source into the aggregate.
+func (g *classKind) add(source int, transit *Transit) {
 	g.count++
-	if g.perSource[src] == 0 {
-		g.members = append(g.members, src)
+	if g.perSource[source] == 0 {
+		g.members = append(g.members, source)
 	}
-	g.perSource[src]++
-	if t != nil {
-		g.minTransit.add(t.Min, src, lower)
-		g.maxTransit.add(t.Max, src, higher)
+	g.perSource[source]++
+	if transit != nil {
+		g.minTransit.add(transit.Min, source, lower)
+		g.maxTransit.add(transit.Max, source, higher)
 	}
 }
 
@@ -250,29 +305,29 @@ type bundleAcc struct {
 	shared bool
 }
 
-// merge folds the connections of g into the bundle, leaving out the ones the
-// facility at i sources itself, which ReachTo skips too.
-func (a *bundleAcc) merge(g *classKind, i, size int) {
-	a.bundle.Count += g.count - g.own(i)
+// merge folds the connections of aggregate into the bundle, leaving out the
+// ones the facility at i sources itself, which ReachTo skips too.
+func (a *bundleAcc) merge(aggregate *classKind, i, size int) {
+	a.bundle.Count += aggregate.count - aggregate.own(i)
 	switch {
-	case g.sources != nil && a.sources == nil:
-		a.sources, a.shared = g.sources, true
-	case g.sources != nil:
+	case aggregate.sources != nil && a.sources == nil:
+		a.sources, a.shared = aggregate.sources, true
+	case aggregate.sources != nil:
 		a.own(size)
-		a.sources.Or(g.sources)
+		a.sources.Or(aggregate.sources)
 	default:
 		a.own(size)
-		for _, src := range g.members {
-			a.sources.Set(src)
+		for _, member := range aggregate.members {
+			a.sources.Set(member)
 		}
 	}
-	if lo, ok := g.minTransit.without(i); ok {
-		hi, _ := g.maxTransit.without(i)
+	if shortest, ok := aggregate.minTransit.without(i); ok {
+		longest, _ := aggregate.maxTransit.without(i)
 		if a.bundle.Transit == nil {
-			a.bundle.Transit = &Transit{Min: lo, Max: hi}
+			a.bundle.Transit = &Transit{Min: shortest, Max: longest}
 		} else {
-			a.bundle.Transit.Min = min(a.bundle.Transit.Min, lo)
-			a.bundle.Transit.Max = max(a.bundle.Transit.Max, hi)
+			a.bundle.Transit.Min = min(a.bundle.Transit.Min, shortest)
+			a.bundle.Transit.Max = max(a.bundle.Transit.Max, longest)
 		}
 	}
 }
@@ -321,47 +376,47 @@ type bundleResult struct {
 
 // forFacility is the bundles of the facility at i.
 func (ix *classIndex) forFacility(i int) *facilityBundles {
-	n := ix.n
-	fb := &facilityBundles{ix: ix, i: i, ids: map[verdict]int{}, done: map[string]bundleResult{}}
-	fb.bases = slices.Concat(ix.wild[n.Facility(i).Type], ix.byRef[i])
+	network := ix.n
+	bundles := &facilityBundles{ix: ix, i: i, ids: map[verdict]int{}, done: map[string]bundleResult{}}
+	bundles.bases = slices.Concat(ix.wild[network.Facility(i).Type], ix.byRef[i])
 
-	exclude := func(cs []*edgeClass) {
-		if fb.excluded == nil {
-			fb.excluded, fb.touched = map[*edgeClass]bool{}, map[*edgeBase]bool{}
+	exclude := func(classes []*edgeClass) {
+		if bundles.excluded == nil {
+			bundles.excluded, bundles.touched = map[*edgeClass]bool{}, map[*edgeBase]bool{}
 		}
-		for _, c := range cs {
-			fb.excluded[c] = true
-			fb.touched[c.base] = true
+		for _, class := range classes {
+			bundles.excluded[class] = true
+			bundles.touched[class.base] = true
 		}
 	}
 	exclude(ix.byFacility[i])
-	for g, cs := range ix.byGroup {
-		if n.groups[g].Has(i) {
-			exclude(cs)
+	for group, classes := range ix.byGroup {
+		if network.groups[group].Has(i) {
+			exclude(classes)
 		}
 	}
-	return fb
+	return bundles
 }
 
-// classesOf is the classes a facility walks for b: the base as one, with the
+// classesOf is the classes a facility walks for base: the base as one, with the
 // aggregate of them all, unless one of them excludes the facility.
-func classesOf(b *edgeBase, touched bool) []*edgeClass {
+func classesOf(base *edgeBase, touched bool) []*edgeClass {
 	if touched {
-		return b.classes
+		return base.classes
 	}
-	return b.whole
+	return base.whole
 }
 
-// bundlesTo is ReachTo for the facility and the k-th profile, counted into
-// bundles, in ReachTo's order: what applies first, hubs before suppliers before
-// stores, then the largest bundle.
+// bundlesTo is ReachTo for the facility and the profile at profileIndex,
+// counted into bundles, in ReachTo's order: what applies first, hubs before
+// suppliers before stores, then the largest bundle.
 //
 // It merges each matching class's aggregate instead of walking its members, and
 // the aggregate of a whole base where no class of it excludes the facility, so
 // the work is the network's distinct contexts, not its connections: a report
 // explains hundreds of facilities for several kinds of order.
-func (fb *facilityBundles) bundlesTo(k int) []Bundle {
-	bundles, _ := fb.bundleSources(k)
+func (fb *facilityBundles) bundlesTo(profileIndex int) []Bundle {
+	bundles, _ := fb.bundleSources(profileIndex)
 	return bundles
 }
 
@@ -369,31 +424,16 @@ func (fb *facilityBundles) bundlesTo(k int) []Bundle {
 // every source of bundles[j], which Bundle.Sources names only the first of. The
 // sets and the slices are shared with other kinds of order that have the same
 // bundles, which a caller must not change.
-func (fb *facilityBundles) bundleSources(k int) (bundles []Bundle, sources []Bitset) {
-	ix, i := fb.ix, fb.i
-	n := ix.n
+func (fb *facilityBundles) bundleSources(profileIndex int) (bundles []Bundle, sources []Bitset) {
+	network := fb.ix.n
 
 	// What each base does for this kind of order, which is all that tells it
 	// from another's.
 	verdicts := make([]verdict, len(fb.bases))
 	var key []byte
 	var readsFacility map[int]verdict
-	for j, b := range fb.bases {
-		info := ix.ctxs[b.ctx]
-		switch {
-		case !info.readsFacility:
-			verdicts[j] = ix.fixed[k][b.ctx]
-		default:
-			v, ok := readsFacility[b.ctx]
-			if !ok {
-				if readsFacility == nil {
-					readsFacility = map[int]verdict{}
-				}
-				v = verdictOf(n.explainContext(info.entries, i, ix.profiles[k]))
-				readsFacility[b.ctx] = v
-			}
-			verdicts[j] = v
-		}
+	for j, base := range fb.bases {
+		verdicts[j], readsFacility = fb.baseVerdict(base, profileIndex, readsFacility)
 		id, ok := fb.ids[verdicts[j]]
 		if !ok {
 			id = len(fb.ids)
@@ -405,74 +445,126 @@ func (fb *facilityBundles) bundleSources(k int) (bundles []Bundle, sources []Bit
 		return got.bundles, got.sources
 	}
 
-	type bundleKey struct {
-		kind Kind
-		verdict
-	}
 	byKey := map[bundleKey]*bundleAcc{}
-	var out []*bundleAcc
+	// Room for the usual few bundles, on the stack: acc reaches mergeKinds as a
+	// func value and cannot be inlined there, so an append that starts from nil
+	// would put the first backing array on the heap on every call.
+	out := make([]*bundleAcc, 0, 4)
 	// acc is the bundle for a kind of source and a verdict, started on first use.
-	acc := func(kind int, v verdict) *bundleAcc {
-		bk := bundleKey{bundleKinds[kind], v}
-		a, ok := byKey[bk]
+	acc := func(kind int, outcome verdict) *bundleAcc {
+		accKey := bundleKey{bundleKinds[kind], outcome}
+		accumulator, ok := byKey[accKey]
 		if !ok {
-			a = &bundleAcc{bundle: Bundle{Kind: bk.kind, Result: v.result, Reason: v.reason}}
-			byKey[bk] = a
-			out = append(out, a)
+			accumulator = &bundleAcc{bundle: Bundle{Kind: accKey.kind, Result: outcome.result, Reason: outcome.reason}}
+			byKey[accKey] = accumulator
+			out = append(out, accumulator)
 		}
-		return a
+		return accumulator
 	}
-	size := len(n.snap.Facilities)
-	for j, b := range fb.bases {
-		// A class's connections do the base's verdict, unless it excludes the
-		// facility: so the bundle of each kind is looked up once per base.
-		var base [3]*bundleAcc
-		for _, c := range classesOf(b, fb.touched[b]) {
-			v := verdicts[j]
-			if fb.excluded[c] {
-				v = verdictOf(n.Explain(&c.rep, i, ix.profiles[k]))
-			}
-			for kind, g := range c.byKind {
-				if g == nil || g.count-g.own(i) == 0 {
-					continue
-				}
-				a := base[kind]
-				if v != verdicts[j] || a == nil {
-					a = acc(kind, v)
-					if v == verdicts[j] {
-						base[kind] = a
-					}
-				}
-				a.merge(g, i, size)
-			}
-		}
+	size := len(network.snap.Facilities)
+	for j, base := range fb.bases {
+		fb.mergeBase(acc, base, verdicts[j], profileIndex, size)
 	}
 
-	slices.SortFunc(out, func(a, b *bundleAcc) int {
-		return cmp.Or(cmp.Compare(bundleResultRank[a.bundle.Result], bundleResultRank[b.bundle.Result]),
-			cmp.Compare(bundleKindRank[a.bundle.Kind], bundleKindRank[b.bundle.Kind]),
-			cmp.Compare(b.bundle.Count, a.bundle.Count), strings.Compare(a.bundle.Reason, b.bundle.Reason))
+	slices.SortFunc(out, func(left, right *bundleAcc) int {
+		return cmp.Or(cmp.Compare(bundleResultRank[left.bundle.Result], bundleResultRank[right.bundle.Result]),
+			cmp.Compare(bundleKindRank[left.bundle.Kind], bundleKindRank[right.bundle.Kind]),
+			cmp.Compare(right.bundle.Count, left.bundle.Count), strings.Compare(left.bundle.Reason, right.bundle.Reason))
 	})
 	bundles = make([]Bundle, len(out))
 	sources = make([]Bitset, len(out))
-	for j, a := range out {
-		// The facility sources none of its own connections into itself.
-		if a.sources.Has(i) {
-			if a.shared {
-				a.sources = a.sources.Clone()
-			}
-			a.sources[i/64] &^= 1 << (uint(i) % 64)
-		}
-		b := a.bundle
-		b.SourceCount = a.sources.Count()
-		b.Sources = make([]string, 0, min(b.SourceCount, MaxBundleSources))
-		for _, src := range a.sources.First(MaxBundleSources) {
-			b.Sources = append(b.Sources, n.Facility(src).Label())
-		}
-		slices.Sort(b.Sources)
-		bundles[j] = b
-		sources[j] = a.sources
+	for j, accumulator := range out {
+		bundles[j], sources[j] = network.finishBundle(accumulator, fb.i)
 	}
 	fb.done[string(key)] = bundleResult{bundles, sources}
 	return bundles, sources
+}
+
+// baseVerdict is what base does for the facility and the profile at
+// profileIndex. A context that reads a facility list is explained for the
+// facility once: memo holds the verdicts of those met so far, and is returned,
+// made on first use.
+func (fb *facilityBundles) baseVerdict(base *edgeBase, profileIndex int, memo map[int]verdict) (verdict, map[int]verdict) {
+	info := fb.ix.ctxs[base.ctx]
+	if !info.readsFacility {
+		return fb.ix.fixed[profileIndex][base.ctx], memo
+	}
+	if found, ok := memo[base.ctx]; ok {
+		return found, memo
+	}
+	if memo == nil {
+		memo = map[int]verdict{}
+	}
+	found := verdictOf(fb.ix.n.explainContext(info.entries, fb.i, fb.ix.profiles[profileIndex]))
+	memo[base.ctx] = found
+	return found, memo
+}
+
+// mergeBase merges base's classes into the bundles acc starts, baseOutcome
+// being what base does for the profile at profileIndex.
+func (fb *facilityBundles) mergeBase(acc func(int, verdict) *bundleAcc, base *edgeBase, baseOutcome verdict, profileIndex, size int) {
+	// A class's connections do the base's verdict, unless it excludes the
+	// facility: so the bundle of each kind is looked up once per base.
+	var baseBundles [3]*bundleAcc
+	for _, class := range classesOf(base, fb.touched[base]) {
+		outcome := baseOutcome
+		if fb.excluded[class] {
+			outcome = verdictOf(fb.ix.n.Explain(&class.rep, fb.i, fb.ix.profiles[profileIndex]))
+		}
+		mergeKinds(acc, &baseBundles, class.byKind, outcome, baseOutcome, fb.i, size)
+	}
+}
+
+// bundleKey is what tells one bundle from another.
+type bundleKey struct {
+	kind Kind
+	verdict
+}
+
+// mergeKinds merges a class's aggregates, by kind, into the bundles of
+// outcome, leaving out the connections the facility at i sources itself.
+// baseBundles holds the bundles of baseOutcome already looked up for the
+// base, and acc starts the others.
+func mergeKinds(acc func(int, verdict) *bundleAcc, baseBundles *[3]*bundleAcc, byKind [3]*classKind, outcome, baseOutcome verdict, i, size int) {
+	for kind, aggregate := range byKind {
+		if aggregate == nil || aggregate.count-aggregate.own(i) == 0 {
+			continue
+		}
+		forKind(acc, baseBundles, kind, outcome, baseOutcome).merge(aggregate, i, size)
+	}
+}
+
+// forKind is the bundle of outcome for kind, kept in baseBundles when outcome
+// is the base's own.
+func forKind(acc func(int, verdict) *bundleAcc, baseBundles *[3]*bundleAcc, kind int, outcome, baseOutcome verdict) *bundleAcc {
+	switch accumulator := baseBundles[kind]; {
+	case outcome != baseOutcome:
+		return acc(kind, outcome)
+	case accumulator == nil:
+		accumulator = acc(kind, outcome)
+		baseBundles[kind] = accumulator
+		return accumulator
+	default:
+		return accumulator
+	}
+}
+
+// finishBundle is the bundle accumulator counted, and its full set of
+// sources, which no longer holds the facility at i.
+func (n *Network) finishBundle(accumulator *bundleAcc, i int) (Bundle, Bitset) {
+	// The facility sources none of its own connections into itself.
+	if accumulator.sources.Has(i) {
+		if accumulator.shared {
+			accumulator.sources = accumulator.sources.Clone()
+		}
+		accumulator.sources[i/64] &^= 1 << (uint(i) % 64)
+	}
+	bundle := accumulator.bundle
+	bundle.SourceCount = accumulator.sources.Count()
+	bundle.Sources = make([]string, 0, min(bundle.SourceCount, MaxBundleSources))
+	for _, source := range accumulator.sources.First(MaxBundleSources) {
+		bundle.Sources = append(bundle.Sources, n.Facility(source).Label())
+	}
+	slices.Sort(bundle.Sources)
+	return bundle, accumulator.sources
 }

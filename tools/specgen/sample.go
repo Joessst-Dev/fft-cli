@@ -81,14 +81,14 @@ func (s *synthesizer) response(responses *openapi3.Responses) (string, error) {
 		return "", nil
 	}
 
-	m := responses.Map()
+	byStatus := responses.Map()
 
 	// sortedKeys orders the status codes as strings, which puts the 2xx band in
 	// numeric order (they are all three digits), so the first 2xx is the lowest.
 	var chosen *openapi3.ResponseRef
-	for _, code := range sortedKeys(m) {
+	for _, code := range sortedKeys(byStatus) {
 		if len(code) == 3 && code[0] == '2' {
-			chosen = m[code]
+			chosen = byStatus[code]
 			break
 		}
 	}
@@ -144,19 +144,8 @@ func (s *synthesizer) value(ref *openapi3.SchemaRef, seen []string, depth int) a
 	// The spec's own answer always wins, at any depth: it is a real value written by
 	// someone who knows the API, and nothing synthesized can beat it — as long as it
 	// is of the type the schema declares. Several are not (see coerce).
-	for _, candidate := range []any{schema.Example, schema.Default} {
-		if v, ok := literal(candidate); ok {
-			if v, ok := coerce(v, schema); ok {
-				return v
-			}
-		}
-	}
-	if len(schema.Enum) > 0 {
-		if v, ok := literal(schema.Enum[0]); ok {
-			if v, ok := coerce(v, schema); ok {
-				return v
-			}
-		}
+	if written, ok := specValue(schema); ok {
+		return written
 	}
 
 	if branch, discriminant := chooseBranch(schema); branch != nil {
@@ -168,8 +157,8 @@ func (s *synthesizer) value(ref *openapi3.SchemaRef, seen []string, depth int) a
 		// A oneOf is matched by its discriminator, so a body that omits it is
 		// unroutable however well-formed the rest of it is. The mapping key is what the
 		// property has to hold — set it, whatever the branch's own schema said.
-		if obj, ok := out.(map[string]any); ok && discriminant.property != "" {
-			obj[discriminant.property] = discriminant.value
+		if fields, ok := out.(map[string]any); ok && discriminant.property != "" {
+			fields[discriminant.property] = discriminant.value
 		}
 		return out
 	}
@@ -194,6 +183,29 @@ func (s *synthesizer) value(ref *openapi3.SchemaRef, seen []string, depth int) a
 	default:
 		return placeholder(schema)
 	}
+}
+
+// specValue is the spec's own value for schema: its example, then its default,
+// then its first enum value, whichever is the first of the declared type.
+func specValue(schema *openapi3.Schema) (any, bool) {
+	for _, candidate := range []any{schema.Example, schema.Default} {
+		if typed, ok := typedLiteral(candidate, schema); ok {
+			return typed, true
+		}
+	}
+	if len(schema.Enum) > 0 {
+		return typedLiteral(schema.Enum[0], schema)
+	}
+	return nil, false
+}
+
+// typedLiteral is candidate as a JSON value of the type schema declares.
+func typedLiteral(candidate any, schema *openapi3.Schema) (any, bool) {
+	written, ok := literal(candidate)
+	if !ok {
+		return nil, false
+	}
+	return coerce(written, schema)
 }
 
 // object builds the sample for an object: every required property, plus the optional
@@ -238,11 +250,11 @@ func flatten(schema *openapi3.Schema, seen []string, depth int) (map[string]*ope
 		}
 		// An allOf branch that leads back to a schema already on this path would
 		// otherwise merge itself into itself.
+		if ref.Ref != "" && slices.Contains(seen, ref.Ref) {
+			continue
+		}
 		branchSeen := seen
 		if ref.Ref != "" {
-			if slices.Contains(seen, ref.Ref) {
-				continue
-			}
 			branchSeen = push(seen, ref.Ref)
 		}
 
@@ -283,18 +295,18 @@ func chooseBranch(schema *openapi3.Schema) (*openapi3.SchemaRef, discriminant) {
 		return nil, discriminant{}
 	}
 
-	d := schema.Discriminator
-	if d == nil || len(d.Mapping) == 0 {
+	declared := schema.Discriminator
+	if declared == nil || len(declared.Mapping) == 0 {
 		return arms[0], discriminant{}
 	}
 
 	// Sorted, because Go randomises map order and CI fails the build on a diff.
-	key := sortedKeys(d.Mapping)[0]
-	chosen := discriminant{property: d.PropertyName, value: key}
+	key := sortedKeys(declared.Mapping)[0]
+	chosen := discriminant{property: declared.PropertyName, value: key}
 
 	// A MappingRef is a SchemaRef that serialises as a bare string; the loader has
 	// resolved it, so it can be matched against the arms by $ref.
-	mapped := openapi3.SchemaRef(d.Mapping[key])
+	mapped := openapi3.SchemaRef(declared.Mapping[key])
 
 	for _, arm := range arms {
 		if arm != nil && arm.Ref == mapped.Ref {
@@ -316,11 +328,9 @@ func chooseBranch(schema *openapi3.Schema) (*openapi3.SchemaRef, discriminant) {
 // kind is the schema's effective type. A schema with properties but no declared
 // type is an object — the spec has several.
 func kind(schema *openapi3.Schema) string {
-	if schema.Type != nil {
-		for _, t := range []string{"object", "array", "string", "integer", "number", "boolean"} {
-			if schema.Type.Is(t) {
-				return t
-			}
+	for _, typeName := range []string{"object", "array", "string", "integer", "number", "boolean"} {
+		if schema.Type != nil && schema.Type.Is(typeName) {
+			return typeName
 		}
 	}
 
@@ -354,65 +364,81 @@ func hasValue(ref *openapi3.SchemaRef) bool {
 //
 // ok is false when the value cannot be made into the declared type. The caller then
 // falls through to the next candidate, and in the end to a typed placeholder.
-func coerce(v any, schema *openapi3.Schema) (any, bool) {
+func coerce(value any, schema *openapi3.Schema) (any, bool) {
 	switch kind(schema) {
 	case "integer":
-		switch n := v.(type) {
-		case json.Number:
-			if i, err := n.Int64(); err == nil {
-				return i, true
-			}
-		case string:
-			if i, err := strconv.ParseInt(strings.TrimSpace(n), 10, 64); err == nil {
-				return i, true
-			}
-		}
-		return nil, false
+		return coerceInteger(value)
 
 	case "number":
-		switch n := v.(type) {
-		case json.Number:
-			return n, true
-		case string:
-			if f, err := strconv.ParseFloat(strings.TrimSpace(n), 64); err == nil {
-				return f, true
-			}
-		}
-		return nil, false
+		return coerceNumber(value)
 
 	case "boolean":
-		switch b := v.(type) {
-		case bool:
-			return b, true
-		case string:
-			if parsed, err := strconv.ParseBool(strings.TrimSpace(b)); err == nil {
-				return parsed, true
-			}
-		}
-		return nil, false
+		return coerceBoolean(value)
 
 	case "string":
-		switch s := v.(type) {
-		case string:
-			return s, true
-		case json.Number:
-			// A number where a string was declared: the spec meant the digits.
-			return s.String(), true
-		}
-		return nil, false
+		return coerceString(value)
 
 	case "array":
-		_, ok := v.([]any)
-		return v, ok
+		_, ok := value.([]any)
+		return value, ok
 
 	case "object":
-		_, ok := v.(map[string]any)
-		return v, ok
+		_, ok := value.(map[string]any)
+		return value, ok
 
 	default:
 		// A schema with no declared type accepts whatever the spec wrote in it.
-		return v, true
+		return value, true
 	}
+}
+
+func coerceInteger(value any) (any, bool) {
+	switch typed := value.(type) {
+	case json.Number:
+		if integer, err := typed.Int64(); err == nil {
+			return integer, true
+		}
+	case string:
+		if integer, err := strconv.ParseInt(strings.TrimSpace(typed), 10, 64); err == nil {
+			return integer, true
+		}
+	}
+	return nil, false
+}
+
+func coerceNumber(value any) (any, bool) {
+	switch typed := value.(type) {
+	case json.Number:
+		return typed, true
+	case string:
+		if parsed, err := strconv.ParseFloat(strings.TrimSpace(typed), 64); err == nil {
+			return parsed, true
+		}
+	}
+	return nil, false
+}
+
+func coerceBoolean(value any) (any, bool) {
+	switch typed := value.(type) {
+	case bool:
+		return typed, true
+	case string:
+		if parsed, err := strconv.ParseBool(strings.TrimSpace(typed)); err == nil {
+			return parsed, true
+		}
+	}
+	return nil, false
+}
+
+func coerceString(value any) (any, bool) {
+	switch typed := value.(type) {
+	case string:
+		return typed, true
+	case json.Number:
+		// A number where a string was declared: the spec meant the digits.
+		return typed.String(), true
+	}
+	return nil, false
 }
 
 // placeholder is the value for a scalar the spec said nothing concrete about. The
@@ -452,12 +478,12 @@ func placeholder(schema *openapi3.Schema) any {
 // literal reduces a value the spec wrote in YAML to one that survives a JSON round
 // trip. ok is false when it does not — a value fft cannot render is one it must
 // build a placeholder for instead.
-func literal(v any) (any, bool) {
-	if v == nil {
+func literal(value any) (any, bool) {
+	if value == nil {
 		return nil, false
 	}
 
-	encoded, err := json.Marshal(v)
+	encoded, err := json.Marshal(value)
 	if err != nil {
 		return nil, false
 	}

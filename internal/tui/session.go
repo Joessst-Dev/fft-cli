@@ -25,11 +25,11 @@ type runnerClosedMsg struct{}
 // each time one arrives, so exactly one of these is ever waiting.
 func waitForEvent(events <-chan RunEvent) tea.Cmd {
 	return func() tea.Msg {
-		ev, ok := <-events
+		event, ok := <-events
 		if !ok {
 			return runnerClosedMsg{}
 		}
-		return runEventMsg(ev)
+		return runEventMsg(event)
 	}
 }
 
@@ -167,7 +167,7 @@ type sentRequest struct {
 	from string
 }
 
-func newSession(opts Options, st styles) *session {
+func newSession(opts Options, theme styles) *session {
 	now := opts.Now
 	if now == nil {
 		now = time.Now
@@ -187,7 +187,7 @@ func newSession(opts Options, st styles) *session {
 	return &session{
 		runner:        opts.Runner,
 		now:           now,
-		st:            st,
+		st:            theme,
 		execProcess:   execProcess,
 		getenv:        getenv,
 		environ:       environ,
@@ -238,8 +238,8 @@ func (s *session) named() string {
 	if s.usingEmulator() {
 		return "the emulator"
 	}
-	if p := s.currentProject(); p != "" {
-		return p
+	if project := s.currentProject(); project != "" {
+		return project
 	}
 	return "the active project"
 }
@@ -307,9 +307,9 @@ func (s *session) forgetCurrent() {
 	s.grants = nil
 }
 
-// lacking is the permissions op wants that the user appears to hold none of on the
+// lacking is the permissions operation wants that the user appears to hold none of on the
 // current project, nil when they hold one or when nobody can tell. See [grants].
-func (s *session) lacking(op Operation) []string {
+func (s *session) lacking(operation Operation) []string {
 	if s.usingEmulator() {
 		// The emulator authenticates nobody, so there are no roles to lack: greying an
 		// operation here would be a guess dressed up as the tenant's answer.
@@ -318,17 +318,17 @@ func (s *session) lacking(op Operation) []string {
 	if s.grants == nil || s.grants.project != s.currentProject() {
 		return nil
 	}
-	return s.grants.lacking(op)
+	return s.grants.lacking(operation)
 }
 
-// lackingNotes is what a question about sending op to project adds when the user
+// lackingNotes is what a question about sending operation to project adds when the user
 // appears to lack its permission there: nothing, or the one note. project is ""
 // for the current one; the roles of any other are not known.
-func (s *session) lackingNotes(op Operation, project string) []string {
+func (s *session) lackingNotes(operation Operation, project string) []string {
 	if project != "" && project != s.currentProject() {
 		return nil
 	}
-	if note := lackingNote(s.lacking(op)); note != "" {
+	if note := lackingNote(s.lacking(operation)); note != "" {
 		return []string{note}
 	}
 	return nil
@@ -353,31 +353,31 @@ func (s *session) displayFor(args []string, project string) shellCommand {
 	return commandLine(append(slices.Clone(args), "--project", project))
 }
 
-// watch has f called with every chunk of run id's output, until the run ends. It
+// watch has observe called with every chunk of run id's output, until the run ends. It
 // is only ever called for an [Invocation] that asked to Stream.
-func (s *session) watch(id RunID, f func(*Chunk) tea.Cmd) {
+func (s *session) watch(id RunID, observe func(*Chunk) tea.Cmd) {
 	if id == 0 {
 		return
 	}
-	s.streams[id] = f
+	s.streams[id] = observe
 }
 
-// start runs a, and calls done with its result once it has finished.
-func (s *session) start(a action, done func(Result) tea.Cmd) tea.Cmd {
-	_, cmd := s.launch(a, done)
+// start runs act, and calls done with its result once it has finished.
+func (s *session) start(act action, done func(Result) tea.Cmd) tea.Cmd {
+	_, cmd := s.launch(act, done)
 	return cmd
 }
 
 // launch is start, and says which run it started: 0 when the runner refused it,
 // in which case done has already been called.
-func (s *session) launch(a action, done func(Result) tea.Cmd) (RunID, tea.Cmd) {
-	id, err := s.runner.Start(a.inv)
+func (s *session) launch(act action, done func(Result) tea.Cmd) (RunID, tea.Cmd) {
+	id, err := s.runner.Start(act.inv)
 	if err != nil {
 		// Nothing ran. The caller hears about it the way it hears about any other
 		// failure, so that no screen needs a second error path.
 		return 0, done(errorResult(err))
 	}
-	s.runs.add(id, a.display, s.now())
+	s.runs.add(id, act.display, s.now())
 	s.done[id] = done
 	// A request is kept only as long as its run is.
 	maps.DeleteFunc(s.requests, func(kept RunID, _ *sentRequest) bool {
@@ -398,33 +398,33 @@ func (s *session) cleanup() {
 
 // handle applies a runner event, and returns whatever the finished run's caller
 // wants to happen next.
-func (s *session) handle(ev RunEvent) tea.Cmd {
-	s.runs.update(ev)
-	if ev.Chunk != nil {
+func (s *session) handle(event RunEvent) tea.Cmd {
+	s.runs.update(event)
+	if event.Chunk != nil {
 		// Output, not a change of state: it goes to whoever asked to watch this run,
 		// and nothing else about the run has happened.
-		if watch := s.streams[ev.ID]; watch != nil {
-			return watch(ev.Chunk)
+		if watch := s.streams[event.ID]; watch != nil {
+			return watch(event.Chunk)
 		}
 		return nil
 	}
-	if ev.Question != nil {
-		s.ask(ev)
+	if event.Question != nil {
+		s.ask(event)
 	}
-	if ev.State != RunDone {
+	if event.State != RunDone {
 		return nil
 	}
-	delete(s.streams, ev.ID)
+	delete(s.streams, event.ID)
 	// A run that has ended is asking nothing any more: it was cancelled, or timed
 	// out, while its question waited.
-	s.questions = slices.DeleteFunc(s.questions, func(q *question) bool { return q.run == ev.ID })
-	defer delete(s.declined, ev.ID)
-	done, ok := s.done[ev.ID]
+	s.questions = slices.DeleteFunc(s.questions, func(pending *question) bool { return pending.run == event.ID })
+	defer delete(s.declined, event.ID)
+	done, ok := s.done[event.ID]
 	if !ok {
 		return nil
 	}
-	delete(s.done, ev.ID)
-	return done(ev.Result)
+	delete(s.done, event.ID)
+	return done(event.Result)
 }
 
 // wasDeclined reports whether the user answered no to a question run id asked.
@@ -443,24 +443,24 @@ type question struct {
 	yes bool
 }
 
-// ask queues the question ev carries.
-func (s *session) ask(ev RunEvent) {
-	e, known := s.runs.byID[ev.ID]
+// ask queues the question event carries.
+func (s *session) ask(event RunEvent) {
+	entry, known := s.runs.byID[event.ID]
 	if !known {
 		// Not a run this UI started, so there is nobody to show it to who knows
 		// what it is about; and silence would leave the run waiting for ever.
-		s.runner.Answer(ev.ID, ev.Question.ID, false)
+		s.runner.Answer(event.ID, event.Question.ID, false)
 		return
 	}
-	q := &question{run: ev.ID, id: ev.Question.ID}
+	pending := &question{run: event.ID, id: event.Question.ID}
 	yes := func() tea.Cmd {
-		q.yes = true
+		pending.yes = true
 		return nil
 	}
 
-	detail := fmt.Sprintf("Command #%d is waiting for your answer", ev.ID)
-	if ev.Invocation.Project != "" {
-		detail += ", on project " + ev.Invocation.Project
+	detail := fmt.Sprintf("Command #%d is waiting for your answer", event.ID)
+	if event.Invocation.Project != "" {
+		detail += ", on project " + event.Invocation.Project
 	}
 	detail += "."
 
@@ -468,31 +468,31 @@ func (s *session) ask(ev RunEvent) {
 	// body it acts with is shown under it, because the question may not say.
 	var preview *bodyPreview
 	var notes []string
-	if sent := s.requests[ev.ID]; sent != nil {
+	if sent := s.requests[event.ID]; sent != nil {
 		preview = previewOf(sent.inv.Stdin, sent.from)
 		notes = s.lackingNotes(sent.op, sent.project)
 	}
 
-	var d dialog
-	if word := ev.Question.Confirm; word != "" {
-		typed := newTypeNameDialog(s.st, ev.Question.Text, detail+" It cannot be undone.", word, e.display, yes)
+	var asked dialog
+	if word := event.Question.Confirm; word != "" {
+		typed := newTypeNameDialog(s.st, event.Question.Text, detail+" It cannot be undone.", word, entry.display, yes)
 		typed.what = "word"
 		typed.preview = preview
 		typed.notes = notes
-		d = typed
+		asked = typed
 	} else {
-		d = &confirmDialog{
-			question: ev.Question.Text,
+		asked = &confirmDialog{
+			question: event.Question.Text,
 			notes:    notes,
 			detail:   detail,
-			command:  e.display,
+			command:  entry.display,
 			onYes:    yes,
 			preview:  preview,
 		}
 	}
 	// Armed only once it is in front of the user, which may be well after it came.
-	q.dialog = armed(d, s.now, false)
-	s.questions = append(s.questions, q)
+	pending.dialog = armed(asked, s.now, false)
+	s.questions = append(s.questions, pending)
 }
 
 // asking is the question the UI asks now, nil when no command is waiting.
@@ -503,25 +503,25 @@ func (s *session) asking() *question {
 	return s.questions[0]
 }
 
-// answerWith hands msg to the question being asked, and sends the answer once it
+// answerWith hands message to the question being asked, and sends the answer once it
 // has one.
-func (s *session) answerWith(msg tea.Msg) tea.Cmd {
-	q := s.asking()
-	if q == nil {
+func (s *session) answerWith(message tea.Msg) tea.Cmd {
+	pending := s.asking()
+	if pending == nil {
 		return nil
 	}
-	finished, cmd := q.dialog.update(msg)
+	finished, cmd := pending.dialog.update(message)
 	if !finished {
 		return cmd
 	}
 	s.questions = s.questions[1:]
-	if e, ok := s.runs.byID[q.run]; ok {
-		e.asking = false
+	if entry, ok := s.runs.byID[pending.run]; ok {
+		entry.asking = false
 	}
-	if !q.yes {
-		s.declined[q.run] = true
+	if !pending.yes {
+		s.declined[pending.run] = true
 	}
-	s.runner.Answer(q.run, q.id, q.yes)
+	s.runner.Answer(pending.run, pending.id, pending.yes)
 	return cmd
 }
 
@@ -539,28 +539,28 @@ func errorResult(err error) Result {
 
 // view renders the failure: what was being done, the exit code and what it means,
 // and the tail of what the command said about it.
-func (f failure) view(st styles, width int) string {
-	var b strings.Builder
-	b.WriteString(st.errorText.Render(fmt.Sprintf("%s failed: exit %d (%s)",
+func (f failure) view(theme styles, width int) string {
+	var builder strings.Builder
+	builder.WriteString(theme.errorText.Render(fmt.Sprintf("%s failed: exit %d (%s)",
 		output.SanitizeCell(f.what), f.result.ExitCode, exitcode.Meaning(f.result.ExitCode))))
 	for _, line := range stderrTail(f.result.Stderr, 6) {
-		b.WriteString("\n  ")
-		b.WriteString(clip(line, width-2))
+		builder.WriteString("\n  ")
+		builder.WriteString(clip(line, width-2))
 	}
-	return b.String()
+	return builder.String()
 }
 
-// stderrTail is the last n non-empty lines of a command's stderr, stripped of
+// stderrTail is the last count non-empty lines of a command's stderr, stripped of
 // anything a terminal would act on: the text is the API's as much as fft's.
-func stderrTail(stderr []byte, n int) []string {
-	lines := make([]string, 0, n)
+func stderrTail(stderr []byte, count int) []string {
+	lines := make([]string, 0, count)
 	for line := range strings.SplitSeq(output.Sanitize(string(stderr)), "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			lines = append(lines, line)
 		}
 	}
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
+	if len(lines) > count {
+		lines = lines[len(lines)-count:]
 	}
 	return lines
 }
@@ -612,13 +612,13 @@ func (a *authStatus) tokenSummary(now time.Time) string {
 
 // remaining renders a token's remaining life to the minute, which is all a status
 // bar needs.
-func remaining(d time.Duration) string {
+func remaining(duration time.Duration) string {
 	switch {
-	case d < time.Minute:
+	case duration < time.Minute:
 		return "<1m"
-	case d < time.Hour:
-		return fmt.Sprintf("%dm", int(d/time.Minute))
+	case duration < time.Hour:
+		return fmt.Sprintf("%dm", int(duration/time.Minute))
 	default:
-		return fmt.Sprintf("%dh%02dm", int(d/time.Hour), int(d%time.Hour/time.Minute))
+		return fmt.Sprintf("%dh%02dm", int(duration/time.Hour), int(duration%time.Hour/time.Minute))
 	}
 }

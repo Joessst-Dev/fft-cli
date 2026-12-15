@@ -45,48 +45,60 @@ func ParsePath(raw string) (Path, error) {
 		return nil, fmt.Errorf("a path can be at most %d characters, and this one is %d", maxPathLen, len(raw))
 	}
 
-	var (
-		out     Path
-		seg     strings.Builder
-		escaped bool
-	)
-	for i, r := range raw {
-		switch {
-		case escaped:
-			// Only the two characters the grammar gives meaning to can be escaped.
-			// Swallowing an unknown escape would turn `a\b` into the key `ab` and
-			// leave the user hunting for a field they never named.
-			if r != '.' && r != '\\' {
-				return nil, fmt.Errorf(`%q is not an escape in %q: only \. and \\ are`, `\`+string(r), raw)
-			}
-			seg.WriteRune(r)
-			escaped = false
-		case r == '\\':
-			escaped = true
-		case r == '.':
-			if seg.Len() == 0 {
-				return nil, fmt.Errorf("%q has an empty segment at position %d", raw, i+1)
-			}
-			if len(out) == maxPathSegments {
-				return nil, fmt.Errorf("%q has more than %d segments", raw, maxPathSegments)
-			}
-			out = append(out, seg.String())
-			seg.Reset()
-		default:
-			seg.WriteRune(r)
+	parser := pathParser{raw: raw}
+	for i, char := range raw {
+		if err := parser.take(i, char); err != nil {
+			return nil, err
 		}
 	}
 
-	if escaped {
+	if parser.escaped {
 		return nil, fmt.Errorf(`%q ends in a lone backslash`, raw)
 	}
-	if seg.Len() == 0 {
+	if parser.seg.Len() == 0 {
 		return nil, fmt.Errorf("%q ends in an empty segment", raw)
 	}
-	if len(out) == maxPathSegments {
+	if len(parser.out) == maxPathSegments {
 		return nil, fmt.Errorf("%q has more than %d segments", raw, maxPathSegments)
 	}
-	return append(out, seg.String()), nil
+	return append(parser.out, parser.seg.String()), nil
+}
+
+// pathParser is ParsePath's state between one character and the next.
+type pathParser struct {
+	raw     string
+	out     Path
+	seg     strings.Builder
+	escaped bool
+}
+
+// take reads the character at byte offset i of the raw path.
+func (parser *pathParser) take(i int, char rune) error {
+	switch {
+	case parser.escaped:
+		// Only the two characters the grammar gives meaning to can be escaped.
+		// Swallowing an unknown escape would turn `a\b` into the key `ab` and
+		// leave the user hunting for a field they never named.
+		if char != '.' && char != '\\' {
+			return fmt.Errorf(`%q is not an escape in %q: only \. and \\ are`, `\`+string(char), parser.raw)
+		}
+		parser.seg.WriteRune(char)
+		parser.escaped = false
+	case char == '\\':
+		parser.escaped = true
+	case char == '.':
+		if parser.seg.Len() == 0 {
+			return fmt.Errorf("%q has an empty segment at position %d", parser.raw, i+1)
+		}
+		if len(parser.out) == maxPathSegments {
+			return fmt.Errorf("%q has more than %d segments", parser.raw, maxPathSegments)
+		}
+		parser.out = append(parser.out, parser.seg.String())
+		parser.seg.Reset()
+	default:
+		parser.seg.WriteRune(char)
+	}
+	return nil
 }
 
 // segmentEscaper escapes a segment's backslashes and dots, the inverse of what
@@ -110,16 +122,16 @@ func index(seg string) (int, bool) {
 	if seg == "" || (len(seg) > 1 && seg[0] == '0') {
 		return 0, false
 	}
-	for _, r := range seg {
-		if r < '0' || r > '9' {
+	for _, char := range seg {
+		if char < '0' || char > '9' {
 			return 0, false
 		}
 	}
-	n, err := strconv.Atoi(seg)
+	number, err := strconv.Atoi(seg)
 	if err != nil {
 		return 0, false
 	}
-	return n, true
+	return number, true
 }
 
 // Apply sets value at path inside doc and returns the document.
@@ -156,8 +168,8 @@ func (d *donePath) push(seg string) *donePath {
 // receiver — the root, nothing walked yet — is the empty path.
 func (d *donePath) path() Path {
 	var segs []string
-	for p := d; p != nil; p = p.parent {
-		segs = append(segs, p.seg)
+	for node := d; node != nil; node = node.parent {
+		segs = append(segs, node.seg)
 	}
 	slices.Reverse(segs)
 	return Path(segs)
@@ -183,24 +195,33 @@ func (d *donePath) subject() string {
 func Lookup(doc any, path Path) (any, bool) {
 	node := doc
 	for _, seg := range path {
-		switch n := node.(type) {
-		case map[string]any:
-			child, ok := n[seg]
-			if !ok {
-				return nil, false
-			}
-			node = child
-		case []any:
-			i, ok := index(seg)
-			if !ok || i >= len(n) {
-				return nil, false
-			}
-			node = n[i]
-		default:
+		child, ok := lookupSegment(node, seg)
+		if !ok {
 			return nil, false
 		}
+		node = child
 	}
 	return node, true
+}
+
+// lookupSegment is one step of Lookup: the value seg names directly inside node.
+func lookupSegment(node any, seg string) (any, bool) {
+	switch typed := node.(type) {
+	case map[string]any:
+		child, ok := typed[seg]
+		if !ok {
+			return nil, false
+		}
+		return child, true
+	case []any:
+		i, ok := index(seg)
+		if !ok || i >= len(typed) {
+			return nil, false
+		}
+		return typed[i], true
+	default:
+		return nil, false
+	}
 }
 
 // set walks one segment and recurses. done is the prefix already traversed, and
@@ -212,43 +233,17 @@ func set(node any, path Path, value any, done *donePath) (any, error) {
 	}
 	seg, rest := path[0], path[1:]
 
-	switch n := node.(type) {
+	switch typed := node.(type) {
 	case map[string]any:
-		child, err := set(n[seg], rest, value, done.push(seg))
+		child, err := set(typed[seg], rest, value, done.push(seg))
 		if err != nil {
 			return nil, err
 		}
-		n[seg] = child
-		return n, nil
+		typed[seg] = child
+		return typed, nil
 
 	case []any:
-		i, ok := index(seg)
-		if !ok {
-			return nil, fmt.Errorf("%s is an array, and %q is not an index into one",
-				done.subject(), seg)
-		}
-		switch {
-		case i > len(n):
-			// Padding with nulls would build a body the API rejects with an opaque
-			// 400, which is a worse place to learn about the typo than here.
-			return nil, fmt.Errorf("%s has %d %s, so index %d is past its end",
-				done.subject(), len(n), plural(len(n), "element"), i)
-		case i == len(n):
-			// Appending at exactly the end is how a caller builds a list up one
-			// --set at a time, which is the only ergonomic way to do it.
-			child, err := set(nil, rest, value, done.push(seg))
-			if err != nil {
-				return nil, err
-			}
-			return append(n, child), nil
-		default:
-			child, err := set(n[i], rest, value, done.push(seg))
-			if err != nil {
-				return nil, err
-			}
-			n[i] = child
-			return n, nil
-		}
+		return setInArray(typed, seg, rest, value, done)
 
 	case nil:
 		// Absent, or an explicit null the API sent for a field that has no value
@@ -270,9 +265,40 @@ func set(node any, path Path, value any, done *donePath) (any, error) {
 	}
 }
 
+// setInArray is set's step into an array, where seg must be an index.
+func setInArray(array []any, seg string, rest Path, value any, done *donePath) (any, error) {
+	i, ok := index(seg)
+	if !ok {
+		return nil, fmt.Errorf("%s is an array, and %q is not an index into one",
+			done.subject(), seg)
+	}
+	switch {
+	case i > len(array):
+		// Padding with nulls would build a body the API rejects with an opaque
+		// 400, which is a worse place to learn about the typo than here.
+		return nil, fmt.Errorf("%s has %d %s, so index %d is past its end",
+			done.subject(), len(array), plural(len(array), "element"), i)
+	case i == len(array):
+		// Appending at exactly the end is how a caller builds a list up one
+		// --set at a time, which is the only ergonomic way to do it.
+		child, err := set(nil, rest, value, done.push(seg))
+		if err != nil {
+			return nil, err
+		}
+		return append(array, child), nil
+	default:
+		child, err := set(array[i], rest, value, done.push(seg))
+		if err != nil {
+			return nil, err
+		}
+		array[i] = child
+		return array, nil
+	}
+}
+
 // describe names a value's JSON type for an error message.
-func describe(v any) string {
-	switch v.(type) {
+func describe(value any) string {
+	switch value.(type) {
 	case string:
 		return "a string"
 	case bool:
@@ -280,12 +306,12 @@ func describe(v any) string {
 	case json.Number, float64:
 		return "a number"
 	default:
-		return fmt.Sprintf("%T", v)
+		return fmt.Sprintf("%T", value)
 	}
 }
 
-func plural(n int, noun string) string {
-	if n == 1 {
+func plural(count int, noun string) string {
+	if count == 1 {
 		return noun
 	}
 	return noun + "s"
@@ -311,13 +337,13 @@ func ParseValue(raw string) any {
 	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
 	dec.UseNumber()
 
-	var v any
-	if err := dec.Decode(&v); err != nil {
+	var decoded any
+	if err := dec.Decode(&decoded); err != nil {
 		return raw
 	}
 	// Trailing content means this was never one JSON value: "3 4" is a string.
 	if dec.More() {
 		return raw
 	}
-	return v
+	return decoded
 }

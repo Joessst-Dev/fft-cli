@@ -25,31 +25,32 @@ import (
 
 var _ = Describe("driving the real client against the emulator", func() {
 	var (
-		c       *client.Client
-		baseURL string
-		ctx     context.Context
+		apiClient *client.Client
+		baseURL   string
+		ctx       context.Context
 	)
 
 	BeforeEach(func() {
 		ctx = context.Background()
 
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		Expect(err).NotTo(HaveOccurred())
 
-		srv, err := New(Config{})
+		server, err := New(Config{})
 		Expect(err).NotTo(HaveOccurred())
 
-		go func() { _ = srv.app.Listener(ln) }()
-		DeferCleanup(func() { _ = srv.app.Shutdown() })
+		go func() { _ = server.app.Listener(listener) }()
+		DeferCleanup(func() { _ = server.app.Shutdown() })
 
-		baseURL = "http://" + ln.Addr().String()
+		baseURL = "http://" + listener.Addr().String()
 		waitReady(baseURL)
 
-		c, err = client.New(baseURL, client.WithTokenSource(auth.StaticTokenSource("emulator")))
+		apiClient, err = client.New(baseURL, client.WithTokenSource(auth.StaticTokenSource("emulator")))
 		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("walks a cursor search across pages", func() {
+		// given
 		for range 5 {
 			createOrder(baseURL, map[string]any{"tenantOrderId": "t"})
 		}
@@ -59,8 +60,9 @@ var _ = Describe("driving the real client against the emulator", func() {
 		size := 2
 		payload := client.OrderSearchPayload{Size: &size}
 
+		// when / then
 		var got []json.RawMessage
-		for item, err := range client.SearchAll(ctx, c, client.OrderSearch[json.RawMessage](), payload) {
+		for item, err := range client.SearchAll(ctx, apiClient, client.OrderSearch[json.RawMessage](), payload) {
 			Expect(err).NotTo(HaveOccurred())
 			got = append(got, item)
 		}
@@ -68,12 +70,14 @@ var _ = Describe("driving the real client against the emulator", func() {
 	})
 
 	It("walks a startAfterId list across pages, terminating on the total", func() {
+		// given
 		for range 5 {
 			createOrder(baseURL, map[string]any{"tenantOrderId": "t"})
 		}
 
+		// when / then
 		var listed []json.RawMessage
-		for item, err := range client.ListAll(ctx, c, client.Orders("", ""), 2) {
+		for item, err := range client.ListAll(ctx, apiClient, client.Orders("", ""), 2) {
 			Expect(err).NotTo(HaveOccurred())
 			listed = append(listed, item)
 		}
@@ -81,8 +85,9 @@ var _ = Describe("driving the real client against the emulator", func() {
 	})
 
 	It("returns an empty page, not an error, for a collection with nothing in it", func() {
+		// when / then
 		var got []json.RawMessage
-		for item, err := range client.SearchAll(ctx, c, client.OrderSearch[json.RawMessage](), client.OrderSearchPayload{}) {
+		for item, err := range client.SearchAll(ctx, apiClient, client.OrderSearch[json.RawMessage](), client.OrderSearchPayload{}) {
 			Expect(err).NotTo(HaveOccurred())
 			got = append(got, item)
 		}
@@ -90,12 +95,16 @@ var _ = Describe("driving the real client against the emulator", func() {
 	})
 
 	It("answers a stale update with the 409 the client decodes into a conflict", func() {
+		// given
 		created := createOrder(baseURL, map[string]any{"tenantOrderId": "t"})
 		id, _ := created["id"].(string)
 
+		// when
 		// A PATCH carrying the wrong version — orders update by PATCH. The store holds
 		// version 1.
 		status, body := patchJSON(baseURL, "/api/orders/"+id, map[string]any{"version": 99})
+
+		// then
 		Expect(status).To(Equal(http.StatusConflict))
 
 		err := client.Check(status, body)
@@ -109,23 +118,29 @@ var _ = Describe("driving the real client against the emulator", func() {
 	})
 
 	It("shapes an error as the JSON array the client decodes, not an object", func() {
+		// when
 		// An object envelope decodes into APIError.Errors as empty and the CLI prints
 		// nothing — so the array shape is the contract, even for a plain 404.
 		status, body := getJSON(baseURL, "/api/orders/does-not-exist")
+
+		// then
 		Expect(status).To(Equal(http.StatusNotFound))
 
-		var arr []map[string]any
-		Expect(json.Unmarshal(body, &arr)).To(Succeed(), "the error body must be a JSON array: %s", body)
-		Expect(arr).NotTo(BeEmpty())
-		Expect(arr[0]).To(HaveKey("summary"))
+		var items []map[string]any
+		Expect(json.Unmarshal(body, &items)).To(Succeed(), "the error body must be a JSON array: %s", body)
+		Expect(items).NotTo(BeEmpty())
+		Expect(items[0]).To(HaveKey("summary"))
 	})
 
 	It("ignores a caller-supplied id and version on a live create, unlike a seed load", func() {
+		// when
 		status, body := postJSON(baseURL, "/api/orders", map[string]any{
 			"id":            "attacker-chosen-id",
 			"version":       99,
 			"tenantOrderId": "abc",
 		})
+
+		// then
 		Expect(status).To(Equal(http.StatusCreated))
 
 		var got map[string]any
@@ -136,10 +151,14 @@ var _ = Describe("driving the real client against the emulator", func() {
 	})
 
 	It("reflects a create in a subsequent get", func() {
+		// given
 		created := createOrder(baseURL, map[string]any{"tenantOrderId": "abc"})
 		id, _ := created["id"].(string)
 
+		// when
 		status, body := getJSON(baseURL, "/api/orders/"+id)
+
+		// then
 		Expect(status).To(Equal(http.StatusOK))
 
 		var got map[string]any
@@ -152,22 +171,24 @@ var _ = Describe("driving the real client against the emulator", func() {
 	// answered the list envelope {items, total}, which `fft ping` — the first command
 	// anyone points at the emulator — could not decode at all.
 	It("answers the health endpoint with the status object, not a list envelope", func() {
-		res, err := client.Fetch[api.Status](ctx, c, "reach the emulator",
-			func(ctx context.Context) (*http.Response, error) { return c.API().Status(ctx) })
+		// when
+		status, err := client.Fetch[api.Status](ctx, apiClient, "reach the emulator",
+			func(ctx context.Context) (*http.Response, error) { return apiClient.API().Status(ctx) })
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(res.Status).To(Equal(api.StatusStatusUP))
+		Expect(status.Status).To(Equal(api.StatusStatusUP))
 	})
 })
 
 // waitReady blocks until the emulator answers, so a spec never races the listener.
 func waitReady(baseURL string) {
 	Eventually(func() error {
-		resp, err := http.Get(baseURL + "/api/orders")
+		response, err := http.Get(baseURL + "/api/orders")
 		if err != nil {
 			return err
 		}
-		return resp.Body.Close()
+		return response.Body.Close()
 	}, 2*time.Second, 10*time.Millisecond).Should(Succeed())
 }
 
@@ -198,23 +219,23 @@ func sendJSON(method, url string, body map[string]any) (int, []byte) {
 
 	var reader *bytes.Reader
 	if body != nil {
-		b, err := json.Marshal(body)
+		encoded, err := json.Marshal(body)
 		Expect(err).NotTo(HaveOccurred())
-		reader = bytes.NewReader(b)
+		reader = bytes.NewReader(encoded)
 	} else {
 		reader = bytes.NewReader(nil)
 	}
 
-	req, err := http.NewRequest(method, url, reader)
+	request, err := http.NewRequest(method, url, reader)
 	Expect(err).NotTo(HaveOccurred())
-	req.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	response, err := http.DefaultClient.Do(request)
 	Expect(err).NotTo(HaveOccurred())
-	defer func() { _ = resp.Body.Close() }()
+	defer func() { _ = response.Body.Close() }()
 
 	out := &bytes.Buffer{}
-	_, err = out.ReadFrom(resp.Body)
+	_, err = out.ReadFrom(response.Body)
 	Expect(err).NotTo(HaveOccurred())
-	return resp.StatusCode, out.Bytes()
+	return response.StatusCode, out.Bytes()
 }

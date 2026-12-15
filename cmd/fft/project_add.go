@@ -86,25 +86,25 @@ func newProjectAddCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&flags.baseURL, "base-url", "", "API root, e.g. https://acme.api.fulfillmenttools.com")
-	f.StringVar(&flags.apiKey, "api-key", "", "fulfillmenttools API key")
-	f.StringVar(&flags.email, "email", "", "Email address to sign in with (use instead of --username)")
-	f.StringVar(&flags.username, "username", "", "Login name; the email is derived from it")
-	f.StringVar(&flags.tenant, "tenant", "", "Tenant name (informational)")
-	f.StringVar(&flags.projectID, "project-id", "", "fulfillmenttools project id")
-	f.StringVar(&flags.environment, "env", "", "Environment, e.g. pre or prd")
-	f.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read the password from stdin")
-	f.BoolVar(&flags.apiKeyStdin, "api-key-stdin", false,
+	flagSet := cmd.Flags()
+	flagSet.StringVar(&flags.baseURL, "base-url", "", "API root, e.g. https://acme.api.fulfillmenttools.com")
+	flagSet.StringVar(&flags.apiKey, "api-key", "", "fulfillmenttools API key")
+	flagSet.StringVar(&flags.email, "email", "", "Email address to sign in with (use instead of --username)")
+	flagSet.StringVar(&flags.username, "username", "", "Login name; the email is derived from it")
+	flagSet.StringVar(&flags.tenant, "tenant", "", "Tenant name (informational)")
+	flagSet.StringVar(&flags.projectID, "project-id", "", "fulfillmenttools project id")
+	flagSet.StringVar(&flags.environment, "env", "", "Environment, e.g. pre or prd")
+	flagSet.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read the password from stdin")
+	flagSet.BoolVar(&flags.apiKeyStdin, "api-key-stdin", false,
 		"Read the API key from the first line of stdin, and the password from the rest; requires --password-stdin")
-	f.BoolVar(&flags.force, "force", false, "Overwrite an existing project of the same name")
+	flagSet.BoolVar(&flags.force, "force", false, "Overwrite an existing project of the same name")
 
 	// This local --read-only shadows the root's persistent one on this command, which
 	// cobra allows and which is what we want: on `project add`, --read-only can only
 	// sensibly mean "the project I am configuring is read-only", not "block writes in
 	// this session". It is also why the gate reads the *root's* flag set and never
 	// cmd.Flags() — see [Deps.complete].
-	f.BoolVar(&flags.readOnly, "read-only", false, "Refuse every request that would change this project")
+	flagSet.BoolVar(&flags.readOnly, "read-only", false, "Refuse every request that would change this project")
 
 	cmd.MarkFlagsMutuallyExclusive("email", "username")
 	cmd.MarkFlagsMutuallyExclusive("api-key", "api-key-stdin")
@@ -112,18 +112,23 @@ func newProjectAddCmd(deps *Deps) *cobra.Command {
 	return cmd
 }
 
-func runProjectAdd(cmd *cobra.Command, deps *Deps, flags *addFlags, name string) error {
+// checkProjectAdd refuses an add that could only fail, before anything is read.
+func checkProjectAdd(deps *Deps, flags *addFlags) error {
 	// Refused before stdin is touched. With the key on stdin there is no line left to
 	// read a password from, and no prompt either, so a run without --password-stdin
 	// could only ever fail — after it had consumed the key.
 	if flags.apiKeyStdin && !flags.passwordStdin {
 		return exitcode.UsageError{Err: errors.New("--api-key-stdin requires --password-stdin")}
 	}
-	if err := deps.requireMutableConfig("add"); err != nil {
+	return deps.requireMutableConfig("add")
+}
+
+func runProjectAdd(cmd *cobra.Command, deps *Deps, flags *addFlags, name string) error {
+	if err := checkProjectAdd(deps, flags); err != nil {
 		return err
 	}
 
-	cfg, err := deps.LoadConfig()
+	projectConfig, err := deps.LoadConfig()
 	if err != nil {
 		return err
 	}
@@ -138,7 +143,7 @@ func runProjectAdd(cmd *cobra.Command, deps *Deps, flags *addFlags, name string)
 		return err
 	}
 
-	existing, exists := cfg.Find(project.Name)
+	existing, exists := projectConfig.Find(project.Name)
 	if exists && !flags.force {
 		return config.NewError(
 			fmt.Errorf("project %q is already configured", project.Name),
@@ -157,18 +162,19 @@ func runProjectAdd(cmd *cobra.Command, deps *Deps, flags *addFlags, name string)
 	// `project read-only --off` asks about, so it asks the same question. Otherwise
 	// the confirmation on that command would be worth nothing — this would be the way
 	// around it.
-	if exists && existing.ReadOnly {
-		if !cmd.Flags().Changed("read-only") {
-			project.ReadOnly = true
-		} else if !project.ReadOnly {
-			confirmed, err := confirmWritable(deps, project.Name)
-			if err != nil {
-				return err
-			}
-			if !confirmed {
-				deps.Printer.Notef("Aborted; %q is unchanged and still read-only.", project.Name)
-				return nil
-			}
+	wasReadOnly := exists && existing.ReadOnly
+	readOnlyGiven := cmd.Flags().Changed("read-only")
+	if wasReadOnly && !readOnlyGiven {
+		project.ReadOnly = true
+	}
+	if wasReadOnly && readOnlyGiven && !project.ReadOnly {
+		confirmed, err := confirmWritable(deps, project.Name)
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			deps.Printer.Notef("Aborted; %q is unchanged and still read-only.", project.Name)
+			return nil
 		}
 	}
 
@@ -184,13 +190,13 @@ func runProjectAdd(cmd *cobra.Command, deps *Deps, flags *addFlags, name string)
 	}
 	project.Email = email
 
-	if err := persistProject(deps, cfg, project, password); err != nil {
-		if err := retryWithoutKeyring(deps, cfg, project, password, interactive, err); err != nil {
+	if err := persistProject(deps, projectConfig, project, password); err != nil {
+		if err := retryWithoutKeyring(deps, projectConfig, project, password, interactive, err); err != nil {
 			return err
 		}
 	}
 
-	return renderAdded(deps, cfg, project)
+	return renderAdded(deps, projectConfig, project)
 }
 
 // gatherProject assembles the project from flags, falling back to prompts on a
@@ -206,7 +212,7 @@ func gatherProject(deps *Deps, flags *addFlags, name string, interactive bool) (
 		apiKey = piped.apiKey
 	}
 
-	p := config.Project{
+	project := config.Project{
 		Name:           strings.TrimSpace(name),
 		BaseURL:        strings.TrimSpace(flags.baseURL),
 		FirebaseAPIKey: strings.TrimSpace(apiKey),
@@ -219,16 +225,16 @@ func gatherProject(deps *Deps, flags *addFlags, name string, interactive bool) (
 	}
 
 	if interactive {
-		if err := promptProject(deps.Prompt, &p); err != nil {
+		if err := promptProject(deps.Prompt, &project); err != nil {
 			return config.Project{}, "", err
 		}
 	}
 
-	if p.Email == "" {
-		p.Email = config.CandidateEmail(p.Username, p.ProjectID, p.Environment)
+	if project.Email == "" {
+		project.Email = config.CandidateEmail(project.Username, project.ProjectID, project.Environment)
 	}
 
-	if err := requireFields(p, interactive); err != nil {
+	if err := requireFields(project, interactive); err != nil {
 		return config.Project{}, "", err
 	}
 
@@ -236,25 +242,25 @@ func gatherProject(deps *Deps, flags *addFlags, name string, interactive bool) (
 	// as its separator (fft:<project>:<kind>). A colon would break the Key/ParseKey
 	// round-trip, and a control character can be refused by a keychain. Reject both
 	// here, at the one door names enter through.
-	if err := secrets.ValidateProjectName(p.Name); err != nil {
+	if err := secrets.ValidateProjectName(project.Name); err != nil {
 		return config.Project{}, "", exitcode.UsageError{Err: err}
 	}
 
-	normalized, err := config.NormalizeBaseURL(p.BaseURL)
+	normalized, err := config.NormalizeBaseURL(project.BaseURL)
 	if err != nil {
 		return config.Project{}, "", exitcode.UsageError{Err: err}
 	}
-	p.BaseURL = normalized
+	project.BaseURL = normalized
 
 	password, err := readPassword(deps, flags, piped.password, interactive)
 	if err != nil {
 		return config.Project{}, "", err
 	}
 
-	return p, password, nil
+	return project, password, nil
 }
 
-func promptProject(p *prompt.Prompter, project *config.Project) error {
+func promptProject(prompter *prompt.Prompter, project *config.Project) error {
 	fields := []struct {
 		label    string
 		value    *string
@@ -267,22 +273,22 @@ func promptProject(p *prompt.Prompter, project *config.Project) error {
 		{"Environment (pre or prd)", &project.Environment, false},
 	}
 
-	for _, f := range fields {
+	for _, field := range fields {
 		// A value already given as a flag is not asked for again.
-		if *f.value != "" {
+		if *field.value != "" {
 			continue
 		}
 
-		ask := p.Line
-		if f.required {
-			ask = func(label, _ string) (string, error) { return p.Required(label) }
+		ask := prompter.Line
+		if field.required {
+			ask = func(label, _ string) (string, error) { return prompter.Required(label) }
 		}
 
-		val, err := ask(f.label, "")
+		value, err := ask(field.label, "")
 		if err != nil {
 			return err
 		}
-		*f.value = strings.TrimSpace(val)
+		*field.value = strings.TrimSpace(value)
 	}
 
 	// The interactive path asks for the login name, never an email: the address
@@ -292,8 +298,8 @@ func promptProject(p *prompt.Prompter, project *config.Project) error {
 	// here is almost certainly the mistake — reject it and re-ask. The username is
 	// skipped only when --username or --email already settled it.
 	if project.Email == "" && project.Username == "" {
-		username, err := p.Validated("Username (login name)", func(v string) error {
-			if strings.Contains(v, "@") {
+		username, err := prompter.Validated("Username (login name)", func(value string) error {
+			if strings.Contains(value, "@") {
 				return errors.New("enter the short login name, not an email address (use --email for a full sign-in address)")
 			}
 			return nil
@@ -310,26 +316,26 @@ func promptProject(p *prompt.Prompter, project *config.Project) error {
 // terminal that cannot happen — the prompts insisted — so this is really the
 // non-interactive path's message, and it names every missing flag at once rather
 // than making the user rerun the command six times.
-func requireFields(p config.Project, interactive bool) error {
+func requireFields(project config.Project, interactive bool) error {
 	missing := make([]string, 0, 4)
-	for _, f := range []struct {
+	for _, field := range []struct {
 		flag  string
 		value string
 	}{
-		{"name", p.Name},
-		{"--base-url", p.BaseURL},
-		{"--api-key", p.FirebaseAPIKey},
+		{"name", project.Name},
+		{"--base-url", project.BaseURL},
+		{"--api-key", project.FirebaseAPIKey},
 	} {
-		if f.value == "" {
-			missing = append(missing, f.flag)
+		if field.value == "" {
+			missing = append(missing, field.flag)
 		}
 	}
 
-	if p.Email == "" {
+	if project.Email == "" {
 		// The email is either given outright or derived, and the derivation needs
 		// all three parts — so say which one it is short of.
 		switch {
-		case p.Username == "":
+		case project.Username == "":
 			missing = append(missing, "--email or --username")
 		default:
 			missing = append(missing, "--project-id and --env (needed to build the email from --username), or --email")
@@ -427,7 +433,7 @@ func readPassword(deps *Deps, flags *addFlags, piped string, interactive bool) (
 //
 // The API key goes to the store alongside the password: it is sensitive too, and
 // Project.FirebaseAPIKey is yaml:"-", so the config write below never records it.
-func persistProject(deps *Deps, cfg *config.Config, project config.Project, password string) error {
+func persistProject(deps *Deps, projectConfig *config.Config, project config.Project, password string) error {
 	if err := deps.Secrets.Set(secrets.Key(project.Name, secrets.KindPassword), password); err != nil {
 		return fmt.Errorf("store the password for %q: %w", project.Name, err)
 	}
@@ -439,15 +445,15 @@ func persistProject(deps *Deps, cfg *config.Config, project config.Project, pass
 		return storeErr
 	}
 
-	cfg.Upsert(project)
+	projectConfig.Upsert(project)
 	// The first project configured becomes the active one; there is nothing else
 	// it could sensibly be, and making the user run `project use` immediately
 	// afterwards is a step with no decision in it.
-	if cfg.ActiveProject == "" {
-		cfg.ActiveProject = project.Name
+	if projectConfig.ActiveProject == "" {
+		projectConfig.ActiveProject = project.Name
 	}
 
-	if err := deps.SaveConfig(cfg); err != nil {
+	if err := deps.SaveConfig(projectConfig); err != nil {
 		if delErr := secrets.DeleteAll(deps.Secrets, project.Name); delErr != nil {
 			return errors.Join(err, fmt.Errorf("roll back the stored password: %w", delErr))
 		}
@@ -461,24 +467,24 @@ func persistProject(deps *Deps, cfg *config.Config, project config.Project, pass
 // user is still standing there, rather than making them read an error and start
 // again. Any other failure, and any user who says no, gets cause back untouched.
 //
-// On the path that brings anyone here, cfg arrives untouched: persistProject
+// On the path that brings anyone here, projectConfig arrives untouched: persistProject
 // writes the password before it upserts, and a keychain that is not there fails
 // that first write. The exception is its config-save leg, which upserts first and
 // can reach here too if the save *and* the rollback behind it both fail with the
-// sentinel — so nothing below may assume cfg is the on-disk set. The bystander
-// count is right either way because it asks cfg what it holds rather than
+// sentinel — so nothing below may assume projectConfig is the on-disk set. The bystander
+// count is right either way because it asks projectConfig what it holds rather than
 // assuming, which is the property to keep if this is ever edited.
-func retryWithoutKeyring(deps *Deps, cfg *config.Config, project config.Project, password string, interactive bool, cause error) error {
+func retryWithoutKeyring(deps *Deps, projectConfig *config.Config, project config.Project, password string, interactive bool, cause error) error {
 	if !errors.Is(cause, secrets.ErrKeyringUnavailable) {
 		return cause
 	}
 
-	// How many projects a yes moves that the user did not ask about. cfg is still
+	// How many projects a yes moves that the user did not ask about. projectConfig is still
 	// the on-disk set, so a --force re-add is already in it and must not be counted
 	// as a bystander — claiming one on a machine that has only this project would
 	// make the disclosure false in the case it exists for.
-	others := len(cfg.Projects)
-	if _, exists := cfg.Find(project.Name); exists {
+	others := len(projectConfig.Projects)
+	if _, exists := projectConfig.Find(project.Name); exists {
 		others--
 	}
 
@@ -500,8 +506,8 @@ func retryWithoutKeyring(deps *Deps, cfg *config.Config, project config.Project,
 	// Ride along on the save persistProject is about to do, so the project and the
 	// setting that decides where its credentials live land in one atomic write.
 	// There is no moment in which the config names a project it cannot reach.
-	cfg.Settings.NoKeyring = true
-	if err := persistProject(deps, cfg, project, password); err != nil {
+	projectConfig.Settings.NoKeyring = true
+	if err := persistProject(deps, projectConfig, project, password); err != nil {
 		return err
 	}
 
@@ -512,8 +518,8 @@ func retryWithoutKeyring(deps *Deps, cfg *config.Config, project config.Project,
 	return nil
 }
 
-func renderAdded(deps *Deps, cfg *config.Config, project config.Project) error {
-	active := cfg.ActiveProject == project.Name
+func renderAdded(deps *Deps, projectConfig *config.Config, project config.Project) error {
+	active := projectConfig.ActiveProject == project.Name
 	view := newProjectView(project, active, deps.Secrets)
 
 	if err := deps.Printer.Render(projectRows([]projectView{view}), view); err != nil {

@@ -129,8 +129,8 @@ type Installer struct {
 type InstallerOption func(*Installer)
 
 // WithAPI replaces GitHub's endpoint. Specs point it at an httptest server.
-func WithAPI(url string) InstallerOption {
-	return func(i *Installer) { i.api = strings.TrimRight(url, "/") }
+func WithAPI(endpoint string) InstallerOption {
+	return func(installer *Installer) { installer.api = strings.TrimRight(endpoint, "/") }
 }
 
 // NewInstaller returns an Installer writing into root.
@@ -138,8 +138,8 @@ func WithAPI(url string) InstallerOption {
 // The download client is built here and never overridable: a replaceable client
 // would be a way to hand the installer one without the CheckRedirect guard below,
 // and specs reach GitHub through WithAPI instead, which keeps the guard in place.
-func NewInstaller(root string, opts ...InstallerOption) *Installer {
-	i := &Installer{
+func NewInstaller(root string, options ...InstallerOption) *Installer {
+	installer := &Installer{
 		root: root,
 		api:  githubAPI,
 	}
@@ -152,20 +152,20 @@ func NewInstaller(root string, opts ...InstallerOption) *Installer {
 	// GitHub serves release bytes via a 302 to *.githubusercontent.com (allowed),
 	// but Go's default policy would just as happily follow a 302 to an attacker host
 	// on any scheme.
-	i.client = &http.Client{
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	installer.client = &http.Client{
+		CheckRedirect: func(request *http.Request, via []*http.Request) error {
 			// A custom CheckRedirect replaces the stdlib default entirely, including
 			// its len(via) >= 10 stop — so keep that cap, then vet the next hop.
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")
 			}
-			return i.allowedURL(req.URL.String())
+			return installer.allowedURL(request.URL.String())
 		},
 	}
-	for _, opt := range opts {
-		opt(i)
+	for _, option := range options {
+		option(installer)
 	}
-	return i
+	return installer
 }
 
 // Plan is what an install would do, worked out before anything is written.
@@ -233,7 +233,7 @@ var errDisabled = errors.New("components are disabled: " + EnvRoot + " is set to
 // Prepare downloads and verifies a component, and stages it, without touching the
 // installed tree. Call [Installer.Commit] to finish, or [Installer.Discard] to
 // abandon it.
-func (i *Installer) Prepare(ctx context.Context, src Source) (Plan, error) {
+func (i *Installer) Prepare(ctx context.Context, source Source) (Plan, error) {
 	if i.root == "" {
 		return Plan{}, errDisabled
 	}
@@ -246,7 +246,7 @@ func (i *Installer) Prepare(ctx context.Context, src Source) (Plan, error) {
 		return Plan{}, fmt.Errorf("create a staging directory in %s: %w", i.root, err)
 	}
 
-	plan, err := i.stage(ctx, src, staged)
+	plan, err := i.stage(ctx, source, staged)
 	if err != nil {
 		_ = os.RemoveAll(staged)
 		return Plan{}, err
@@ -255,62 +255,71 @@ func (i *Installer) Prepare(ctx context.Context, src Source) (Plan, error) {
 }
 
 // stage fills the staging directory and reads back what landed in it.
-func (i *Installer) stage(ctx context.Context, src Source, staged string) (Plan, error) {
-	plan := Plan{Source: src, staged: staged}
+func (i *Installer) stage(ctx context.Context, source Source, staged string) (Plan, error) {
+	plan := Plan{Source: source, staged: staged}
 
-	if src.Dir != "" {
-		if err := copyTree(src.Dir, staged); err != nil {
-			return Plan{}, err
-		}
+	var err error
+	if source.Dir != "" {
+		err = copyTree(source.Dir, staged)
 	} else {
-		rel, err := i.release(ctx, src)
-		if err != nil {
-			return Plan{}, err
-		}
-
-		asset, err := pickAsset(rel, src.Name)
-		if err != nil {
-			return Plan{}, err
-		}
-		plan.Signed = rel.signed()
-
-		archive, err := i.download(ctx, asset.URL, maxArchive)
-		if err != nil {
-			return Plan{}, err
-		}
-
-		plan.Digest, err = i.verify(ctx, rel, asset, archive)
-		if err != nil {
-			return Plan{}, err
-		}
-		if err := unpack(asset.Name, archive, staged); err != nil {
-			return Plan{}, err
-		}
-		if src.Version == "" {
-			plan.Source.Version = rel.TagName
-		}
+		err = i.fetch(ctx, source, staged, &plan)
+	}
+	if err != nil {
+		return Plan{}, err
 	}
 
-	m, err := readManifest(staged)
+	manifest, err := readManifest(staged)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return Plan{}, fmt.Errorf("that archive has no %s at its root, so it is not a component", ManifestName)
 		}
 		return Plan{}, err
 	}
-	if src.Name != "" && m.Name != src.Name {
-		return Plan{}, fmt.Errorf("asked for the %q component but the archive contains %q", src.Name, m.Name)
+	if source.Name != "" && manifest.Name != source.Name {
+		return Plan{}, fmt.Errorf("asked for the %q component but the archive contains %q", source.Name, manifest.Name)
 	}
-	if !installed(staged, m.Exec) {
-		return Plan{}, fmt.Errorf("the manifest names %q as its executable, and the archive does not contain it", m.Exec)
+	if !installed(staged, manifest.Exec) {
+		return Plan{}, fmt.Errorf("the manifest names %q as its executable, and the archive does not contain it", manifest.Exec)
 	}
 
-	plan.Manifest = m
-	plan.Dir = filepath.Join(i.root, m.Name)
+	plan.Manifest = manifest
+	plan.Dir = filepath.Join(i.root, manifest.Name)
 	if existing, err := readManifest(plan.Dir); err == nil {
 		plan.Replaces = existing.Version
 	}
 	return plan, nil
+}
+
+// fetch downloads the release's archive for source, verifies it against the release's
+// checksums and unpacks it into staged, noting on plan what it verified.
+func (i *Installer) fetch(ctx context.Context, source Source, staged string, plan *Plan) error {
+	published, err := i.release(ctx, source)
+	if err != nil {
+		return err
+	}
+
+	asset, err := pickAsset(published, source.Name)
+	if err != nil {
+		return err
+	}
+	plan.Signed = published.signed()
+
+	archive, err := i.download(ctx, asset.URL, maxArchive)
+	if err != nil {
+		return err
+	}
+
+	plan.Digest, err = i.verify(ctx, published, asset, archive)
+	if err != nil {
+		return err
+	}
+	if err := unpack(asset.Name, archive, staged); err != nil {
+		return err
+	}
+	if source.Version == "" {
+		plan.Source.Version = published.TagName
+	}
+	return nil
 }
 
 // Commit moves a staged component into place, replacing whatever was there.
@@ -320,51 +329,51 @@ func (i *Installer) stage(ctx context.Context, src Source, staged string) (Plan,
 // one moved in, and only then is the old one deleted. A crash in the middle leaves
 // the component either installed or not — never half of each — and leaves at worst
 // a directory called <name>.old-… that the next install cleans up.
-func (i *Installer) Commit(p Plan) (Component, error) {
-	if p.staged == "" {
+func (i *Installer) Commit(plan Plan) (Component, error) {
+	if plan.staged == "" {
 		return Component{}, errors.New("nothing was staged")
 	}
-	defer func() { _ = os.RemoveAll(p.staged) }()
+	defer func() { _ = os.RemoveAll(plan.staged) }()
 
-	if err := os.Chmod(p.staged, dirMode); err != nil {
-		return Component{}, fmt.Errorf("set the mode of %s: %w", p.staged, err)
+	if err := os.Chmod(plan.staged, dirMode); err != nil {
+		return Component{}, fmt.Errorf("set the mode of %s: %w", plan.staged, err)
 	}
 
 	// Record where it came from, so `fft component upgrade` knows where to look and
 	// `fft component info` can say whose code this is. Written into the staged tree,
 	// so the manifest that lands is the manifest that was verified plus this one fact.
-	m := p.Manifest
-	m.Source = p.Source.String()
-	if err := writeManifest(p.staged, m); err != nil {
+	manifest := plan.Manifest
+	manifest.Source = plan.Source.String()
+	if err := writeManifest(plan.staged, manifest); err != nil {
 		return Component{}, err
 	}
 
 	old := ""
-	if _, err := os.Stat(p.Dir); err == nil {
-		old = fmt.Sprintf("%s.old-%d", p.Dir, time.Now().UnixNano())
-		if err := os.Rename(p.Dir, old); err != nil {
-			return Component{}, fmt.Errorf("move the installed %s aside: %w", m.Name, err)
+	if _, err := os.Stat(plan.Dir); err == nil {
+		old = fmt.Sprintf("%s.old-%d", plan.Dir, time.Now().UnixNano())
+		if err := os.Rename(plan.Dir, old); err != nil {
+			return Component{}, fmt.Errorf("move the installed %s aside: %w", manifest.Name, err)
 		}
 	}
 
-	if err := os.Rename(p.staged, p.Dir); err != nil {
+	if err := os.Rename(plan.staged, plan.Dir); err != nil {
 		if old != "" {
 			// Put back what was working. An upgrade that fails must not also uninstall.
-			_ = os.Rename(old, p.Dir)
+			_ = os.Rename(old, plan.Dir)
 		}
-		return Component{}, fmt.Errorf("install %s: %w", m.Name, err)
+		return Component{}, fmt.Errorf("install %s: %w", manifest.Name, err)
 	}
 	if old != "" {
 		_ = os.RemoveAll(old)
 	}
 
-	return newComponent(m, p.Dir, false), nil
+	return newComponent(manifest, plan.Dir, false), nil
 }
 
 // Discard throws away a staged install.
-func (i *Installer) Discard(p Plan) {
-	if p.staged != "" {
-		_ = os.RemoveAll(p.staged)
+func (i *Installer) Discard(plan Plan) {
+	if plan.staged != "" {
+		_ = os.RemoveAll(plan.staged)
 	}
 }
 
@@ -422,8 +431,8 @@ type asset struct {
 // bundle (checksums.txt.bundle), earlier releases the split .sig/.pem. Both are
 // matched so this stays true across the format change and for older tags.
 func (r *release) signed() bool {
-	for _, a := range r.Assets {
-		switch a.Name {
+	for _, file := range r.Assets {
+		switch file.Name {
 		case "checksums.txt.bundle",
 			"checksums.txt.sig", "checksums.txt.pem",
 			"checksums.txt.sigstore", "checksums.txt.sigstore.json":
@@ -435,34 +444,34 @@ func (r *release) signed() bool {
 
 // find returns a release asset by exact name.
 func (r *release) find(name string) (asset, bool) {
-	for _, a := range r.Assets {
-		if a.Name == name {
-			return asset{Name: a.Name, URL: a.URL}, true
+	for _, file := range r.Assets {
+		if file.Name == name {
+			return asset{Name: file.Name, URL: file.URL}, true
 		}
 	}
 	return asset{}, false
 }
 
 // release fetches the release to install from.
-func (i *Installer) release(ctx context.Context, src Source) (*release, error) {
-	url := fmt.Sprintf("%s/repos/%s/releases/latest", i.api, src.Repo)
-	if src.Version != "" {
-		url = fmt.Sprintf("%s/repos/%s/releases/tags/%s", i.api, src.Repo, src.Version)
+func (i *Installer) release(ctx context.Context, source Source) (*release, error) {
+	endpoint := fmt.Sprintf("%s/repos/%s/releases/latest", i.api, source.Repo)
+	if source.Version != "" {
+		endpoint = fmt.Sprintf("%s/repos/%s/releases/tags/%s", i.api, source.Repo, source.Version)
 	}
 
-	body, err := i.get(ctx, url, maxRelease, "application/vnd.github+json")
+	body, err := i.get(ctx, endpoint, maxRelease, "application/vnd.github+json")
 	if err != nil {
 		return nil, err
 	}
 
-	var rel release
-	if err := json.Unmarshal(body, &rel); err != nil {
-		return nil, fmt.Errorf("decode the release of %s: %w", src.Repo, err)
+	var published release
+	if err := json.Unmarshal(body, &published); err != nil {
+		return nil, fmt.Errorf("decode the release of %s: %w", source.Repo, err)
 	}
-	if len(rel.Assets) == 0 {
-		return nil, fmt.Errorf("the release %s of %s has no downloadable files", rel.TagName, src.Repo)
+	if len(published.Assets) == 0 {
+		return nil, fmt.Errorf("the release %s of %s has no downloadable files", published.TagName, source.Repo)
 	}
-	return &rel, nil
+	return &published, nil
 }
 
 // assetSuffix is what this platform's archive is called, following the convention
@@ -480,22 +489,22 @@ func assetSuffix() string {
 // than one component, every component's. The name narrows it when the spec gave
 // one; otherwise there must be exactly one candidate, and an ambiguous release is
 // an error that lists what it found rather than a guess.
-func pickAsset(rel *release, name string) (asset, error) {
+func pickAsset(published *release, name string) (asset, error) {
 	suffix := assetSuffix()
 
 	if name != "" {
-		want := fmt.Sprintf("fft-component-%s_%s%s", name, strings.TrimPrefix(rel.TagName, "v"), suffix)
-		if a, ok := rel.find(want); ok {
-			return a, nil
+		want := fmt.Sprintf("fft-component-%s_%s%s", name, strings.TrimPrefix(published.TagName, "v"), suffix)
+		if found, ok := published.find(want); ok {
+			return found, nil
 		}
 	}
 
 	var candidates []asset
-	for _, a := range rel.Assets {
-		if !strings.HasSuffix(a.Name, suffix) || !strings.HasPrefix(a.Name, "fft-component-") {
+	for _, file := range published.Assets {
+		if !strings.HasSuffix(file.Name, suffix) || !strings.HasPrefix(file.Name, "fft-component-") {
 			continue
 		}
-		candidates = append(candidates, asset{Name: a.Name, URL: a.URL})
+		candidates = append(candidates, asset{Name: file.Name, URL: file.URL})
 	}
 
 	switch len(candidates) {
@@ -503,14 +512,14 @@ func pickAsset(rel *release, name string) (asset, error) {
 		return candidates[0], nil
 	case 0:
 		return asset{}, fmt.Errorf("the release %s has no component archive for %s/%s",
-			rel.TagName, runtime.GOOS, runtime.GOARCH)
+			published.TagName, runtime.GOOS, runtime.GOARCH)
 	default:
 		names := make([]string, 0, len(candidates))
-		for _, c := range candidates {
-			names = append(names, strings.TrimSuffix(strings.TrimPrefix(c.Name, "fft-component-"), suffix))
+		for _, candidate := range candidates {
+			names = append(names, strings.TrimSuffix(strings.TrimPrefix(candidate.Name, "fft-component-"), suffix))
 		}
 		return asset{}, fmt.Errorf("the release %s holds several components (%s): name the one you want",
-			rel.TagName, strings.Join(names, ", "))
+			published.TagName, strings.Join(names, ", "))
 	}
 }
 
@@ -522,13 +531,13 @@ func pickAsset(rel *release, name string) (asset, error) {
 // "whatever answered", and an installer that skips it when it is inconvenient
 // provides no assurance at all — it just moves the failure to a day nobody is
 // watching.
-func (i *Installer) verify(ctx context.Context, rel *release, a asset, archive []byte) (string, error) {
+func (i *Installer) verify(ctx context.Context, published *release, archiveAsset asset, archive []byte) (string, error) {
 	sum := sha256.Sum256(archive)
 	digest := hex.EncodeToString(sum[:])
 
-	checksums, ok := rel.find("checksums.txt")
+	checksums, ok := published.find("checksums.txt")
 	if !ok {
-		return "", fmt.Errorf("the release %s publishes no checksums.txt, so %s cannot be verified", rel.TagName, a.Name)
+		return "", fmt.Errorf("the release %s publishes no checksums.txt, so %s cannot be verified", published.TagName, archiveAsset.Name)
 	}
 
 	body, err := i.get(ctx, checksums.URL, maxChecksum, "")
@@ -536,13 +545,13 @@ func (i *Installer) verify(ctx context.Context, rel *release, a asset, archive [
 		return "", err
 	}
 
-	want, ok := checksumFor(string(body), a.Name)
+	want, ok := checksumFor(string(body), archiveAsset.Name)
 	if !ok {
-		return "", fmt.Errorf("checksums.txt of the release %s does not list %s", rel.TagName, a.Name)
+		return "", fmt.Errorf("checksums.txt of the release %s does not list %s", published.TagName, archiveAsset.Name)
 	}
 	if want != digest {
 		return "", fmt.Errorf("%s does not match its checksum: the release says %s, the download is %s",
-			a.Name, short(want), short(digest))
+			archiveAsset.Name, short(want), short(digest))
 	}
 	return digest, nil
 }
@@ -564,8 +573,8 @@ func checksumFor(body, name string) (string, bool) {
 }
 
 // download fetches an asset.
-func (i *Installer) download(ctx context.Context, url string, limit int64) ([]byte, error) {
-	return i.get(ctx, url, limit, "application/octet-stream")
+func (i *Installer) download(ctx context.Context, location string, limit int64) ([]byte, error) {
+	return i.get(ctx, location, limit, "application/octet-stream")
 }
 
 // githubDownloadHosts are the hosts a release's asset and checksum URLs may name.
@@ -584,11 +593,11 @@ var githubDownloadHosts = map[string]bool{
 // fetched the same way, an attacker who could redirect both URLs would control both
 // sides of the integrity check. Pinning the fetch to GitHub closes that.
 func (i *Installer) allowedURL(raw string) error {
-	u, err := url.Parse(raw)
+	parsed, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("parse %s: %w", raw, err)
 	}
-	host := strings.ToLower(u.Hostname())
+	host := strings.ToLower(parsed.Hostname())
 
 	// The configured endpoint is allowed on its *own* scheme and host: production is
 	// api.github.com over https, and a spec points WithAPI at a loopback httptest
@@ -598,11 +607,11 @@ func (i *Installer) allowedURL(raw string) error {
 	// release payload naming http://api.github.com does *not* match and still has to
 	// clear the https check below.
 	if api, err := url.Parse(i.api); err == nil && api.Host != "" &&
-		strings.EqualFold(u.Scheme, api.Scheme) && strings.EqualFold(u.Host, api.Host) {
+		strings.EqualFold(parsed.Scheme, api.Scheme) && strings.EqualFold(parsed.Host, api.Host) {
 		return nil
 	}
-	if u.Scheme != "https" {
-		return fmt.Errorf("refusing to fetch %s over %q: release assets must be https", raw, u.Scheme)
+	if parsed.Scheme != "https" {
+		return fmt.Errorf("refusing to fetch %s over %q: release assets must be https", raw, parsed.Scheme)
 	}
 	if githubDownloadHosts[host] || strings.HasSuffix(host, ".githubusercontent.com") {
 		return nil
@@ -611,45 +620,45 @@ func (i *Installer) allowedURL(raw string) error {
 }
 
 // get is every HTTP request the installer makes.
-func (i *Installer) get(ctx context.Context, url string, limit int64, accept string) ([]byte, error) {
-	if err := i.allowedURL(url); err != nil {
+func (i *Installer) get(ctx context.Context, location string, limit int64, accept string) ([]byte, error) {
+	if err := i.allowedURL(location); err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, location, nil)
 	if err != nil {
 		return nil, err
 	}
 	if accept != "" {
-		req.Header.Set("Accept", accept)
+		request.Header.Set("Accept", accept)
 	}
-	req.Header.Set("User-Agent", "fft")
+	request.Header.Set("User-Agent", "fft")
 
-	res, err := i.client.Do(req)
+	response, err := i.client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("fetch %s: %w", url, err)
+		return nil, fmt.Errorf("fetch %s: %w", location, err)
 	}
-	defer func() { _ = res.Body.Close() }()
+	defer func() { _ = response.Body.Close() }()
 
-	if res.StatusCode != http.StatusOK {
-		if res.StatusCode == http.StatusNotFound {
-			return nil, fmt.Errorf("fetch %s: not found", url)
+	if response.StatusCode != http.StatusOK {
+		if response.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("fetch %s: not found", location)
 		}
-		return nil, fmt.Errorf("fetch %s: %s", url, res.Status)
+		return nil, fmt.Errorf("fetch %s: %s", location, response.Status)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", url, err)
+		return nil, fmt.Errorf("read %s: %w", location, err)
 	}
 	if int64(len(body)) > limit {
-		return nil, fmt.Errorf("read %s: larger than %d bytes", url, limit)
+		return nil, fmt.Errorf("read %s: larger than %d bytes", location, limit)
 	}
 	return body, nil
 }
 
 // writeManifest writes a manifest into a component directory.
-func writeManifest(dir string, m Manifest) error {
-	data, err := marshalManifest(m)
+func writeManifest(dir string, manifest Manifest) error {
+	data, err := marshalManifest(manifest)
 	if err != nil {
 		return err
 	}
@@ -680,11 +689,11 @@ func localPath(name string) (string, error) {
 		return "", fmt.Errorf("the archive contains %q, which would be written outside the component", name)
 	}
 
-	rel := filepath.FromSlash(clean)
+	relative := filepath.FromSlash(clean)
 	// The platform's own answer, for the cases a slash-path check cannot see: a
 	// Windows volume name ("C:x") or a reserved device name ("NUL").
-	if !filepath.IsLocal(rel) {
+	if !filepath.IsLocal(relative) {
 		return "", fmt.Errorf("the archive contains %q, which is not a relative path", name)
 	}
-	return rel, nil
+	return relative, nil
 }

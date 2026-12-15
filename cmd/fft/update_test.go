@@ -44,14 +44,14 @@ type github struct {
 // release build with a terminal to print to — the two conditions without which
 // the notice is suppressed and there would be nothing to test.
 func (c *cli) fakeGitHub(handler http.HandlerFunc) *github {
-	gh := &github{}
+	releases := &github{}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gh.requests.Add(1)
+		releases.requests.Add(1)
 		handler(w, r)
 	}))
 	DeferCleanup(srv.Close)
-	gh.url = srv.URL
+	releases.url = srv.URL
 
 	c.asVersion(testVersion)
 	c.deps.Terminal = ptr(true)
@@ -76,7 +76,7 @@ func (c *cli) fakeGitHub(handler http.HandlerFunc) *github {
 	// flake it is here to prevent.
 	DeferCleanup(c.awaitUpdateCheck)
 
-	return gh
+	return releases
 }
 
 // awaitUpdateCheck waits for the background release check, if one was started.
@@ -97,9 +97,9 @@ func (c *cli) awaitUpdateCheck() {
 // asVersion is the ldflags-stamped version, for the duration of the spec. It is
 // what tells fft whether it is a release build at all, and there is no other way
 // in: production sets it at link time.
-func (c *cli) asVersion(v string) {
+func (c *cli) asVersion(version string) {
 	previous := buildinfo.Version
-	buildinfo.Version = v
+	buildinfo.Version = version
 	DeferCleanup(func() { buildinfo.Version = previous })
 }
 
@@ -130,18 +130,18 @@ func (c *cli) cached() (update.State, error) {
 		return update.State{}, err
 	}
 
-	var s update.State
-	if err := json.Unmarshal(data, &s); err != nil {
+	var state update.State
+	if err := json.Unmarshal(data, &state); err != nil {
 		return update.State{}, err
 	}
-	return s, nil
+	return state, nil
 }
 
 // configure writes a config file. A headless run never reads one, and
 // settings.updateCheck lives nowhere else.
-func (c *cli) configure(cfg *config.Config) {
+func (c *cli) configure(fftConfig *config.Config) {
 	GinkgoHelper()
-	Expect(config.NewStore(c.configPath).Save(cfg)).To(Succeed())
+	Expect(config.NewStore(c.configPath).Save(fftConfig)).To(Succeed())
 }
 
 // rateLimited is GitHub with the hour's unauthenticated budget spent: a 403 whose
@@ -169,114 +169,143 @@ func deletedOK(w http.ResponseWriter, _ *http.Request) {
 
 var _ = Describe("the update notice", func() {
 	var (
-		c  *cli
-		gh *github
+		harness  *cli
+		releases *github
 	)
 
 	BeforeEach(func() {
-		c = newCLI()
-		c.fakeAPI(deletedOK)
-		gh = c.fakeGitHub(latestRelease)
+		harness = newCLI()
+		harness.fakeAPI(deletedOK)
+		releases = harness.fakeGitHub(latestRelease)
 	})
 
 	When("the cache was refreshed less than 24 hours ago", func() {
 		BeforeEach(func() {
-			c.cachedRelease("v1.3.0", 23*time.Hour)
+			harness.cachedRelease("v1.3.0", 23*time.Hour)
 		})
 
 		It("says so on stderr, and leaves stdout byte-empty", func() {
-			Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "delete", "BER-01", "--yes")
 
-			Expect(c.errOut()).To(ContainSubstring(testNotice))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).To(ContainSubstring(testNotice))
 
 			// The whole contract in one line: a notice on stdout would corrupt the
 			// one stream a script is allowed to trust.
-			Expect(c.out()).To(BeEmpty())
+			Expect(harness.out()).To(BeEmpty())
 		})
 
 		It("makes no request to GitHub at all", func() {
-			Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "delete", "BER-01", "--yes")
 
-			Expect(gh.requests.Load()).To(BeZero())
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(releases.requests.Load()).To(BeZero())
 		})
 
 		It("says nothing when the cached release is the one already installed", func() {
-			c.cachedRelease(testVersion, time.Hour)
+			// given
+			harness.cachedRelease(testVersion, time.Hour)
 
-			Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "delete", "BER-01", "--yes")
 
-			Expect(c.errOut()).NotTo(ContainSubstring("available"))
-			Expect(gh.requests.Load()).To(BeZero())
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).NotTo(ContainSubstring("available"))
+			Expect(releases.requests.Load()).To(BeZero())
 		})
 
 		It("says nothing when the cached release is older than the one installed", func() {
-			c.cachedRelease("v1.2.0", time.Hour)
+			// given
+			harness.cachedRelease("v1.2.0", time.Hour)
 
-			Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "delete", "BER-01", "--yes")
 
-			Expect(c.errOut()).NotTo(ContainSubstring("available"))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).NotTo(ContainSubstring("available"))
 		})
 	})
 
 	When("the cache is stale", func() {
 		BeforeEach(func() {
-			c.cachedRelease("v1.2.1", 25*time.Hour)
+			harness.cachedRelease("v1.2.1", 25*time.Hour)
 		})
 
 		It("asks GitHub in the background and rewrites the cache", func() {
-			Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "delete", "BER-01", "--yes")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 
 			// In the background: the command has already returned, so the answer is
 			// awaited here rather than in the command, which is the point.
-			c.awaitUpdateCheck()
+			harness.awaitUpdateCheck()
 
-			Expect(c.cached()).To(HaveField("LatestVersion", Equal("v1.3.0")))
-			Expect(gh.requests.Load()).To(BeEquivalentTo(1))
+			Expect(harness.cached()).To(HaveField("LatestVersion", Equal("v1.3.0")))
+			Expect(releases.requests.Load()).To(BeEquivalentTo(1))
 		})
 	})
 
 	When("there is no cache at all", func() {
 		It("asks GitHub, and writes the cache the next run will read", func() {
-			Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "delete", "BER-01", "--yes")
 
-			c.awaitUpdateCheck()
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			harness.awaitUpdateCheck()
 
-			Expect(c.cached()).To(And(
+			Expect(harness.cached()).To(And(
 				HaveField("LatestVersion", Equal("v1.3.0")),
 				HaveField("CheckedAt", Equal(testNow)),
 			))
 		})
 
 		It("writes that cache 0600 — nobody else's business which version you run", func() {
-			Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "delete", "BER-01", "--yes")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 
 			// The background check writes the cache by rename, so the file appears
 			// already carrying its final mode: once the check has finished there is no
 			// window in which it exists and is still world-readable.
-			c.awaitUpdateCheck()
+			harness.awaitUpdateCheck()
 
-			Expect(c.updateCache).To(BeAnExistingFile())
-			testsupport.ExpectOwnerOnlyFile(c.updateCache)
+			Expect(harness.updateCache).To(BeAnExistingFile())
+			testsupport.ExpectOwnerOnlyFile(harness.updateCache)
 		})
 	})
 
 	Describe("giving up silently", func() {
 		DescribeTable("when GitHub cannot answer",
 			func(handler http.HandlerFunc) {
-				c = newCLI()
-				c.fakeAPI(deletedOK)
-				gh = c.fakeGitHub(handler)
+				// given
+				harness = newCLI()
+				harness.fakeAPI(deletedOK)
+				releases = harness.fakeGitHub(handler)
 
-				Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+				// when
+				exit := harness.run("facility", "delete", "BER-01", "--yes")
 
-				Expect(c.errOut()).NotTo(ContainSubstring("available"))
-				Expect(c.errOut()).To(ContainSubstring("Deleted facility"))
+				// then
+				Expect(exit).To(Equal(exitcode.OK))
+				Expect(harness.errOut()).NotTo(ContainSubstring("available"))
+				Expect(harness.errOut()).To(ContainSubstring("Deleted facility"))
 
 				// Stamped even so: without it, a user with no network would ask GitHub
 				// on every single invocation for the rest of time.
-				c.awaitUpdateCheck()
+				harness.awaitUpdateCheck()
 
-				Expect(c.cached()).To(HaveField("CheckedAt", Equal(testNow)))
+				Expect(harness.cached()).To(HaveField("CheckedAt", Equal(testNow)))
 			},
 			Entry("404, because there are no releases yet", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusNotFound)
@@ -291,11 +320,12 @@ var _ = Describe("the update notice", func() {
 
 	When("GitHub is slower than the command", func() {
 		It("does not delay it: a user on a plane waits for nothing", func() {
+			// given
 			blocked := make(chan struct{})
 
-			c = newCLI()
-			c.fakeAPI(deletedOK)
-			gh = c.fakeGitHub(func(_ http.ResponseWriter, r *http.Request) {
+			harness = newCLI()
+			harness.fakeAPI(deletedOK)
+			releases = harness.fakeGitHub(func(_ http.ResponseWriter, r *http.Request) {
 				select {
 				case <-blocked:
 				case <-r.Context().Done():
@@ -306,16 +336,22 @@ var _ = Describe("the update notice", func() {
 			DeferCleanup(func() { close(blocked) })
 
 			start := time.Now()
-			Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+
+			// when
+			exit := harness.run("facility", "delete", "BER-01", "--yes")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			elapsed := time.Since(start)
 
 			// The check has its own 1.5s deadline; the command must not have waited
 			// anywhere near it. The result is simply dropped.
 			Expect(elapsed).To(BeNumerically("<", update.Timeout))
-			Expect(c.errOut()).NotTo(ContainSubstring("available"))
+			Expect(harness.errOut()).NotTo(ContainSubstring("available"))
 		})
 
 		It("has already stamped the cache, so the next run does not ask again", func() {
+			// given
 			// The bug this pins: the process exits while the request is still in
 			// flight — every command is faster than a round trip to GitHub — and the
 			// goroutine dies with it, having written nothing. fft would then ask
@@ -323,9 +359,9 @@ var _ = Describe("the update notice", func() {
 			// binary before the stamp was moved ahead of the request.
 			blocked := make(chan struct{})
 
-			c = newCLI()
-			c.fakeAPI(deletedOK)
-			c.fakeGitHub(func(_ http.ResponseWriter, r *http.Request) {
+			harness = newCLI()
+			harness.fakeAPI(deletedOK)
+			harness.fakeGitHub(func(_ http.ResponseWriter, r *http.Request) {
 				select {
 				case <-blocked:
 				case <-r.Context().Done():
@@ -333,67 +369,92 @@ var _ = Describe("the update notice", func() {
 			})
 			DeferCleanup(func() { close(blocked) })
 
-			Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "delete", "BER-01", "--yes")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 
 			// Synchronously: no Eventually, because nothing may be waited for. The
 			// answer never arrived, and the stamp is there regardless.
-			Expect(c.cached()).To(HaveField("CheckedAt", Equal(testNow)))
+			Expect(harness.cached()).To(HaveField("CheckedAt", Equal(testNow)))
 		})
 	})
 
 	Describe("when the notice must not be shown", func() {
 		BeforeEach(func() {
-			c.cachedRelease("v1.3.0", time.Hour)
+			harness.cachedRelease("v1.3.0", time.Hour)
 		})
 
 		// Each of these must suppress the *check* as well as the notice: a run whose
 		// notice nobody would see has no business spending the machine's share of
 		// GitHub's rate limit.
 		It("stays quiet with -o json, where a machine is reading", func() {
-			Expect(c.run("facility", "delete", "BER-01", "--yes", "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "delete", "BER-01", "--yes", "-o", "json")
 
-			Expect(c.errOut()).NotTo(ContainSubstring("available"))
-			Expect(gh.requests.Load()).To(BeZero())
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).NotTo(ContainSubstring("available"))
+			Expect(releases.requests.Load()).To(BeZero())
 		})
 
 		It("stays quiet with -o yaml", func() {
-			Expect(c.run("facility", "delete", "BER-01", "--yes", "-o", "yaml")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "delete", "BER-01", "--yes", "-o", "yaml")
 
-			Expect(c.errOut()).NotTo(ContainSubstring("available"))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).NotTo(ContainSubstring("available"))
 		})
 
 		It("stays quiet when stderr is not a terminal — a pipe, a log file, a CI job", func() {
-			c.deps.Terminal = ptr(false)
+			// given
+			harness.deps.Terminal = ptr(false)
 
-			Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "delete", "BER-01", "--yes")
 
-			Expect(c.errOut()).NotTo(ContainSubstring("available"))
-			Expect(gh.requests.Load()).To(BeZero())
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).NotTo(ContainSubstring("available"))
+			Expect(releases.requests.Load()).To(BeZero())
 		})
 
 		It("stays quiet when FFT_NO_UPDATE_CHECK is set", func() {
-			c.setenv("FFT_NO_UPDATE_CHECK", "1")
+			// given
+			harness.setenv("FFT_NO_UPDATE_CHECK", "1")
 
-			Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "delete", "BER-01", "--yes")
 
-			Expect(c.errOut()).NotTo(ContainSubstring("available"))
-			Expect(gh.requests.Load()).To(BeZero())
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).NotTo(ContainSubstring("available"))
+			Expect(releases.requests.Load()).To(BeZero())
 		})
 
 		It("stays quiet on a dev build, which has no version to compare", func() {
-			c.asVersion("dev")
+			// given
+			harness.asVersion("dev")
 
-			Expect(c.run("facility", "delete", "BER-01", "--yes")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "delete", "BER-01", "--yes")
 
-			Expect(c.errOut()).NotTo(ContainSubstring("available"))
-			Expect(gh.requests.Load()).To(BeZero())
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).NotTo(ContainSubstring("available"))
+			Expect(releases.requests.Load()).To(BeZero())
 		})
 
 		DescribeTable("on a command that is about versions already",
 			func(args ...string) {
-				Expect(c.run(args...)).To(Equal(exitcode.OK))
+				// when
+				exit := harness.run(args...)
 
-				Expect(c.errOut()).NotTo(ContainSubstring("available"))
+				// then
+				Expect(exit).To(Equal(exitcode.OK))
+				Expect(harness.errOut()).NotTo(ContainSubstring("available"))
 			},
 			Entry("fft version", "version"),
 			Entry("fft completion", "completion", "bash"),
@@ -411,19 +472,23 @@ var _ = Describe("the update notice", func() {
 		// on the very next invocation.
 		DescribeTable("is not exempt: it is a resource command, not a version command",
 			func(entity, id, body string) {
-				c = newCLI()
-				c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+				// given
+				harness = newCLI()
+				harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 					writeJSON(w, http.StatusOK, body)
 				})
-				c.fakeGitHub(latestRelease)
-				c.cachedRelease("v1.3.0", time.Hour)
+				harness.fakeGitHub(latestRelease)
+				harness.cachedRelease("v1.3.0", time.Hour)
 
+				// when
 				// --if-version skips the read-before-write. What is on trial here is the
 				// command's *name*, not the shape of its requests.
-				Expect(c.run(entity, "update", id,
-					"--file", tempFile(body), "--if-version", "1")).To(Equal(exitcode.OK))
+				exit := harness.run(entity, "update", id,
+					"--file", tempFile(body), "--if-version", "1")
 
-				Expect(c.errOut()).To(ContainSubstring(testNotice))
+				// then
+				Expect(exit).To(Equal(exitcode.OK))
+				Expect(harness.errOut()).To(ContainSubstring(testNotice))
 			},
 			Entry("fft facility update", "facility", "BER-01",
 				`{"id":"BER-01","name":"Berlin","type":"MANAGED_FACILITY","version":1}`),
@@ -438,45 +503,53 @@ var _ = Describe("the update notice", func() {
 // not be set, which is why they are not inside the Describe above.
 var _ = Describe("settings.updateCheck in the config file", func() {
 	var (
-		c  *cli
-		gh *github
+		harness  *cli
+		releases *github
 	)
 
 	// configured writes a config file with one project, and the given setting.
 	configured := func(updateCheck bool) {
-		cfg := config.New()
-		cfg.Projects = []config.Project{{
+		fftConfig := config.New()
+		fftConfig.Projects = []config.Project{{
 			Name:           "staging",
 			BaseURL:        "https://staging.api.fulfillmenttools.com",
 			FirebaseAPIKey: "AIza",
 			Email:          "bot@ocff-acme-staging.com",
 		}}
-		cfg.ActiveProject = "staging"
-		cfg.Settings.UpdateCheck = updateCheck
-		c.configure(cfg)
+		fftConfig.ActiveProject = "staging"
+		fftConfig.Settings.UpdateCheck = updateCheck
+		harness.configure(fftConfig)
 	}
 
 	BeforeEach(func() {
-		c = newCLI()
-		gh = c.fakeGitHub(latestRelease)
-		c.cachedRelease("v1.3.0", time.Hour)
+		harness = newCLI()
+		releases = harness.fakeGitHub(latestRelease)
+		harness.cachedRelease("v1.3.0", time.Hour)
 	})
 
 	It("shows the notice when it is true, which is what a fresh config says", func() {
+		// given
 		configured(true)
 
-		Expect(c.run("project", "list")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "list")
 
-		Expect(c.errOut()).To(ContainSubstring(testNotice))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring(testNotice))
 	})
 
 	It("stays quiet when it is false, and asks GitHub nothing", func() {
+		// given
 		configured(false)
 
-		Expect(c.run("project", "list")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "list")
 
-		Expect(c.errOut()).NotTo(ContainSubstring("available"))
-		Expect(gh.requests.Load()).To(BeZero())
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).NotTo(ContainSubstring("available"))
+		Expect(releases.requests.Load()).To(BeZero())
 	})
 
 	// The setting defaults to true and a missing file is not an error, so a first
@@ -487,11 +560,15 @@ var _ = Describe("settings.updateCheck in the config file", func() {
 	// it is pinned here rather than left to the two specs above, both of which
 	// write a config file first.
 	It("shows the notice on a fresh install, where there is no config file at all", func() {
-		Expect(c.configPath).NotTo(BeAnExistingFile())
+		// given
+		Expect(harness.configPath).NotTo(BeAnExistingFile())
 
-		Expect(c.run("project", "list")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("project", "list")
 
-		Expect(c.errOut()).To(ContainSubstring(testNotice))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring(testNotice))
 	})
 })
 
@@ -504,10 +581,13 @@ var _ = Describe("the spec harness", func() {
 	// viper's AutomaticEnv exposes, any of which a developer may have exported.
 	DescribeTable("clears the variables the machine exported, so the specs test fft and not the machine",
 		func(name string) {
+			// given
 			GinkgoT().Setenv(name, "1")
 
+			// when
 			newCLI()
 
+			// then
 			_, set := os.LookupEnv(name)
 			Expect(set).To(BeFalse(), "%s survived newCLI: the spec is reading the machine's environment", name)
 		},
@@ -517,8 +597,10 @@ var _ = Describe("the spec harness", func() {
 	)
 
 	It("points every path fft resolves on its own at a directory of the spec's own", func() {
+		// when
 		newCLI()
 
+		// then
 		for _, name := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"} {
 			Expect(os.Getenv(name)).To(BeADirectory(), "%s must be the spec's, never the developer's", name)
 		}
@@ -527,45 +609,55 @@ var _ = Describe("the spec harness", func() {
 
 var _ = Describe("fft update check", func() {
 	var (
-		c  *cli
-		gh *github
+		harness  *cli
+		releases *github
 	)
 
 	BeforeEach(func() {
-		c = newCLI()
-		gh = c.fakeGitHub(latestRelease)
+		harness = newCLI()
+		releases = harness.fakeGitHub(latestRelease)
 	})
 
 	It("asks GitHub even when the cache is fresh: the user asked for an answer now", func() {
-		c.cachedRelease(testVersion, time.Minute)
+		// given
+		harness.cachedRelease(testVersion, time.Minute)
 
-		Expect(c.run("update", "check")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("update", "check")
 
-		Expect(gh.requests.Load()).To(BeEquivalentTo(1))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(releases.requests.Load()).To(BeEquivalentTo(1))
 
 		// Synchronously, unlike the background check: the command waited for it.
-		Expect(c.cached()).To(HaveField("LatestVersion", Equal("v1.3.0")))
+		Expect(harness.cached()).To(HaveField("LatestVersion", Equal("v1.3.0")))
 	})
 
 	It("renders the answer as data, and the upgrade path as advice on stderr", func() {
-		Expect(c.run("update", "check")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("update", "check")
 
-		Expect(c.out()).To(ContainSubstring("CURRENT"))
-		Expect(c.out()).To(ContainSubstring("v1.3.0"))
-		Expect(c.out()).To(ContainSubstring("update available"))
-		Expect(c.errOut()).To(ContainSubstring(testNotice))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.out()).To(ContainSubstring("CURRENT"))
+		Expect(harness.out()).To(ContainSubstring("v1.3.0"))
+		Expect(harness.out()).To(ContainSubstring("update available"))
+		Expect(harness.errOut()).To(ContainSubstring(testNotice))
 	})
 
 	It("emits the release as JSON on stdout, with nothing but data on it", func() {
-		Expect(c.run("update", "check", "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("update", "check", "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var view struct {
 			Current  string `json:"current"`
 			Latest   string `json:"latest"`
 			UpToDate bool   `json:"upToDate"`
 			URL      string `json:"url"`
 		}
-		Expect(json.Unmarshal([]byte(c.out()), &view)).To(Succeed())
+		Expect(json.Unmarshal([]byte(harness.out()), &view)).To(Succeed())
 
 		Expect(view.Current).To(Equal(testVersion))
 		Expect(view.Latest).To(Equal("v1.3.0"))
@@ -574,53 +666,66 @@ var _ = Describe("fft update check", func() {
 	})
 
 	It("reports that fft is up to date when it is", func() {
-		c = newCLI()
-		gh = c.fakeGitHub(func(w http.ResponseWriter, _ *http.Request) {
+		// given
+		harness = newCLI()
+		releases = harness.fakeGitHub(func(w http.ResponseWriter, _ *http.Request) {
 			_, err := w.Write([]byte(`{"tag_name":"v1.2.1"}`))
 			Expect(err).NotTo(HaveOccurred())
 		})
 
-		Expect(c.run("update", "check")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("update", "check")
 
-		Expect(c.out()).To(ContainSubstring("up to date"))
-		Expect(c.errOut()).NotTo(ContainSubstring("available"))
-		Expect(gh.requests.Load()).To(BeEquivalentTo(1))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.out()).To(ContainSubstring("up to date"))
+		Expect(harness.errOut()).NotTo(ContainSubstring("available"))
+		Expect(releases.requests.Load()).To(BeEquivalentTo(1))
 	})
 
 	It("says the truth on a dev build: not 'up to date', which would be a lie", func() {
+		// given
 		// `go build` produces "dev", which has no place in the version ordering. The
 		// command is deliberately exempt from the release-build gate — you may always
 		// ask — but the answer must not be an invented one. A dev binary six releases
 		// behind reporting "up to date" is exactly the answer a script would act on.
-		c.asVersion("dev")
-		c.deps.Update = update.New("dev", c.updateCache, update.WithURL(gh.url))
+		harness.asVersion("dev")
+		harness.deps.Update = update.New("dev", harness.updateCache, update.WithURL(releases.url))
 
-		Expect(c.run("update", "check")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("update", "check")
 
-		Expect(c.out()).To(ContainSubstring("unknown"))
-		Expect(c.out()).NotTo(ContainSubstring("up to date"))
-		Expect(c.errOut()).NotTo(ContainSubstring("available"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.out()).To(ContainSubstring("unknown"))
+		Expect(harness.out()).NotTo(ContainSubstring("up to date"))
+		Expect(harness.errOut()).NotTo(ContainSubstring("available"))
 	})
 
 	It("reports upToDate as null on a dev build, because the answer is unknown", func() {
-		c.asVersion("dev")
-		c.deps.Update = update.New("dev", c.updateCache, update.WithURL(gh.url))
+		// given
+		harness.asVersion("dev")
+		harness.deps.Update = update.New("dev", harness.updateCache, update.WithURL(releases.url))
 
-		Expect(c.run("update", "check", "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("update", "check", "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var view map[string]any
-		Expect(json.Unmarshal([]byte(c.out()), &view)).To(Succeed())
+		Expect(json.Unmarshal([]byte(harness.out()), &view)).To(Succeed())
 		Expect(view).To(HaveKeyWithValue("upToDate", BeNil()))
 	})
 
 	It("honours --timeout, rather than a deadline baked into the HTTP client", func() {
+		// given
 		// The bug this pins: a 1.5s timeout on the checker's own http.Client silently
 		// overruled --timeout, so a user on a slow link had no way to wait longer.
 		slow := make(chan struct{})
 		DeferCleanup(func() { close(slow) })
 
-		c = newCLI()
-		c.fakeGitHub(func(w http.ResponseWriter, r *http.Request) {
+		harness = newCLI()
+		harness.fakeGitHub(func(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-time.After(2 * update.Timeout):
 			case <-slow:
@@ -630,20 +735,27 @@ var _ = Describe("fft update check", func() {
 			latestRelease(w, r)
 		})
 
-		Expect(c.run("update", "check", "--timeout", "20s")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("update", "check", "--timeout", "20s")
 
-		Expect(c.out()).To(ContainSubstring("v1.3.0"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.out()).To(ContainSubstring("v1.3.0"))
 	})
 
 	It("does not repeat the notice on stderr under -o json: it is already in the payload", func() {
-		Expect(c.run("update", "check", "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("update", "check", "-o", "json")
 
-		Expect(c.errOut()).To(BeEmpty())
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(BeEmpty())
 	})
 
 	It("refuses a response too large to be a release, rather than truncating it", func() {
-		c = newCLI()
-		c.fakeGitHub(func(w http.ResponseWriter, _ *http.Request) {
+		// given
+		harness = newCLI()
+		harness.fakeGitHub(func(w http.ResponseWriter, _ *http.Request) {
 			// The write is expected to fail: refusing the response means closing the
 			// connection while this body is still going out, which the server sees as
 			// a reset. Asserting it succeeded would fail the spec exactly when the
@@ -651,46 +763,62 @@ var _ = Describe("fft update check", func() {
 			_, _ = w.Write([]byte(`{"tag_name":"v1.3.0","padding":"` + strings.Repeat("A", 2<<20) + `"}`))
 		})
 
-		Expect(c.run("update", "check")).NotTo(Equal(exitcode.OK))
+		// when
+		exit := harness.run("update", "check")
+
+		// then
+		Expect(exit).NotTo(Equal(exitcode.OK))
 	})
 
 	It("needs no project: it talks to GitHub, not to a tenant", func() {
+		// when
 		// No config file, no FFT_* variables — the state of a fresh install, where
 		// every other command would exit 3.
-		Expect(c.run("update", "check")).To(Equal(exitcode.OK))
+		exit := harness.run("update", "check")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 	})
 
 	It("fails, loudly, when GitHub cannot answer — unlike the background check", func() {
-		c = newCLI()
-		c.fakeGitHub(func(w http.ResponseWriter, _ *http.Request) {
+		// given
+		harness = newCLI()
+		harness.fakeGitHub(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusForbidden)
 		})
 
+		// when
 		// Unavailable, not General: a script wrapping this needs to tell "GitHub had
 		// no answer, ask later" from "fft is broken". A 403 with requests still in
 		// hand is a refusal of GitHub's own, so the status is still the news.
-		Expect(c.run("update", "check")).To(Equal(exitcode.Unavailable))
+		exit := harness.run("update", "check")
 
-		Expect(c.errOut()).To(ContainSubstring("403"))
-		Expect(c.out()).To(BeEmpty())
+		// then
+		Expect(exit).To(Equal(exitcode.Unavailable))
+		Expect(harness.errOut()).To(ContainSubstring("403"))
+		Expect(harness.out()).To(BeEmpty())
 	})
 
 	It("explains a rate-limited 403 instead of reporting it as 'Forbidden'", func() {
+		// given
 		// The report behind #157. The hourly budget belongs to the machine's IP
 		// address and is shared with every other unauthenticated caller on it, so the
 		// message has to say which limit was hit, when it lifts, and whose it is —
 		// "403 Forbidden" sent users looking for a permission fft never needed.
-		c = newCLI()
-		c.fakeGitHub(rateLimited)
+		harness = newCLI()
+		harness.fakeGitHub(rateLimited)
 
-		Expect(c.run("update", "check")).To(Equal(exitcode.Unavailable))
+		// when
+		exit := harness.run("update", "check")
 
-		Expect(c.out()).To(BeEmpty())
-		Expect(c.errOut()).To(ContainSubstring("rate limiting this IP address"))
-		Expect(c.errOut()).To(ContainSubstring("60 unauthenticated requests an hour"))
-		Expect(c.errOut()).To(ContainSubstring("resets in 43m"))
-		Expect(c.errOut()).To(ContainSubstring("shared with every unauthenticated caller"))
-		Expect(c.errOut()).To(ContainSubstring("FFT_NO_UPDATE_CHECK=1"))
-		Expect(c.errOut()).NotTo(ContainSubstring("Forbidden"))
+		// then
+		Expect(exit).To(Equal(exitcode.Unavailable))
+		Expect(harness.out()).To(BeEmpty())
+		Expect(harness.errOut()).To(ContainSubstring("rate limiting this IP address"))
+		Expect(harness.errOut()).To(ContainSubstring("60 unauthenticated requests an hour"))
+		Expect(harness.errOut()).To(ContainSubstring("resets in 43m"))
+		Expect(harness.errOut()).To(ContainSubstring("shared with every unauthenticated caller"))
+		Expect(harness.errOut()).To(ContainSubstring("FFT_NO_UPDATE_CHECK=1"))
+		Expect(harness.errOut()).NotTo(ContainSubstring("Forbidden"))
 	})
 })

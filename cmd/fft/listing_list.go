@@ -65,10 +65,10 @@ func newListingListCmd(deps *Deps) *cobra.Command {
 			// The facility is resolved inside the build, because resolving it takes a
 			// request and therefore a client — see [listingFacilityQuery] for why the URN
 			// form will not do.
-			build := func(ctx context.Context, c *client.Client) (client.ListingSearchPayload, error) {
+			build := func(ctx context.Context, apiClient *client.Client) (client.ListingSearchPayload, error) {
 				var payload client.ListingSearchPayload
 
-				id, err := resolveFacilityID(ctx, c, facility)
+				id, err := resolveFacilityID(ctx, apiClient, facility)
 				if err != nil {
 					return payload, err
 				}
@@ -85,14 +85,14 @@ func newListingListCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&facility, "facility", "", "The facility, by tenantFacilityId or platform UUID (required)")
-	f.StringSliceVar(&status, "status", nil,
+	flags := cmd.Flags()
+	flags.StringVar(&facility, "facility", "", "The facility, by tenantFacilityId or platform UUID (required)")
+	flags.StringSliceVar(&status, "status", nil,
 		"Only listings in these states: "+strings.Join(listingStatuses(), ", "))
-	f.StringSliceVar(&articles, "tenant-article-id", nil, "Only the listings of these articles")
-	f.StringVar(&sortBy, "sort", "",
+	flags.StringSliceVar(&articles, "tenant-article-id", nil, "Only the listings of these articles")
+	flags.StringVar(&sortBy, "sort", "",
 		"Sort by one field, as field:asc or field:desc ("+strings.Join(listingSortFields, ", ")+")")
-	page.register(f, "listings", client.DefaultSize)
+	page.register(flags, "listings", client.DefaultSize)
 
 	registerEnumCompletion(cmd, "status", listingStatuses())
 
@@ -108,13 +108,9 @@ func listingQuery(facilityID string, status, articles []string) (api.ListingSear
 	query := listingFacilityQuery(facilityID)
 
 	if len(status) > 0 {
-		in := make([]api.ListingStatusEnumEnumFilterIn, 0, len(status))
-		for _, s := range status {
-			v, err := enumValue("status", s, listingStatuses())
-			if err != nil {
-				return query, err
-			}
-			in = append(in, api.ListingStatusEnumEnumFilterIn(v))
+		in, err := enumValues[api.ListingStatusEnumEnumFilterIn]("status", status, listingStatuses())
+		if err != nil {
+			return query, err
 		}
 		query.Status = &api.ListingStatusEnumEnumFilter{In: &in}
 	}
@@ -148,13 +144,13 @@ func listingFacilityQuery(facilityID string) api.ListingSearchQuery {
 }
 
 // listingSort parses --sort into the API's sort object.
-func listingSort(v string) ([]api.ListingSort, error) {
-	return parseSort(v, listingSortFields, func(s *api.ListingSort, field, dir string) bool {
+func listingSort(value string) ([]api.ListingSort, error) {
+	return parseSort(value, listingSortFields, func(entry *api.ListingSort, field, dir string) bool {
 		switch field {
 		case "tenantarticleid":
-			s.TenantArticleId = ptr(api.ListingSortTenantArticleId(dir))
+			entry.TenantArticleId = ptr(api.ListingSortTenantArticleId(dir))
 		case "lastmodified":
-			s.LastModified = ptr(api.ListingSortLastModified(dir))
+			entry.LastModified = ptr(api.ListingSortLastModified(dir))
 		default:
 			return false
 		}

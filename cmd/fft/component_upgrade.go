@@ -33,7 +33,7 @@ func newComponentUpgradeCmd(deps *Deps) *cobra.Command {
 		},
 
 		RunE: func(cmd *cobra.Command, args []string) error {
-			src, err := upgradeSource(deps, args[0])
+			source, err := upgradeSource(deps, args[0])
 			if err != nil {
 				return err
 			}
@@ -41,7 +41,7 @@ func newComponentUpgradeCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			return runComponentInstall(ctx, deps, src, "Upgrade")
+			return runComponentInstall(ctx, deps, source, "Upgrade")
 		},
 	}
 
@@ -51,7 +51,7 @@ func newComponentUpgradeCmd(deps *Deps) *cobra.Command {
 
 // upgradeSource works out where an installed component should be re-fetched from.
 func upgradeSource(deps *Deps, name string) (component.Source, error) {
-	c, ok := deps.Components.Lookup(name)
+	installed, ok := deps.Components.Lookup(name)
 	if !ok {
 		return component.Source{}, exitcode.UsageError{Err: fmt.Errorf(
 			"no component called %q; run 'fft component list' to see what is installed", name)}
@@ -59,9 +59,9 @@ func upgradeSource(deps *Deps, name string) (component.Source, error) {
 
 	// A first-party component that has never been installed has no recorded source,
 	// and does not need one: it comes from fft's own releases by definition.
-	if c.Source == "" {
-		if c.FirstParty {
-			return component.Source{Repo: component.DefaultRepo, Name: c.Name}, nil
+	if installed.Source == "" {
+		if installed.FirstParty {
+			return component.Source{Repo: component.DefaultRepo, Name: installed.Name}, nil
 		}
 		return component.Source{}, exitcode.UsageError{Err: fmt.Errorf(
 			"%s does not record where it came from, so there is nothing to upgrade from", name)}
@@ -72,23 +72,23 @@ func upgradeSource(deps *Deps, name string) (component.Source, error) {
 	// as a component name and resolve, wrongly, to fft's own repo. So the prefix is
 	// required rather than inferred: anything else is a local install with no release
 	// behind it, and upgrading it is refused as documented.
-	repo, ok := githubRepo(c.Source)
+	repo, ok := githubRepo(installed.Source)
 	if !ok {
 		return component.Source{}, exitcode.UsageError{Err: fmt.Errorf(
-			"%s was installed from %q, which is not a GitHub release fft can fetch again", name, c.Source)}
+			"%s was installed from %q, which is not a GitHub release fft can fetch again", name, installed.Source)}
 	}
 
-	src, err := component.ParseSource(repo)
+	source, err := component.ParseSource(repo)
 	if err != nil {
 		return component.Source{}, exitcode.UsageError{Err: fmt.Errorf(
-			"%s was installed from %q, which is not a release fft can fetch again: %w", name, c.Source, err)}
+			"%s was installed from %q, which is not a release fft can fetch again: %w", name, installed.Source, err)}
 	}
 
 	// The recorded source pins the version that *was* installed. An upgrade wants the
 	// latest, so the pin is dropped and the name kept.
-	src.Version = ""
-	src.Name = c.Name
-	return src, nil
+	source.Version = ""
+	source.Name = installed.Name
+	return source, nil
 }
 
 // githubRepo turns a recorded source into the owner/repo ParseSource understands, and

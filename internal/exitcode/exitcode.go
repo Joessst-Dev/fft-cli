@@ -66,9 +66,9 @@ func FromError(err error) int {
 		return Interrupted
 	}
 
-	var c coded
-	if errors.As(err, &c) {
-		return c.ExitCode()
+	var codedErr coded
+	if errors.As(err, &codedErr) {
+		return codedErr.ExitCode()
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return Unavailable
@@ -98,8 +98,8 @@ var meanings = map[int]string{
 // Meaning describes code in a few words, for a person reading a result rather than
 // a script branching on it. A code fft never exits with is described as unknown.
 func Meaning(code int) string {
-	if m, ok := meanings[code]; ok {
-		return m
+	if meaning, ok := meanings[code]; ok {
+		return meaning
 	}
 	return "unknown exit code"
 }

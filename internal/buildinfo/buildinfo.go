@@ -29,8 +29,8 @@ type Info struct {
 // Current returns the build metadata for this binary.
 func Current() Info {
 	info := Info{Version: Version, Commit: Commit, Date: Date, GoVersion: "unknown"}
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		info.GoVersion = bi.GoVersion
+	if build, ok := debug.ReadBuildInfo(); ok {
+		info.GoVersion = build.GoVersion
 	}
 	return info
 }

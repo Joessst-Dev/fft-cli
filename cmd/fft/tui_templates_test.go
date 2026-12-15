@@ -15,13 +15,13 @@ import (
 )
 
 // awaitEnd reads r's events until run id has finished, and returns its last event.
-func awaitEnd(r tui.Runner, id tui.RunID) tui.RunEvent {
+func awaitEnd(runner tui.Runner, id tui.RunID) tui.RunEvent {
 	GinkgoHelper()
 	for {
-		var ev tui.RunEvent
-		Eventually(r.Events()).WithTimeout(runTimeout).Should(Receive(&ev))
-		if ev.ID == id && ev.State == tui.RunDone {
-			return ev
+		var event tui.RunEvent
+		Eventually(runner.Events()).WithTimeout(runTimeout).Should(Receive(&event))
+		if event.ID == id && event.State == tui.RunDone {
+			return event
 		}
 	}
 }
@@ -30,14 +30,14 @@ var _ = Describe("templates in the TUI", func() {
 	const body = `{"order":{"consumer":{"email":"old@example.de"},"id":9007199254740993}}`
 
 	var (
-		c       *cli
+		harness *cli
 		dataDir string
 	)
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 		dataDir = GinkgoT().TempDir()
-		c.setenv("XDG_DATA_HOME", dataDir)
+		harness.setenv("XDG_DATA_HOME", dataDir)
 		GinkgoT().Chdir(GinkgoT().TempDir())
 	})
 
@@ -47,167 +47,198 @@ var _ = Describe("templates in the TUI", func() {
 
 	// saveRush saves body as the template rush for addOrder, the way the Request
 	// screen's t does, pinned to project.
-	saveRush := func(r *cliRunner, project string) {
+	saveRush := func(runner *cliRunner, project string) {
 		GinkgoHelper()
-		id := start(r, tui.Invocation{
+		id := start(runner, tui.Invocation{
 			Args:    []string{"template", "save", "--operation", "addOrder", "--file", "-", "rush"},
 			Stdin:   []byte(body),
 			Project: project,
 		})
-		ev := awaitEnd(r, id)
-		Expect(ev.Result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", ev.Result.Stderr)
-		Expect(ev.Invocation.Exclusive).To(BeTrue(), "a save must not run beside another")
+		event := awaitEnd(runner, id)
+		Expect(event.Result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", event.Result.Stderr)
+		Expect(event.Invocation.Exclusive).To(BeTrue(), "a save must not run beside another")
 	}
 
 	// render renders rush with args, pinned to project.
-	render := func(r *cliRunner, project string, args ...string) tui.Result {
+	render := func(runner *cliRunner, project string, args ...string) tui.Result {
 		GinkgoHelper()
-		id := start(r, tui.Invocation{
+		id := start(runner, tui.Invocation{
 			Args:    append([]string{"template", "render", "rush"}, args...),
 			Project: project,
 		})
-		res := awaitDone(r, id)[id]
-		Expect(res.ExitCode).To(Equal(exitcode.OK), "stderr: %s", res.Stderr)
-		return res
+		result := awaitDone(runner, id)[id]
+		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
+		return result
 	}
 
 	// sendWith sends stdin through the command the catalog names for addOrder.
-	sendWith := func(r *cliRunner, project string, stdin []byte) tui.Result {
+	sendWith := func(runner *cliRunner, project string, stdin []byte) tui.Result {
 		GinkgoHelper()
-		cmd := catalogOps(r.Catalog())["addOrder"].Command
+		cmd := catalogOps(runner.Catalog())["addOrder"].Command
 		Expect(cmd.Body).To(BeTrue())
-		id := start(r, tui.Invocation{
+		id := start(runner, tui.Invocation{
 			Args:    append(slices.Clone(cmd.Path), "--file", "-"),
 			Stdin:   stdin,
 			Project: project,
 		})
-		return awaitDone(r, id)[id]
+		return awaitDone(runner, id)[id]
 	}
 
 	It("renders a saved template, and its output is what the operation's command sends", func() {
-		t := c.configuredTenant(func(w http.ResponseWriter, _ *http.Request) {
+		// given
+		api := harness.configuredTenant(func(w http.ResponseWriter, _ *http.Request) {
 			answerJSON(w, `{"id":"order-1"}`)
 		})
-		r := c.newRunner()
+		runner := harness.newRunner()
 
-		saveRush(r, "prod")
+		saveRush(runner, "prod")
 		Expect(userPath("rush")).To(BeAnExistingFile())
 
-		res := render(r, "prod", "--set", "order.consumer.email=a@b.de")
-		Expect(res.Stderr).To(BeEmpty(), "a template rendered for the project it was saved under warns about nothing")
+		// when / then
+		// The render and the send of what it printed are both the subject; the render
+		// is checked before its output is sent.
+		result := render(runner, "prod", "--set", "order.consumer.email=a@b.de")
+		Expect(result.Stderr).To(BeEmpty(), "a template rendered for the project it was saved under warns about nothing")
 
-		sent := sendWith(r, "prod", res.Stdout)
+		sent := sendWith(runner, "prod", result.Stdout)
 		Expect(sent.ExitCode).To(Equal(exitcode.OK), "stderr: %s", sent.Stderr)
 
-		calls := t.recorded()
+		calls := api.recorded()
 		Expect(calls).To(HaveLen(1))
 		Expect(calls[0].Method).To(Equal(http.MethodPost))
 		Expect(calls[0].Path).To(Equal("/prod/api/orders"))
 	})
 
 	It("carries the body to the tenant exactly, 64-bit ids and all", func() {
-		t := c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		// given
+		api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			answerJSON(w, `{"id":"order-1"}`)
 		})
-		r := c.newRunner()
-		saveRush(r, "")
+		runner := harness.newRunner()
+		saveRush(runner, "")
 
-		res := render(r, "", "--set", "order.consumer.email=a@b.de")
-		sent := sendWith(r, "", res.Stdout)
+		result := render(runner, "", "--set", "order.consumer.email=a@b.de")
+
+		// when
+		sent := sendWith(runner, "", result.Stdout)
+
+		// then
 		Expect(sent.ExitCode).To(Equal(exitcode.OK), "stderr: %s", sent.Stderr)
 
-		call := t.only()
+		call := api.only()
 		Expect(string(call.Body)).To(Equal(`{"order":{"consumer":{"email":"a@b.de"},"id":9007199254740993}}`))
 	})
 
 	It("renders only the template show printed, once it has been decoded again as the UI does", func() {
-		r := c.newRunner()
-		saveRush(r, "")
+		// given
+		runner := harness.newRunner()
+		saveRush(runner, "")
 
-		id := start(r, tui.Invocation{Args: []string{"template", "show", "rush"}})
-		shown := awaitDone(r, id)[id]
+		id := start(runner, tui.Invocation{Args: []string{"template", "show", "rush"}})
+		shown := awaitDone(runner, id)[id]
 		Expect(shown.ExitCode).To(Equal(exitcode.OK), "stderr: %s", shown.Stderr)
 		doc, err := template.Decode(shown.Stdout)
 		Expect(err).NotTo(HaveOccurred())
 		digest, err := template.Digest(doc)
 		Expect(err).NotTo(HaveOccurred())
 
-		render(r, "", "--if-digest", digest)
+		// when / then
+		// A sequence: the digest renders, the file changes under it, and the same
+		// digest is then refused.
+		render(runner, "", "--if-digest", digest)
 
 		Expect(os.WriteFile(userPath("rush"),
 			[]byte(`{"schemaVersion":1,"operationId":"deleteFacility","body":{"a":1}}`), 0o600)).To(Succeed())
-		id = start(r, tui.Invocation{Args: []string{"template", "render", "rush", "--if-digest", digest}})
-		changed := awaitDone(r, id)[id]
+		id = start(runner, tui.Invocation{Args: []string{"template", "render", "rush", "--if-digest", digest}})
+		changed := awaitDone(runner, id)[id]
 		Expect(changed.ExitCode).To(Equal(exitcode.Conflict))
 		Expect(changed.Stdout).To(BeEmpty())
 	})
 
 	It("warns when the template is rendered for a project other than the one it was saved under", func() {
-		t := c.configuredTenant(func(w http.ResponseWriter, _ *http.Request) {
+		// given
+		api := harness.configuredTenant(func(w http.ResponseWriter, _ *http.Request) {
 			answerJSON(w, `{}`)
 		})
-		r := c.newRunner()
-		saveRush(r, "prod")
+		runner := harness.newRunner()
+		saveRush(runner, "prod")
 
-		res := render(r, "other")
-		Expect(string(res.Stderr)).To(ContainSubstring(`rush was saved under project "prod", and the active project is "other"`))
-		Expect(t.recorded()).To(BeEmpty(), "rendering reaches nothing")
+		// when
+		result := render(runner, "other")
+
+		// then
+		Expect(string(result.Stderr)).To(ContainSubstring(`rush was saved under project "prod", and the active project is "other"`))
+		Expect(api.recorded()).To(BeEmpty(), "rendering reaches nothing")
 	})
 
 	It("refuses to send a rendered write to a read-only project, and sends nothing", func() {
-		t := c.readOnlyProject(true)
-		r := c.newRunner()
-		r.SetProject("prod")
-		saveRush(r, "prod")
+		// given
+		api := harness.readOnlyProject(true)
+		runner := harness.newRunner()
+		runner.SetProject("prod")
+		saveRush(runner, "prod")
 
-		res := render(r, "prod")
-		sent := sendWith(r, "prod", res.Stdout)
+		result := render(runner, "prod")
 
+		// when
+		sent := sendWith(runner, "prod", result.Stdout)
+
+		// then
 		Expect(sent.ExitCode).To(Equal(exitcode.ReadOnly))
 		Expect(sent.Status).To(BeZero())
 		Expect(string(sent.Stderr)).To(ContainSubstring(`project "prod" is read-only`))
-		Expect(t.recorded()).To(BeEmpty(), "a read-only project was sent a request")
+		Expect(api.recorded()).To(BeEmpty(), "a read-only project was sent a request")
 	})
 
 	It("records the operation, refusing one this fft does not know", func() {
-		r := c.newRunner()
-		id := start(r, tui.Invocation{
+		// given
+		runner := harness.newRunner()
+
+		// when
+		id := start(runner, tui.Invocation{
 			Args:  []string{"template", "save", "--operation", "noSuchOperation", "--file", "-", "rush"},
 			Stdin: []byte(body),
 		})
-		res := awaitDone(r, id)[id]
+		result := awaitDone(runner, id)[id]
 
-		Expect(res.ExitCode).To(Equal(exitcode.Usage))
-		Expect(string(res.Stderr)).To(ContainSubstring(`there is no operation "noSuchOperation"`))
+		// then
+		Expect(result.ExitCode).To(Equal(exitcode.Usage))
+		Expect(string(result.Stderr)).To(ContainSubstring(`there is no operation "noSuchOperation"`))
 		Expect(userPath("rush")).NotTo(BeAnExistingFile())
 	})
 
 	It("removes a template only once its question is answered, alone", func() {
-		r := c.newRunner()
-		saveRush(r, "")
+		// given
+		runner := harness.newRunner()
+		saveRush(runner, "")
 
-		id := start(r, tui.Invocation{Args: []string{"template", "remove", "rush"}})
-		q := awaitQuestion(r, id)
-		Expect(q.Text).To(ContainSubstring("Remove the template rush"))
-		Expect(q.Confirm).To(BeEmpty(), "a y answers it")
+		// when / then
+		id := start(runner, tui.Invocation{Args: []string{"template", "remove", "rush"}})
+		question := awaitQuestion(runner, id)
+		Expect(question.Text).To(ContainSubstring("Remove the template rush"))
+		Expect(question.Confirm).To(BeEmpty(), "a y answers it")
 		Expect(userPath("rush")).To(BeAnExistingFile())
 
-		r.Answer(id, q.ID, true)
-		ev := awaitEnd(r, id)
-		Expect(ev.Result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", ev.Result.Stderr)
-		Expect(ev.Invocation.Exclusive).To(BeTrue())
+		runner.Answer(id, question.ID, true)
+		event := awaitEnd(runner, id)
+		Expect(event.Result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", event.Result.Stderr)
+		Expect(event.Invocation.Exclusive).To(BeTrue())
 		Expect(userPath("rush")).NotTo(BeAnExistingFile())
 	})
 
 	It("keeps a template when its removal is declined", func() {
-		r := c.newRunner()
-		saveRush(r, "")
+		// given
+		runner := harness.newRunner()
+		saveRush(runner, "")
+		id := start(runner, tui.Invocation{Args: []string{"template", "remove", "rush"}})
+		question := awaitQuestion(runner, id)
 
-		id := start(r, tui.Invocation{Args: []string{"template", "remove", "rush"}})
-		q := awaitQuestion(r, id)
-		r.Answer(id, q.ID, false)
+		// when
+		runner.Answer(id, question.ID, false)
+		result := awaitDone(runner, id)[id]
 
-		Expect(awaitDone(r, id)[id].ExitCode).To(Equal(exitcode.Usage))
+		// then
+		Expect(result.ExitCode).To(Equal(exitcode.Usage))
 		Expect(userPath("rush")).To(BeAnExistingFile())
 	})
 })

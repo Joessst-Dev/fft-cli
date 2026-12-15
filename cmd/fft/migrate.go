@@ -18,28 +18,28 @@ import (
 // non-ephemeral project, because a CI job's env store is read-only and its key
 // comes from FFT_FIREBASE_API_KEY, not the config file.
 func (d *Deps) migrateAPIKeys() error {
-	cfg, err := d.LoadConfig()
+	projectConfig, err := d.LoadConfig()
 	if err != nil {
 		return err
 	}
 
 	migrated := false
 	cleartextRemains := false
-	for i := range cfg.Projects {
-		p := &cfg.Projects[i]
-		if p.LegacyFirebaseAPIKey == "" {
+	for i := range projectConfig.Projects {
+		project := &projectConfig.Projects[i]
+		if project.LegacyFirebaseAPIKey == "" {
 			continue
 		}
 
-		if err := d.Secrets.Set(secrets.Key(p.Name, secrets.KindAPIKey), p.LegacyFirebaseAPIKey); err != nil {
-			d.Printer.Notef("Could not move the API key for %q into the credential store (%v); it stays in the config file for now.", p.Name, err)
+		if err := d.Secrets.Set(secrets.Key(project.Name, secrets.KindAPIKey), project.LegacyFirebaseAPIKey); err != nil {
+			d.Printer.Notef("Could not move the API key for %q into the credential store (%v); it stays in the config file for now.", project.Name, err)
 			cleartextRemains = true
 			continue
 		}
 		// Hydrate the in-memory copy so this same process can use the project, and
 		// clear the plaintext field so the save below drops it.
-		p.FirebaseAPIKey = p.LegacyFirebaseAPIKey
-		p.LegacyFirebaseAPIKey = ""
+		project.FirebaseAPIKey = project.LegacyFirebaseAPIKey
+		project.LegacyFirebaseAPIKey = ""
 		migrated = true
 	}
 
@@ -55,9 +55,9 @@ func (d *Deps) migrateAPIKeys() error {
 	// next run (which keys off LegacyFirebaseAPIKey, not the version) retries it.
 	// Save only stamps a zero version, so a loaded v1 config needs this explicitly.
 	if !cleartextRemains {
-		cfg.Version = config.Version
+		projectConfig.Version = config.Version
 	}
-	if err := d.SaveConfig(cfg); err != nil {
+	if err := d.SaveConfig(projectConfig); err != nil {
 		// The keys are already in the store; only the plaintext cleanup and the
 		// version stamp failed. Warn and move on — the next run retries the save.
 		d.Printer.Notef("Moved the API key into the credential store but could not rewrite the config file (%v); it will be cleaned up on the next run.", err)

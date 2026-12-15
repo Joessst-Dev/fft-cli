@@ -65,14 +65,14 @@ type google struct {
 }
 
 func newGoogle() *google {
-	g := &google{lifetime: "3600"}
+	fakeGoogle := &google{lifetime: "3600"}
 
-	g.signIn = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		g.mu.Lock()
-		defer g.mu.Unlock()
+	fakeGoogle.signIn = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fakeGoogle.mu.Lock()
+		defer fakeGoogle.mu.Unlock()
 
-		g.signIns++
-		g.keys = append(g.keys, r.URL.Query().Get("key"))
+		fakeGoogle.signIns++
+		fakeGoogle.keys = append(fakeGoogle.keys, r.URL.Query().Get("key"))
 
 		var body struct {
 			Email             string `json:"email"`
@@ -84,8 +84,8 @@ func newGoogle() *google {
 			return
 		}
 
-		if g.signInStatus != 0 {
-			writeGoogleError(w, g.signInStatus, g.signInError)
+		if fakeGoogle.signInStatus != 0 {
+			writeGoogleError(w, fakeGoogle.signInStatus, fakeGoogle.signInError)
 			return
 		}
 		if body.Password != testPassword {
@@ -96,29 +96,29 @@ func newGoogle() *google {
 		// camelCase — the confirmed shape of the sign-in response.
 		writeJSON(w, map[string]any{
 			"kind":         "identitytoolkit#VerifyPasswordResponse",
-			"idToken":      fmt.Sprintf("id-from-signin-%d", g.signIns),
-			"refreshToken": fmt.Sprintf("refresh-from-signin-%d", g.signIns),
-			"expiresIn":    g.lifetime,
+			"idToken":      fmt.Sprintf("id-from-signin-%d", fakeGoogle.signIns),
+			"refreshToken": fmt.Sprintf("refresh-from-signin-%d", fakeGoogle.signIns),
+			"expiresIn":    fakeGoogle.lifetime,
 			"email":        body.Email,
 			"localId":      "local-123",
 			"registered":   true,
 		})
 	}))
 
-	g.refresh = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		g.mu.Lock()
-		defer g.mu.Unlock()
+	fakeGoogle.refresh = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fakeGoogle.mu.Lock()
+		defer fakeGoogle.mu.Unlock()
 
-		g.refreshes++
-		g.keys = append(g.keys, r.URL.Query().Get("key"))
+		fakeGoogle.refreshes++
+		fakeGoogle.keys = append(fakeGoogle.keys, r.URL.Query().Get("key"))
 
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "bad form", http.StatusBadRequest)
 			return
 		}
 
-		if g.refreshStatus != 0 {
-			writeGoogleError(w, g.refreshStatus, g.refreshError)
+		if fakeGoogle.refreshStatus != 0 {
+			writeGoogleError(w, fakeGoogle.refreshStatus, fakeGoogle.refreshError)
 			return
 		}
 		if r.PostForm.Get("grant_type") != "refresh_token" || r.PostForm.Get("refresh_token") == "" {
@@ -129,31 +129,31 @@ func newGoogle() *google {
 		// snake_case — a *different shape* from the sign-in response above. This is
 		// the trap the whole package is arranged around.
 		writeJSON(w, map[string]any{
-			"access_token":  fmt.Sprintf("id-from-refresh-%d", g.refreshes),
-			"expires_in":    g.lifetime,
+			"access_token":  fmt.Sprintf("id-from-refresh-%d", fakeGoogle.refreshes),
+			"expires_in":    fakeGoogle.lifetime,
 			"token_type":    "Bearer",
-			"refresh_token": fmt.Sprintf("refresh-from-refresh-%d", g.refreshes),
-			"id_token":      fmt.Sprintf("id-from-refresh-%d", g.refreshes),
+			"refresh_token": fmt.Sprintf("refresh-from-refresh-%d", fakeGoogle.refreshes),
+			"id_token":      fmt.Sprintf("id-from-refresh-%d", fakeGoogle.refreshes),
 			"user_id":       "local-123",
 			"project_id":    "12345",
 		})
 	}))
 
 	DeferCleanup(func() {
-		g.signIn.Close()
-		g.refresh.Close()
+		fakeGoogle.signIn.Close()
+		fakeGoogle.refresh.Close()
 	})
 
-	return g
+	return fakeGoogle
 }
 
 // client returns a Client pointed at the fakes, with a clock the spec controls.
 func (g *google) client(now func() time.Time) *Client {
-	c, err := NewClient(testAPIKey,
+	client, err := NewClient(testAPIKey,
 		withEndpoints(g.signIn.URL, g.refresh.URL),
 		WithClock(now))
 	Expect(err).NotTo(HaveOccurred())
-	return c
+	return client
 }
 
 func (g *google) failSignIn(status int, code string) {
@@ -216,10 +216,10 @@ func (c *clock) Now() time.Time {
 	return c.now
 }
 
-func (c *clock) advance(d time.Duration) {
+func (c *clock) advance(by time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
+	c.now = c.now.Add(by)
 }
 
 // testProjectConfig is the project the fakes authenticate.
@@ -242,7 +242,7 @@ func storeWithPassword(password string) *secrets.MemStore {
 
 // hostOf is a spec-readable "which host did this URL point at".
 func hostOf(raw string) string {
-	u, err := url.Parse(raw)
+	parsed, err := url.Parse(raw)
 	Expect(err).NotTo(HaveOccurred())
-	return u.Hostname()
+	return parsed.Hostname()
 }

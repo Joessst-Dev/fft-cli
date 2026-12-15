@@ -64,8 +64,8 @@ func (q *backgroundQuery) answered() {
 
 // unknown reads an event the terminal reader could not decode, and reports
 // whether it was the head of a split reply.
-func (q *backgroundQuery) unknown(ev uv.UnknownEvent, now time.Time) bool {
-	head := string(ev)
+func (q *backgroundQuery) unknown(event uv.UnknownEvent, now time.Time) bool {
+	head := string(event)
 	isReply := strings.HasPrefix(head, oscBackground) ||
 		(strings.HasPrefix(head, "\x1b]") && strings.HasPrefix(oscBackground, head))
 	if !q.pending || !isReply {
@@ -80,21 +80,21 @@ func (q *backgroundQuery) startTail(now time.Time) {
 	q.until, q.left = now.Add(replyWait), replyMaxKeys
 }
 
-// swallow reports whether msg is part of the reply rather than a key the user
+// swallow reports whether keyMessage is part of the reply rather than a key the user
 // pressed.
-func (q *backgroundQuery) swallow(msg tea.KeyPressMsg, now time.Time) bool {
-	if q.pending && key.Matches(msg, replyStart) {
+func (q *backgroundQuery) swallow(keyMessage tea.KeyPressMsg, now time.Time) bool {
+	if q.pending && key.Matches(keyMessage, replyStart) {
 		q.startTail(now)
 		return true
 	}
 	if q.left > 0 {
-		if now.After(q.until) || !inReply(msg) {
+		if now.After(q.until) || !inReply(keyMessage) {
 			// Not the reply after all: the key is the user's.
 			q.left = 0
 			return false
 		}
 		q.left--
-		if key.Matches(msg, replyEnd) {
+		if key.Matches(keyMessage, replyEnd) {
 			q.left = 0
 		}
 		return true
@@ -102,15 +102,15 @@ func (q *backgroundQuery) swallow(msg tea.KeyPressMsg, now time.Time) bool {
 	return q.pending && now.Sub(q.asked) < backgroundWait
 }
 
-// inReply reports whether msg can be a character of a reply's tail: the colour
+// inReply reports whether keyMessage can be a character of a reply's tail: the colour
 // (rgb:1e1e/1e1e/1e1e, or #1e1e1e), the rest of the introducer, or the
 // terminator.
-func inReply(msg tea.KeyPressMsg) bool {
-	if key.Matches(msg, replyEnd) || msg.Code == tea.KeyEscape {
+func inReply(keyMessage tea.KeyPressMsg) bool {
+	if key.Matches(keyMessage, replyEnd) || keyMessage.Code == tea.KeyEscape {
 		return true
 	}
-	if len(msg.Text) != 1 {
+	if len(keyMessage.Text) != 1 {
 		return false
 	}
-	return strings.ContainsAny(msg.Text, "0123456789abcdefABCDEFrgb:/#;]")
+	return strings.ContainsAny(keyMessage.Text, "0123456789abcdefABCDEFrgb:/#;]")
 }

@@ -49,7 +49,7 @@ func newRoutingCategoryUpdateCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -60,12 +60,12 @@ func newRoutingCategoryUpdateCmd(deps *Deps) *cobra.Command {
 			id := args[0]
 
 			get := func(ctx context.Context) (entityDoc, int, error) {
-				return getCategoryDoc(ctx, c, id)
+				return getCategoryDoc(ctx, apiClient, id)
 			}
 
-			answer, err := putVersioned(ctx, c, "update routing category "+id, get, replaceWith(body), version.value(),
+			answer, err := putVersioned(ctx, apiClient, "update routing category "+id, get, replaceWith(body), version.value(),
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().PutRoutingStrategyNodeConfigCategoryWithBody(ctx, id, contentTypeJSON, body)
+					return apiClient.API().PutRoutingStrategyNodeConfigCategoryWithBody(ctx, id, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err
@@ -76,9 +76,9 @@ func newRoutingCategoryUpdateCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&file, "file", "", "JSON file holding the whole category ('-' for stdin)")
-	version.register(f)
+	flags := cmd.Flags()
+	flags.StringVar(&file, "file", "", "JSON file holding the whole category ('-' for stdin)")
+	version.register(flags)
 
 	return cmd
 }

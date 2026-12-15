@@ -50,12 +50,12 @@ FFT_OUTPUT, --project becomes FFT_PROJECT, and so on.`
 // authenticate is never persisted. Specs replace it with a fake, which is the
 // whole reason it is a seam rather than an inline call.
 // debug is where --debug's dump goes: stderr, or nil when it is off.
-type VerifyFunc func(ctx context.Context, p config.Project, password string, debug io.Writer) (email string, err error)
+type VerifyFunc func(ctx context.Context, project config.Project, password string, debug io.Writer) (email string, err error)
 
 // TokenSourceFunc builds the TokenSource an authenticated command signs its
 // requests with. [newTokenSource] is the real one; specs replace it with a static
 // token so that a command spec never talks to Google.
-type TokenSourceFunc func(p config.Project, store secrets.Store, now func() time.Time, debug io.Writer) (auth.TokenSource, error)
+type TokenSourceFunc func(project config.Project, store secrets.Store, now func() time.Time, debug io.Writer) (auth.TokenSource, error)
 
 // InstallerFunc builds the installer `fft component install` downloads through.
 // [component.NewInstaller] is the real one; specs point it at an httptest server
@@ -346,13 +346,13 @@ func (d *Deps) env() func(string) (string, bool) {
 // whatever case the entries happen to have.
 func maskedEnv(env []config.EnvVar) func(string) (string, bool) {
 	supplied := make(map[string]string, len(env))
-	for _, v := range env {
-		supplied[strings.ToUpper(v.Name)] = v.Value
+	for _, envVar := range env {
+		supplied[strings.ToUpper(envVar.Name)] = envVar.Value
 	}
 	return func(name string) (string, bool) {
 		upper := strings.ToUpper(name)
-		if v, ok := supplied[upper]; ok {
-			return v, true
+		if value, ok := supplied[upper]; ok {
+			return value, true
 		}
 		if strings.HasPrefix(upper, "FFT_") && !uiEnvPassThrough[upper] {
 			return "", false
@@ -362,7 +362,7 @@ func maskedEnv(env []config.EnvVar) func(string) (string, bool) {
 }
 
 // forRun returns the Deps one concurrent run of the command tree should use,
-// reading its standard input from in, inside the session ui describes.
+// reading its standard input from in, inside the session described by session.
 //
 // Every field is accounted for, in one of three groups. What is shared is safe to
 // share: stores that serialise their own access, pure functions, and seams a spec
@@ -370,7 +370,7 @@ func maskedEnv(env []config.EnvVar) func(string) (string, bool) {
 // in a shell. Everything else is left zero, because [Deps.complete] and
 // [newRootCmd] rebuild it from the run's own flags and streams — and sharing it
 // would be a data race between runs, or one run's --project leaking into another.
-func (d *Deps) forRun(in io.Reader, ui uiRun) *Deps {
+func (d *Deps) forRun(in io.Reader, session uiRun) *Deps {
 	return &Deps{
 		// Shared.
 		Config: d.Config,
@@ -378,7 +378,7 @@ func (d *Deps) forRun(in io.Reader, ui uiRun) *Deps {
 		// in that environment rather than in the session's store, and leaving the field
 		// nil is what has complete open the environment-backed one — the same store a
 		// shell given the same recipe would get.
-		Secrets:        sharedSecrets(d.Secrets, ui),
+		Secrets:        sharedSecrets(d.Secrets, session),
 		Clock:          d.Clock,
 		Verify:         d.Verify,
 		NewTokenSource: d.NewTokenSource,
@@ -400,7 +400,7 @@ func (d *Deps) forRun(in io.Reader, ui uiRun) *Deps {
 		// and no update notice may be drawn over the screen.
 		In:       in,
 		Terminal: ptr(false),
-		ui:       &ui,
+		ui:       &session,
 
 		// Rebuilt by complete, by newRootCmd or by execute, from this run's flags and
 		// streams — run among them:
@@ -421,8 +421,8 @@ func (d *Deps) forRun(in io.Reader, ui uiRun) *Deps {
 // credential to reach it with; a keychain entry for a project this run cannot even
 // see is not the credential it needs, and reading one would be the session's tenant
 // answering for the one the run was pointed at.
-func sharedSecrets(store secrets.Store, ui uiRun) secrets.Store {
-	if ui.env != nil {
+func sharedSecrets(store secrets.Store, session uiRun) secrets.Store {
+	if session.env != nil {
 		return nil
 	}
 	return store
@@ -434,20 +434,20 @@ func (d *Deps) LoadConfig() (*config.Config, error) {
 		return d.cfg, nil
 	}
 
-	cfg, err := d.Config.Load()
+	projectConfig, err := d.Config.Load()
 	if err != nil {
 		return nil, err
 	}
-	d.cfg = cfg
-	return cfg, nil
+	d.cfg = projectConfig
+	return projectConfig, nil
 }
 
 // SaveConfig persists the config file.
-func (d *Deps) SaveConfig(cfg *config.Config) error {
-	if err := d.Config.Save(cfg); err != nil {
+func (d *Deps) SaveConfig(projectConfig *config.Config) error {
+	if err := d.Config.Save(projectConfig); err != nil {
 		return err
 	}
-	d.cfg = cfg
+	d.cfg = projectConfig
 	return nil
 }
 
@@ -464,11 +464,11 @@ func (d *Deps) ActiveProject() (config.Project, error) {
 		return *d.Ephemeral, nil
 	}
 
-	cfg, err := d.LoadConfig()
+	projectConfig, err := d.LoadConfig()
 	if err != nil {
 		return config.Project{}, err
 	}
-	p, err := cfg.Resolve(d.Project)
+	project, err := projectConfig.Resolve(d.Project)
 	if err != nil {
 		return config.Project{}, err
 	}
@@ -476,7 +476,7 @@ func (d *Deps) ActiveProject() (config.Project, error) {
 	// The API key lives in the secret store, not the config file, so hydrate it
 	// onto the returned copy: newTokenSource and verifyCredentials read it off the
 	// project exactly as before. The stored config is untouched.
-	key, err := lookupSecret(d.Secrets, p.Name, secrets.KindAPIKey)
+	key, err := lookupSecret(d.Secrets, project.Name, secrets.KindAPIKey)
 	if err != nil {
 		return config.Project{}, err
 	}
@@ -487,11 +487,11 @@ func (d *Deps) ActiveProject() (config.Project, error) {
 		// key in the config is still authoritative, so use it rather than fail auth
 		// with an empty key while a working copy sits untouched. It is "" for every
 		// already-migrated project, so this costs nothing once the sweep has run.
-		key = p.LegacyFirebaseAPIKey
+		key = project.LegacyFirebaseAPIKey
 	}
-	p.FirebaseAPIKey = key
-	d.noteProject(p.Name)
-	return p, nil
+	project.FirebaseAPIKey = key
+	d.noteProject(project.Name)
+	return project, nil
 }
 
 // noteProject remembers the project this run acts on, for its history entry.
@@ -533,36 +533,7 @@ func newRootCmd(deps *Deps) *cobra.Command {
 		Version: buildinfo.Version,
 
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			if err := deps.complete(cmd); err != nil {
-				return err
-			}
-			// Cobra checks its own flag groups — but only after this hook, and it
-			// returns the failure straight to the caller rather than through
-			// SetFlagErrorFunc. So `--file` together with `--data` would exit 1, as
-			// though something had gone wrong out in the world, when it is a bad
-			// command line like any other. Caught here, it exits 2 like the rest of
-			// them.
-			//
-			// And before the gate below, because a command line that contradicts
-			// itself is not a request to write. `--file x --data y` against a
-			// read-only project would otherwise exit 10 — sending whoever read that
-			// code, human or agent, to argue about a permission they do not need,
-			// over a command that was never going to be sent either way.
-			if err := cmd.ValidateFlagGroups(); err != nil {
-				return exitcode.UsageError{Err: err}
-			}
-
-			// Before the update check and long before the token: a write refused
-			// against a read-only project must start no goroutine, open no keychain
-			// and sign in to nothing. args is passed for the one command that cannot
-			// find --read-only through the flag set — a component, whose stub turns flag
-			// parsing off, so the flag arrives as a raw argument instead. See guard.
-			if err := deps.guard(cmd, args); err != nil {
-				return err
-			}
-
-			deps.startUpdateCheck(cmd)
-			return nil
+			return prepareRun(deps, cmd, args)
 		},
 
 		// Cobra runs this only when the command succeeded, which is the only time a
@@ -579,25 +550,7 @@ func newRootCmd(deps *Deps) *cobra.Command {
 		return exitcode.UsageError{Err: err}
 	})
 
-	// The flag values are read back through viper, which owns the
-	// flag → env → config → default precedence chain, so nothing binds them to
-	// local variables here.
-	pf := cmd.PersistentFlags()
-	pf.String("project", "", "Project to act on (default: the active project)")
-	pf.StringP("output", "o", string(output.Table),
-		"Output format: "+strings.Join(output.Formats(), ", "))
-	pf.Bool("no-color", false, "Disable coloured output")
-	pf.Bool("debug", false, "Log requests and responses to stderr")
-	pf.Duration("timeout", 30*time.Second, "Timeout for a single command")
-	pf.BoolP("yes", "y", false, "Assume yes for every confirmation prompt")
-	pf.Bool("no-keyring", false, "Store credentials in a 0600 file instead of the OS keychain (settings.noKeyring makes it permanent)")
-	pf.Bool("read-only", false, "Refuse any request that would change data (can only tighten, never loosen)")
-
-	if err := cmd.RegisterFlagCompletionFunc("output", completeOutput); err != nil {
-		// The only way this fails is a typo in the flag name above — a
-		// programming error we would rather find at startup than never.
-		panic(fmt.Sprintf("register --output completion: %v", err))
-	}
+	bindRootFlags(cmd)
 
 	// The groups exist because the tree does not fit on a screen without them: six
 	// hand-written commands and sixty tag-derived ones, in one flat list, would be a
@@ -610,7 +563,7 @@ func newRootCmd(deps *Deps) *cobra.Command {
 	cmd.SetHelpCommandGroupID(groupCore)
 	cmd.SetCompletionCommandGroupID(groupCore)
 
-	for _, c := range []*cobra.Command{
+	for _, child := range []*cobra.Command{
 		newVersionCmd(deps),
 		newProjectCmd(deps),
 		newAuthCmd(deps),
@@ -624,11 +577,11 @@ func newRootCmd(deps *Deps) *cobra.Command {
 		newTUICmd(deps),
 		newHistoryCmd(deps),
 	} {
-		c.GroupID = groupCore
-		cmd.AddCommand(c)
+		child.GroupID = groupCore
+		cmd.AddCommand(child)
 	}
 
-	for _, c := range []*cobra.Command{
+	for _, child := range []*cobra.Command{
 		newFacilityCmd(deps),
 		newConnectionCmd(deps),
 		newListingCmd(deps),
@@ -638,8 +591,8 @@ func newRootCmd(deps *Deps) *cobra.Command {
 		newRoutingCmd(deps),
 		newNetworkCmd(deps),
 	} {
-		c.GroupID = groupResource
-		cmd.AddCommand(c)
+		child.GroupID = groupResource
+		cmd.AddCommand(child)
 	}
 
 	// After the curated commands and before the generated ones. A component is a
@@ -659,6 +612,64 @@ func newRootCmd(deps *Deps) *cobra.Command {
 	installHelp(deps, cmd)
 
 	return cmd
+}
+
+// prepareRun is the root's PersistentPreRunE: it completes deps for the command
+// about to run and decides whether it may run at all.
+func prepareRun(deps *Deps, cmd *cobra.Command, args []string) error {
+	if err := deps.complete(cmd); err != nil {
+		return err
+	}
+	// Cobra checks its own flag groups — but only after this hook, and it
+	// returns the failure straight to the caller rather than through
+	// SetFlagErrorFunc. So `--file` together with `--data` would exit 1, as
+	// though something had gone wrong out in the world, when it is a bad
+	// command line like any other. Caught here, it exits 2 like the rest of
+	// them.
+	//
+	// And before the gate below, because a command line that contradicts
+	// itself is not a request to write. `--file x --data y` against a
+	// read-only project would otherwise exit 10 — sending whoever read that
+	// code, human or agent, to argue about a permission they do not need,
+	// over a command that was never going to be sent either way.
+	if err := cmd.ValidateFlagGroups(); err != nil {
+		return exitcode.UsageError{Err: err}
+	}
+
+	// Before the update check and long before the token: a write refused
+	// against a read-only project must start no goroutine, open no keychain
+	// and sign in to nothing. args is passed for the one command that cannot
+	// find --read-only through the flag set — a component, whose stub turns flag
+	// parsing off, so the flag arrives as a raw argument instead. See guard.
+	if err := deps.guard(cmd, args); err != nil {
+		return err
+	}
+
+	deps.startUpdateCheck(cmd)
+	return nil
+}
+
+// bindRootFlags declares the global flags every command inherits.
+func bindRootFlags(cmd *cobra.Command) {
+	// The flag values are read back through viper, which owns the
+	// flag → env → config → default precedence chain, so nothing binds them to
+	// local variables here.
+	flags := cmd.PersistentFlags()
+	flags.String("project", "", "Project to act on (default: the active project)")
+	flags.StringP("output", "o", string(output.Table),
+		"Output format: "+strings.Join(output.Formats(), ", "))
+	flags.Bool("no-color", false, "Disable coloured output")
+	flags.Bool("debug", false, "Log requests and responses to stderr")
+	flags.Duration("timeout", 30*time.Second, "Timeout for a single command")
+	flags.BoolP("yes", "y", false, "Assume yes for every confirmation prompt")
+	flags.Bool("no-keyring", false, "Store credentials in a 0600 file instead of the OS keychain (settings.noKeyring makes it permanent)")
+	flags.Bool("read-only", false, "Refuse any request that would change data (can only tighten, never loosen)")
+
+	if err := cmd.RegisterFlagCompletionFunc("output", completeOutput); err != nil {
+		// The only way this fails is a typo in the flag name above — a
+		// programming error we would rather find at startup than never.
+		panic(fmt.Sprintf("register --output completion: %v", err))
+	}
 }
 
 func completeOutput(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
@@ -706,6 +717,65 @@ func annotateFlag(cmd *cobra.Command, flag, key string, values []string) {
 // complete fills in whatever the caller did not supply. It runs before every
 // subcommand, so a RunE can assume every field is set.
 func (d *Deps) complete(cmd *cobra.Command) error {
+	d.fillDefaults(cmd)
+
+	if err := d.openConfig(); err != nil {
+		return err
+	}
+
+	settings, err := d.bindFlags(cmd)
+	if err != nil {
+		return err
+	}
+
+	if err := d.refuseUIOwnedFlags(cmd); err != nil {
+		return err
+	}
+
+	d.applyRunFlags(cmd, settings)
+	d.AssumeYes = settings.GetBool("yes")
+	if d.ui != nil {
+		// FFT_YES answers a shell's questions in advance. A TUI run's questions are the
+		// UI's to ask, so only a --yes on the run's own command line counts: the one
+		// the UI adds after asking in a dialog of its own.
+		d.AssumeYes = rootFlagChanged(cmd, "yes") &&
+			cmd.Root().PersistentFlags().Lookup("yes").Value.String() == "true"
+	}
+
+	d.applyGateFlags(cmd, settings)
+
+	if err := d.buildPrinter(cmd, settings); err != nil {
+		return err
+	}
+
+	if d.Secrets == nil {
+		if d.Secrets, err = d.openSecrets(settings.GetBool("no-keyring")); err != nil {
+			return err
+		}
+		d.noteInheritedFileStore()
+	}
+
+	d.flushComponentWarnings(cmd.ErrOrStderr())
+
+	// Sweep any pre-v2 cleartext API key out of the config file and into the
+	// secret store now that both are open. Headless runs touch neither file, so
+	// there is nothing to migrate there.
+	//
+	// Nor does a run the UI is streaming. That run holds no lock on the config file,
+	// because it may serve until it is stopped (see [cliRunner.execute]) — and this
+	// sweep is a read-modify-write, which is exactly the lost update the lock exists
+	// to prevent. It is idempotent and keyed off the cleartext key rather than the
+	// file's version, so the next ordinary run does it instead.
+	if d.Ephemeral == nil && (d.ui == nil || !d.ui.stream) {
+		if err := d.migrateAPIKeys(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fillDefaults sets every field complete needs that a caller may have left nil.
+func (d *Deps) fillDefaults(cmd *cobra.Command) {
 	// Decided first: everything below that reads a variable reads it through here,
 	// and a run the UI pointed elsewhere must not see the process's own for even one
 	// of them.
@@ -730,7 +800,11 @@ func (d *Deps) complete(cmd *cobra.Command) error {
 		// safe to pipe.
 		d.Prompt = prompt.New(d.In, cmd.ErrOrStderr())
 	}
+}
 
+// openConfig opens the config store and, from the environment, the headless
+// project.
+func (d *Deps) openConfig() error {
 	if d.Config == nil {
 		path, err := config.DefaultPath()
 		if err != nil {
@@ -742,27 +816,22 @@ func (d *Deps) complete(cmd *cobra.Command) error {
 	// Headless mode is decided before anything reads the disk, because the whole
 	// point of it is that nothing does.
 	if d.Ephemeral == nil {
-		p, ok, err := config.FromEnv(d.lookupEnv)
+		project, ok, err := config.FromEnv(d.lookupEnv)
 		if err != nil {
 			// A headless set that names an unusable base URL (http to a real
 			// tenant, say) is a hard stop, not a quiet fall-back to the config file.
 			return config.NewError(err, "Fix "+config.EnvBaseURL+", or unset it to use a configured project.")
 		}
 		if ok {
-			d.Ephemeral = &p
+			d.Ephemeral = &project
 		}
 	}
+	return nil
+}
 
-	v, err := d.bindFlags(cmd)
-	if err != nil {
-		return err
-	}
-
-	if err := d.refuseUIOwnedFlags(cmd); err != nil {
-		return err
-	}
-
-	d.Project = v.GetString("project")
+// applyRunFlags reads the project and the timeout this run acts with.
+func (d *Deps) applyRunFlags(cmd *cobra.Command, settings *viper.Viper) {
+	d.Project = settings.GetString("project")
 	if d.ui != nil && d.ui.project != "" {
 		d.Project = d.ui.project
 	}
@@ -774,19 +843,14 @@ func (d *Deps) complete(cmd *cobra.Command) error {
 		// there would otherwise beat the tenant the UI pointed this run at.
 		d.Project = ""
 	}
-	d.Timeout = v.GetDuration("timeout")
+	d.Timeout = settings.GetDuration("timeout")
 	if d.ui != nil && d.ui.timeout != nil && !rootFlagChanged(cmd, "timeout") {
 		d.Timeout = *d.ui.timeout
 	}
-	d.AssumeYes = v.GetBool("yes")
-	if d.ui != nil {
-		// FFT_YES answers a shell's questions in advance. A TUI run's questions are the
-		// UI's to ask, so only a --yes on the run's own command line counts: the one
-		// the UI adds after asking in a dialog of its own.
-		d.AssumeYes = rootFlagChanged(cmd, "yes") &&
-			cmd.Root().PersistentFlags().Lookup("yes").Value.String() == "true"
-	}
+}
 
+// applyGateFlags reads --read-only and --debug.
+func (d *Deps) applyGateFlags(cmd *cobra.Command, settings *viper.Viper) {
 	// Assigned on every run, absence included: the spec harness reuses one Deps
 	// across commands, and a --read-only left over from the previous run would be a
 	// gate nobody asked for.
@@ -804,11 +868,14 @@ func (d *Deps) complete(cmd *cobra.Command) error {
 
 	// The trace goes to stderr, never to stdout: `fft facility list -o json --debug
 	// | jq` must still be piping JSON and nothing else.
-	if d.Debug == nil && v.GetBool("debug") {
+	if d.Debug == nil && settings.GetBool("debug") {
 		d.Debug = cmd.ErrOrStderr()
 	}
+}
 
-	formatName := v.GetString("output")
+// buildPrinter builds the printer for this run's streams and --output.
+func (d *Deps) buildPrinter(cmd *cobra.Command, settings *viper.Viper) error {
+	formatName := settings.GetString("output")
 	if d.ui != nil {
 		formatName = string(output.JSON)
 	}
@@ -819,31 +886,7 @@ func (d *Deps) complete(cmd *cobra.Command) error {
 	// The printer is rebuilt from the command's streams on every run, so a spec
 	// that calls cmd.SetOut captures the output without constructing one.
 	out := cmd.OutOrStdout()
-	d.Printer = output.New(out, cmd.ErrOrStderr(), format, d.ui == nil && useColor(v, out))
-
-	if d.Secrets == nil {
-		if d.Secrets, err = d.openSecrets(v.GetBool("no-keyring")); err != nil {
-			return err
-		}
-		d.noteInheritedFileStore()
-	}
-
-	d.flushComponentWarnings(cmd.ErrOrStderr())
-
-	// Sweep any pre-v2 cleartext API key out of the config file and into the
-	// secret store now that both are open. Headless runs touch neither file, so
-	// there is nothing to migrate there.
-	//
-	// Nor does a run the UI is streaming. That run holds no lock on the config file,
-	// because it may serve until it is stopped (see [cliRunner.execute]) — and this
-	// sweep is a read-modify-write, which is exactly the lost update the lock exists
-	// to prevent. It is idempotent and keyed off the cleartext key rather than the
-	// file's version, so the next ordinary run does it instead.
-	if d.Ephemeral == nil && (d.ui == nil || !d.ui.stream) {
-		if err := d.migrateAPIKeys(); err != nil {
-			return err
-		}
-	}
+	d.Printer = output.New(out, cmd.ErrOrStderr(), format, d.ui == nil && useColor(settings, out))
 	return nil
 }
 
@@ -874,8 +917,8 @@ func (d *Deps) refuseUIOwnedFlags(cmd *cobra.Command) error {
 // line. It asks the root's persistent set, for the reason complete reads
 // --read-only there: a subcommand may declare a local flag of the same name.
 func rootFlagChanged(cmd *cobra.Command, name string) bool {
-	f := cmd.Root().PersistentFlags().Lookup(name)
-	return f != nil && f.Changed
+	flag := cmd.Root().PersistentFlags().Lookup(name)
+	return flag != nil && flag.Changed
 }
 
 // bindFlags builds the flag → env → config → default precedence chain.
@@ -891,16 +934,16 @@ func (d *Deps) bindFlags(cmd *cobra.Command) (*viper.Viper, error) {
 	d.noKeyringFromConfig = false
 	d.explicitNoKeyring = false
 
-	v := viper.New()
-	v.SetEnvPrefix("FFT")
+	settings := viper.New()
+	settings.SetEnvPrefix("FFT")
 	// So that --no-color reads FFT_NO_COLOR rather than FFT_NO-COLOR.
-	v.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
-	v.AutomaticEnv()
+	settings.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
+	settings.AutomaticEnv()
 
 	var bindErr error
-	cmd.Root().PersistentFlags().VisitAll(func(f *pflag.Flag) {
-		if err := v.BindPFlag(f.Name, f); err != nil && bindErr == nil {
-			bindErr = fmt.Errorf("bind --%s: %w", f.Name, err)
+	cmd.Root().PersistentFlags().VisitAll(func(flag *pflag.Flag) {
+		if err := settings.BindPFlag(flag.Name, flag); err != nil && bindErr == nil {
+			bindErr = fmt.Errorf("bind --%s: %w", flag.Name, err)
 		}
 	})
 	if bindErr != nil {
@@ -910,19 +953,19 @@ func (d *Deps) bindFlags(cmd *cobra.Command) (*viper.Viper, error) {
 	// The config file supplies the default output format — but only when there is
 	// a config file to read at all. A headless run must not touch it.
 	if d.Ephemeral == nil {
-		cfg, err := d.LoadConfig()
+		projectConfig, err := d.LoadConfig()
 		if err != nil {
 			return nil, err
 		}
-		if cfg.Settings.Output != "" {
-			v.SetDefault("output", cfg.Settings.Output)
+		if projectConfig.Settings.Output != "" {
+			settings.SetDefault("output", projectConfig.Settings.Output)
 		}
 		// Only when true, because setting it to false would be writing nothing:
 		// viper consults a default before the bound flag's own, which is false
 		// already. The guard says that out loud rather than leaving the next reader
 		// to work out why the setting is not simply passed straight through.
-		if cfg.Settings.NoKeyring {
-			v.SetDefault("no-keyring", true)
+		if projectConfig.Settings.NoKeyring {
+			settings.SetDefault("no-keyring", true)
 			// Remembered so that [Deps.complete] can say so. A setting nobody typed on
 			// this machine, deciding where credentials are kept, should not be silent.
 			d.noKeyringFromConfig = true
@@ -931,17 +974,17 @@ func (d *Deps) bindFlags(cmd *cobra.Command) (*viper.Viper, error) {
 
 	// Viper ranks a changed flag and the environment above a default, so either of
 	// them means this run's store was not decided by the config file.
-	if f := cmd.Root().PersistentFlags().Lookup("no-keyring"); f != nil && f.Changed {
+	if flag := cmd.Root().PersistentFlags().Lookup("no-keyring"); flag != nil && flag.Changed {
 		d.explicitNoKeyring = true
 	}
 	// Non-empty, because that is what viper itself requires before an env value
 	// beats a default: FFT_NO_KEYRING= would otherwise leave the config's choice
 	// standing and silence the warning about it at the same time.
-	if val, ok := d.lookupEnv("FFT_NO_KEYRING"); ok && val != "" {
+	if value, ok := d.lookupEnv("FFT_NO_KEYRING"); ok && value != "" {
 		d.explicitNoKeyring = true
 	}
 
-	return v, nil
+	return settings, nil
 }
 
 // openSecrets picks the credential store. In headless mode it is the read-only
@@ -956,8 +999,8 @@ func (d *Deps) openSecrets(noKeyring bool) (secrets.Store, error) {
 	// read when the warning is raised, not now — it does not exist yet. Under
 	// `fft tui` that printer draws on the screen, which is why the UI makes the
 	// store warn before it starts; see [announceSecretsWarnings].
-	return secrets.Open(noKeyring, secrets.WithWarn(func(msg string) {
-		d.Printer.Notef("%s", msg)
+	return secrets.Open(noKeyring, secrets.WithWarn(func(message string) {
+		d.Printer.Notef("%s", message)
 	}))
 }
 
@@ -1008,8 +1051,8 @@ func (d *Deps) reopenSecrets() error {
 // not of os.Stdout. They are the same thing in production and different things
 // under test, and asking the wrong one is how a spec's golden output acquires
 // colour codes on the day someone runs the suite from a terminal.
-func useColor(v *viper.Viper, out io.Writer) bool {
-	if v.GetBool("no-color") {
+func useColor(settings *viper.Viper, out io.Writer) bool {
+	if settings.GetBool("no-color") {
 		return false
 	}
 	if os.Getenv("NO_COLOR") != "" {

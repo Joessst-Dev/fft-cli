@@ -38,8 +38,8 @@ func noHints(Operation) opHint { return opHint{} }
 
 // navigator moves the UI between screens on a screen's behalf.
 type navigator interface {
-	// openRequest shows the Request screen with a form for op.
-	openRequest(op Operation) tea.Cmd
+	// openRequest shows the Request screen with a form for operation.
+	openRequest(operation Operation) tea.Cmd
 
 	// openOperations shows the Operations screen.
 	openOperations() tea.Cmd
@@ -50,18 +50,18 @@ type navigator interface {
 	// openResponse shows the Response screen with run id.
 	openResponse(id RunID)
 
-	// sendBody shows the Request screen with a form for op holding body, and sends
+	// sendBody shows the Request screen with a form for operation holding body, and sends
 	// it as the form would once nothing more is needed. from says where the body
 	// came from, for the question asked before it is sent.
-	sendBody(op Operation, body []byte, from string) tea.Cmd
+	sendBody(operation Operation, body []byte, from string) tea.Cmd
 
 	// unsentForm names the Request screen's form and says what it holds that
 	// replacing it with a form for body would lose; lost is "" when nothing.
 	unsentForm(body []byte) (form, lost string)
 
-	// openRecalled shows the Request screen with a form for op, filled in with what
+	// openRecalled shows the Request screen with a form for operation, filled in with what
 	// a recorded request gave it. Nothing is sent.
-	openRecalled(op Operation, rc recalled) tea.Cmd
+	openRecalled(operation Operation, prior recalled) tea.Cmd
 
 	// templatesChanged says a template was saved or removed.
 	templatesChanged()
@@ -78,16 +78,16 @@ type opItem struct {
 
 func (i opItem) FilterValue() string { return i.filter }
 
-func newOpItem(op Operation) opItem {
+func newOpItem(operation Operation) opItem {
 	// What a user remembers an operation by: its id, what it does, or the command
 	// they would type.
-	filter := op.ID + " " + op.Summary + " fft " + strings.Join(op.Command.Path, " ")
-	for _, cmd := range op.Also {
+	filter := operation.ID + " " + operation.Summary + " fft " + strings.Join(operation.Command.Path, " ")
+	for _, cmd := range operation.Also {
 		if cmd.Curated {
 			filter += " fft " + strings.Join(cmd.Path, " ")
 		}
 	}
-	return opItem{op: op, filter: filter}
+	return opItem{op: operation, filter: filter}
 }
 
 type operationKeys struct {
@@ -130,54 +130,59 @@ type operationsScreen struct {
 	hint func(Operation) opHint
 }
 
-func newOperationsScreen(s *session, st styles, nav navigator, cat Catalog) *operationsScreen {
-	o := &operationsScreen{s: s, st: st, nav: nav, keys: newOperationKeys(), hint: noHints}
+func newOperationsScreen(shared *session, theme styles, nav navigator, cat Catalog) *operationsScreen {
+	screen := &operationsScreen{s: shared, st: theme, nav: nav, keys: newOperationKeys(), hint: noHints}
 
-	var items []list.Item
-	if cat != nil {
-		for _, g := range cat.Groups() {
-			for _, op := range g.Operations {
-				items = append(items, newOpItem(op))
-			}
-		}
-	}
-
-	l := list.New(items, opDelegate{o: o}, 0, 0)
-	l.SetShowTitle(false)
-	l.SetShowHelp(false)
-	l.SetStatusBarItemName("operation", "operations")
-	l.Styles = listStyles(st)
-	l.FilterInput.Prompt = "Search: "
-	l.FilterInput.SetStyles(l.Styles.Filter)
-	if !st.color {
-		l.Paginator.Type = paginator.Arabic
+	operationList := list.New(catalogItems(cat), opDelegate{o: screen}, 0, 0)
+	operationList.SetShowTitle(false)
+	operationList.SetShowHelp(false)
+	operationList.SetStatusBarItemName("operation", "operations")
+	operationList.Styles = listStyles(theme)
+	operationList.FilterInput.Prompt = "Search: "
+	operationList.FilterInput.SetStyles(operationList.Styles.Filter)
+	if !theme.color {
+		operationList.Paginator.Type = paginator.Arabic
 	}
 	// The UI's own keys decide quitting and help; the list's would act first.
-	l.DisableQuitKeybindings()
-	l.KeyMap.ForceQuit = key.NewBinding()
-	l.KeyMap.ShowFullHelp = key.NewBinding()
-	l.KeyMap.CloseFullHelp = key.NewBinding()
-	o.list = l
-	return o
+	operationList.DisableQuitKeybindings()
+	operationList.KeyMap.ForceQuit = key.NewBinding()
+	operationList.KeyMap.ShowFullHelp = key.NewBinding()
+	operationList.KeyMap.CloseFullHelp = key.NewBinding()
+	screen.list = operationList
+	return screen
+}
+
+// catalogItems is a list item for every operation of cat, group by group.
+func catalogItems(cat Catalog) []list.Item {
+	var items []list.Item
+	if cat == nil {
+		return items
+	}
+	for _, group := range cat.Groups() {
+		for _, operation := range group.Operations {
+			items = append(items, newOpItem(operation))
+		}
+	}
+	return items
 }
 
 // listStyles are the list's styles in the UI's colours, or none.
-func listStyles(st styles) list.Styles {
-	if st.color {
-		ls := list.DefaultStyles(true)
-		ls.Filter = steadyCursor(ls.Filter)
-		return ls
+func listStyles(theme styles) list.Styles {
+	if theme.color {
+		defaults := list.DefaultStyles(true)
+		defaults.Filter = steadyCursor(defaults.Filter)
+		return defaults
 	}
-	ls := list.Styles{
-		TitleBar:  st.dim.Padding(0, 0, 1, 2),
-		StatusBar: st.dim.Padding(0, 0, 1, 2),
+	plain := list.Styles{
+		TitleBar:  theme.dim.Padding(0, 0, 1, 2),
+		StatusBar: theme.dim.Padding(0, 0, 1, 2),
 		Filter:    plainInputStyles(),
 		// Underlining is not colour: it still shows what matched.
-		DefaultFilterCharacterMatch: st.dim.Underline(true),
-		PaginationStyle:             st.dim.PaddingLeft(2),
-		DividerDot:                  st.dim.SetString(" • "),
+		DefaultFilterCharacterMatch: theme.dim.Underline(true),
+		PaginationStyle:             theme.dim.PaddingLeft(2),
+		DividerDot:                  theme.dim.SetString(" • "),
 	}
-	return ls
+	return plain
 }
 
 func (o *operationsScreen) focused() bool {
@@ -189,13 +194,13 @@ func (o *operationsScreen) selected() (Operation, bool) {
 	return item.op, ok
 }
 
-func (o *operationsScreen) update(msg tea.Msg) tea.Cmd {
-	keyMsg, isKey := msg.(tea.KeyPressMsg)
+func (o *operationsScreen) update(message tea.Msg) tea.Cmd {
+	keyMsg, isKey := message.(tea.KeyPressMsg)
 	if !isKey {
 		if o.focused() {
 			// Pasted text is typed into the search.
 			var cmd tea.Cmd
-			o.list, cmd = o.list.Update(msg)
+			o.list, cmd = o.list.Update(message)
 			return cmd
 		}
 		return nil
@@ -206,25 +211,16 @@ func (o *operationsScreen) update(msg tea.Msg) tea.Cmd {
 		case key.Matches(keyMsg, o.keys.back):
 			o.describing = nil
 		case key.Matches(keyMsg, o.keys.open):
-			op := *o.describing
+			operation := *o.describing
 			o.describing = nil
-			return o.nav.openRequest(op)
+			return o.nav.openRequest(operation)
 		}
 		return nil
 	}
 
 	if !o.focused() {
-		switch {
-		case key.Matches(keyMsg, o.keys.open):
-			if op, ok := o.selected(); ok {
-				return o.nav.openRequest(op)
-			}
-			return nil
-		case key.Matches(keyMsg, o.keys.describe):
-			if op, ok := o.selected(); ok {
-				o.describing = &op
-			}
-			return nil
+		if cmd, handled := o.listKey(keyMsg); handled {
+			return cmd
 		}
 	}
 
@@ -233,63 +229,81 @@ func (o *operationsScreen) update(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
+// listKey handles the keys the screen takes over the list's while no search has
+// the keyboard, and reports whether the key was one of them.
+func (o *operationsScreen) listKey(keyMsg tea.KeyPressMsg) (tea.Cmd, bool) {
+	switch {
+	case key.Matches(keyMsg, o.keys.open):
+		if operation, ok := o.selected(); ok {
+			return o.nav.openRequest(operation), true
+		}
+		return nil, true
+	case key.Matches(keyMsg, o.keys.describe):
+		if operation, ok := o.selected(); ok {
+			o.describing = &operation
+		}
+		return nil, true
+	}
+	return nil, false
+}
+
 // receive takes the list's own messages: the result of a search, which it runs in
 // the background.
-func (o *operationsScreen) receive(msg tea.Msg) tea.Cmd {
-	if _, ok := msg.(list.FilterMatchesMsg); !ok {
+func (o *operationsScreen) receive(message tea.Msg) tea.Cmd {
+	if _, ok := message.(list.FilterMatchesMsg); !ok {
 		return nil
 	}
 	var cmd tea.Cmd
-	o.list, cmd = o.list.Update(msg)
+	o.list, cmd = o.list.Update(message)
 	return cmd
 }
 
 func (o *operationsScreen) bindings() []key.Binding {
-	k := o.keys
+	keys := o.keys
 	switch {
 	case o.describing != nil:
-		return []key.Binding{k.open, k.back}
+		return []key.Binding{keys.open, keys.back}
 	case o.focused():
-		return []key.Binding{k.accept, k.cancel}
+		return []key.Binding{keys.accept, keys.cancel}
 	case o.list.FilterState() == list.FilterApplied:
-		return []key.Binding{k.up, k.open, k.describe, k.filter, k.clear}
+		return []key.Binding{keys.up, keys.open, keys.describe, keys.filter, keys.clear}
 	default:
-		return []key.Binding{k.up, k.open, k.describe, k.filter}
+		return []key.Binding{keys.up, keys.open, keys.describe, keys.filter}
 	}
 }
 
 func (o *operationsScreen) legend() []legendSection {
-	k := o.keys
+	keys := o.keys
 	return []legendSection{
 		{entries: []legendEntry{
-			{of: k.up, desc: "select an operation"},
+			{of: keys.up, desc: "select an operation"},
 			{keys: "←/→, pgup/pgdn", desc: "previous or next page (so do h/l, b/f and u/d)"},
 			{keys: "g/G, home/end", desc: "first or last operation"},
-			{of: k.open, desc: "open its request form"},
-			{of: k.describe, desc: "describe it: path, access, permissions, body, flags"},
-			{of: k.filter, desc: "search by operation id, summary or command"},
-			{of: k.clear, desc: "clear the search you kept"},
+			{of: keys.open, desc: "open its request form"},
+			{of: keys.describe, desc: "describe it: path, access, permissions, body, flags"},
+			{of: keys.filter, desc: "search by operation id, summary or command"},
+			{of: keys.clear, desc: "clear the search you kept"},
 		}},
 		{title: "While searching", compact: true, entries: []legendEntry{
-			{of: k.accept, keys: "enter/↑/↓", desc: "keep the search"},
-			{of: k.cancel, desc: "drop it"},
+			{of: keys.accept, keys: "enter/↑/↓", desc: "keep the search"},
+			{of: keys.cancel, desc: "drop it"},
 		}},
 		{title: "In the description", compact: true, entries: []legendEntry{
-			{of: k.open, desc: "open the request form"},
-			{of: k.back, desc: "back to the list"},
+			{of: keys.open, desc: "open the request form"},
+			{of: keys.back, desc: "back to the list"},
 		}},
 	}
 }
 
 func (o *operationsScreen) equivalent() shellCommand {
-	op, ok := o.selected()
+	operation, ok := o.selected()
 	if o.describing != nil {
-		op, ok = *o.describing, true
+		operation, ok = *o.describing, true
 	}
 	if !ok {
 		return shellCommand{}
 	}
-	return o.s.displayFor(op.Command.Path, o.s.project)
+	return o.s.displayFor(operation.Command.Path, o.s.project)
 }
 
 // resize tells the list the size of the body it is drawn in, below its title. The
@@ -319,9 +333,9 @@ const lockBadge = "🔒"
 // badges are an operation's markers, three cells wide: W for a write, and a lock
 // for a write the current project or session refuses. Neither needs colour to be
 // read.
-func (o *operationsScreen) badges(op Operation) string {
+func (o *operationsScreen) badges(operation Operation) string {
 	switch {
-	case !op.Mutates:
+	case !operation.Mutates:
 		return "   "
 	case o.s.readOnly():
 		return "W" + lockBadge
@@ -330,44 +344,44 @@ func (o *operationsScreen) badges(op Operation) string {
 	}
 }
 
-// describe is the whole of what the UI knows about op.
-func (o *operationsScreen) describe(op Operation, width int) string {
-	st := o.st
+// describe is the whole of what the UI knows about operation.
+func (o *operationsScreen) describe(operation Operation, width int) string {
+	theme := o.st
 	clean := output.SanitizeCell
 	lines := []string{
-		st.title.Render(clean(cmp.Or(op.Summary, op.ID))),
+		theme.title.Render(clean(cmp.Or(operation.Summary, operation.ID))),
 		"",
-		clean(op.Method + " " + op.Path),
-		"operation  " + clean(op.ID),
-		"tag        " + clean(op.Tag),
-		"command    " + o.s.displayFor(op.Command.Path, "").String() + commandKind(op.Command),
+		clean(operation.Method + " " + operation.Path),
+		"operation  " + clean(operation.ID),
+		"tag        " + clean(operation.Tag),
+		"command    " + o.s.displayFor(operation.Command.Path, "").String() + commandKind(operation.Command),
 	}
 	// fft api, which sends every operation, is not worth a line on each.
-	for _, cmd := range op.Also {
+	for _, cmd := range operation.Also {
 		if cmd.Curated {
 			lines = append(lines, "also       "+o.s.displayFor(cmd.Path, "").String()+commandKind(cmd))
 		}
 	}
 
 	switch {
-	case !op.Mutates:
+	case !operation.Mutates:
 		lines = append(lines, "access     read")
 	case o.s.readOnly():
-		lines = append(lines, "access     "+st.warnText.Render("write — refused here: this project or session is read-only"))
+		lines = append(lines, "access     "+theme.warnText.Render("write — refused here: this project or session is read-only"))
 	default:
 		lines = append(lines, "access     write — sending it asks first")
 	}
-	if op.Deprecated {
-		lines = append(lines, st.warnText.Render("deprecated: the API may remove it"))
+	if operation.Deprecated {
+		lines = append(lines, theme.warnText.Render("deprecated: the API may remove it"))
 	}
 
 	perms := "none documented"
-	if len(op.Permissions) > 0 {
-		perms = "any of " + clean(strings.Join(op.Permissions, ", "))
+	if len(operation.Permissions) > 0 {
+		perms = "any of " + clean(strings.Join(operation.Permissions, ", "))
 	}
 	lines = append(lines, "permission "+perms)
 
-	switch cmd := op.Command; {
+	switch cmd := operation.Command; {
 	case !cmd.Body:
 		lines = append(lines, "body       none")
 	case cmd.BodyRequired:
@@ -376,20 +390,20 @@ func (o *operationsScreen) describe(op Operation, width int) string {
 		lines = append(lines, "body       optional, as JSON on stdin")
 	}
 
-	if args := op.Command.Args; len(args) > 0 {
-		lines = append(lines, "", st.title.Render("Arguments"))
-		for _, a := range args {
-			lines = append(lines, "  <"+clean(a.Name)+">"+requiredMark(a.Required))
+	if args := operation.Command.Args; len(args) > 0 {
+		lines = append(lines, "", theme.title.Render("Arguments"))
+		for _, arg := range args {
+			lines = append(lines, "  <"+clean(arg.Name)+">"+requiredMark(arg.Required))
 		}
 	}
-	if flags := op.Command.Flags; len(flags) > 0 {
-		lines = append(lines, "", st.title.Render("Flags"))
-		for _, f := range flags {
-			lines = append(lines, clip("  "+describeFlagLine(f), width))
+	if flags := operation.Command.Flags; len(flags) > 0 {
+		lines = append(lines, "", theme.title.Render("Flags"))
+		for _, flag := range flags {
+			lines = append(lines, clip("  "+describeFlagLine(flag), width))
 		}
 	}
-	if op.Description != "" {
-		lines = append(lines, "", wrap(output.Sanitize(op.Description), width))
+	if operation.Description != "" {
+		lines = append(lines, "", wrap(output.Sanitize(operation.Description), width))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -409,30 +423,30 @@ func requiredMark(required bool) string {
 }
 
 // describeFlagLine is a flag as the describe view and the form's hint show it.
-func describeFlagLine(f Flag) string {
-	var b strings.Builder
-	b.WriteString("--")
-	b.WriteString(f.Name)
-	b.WriteByte(' ')
-	b.WriteString(kindName(f.Kind))
-	b.WriteString(requiredMark(f.Required))
-	if f.Usage != "" {
-		b.WriteString("  ")
-		b.WriteString(f.Usage)
+func describeFlagLine(flag Flag) string {
+	var builder strings.Builder
+	builder.WriteString("--")
+	builder.WriteString(flag.Name)
+	builder.WriteByte(' ')
+	builder.WriteString(kindName(flag.Kind))
+	builder.WriteString(requiredMark(flag.Required))
+	if flag.Usage != "" {
+		builder.WriteString("  ")
+		builder.WriteString(flag.Usage)
 	}
-	if len(f.Enum) > 0 {
-		b.WriteString("  one of: ")
-		b.WriteString(strings.Join(f.Enum, ", "))
+	if len(flag.Enum) > 0 {
+		builder.WriteString("  one of: ")
+		builder.WriteString(strings.Join(flag.Enum, ", "))
 	}
-	if f.Default != "" {
-		b.WriteString("  default: ")
-		b.WriteString(f.Default)
+	if flag.Default != "" {
+		builder.WriteString("  default: ")
+		builder.WriteString(flag.Default)
 	}
-	return output.SanitizeCell(b.String())
+	return output.SanitizeCell(builder.String())
 }
 
-func kindName(k FlagKind) string {
-	switch k {
+func kindName(kind FlagKind) string {
+	switch kind {
 	case FlagBool:
 		return "on/off"
 	case FlagInt:
@@ -459,26 +473,26 @@ func (d opDelegate) Height() int                         { return 1 }
 func (d opDelegate) Spacing() int                        { return 0 }
 func (d opDelegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
 
-func (d opDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
+func (d opDelegate) Render(out io.Writer, model list.Model, index int, item list.Item) {
 	it, ok := item.(opItem)
 	if !ok {
 		return
 	}
-	o, op := d.o, it.op
-	st := o.st
-	selected := index == m.Index()
+	screen, operation := d.o, it.op
+	theme := screen.st
+	selected := index == model.Index()
 
 	// A tag is written on the first row of its group, and on the first row of a
 	// page, so that every page says which group it is in.
-	tag := op.Tag
-	first := index == m.Paginator.Page*m.Paginator.PerPage
+	tag := operation.Tag
+	first := index == model.Paginator.Page*model.Paginator.PerPage
 	if !first && index > 0 {
-		if prev, ok := m.VisibleItems()[index-1].(opItem); ok && prev.op.Tag == tag {
+		if prev, ok := model.VisibleItems()[index-1].(opItem); ok && prev.op.Tag == tag {
 			tag = ""
 		}
 	}
 
-	hint := o.hint(op)
+	hint := screen.hint(operation)
 	star := ""
 	if hint.uses > 0 {
 		star = " ★" + strconv.Itoa(hint.uses)
@@ -490,26 +504,26 @@ func (d opDelegate) Render(w io.Writer, m list.Model, index int, item list.Item)
 	}
 	line := marker +
 		pad(output.SanitizeCell(tag), opTagWidth) + " " +
-		o.badges(op) + " " +
-		pad(output.SanitizeCell(op.ID), opIDWidth) +
+		screen.badges(operation) + " " +
+		pad(output.SanitizeCell(operation.ID), opIDWidth) +
 		star + "  " +
-		output.SanitizeCell(op.Summary)
-	command := "  fft " + output.SanitizeCell(strings.Join(op.Command.Path, " "))
+		output.SanitizeCell(operation.Summary)
+	command := "  fft " + output.SanitizeCell(strings.Join(operation.Command.Path, " "))
 
-	line = clip(line+st.dim.Render(command), m.Width())
+	line = clip(line+theme.dim.Render(command), model.Width())
 	switch {
 	case selected:
-		line = st.selected.Render(line)
+		line = theme.selected.Render(line)
 	case len(hint.lacking) > 0:
 		// A hint only: roles are scoped to facilities the list cannot see, so a
 		// dimmed operation can still be sent.
-		line = st.dim.Render(line)
+		line = theme.dim.Render(line)
 	}
-	_, _ = fmt.Fprint(w, line)
+	_, _ = fmt.Fprint(out, line)
 }
 
-// pad cuts s to width cells, or pads it to width with spaces.
-func pad(s string, width int) string {
-	s = ansi.Truncate(s, width, "…")
-	return s + strings.Repeat(" ", max(width-ansi.StringWidth(s), 0))
+// pad cuts text to width cells, or pads it to width with spaces.
+func pad(text string, width int) string {
+	text = ansi.Truncate(text, width, "…")
+	return text + strings.Repeat(" ", max(width-ansi.StringWidth(text), 0))
 }

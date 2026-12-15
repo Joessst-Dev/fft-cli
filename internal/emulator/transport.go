@@ -53,76 +53,82 @@ type describer interface{ describe() string }
 // A component that will not start is logged and left out, not fatal. One broken
 // transport must not stop an emulator whose other targets work — and the startup
 // notice will say the target type is unavailable, which is the honest report.
-func newTransports(cfg Config) (map[string]transport, map[string]string) {
-	if cfg.transports != nil {
-		return cfg.transports, nil
+func newTransports(config Config) (map[string]transport, map[string]string) {
+	if config.transports != nil {
+		return config.transports, nil
 	}
 
-	out := map[string]transport{targetWebhook: newWebhookTransport(cfg.WebhookAllowRemote)}
+	out := map[string]transport{targetWebhook: newWebhookTransport(config.WebhookAllowRemote)}
 	reasons := map[string]string{}
 
-	for _, c := range cfg.Components.Transports() {
-		// A transport that declares configuration it has not been given is off, not
-		// broken. Starting it just to watch it refuse at the handshake would turn "you
-		// did not set --pubsub-emulator-host" — the ordinary case for a target you are
-		// not using — into a line that reads like a fault. So it is left unstarted, with
-		// the reason that names the flag.
-		if unconfigured(c, cfg.TransportEnv) {
-			for _, target := range c.Targets {
-				reasons[target] = offReason(target)
-			}
-			continue
-		}
-
-		t, err := newProcessTransport(c, cfg.TransportEnv, cfg.Log)
-		if err != nil {
-			logf(cfg.Log, "emulator: %v", err)
-
-			// Remembered, so the startup notice can tell a component that is not installed
-			// from one that is installed and would not start. They have completely
-			// different fixes, and a notice that guesses wrong sends somebody to install
-			// what they already have.
-			for _, target := range c.Targets {
-				reasons[target] = fmt.Sprintf(
-					"the %s component is installed but did not start (see the log above)", c.Name)
-			}
-			continue
-		}
-
-		// A transport delivers only what its manifest declared — the list the user read
-		// and agreed to before installing it. The handshake confirms that list; it does
-		// not get to add to it. A target the running code claims but the manifest does
-		// not is refused, not merely logged, so a misbehaving or reordered component
-		// cannot claim a target type ahead of the one that actually declared it.
-		//
-		// Register the targets this transport wins, and skip the ones another already
-		// serves. It is kept alive if it registered anything and closed only if it won
-		// nothing — closing it while it still holds a target another loop iteration
-		// registered under it would leave a live-looking target pointed at a dead child.
-		registered := 0
-		for _, target := range t.targets {
-			if !c.Delivers(target) {
-				logf(cfg.Log, "emulator: the %s transport claims %s, which its manifest does not declare; ignoring it", c.Name, target)
-				continue
-			}
-			if _, taken := out[target]; taken {
-				logf(cfg.Log, "emulator: %s also delivers %s, which another transport already does; ignoring it", c.Name, target)
-				continue
-			}
-			out[target] = t
-			registered++
-		}
-
-		// A transport that greeted successfully but delivers nothing new — every target
-		// it claimed was already served, or it answered hello with no targets at all — is
-		// a child that would otherwise run untouched for the emulator's whole life. Close
-		// it: nothing routes to it.
-		if registered == 0 {
-			logf(cfg.Log, "emulator: the %s transport registered no targets; stopping it", c.Name)
-			_ = t.Close()
-		}
+	for _, installed := range config.Components.Transports() {
+		startTransport(config, installed, out, reasons)
 	}
 	return out, reasons
+}
+
+// startTransport starts one transport component and registers into out the targets
+// it wins, or records in reasons why it delivers none.
+func startTransport(config Config, installed component.Component, out map[string]transport, reasons map[string]string) {
+	// A transport that declares configuration it has not been given is off, not
+	// broken. Starting it just to watch it refuse at the handshake would turn "you
+	// did not set --pubsub-emulator-host" — the ordinary case for a target you are
+	// not using — into a line that reads like a fault. So it is left unstarted, with
+	// the reason that names the flag.
+	if unconfigured(installed, config.TransportEnv) {
+		for _, target := range installed.Targets {
+			reasons[target] = offReason(target)
+		}
+		return
+	}
+
+	started, err := newProcessTransport(installed, config.TransportEnv, config.Log)
+	if err != nil {
+		logf(config.Log, "emulator: %v", err)
+
+		// Remembered, so the startup notice can tell a component that is not installed
+		// from one that is installed and would not start. They have completely
+		// different fixes, and a notice that guesses wrong sends somebody to install
+		// what they already have.
+		for _, target := range installed.Targets {
+			reasons[target] = fmt.Sprintf(
+				"the %s component is installed but did not start (see the log above)", installed.Name)
+		}
+		return
+	}
+
+	// A transport delivers only what its manifest declared — the list the user read
+	// and agreed to before installing it. The handshake confirms that list; it does
+	// not get to add to it. A target the running code claims but the manifest does
+	// not is refused, not merely logged, so a misbehaving or reordered component
+	// cannot claim a target type ahead of the one that actually declared it.
+	//
+	// Register the targets this transport wins, and skip the ones another already
+	// serves. It is kept alive if it registered anything and closed only if it won
+	// nothing — closing it while it still holds a target another loop iteration
+	// registered under it would leave a live-looking target pointed at a dead child.
+	registered := 0
+	for _, target := range started.targets {
+		if !installed.Delivers(target) {
+			logf(config.Log, "emulator: the %s transport claims %s, which its manifest does not declare; ignoring it", installed.Name, target)
+			continue
+		}
+		if _, taken := out[target]; taken {
+			logf(config.Log, "emulator: %s also delivers %s, which another transport already does; ignoring it", installed.Name, target)
+			continue
+		}
+		out[target] = started
+		registered++
+	}
+
+	// A transport that greeted successfully but delivers nothing new — every target
+	// it claimed was already served, or it answered hello with no targets at all — is
+	// a child that would otherwise run untouched for the emulator's whole life. Close
+	// it: nothing routes to it.
+	if registered == 0 {
+		logf(config.Log, "emulator: the %s transport registered no targets; stopping it", installed.Name)
+		_ = started.Close()
+	}
 }
 
 // unconfigured reports whether a transport declares configuration it has not been
@@ -139,11 +145,11 @@ func newTransports(cfg Config) (map[string]transport, map[string]string) {
 // second is what makes a community transport work at all: fft has no flag for a Kafka
 // broker, so a Kafka transport reading KAFKA_BROKER from the environment would
 // otherwise always look unconfigured and never start.
-func unconfigured(c component.Component, env map[string]string) bool {
-	if len(c.Env) == 0 {
+func unconfigured(installed component.Component, env map[string]string) bool {
+	if len(installed.Env) == 0 {
 		return false
 	}
-	for _, name := range c.Env {
+	for _, name := range installed.Env {
 		if env[name] != "" || os.Getenv(name) != "" {
 			return false
 		}
@@ -152,20 +158,20 @@ func unconfigured(c component.Component, env map[string]string) bool {
 }
 
 // logf writes one line to the emulator's log, if there is one.
-func logf(w io.Writer, format string, args ...any) {
-	if w == nil {
+func logf(out io.Writer, format string, args ...any) {
+	if out == nil {
 		return
 	}
-	fmt.Fprintf(w, format+"\n", args...)
+	fmt.Fprintf(out, format+"\n", args...)
 }
 
 // closeTransports releases whatever connections the transports hold. Only the ones that
 // dial a broker implement io.Closer; the webhook transport holds none.
 func closeTransports(transports map[string]transport) error {
 	var errs []error
-	for _, t := range transports {
-		if c, ok := t.(io.Closer); ok {
-			errs = append(errs, c.Close())
+	for _, registered := range transports {
+		if closer, ok := registered.(io.Closer); ok {
+			errs = append(errs, closer.Close())
 		}
 	}
 	return errors.Join(errs...)

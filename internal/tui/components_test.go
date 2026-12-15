@@ -19,99 +19,118 @@ const twoComponents = `[
 ]`
 
 var _ = Describe("the Components screen", func() {
-	var h *harness
+	var driver *harness
 
 	BeforeEach(func() {
-		h = newHarness(Options{})
-		h.loaded(twoProjects, validToken)
+		driver = newHarness(Options{})
+		driver.loaded(twoProjects, validToken)
 	})
 
 	listRuns := func() int {
-		return strings.Count(strings.Join(h.r.commandLines(), "\n"), "component list")
+		return strings.Count(strings.Join(driver.r.commandLines(), "\n"), "component list")
 	}
 
 	It("reads the list only once somebody looks at it", func() {
+		// when / then
 		Expect(listRuns()).To(BeZero())
 
-		h.press("8")
-		id := h.lookup("component", "list")
-		Expect(h.r.invocation(id).Background).To(BeTrue(), "a read nobody asked for stays out of the history")
-		Expect(h.view()).To(ContainSubstring("Loading components…"))
+		driver.press("8")
+		id := driver.lookup("component", "list")
+		Expect(driver.r.invocation(id).Background).To(BeTrue(), "a read nobody asked for stays out of the history")
+		Expect(driver.view()).To(ContainSubstring("Loading components…"))
 
-		h.finishID(id, ok(twoComponents))
-		Expect(h.view()).To(ContainSubstring("NAME"))
-		Expect(h.view()).To(ContainSubstring("emulator"))
-		Expect(h.view()).To(ContainSubstring("available"))
-		Expect(h.view()).To(ContainSubstring("shipper"))
-		Expect(h.view()).To(ContainSubstring("installed"))
+		driver.finishID(id, ok(twoComponents))
+		Expect(driver.view()).To(ContainSubstring("NAME"))
+		Expect(driver.view()).To(ContainSubstring("emulator"))
+		Expect(driver.view()).To(ContainSubstring("available"))
+		Expect(driver.view()).To(ContainSubstring("shipper"))
+		Expect(driver.view()).To(ContainSubstring("installed"))
 	})
 
 	It("shows everything the manifest says, without a second run", func() {
-		h.press("8")
-		h.finish(ok(twoComponents), "component", "list")
+		// given
+		driver.press("8")
+		driver.finish(ok(twoComponents), "component", "list")
 
-		before := len(h.r.started)
-		h.press("enter")
-		Expect(len(h.r.started)).To(Equal(before), "the list row is the info document")
-		Expect(h.view()).To(ContainSubstring("Run a local offline fulfillmenttools API emulator"))
-		Expect(h.view()).To(ContainSubstring("Commands: fft emulator"))
-		Expect(h.view()).To(ContainSubstring("Not installed."))
-		Expect(h.view()).To(ContainSubstring("$ fft component info emulator"))
+		before := len(driver.r.started)
 
-		h.press("esc")
-		Expect(h.view()).To(ContainSubstring("NAME"))
+		// when / then
+		driver.press("enter")
+		Expect(len(driver.r.started)).To(Equal(before), "the list row is the info document")
+		Expect(driver.view()).To(ContainSubstring("Run a local offline fulfillmenttools API emulator"))
+		Expect(driver.view()).To(ContainSubstring("Commands: fft emulator"))
+		Expect(driver.view()).To(ContainSubstring("Not installed."))
+		Expect(driver.view()).To(ContainSubstring("$ fft component info emulator"))
+
+		driver.press("esc")
+		Expect(driver.view()).To(ContainSubstring("NAME"))
 	})
 
 	Describe("installing", func() {
 		BeforeEach(func() {
-			h.press("8")
-			h.finish(ok(twoComponents), "component", "list")
+			driver.press("8")
+			driver.finish(ok(twoComponents), "component", "list")
 		})
 
 		It("opens on the selected component when it is one that is not installed", func() {
-			h.press("a")
-			Expect(h.view()).To(ContainSubstring("Install a component"))
-			Expect(h.view()).To(ContainSubstring("emulator"))
-			Expect(h.m.components.equivalent().line).To(Equal("fft component install emulator"))
+			// when
+			driver.press("a")
+
+			// then
+			Expect(driver.view()).To(ContainSubstring("Install a component"))
+			Expect(driver.view()).To(ContainSubstring("emulator"))
+			Expect(driver.m.components.equivalent().line).To(Equal("fft component install emulator"))
 		})
 
 		It("sends the install without --yes, and lets the command ask its own question", func() {
-			h.press("a", "enter")
-			id := h.lookup("component", "install", "emulator")
-			Expect(h.r.args(id)).NotTo(ContainElement("--yes"))
+			// when / then
+			driver.press("a", "enter")
+			id := driver.lookup("component", "install", "emulator")
+			Expect(driver.r.args(id)).NotTo(ContainElement("--yes"))
 
-			h.ask(id, "Install emulator from Joessst-Dev/fft-cli? It runs as you.", "")
-			h.wait()
-			Expect(h.view()).To(ContainSubstring("It runs as you."))
+			driver.ask(id, "Install emulator from Joessst-Dev/fft-cli? It runs as you.", "")
+			driver.wait()
+			Expect(driver.view()).To(ContainSubstring("It runs as you."))
 
-			h.press("y")
-			Expect(h.r.answers).To(HaveLen(1))
-			Expect(h.r.answers[0].yes).To(BeTrue())
+			driver.press("y")
+			Expect(driver.r.answers).To(HaveLen(1))
+			Expect(driver.r.answers[0].yes).To(BeTrue())
 
-			h.finishID(id, ok(""))
-			Expect(h.view()).To(ContainSubstring("Installed emulator."))
+			driver.finishID(id, ok(""))
+			Expect(driver.view()).To(ContainSubstring("Installed emulator."))
 			Expect(listRuns()).To(Equal(2), "the list is read again")
 		})
 
 		It("says nothing was installed when the command's question is answered no", func() {
-			h.press("a", "enter")
-			id := h.lookup("component", "install", "emulator")
-			h.ask(id, "Install emulator?", "")
-			h.wait()
-			h.press("n")
-			h.finishID(id, Result{ExitCode: exitcode.Interrupted})
-			Expect(h.view()).To(ContainSubstring("Nothing was installed."))
+			// given
+			driver.press("a", "enter")
+			id := driver.lookup("component", "install", "emulator")
+			driver.ask(id, "Install emulator?", "")
+			driver.wait()
+			driver.press("n")
+
+			// when
+			driver.finishID(id, Result{ExitCode: exitcode.Interrupted})
+
+			// then
+			Expect(driver.view()).To(ContainSubstring("Nothing was installed."))
 		})
 
 		It("shows why when the install fails, back on the list", func() {
-			h.press("a", "enter")
-			h.finish(failed(exitcode.Unavailable, "github.com: connection refused"), "component", "install", "emulator")
-			Expect(h.view()).NotTo(ContainSubstring("Install a component"))
-			Expect(h.view()).To(ContainSubstring("installing emulator failed: exit 9"))
-			Expect(h.view()).To(ContainSubstring("connection refused"))
+			// given
+			driver.press("a", "enter")
+
+			// when
+			driver.finish(failed(exitcode.Unavailable, "github.com: connection refused"), "component", "install", "emulator")
+
+			// then
+			Expect(driver.view()).NotTo(ContainSubstring("Install a component"))
+			Expect(driver.view()).To(ContainSubstring("installing emulator failed: exit 9"))
+			Expect(driver.view()).To(ContainSubstring("connection refused"))
 		})
 
 		It("spells a directory as --path, and anything else as the argument", func() {
+			// when / then
 			Expect(installArgs("emulator")).To(Equal([]string{"component", "install", "emulator"}))
 			Expect(installArgs("acme/fft-shipper@v1.2.3")).
 				To(Equal([]string{"component", "install", "acme/fft-shipper@v1.2.3"}))
@@ -121,48 +140,69 @@ var _ = Describe("the Components screen", func() {
 		})
 
 		It("cancels with esc, sending nothing", func() {
-			before := len(h.r.started)
-			h.press("a", "esc")
-			Expect(len(h.r.started)).To(Equal(before))
-			Expect(h.view()).To(ContainSubstring("NAME"))
+			// given
+			before := len(driver.r.started)
+
+			// when
+			driver.press("a", "esc")
+
+			// then
+			Expect(len(driver.r.started)).To(Equal(before))
+			Expect(driver.view()).To(ContainSubstring("NAME"))
 		})
 	})
 
 	Describe("upgrading and removing", func() {
 		BeforeEach(func() {
-			h.press("8")
-			h.finish(ok(twoComponents), "component", "list")
+			driver.press("8")
+			driver.finish(ok(twoComponents), "component", "list")
 		})
 
 		It("refuses on a component that is not installed, and sends nothing", func() {
-			before := len(h.r.started)
-			h.press("u")
-			Expect(len(h.r.started)).To(Equal(before))
-			Expect(h.view()).To(ContainSubstring("emulator is not installed"))
+			// given
+			before := len(driver.r.started)
+
+			// when
+			driver.press("u")
+
+			// then
+			Expect(len(driver.r.started)).To(Equal(before))
+			Expect(driver.view()).To(ContainSubstring("emulator is not installed"))
 		})
 
 		It("upgrades the selected component without --yes", func() {
-			h.press("down", "u")
-			id := h.lookup("component", "upgrade", "shipper")
-			Expect(h.r.args(id)).NotTo(ContainElement("--yes"))
-			h.finishID(id, ok(""))
-			Expect(h.view()).To(ContainSubstring("Upgraded shipper."))
+			// when / then
+			driver.press("down", "u")
+			id := driver.lookup("component", "upgrade", "shipper")
+			Expect(driver.r.args(id)).NotTo(ContainElement("--yes"))
+			driver.finishID(id, ok(""))
+			Expect(driver.view()).To(ContainSubstring("Upgraded shipper."))
 		})
 
 		It("removes the selected component, and reads the list again either way", func() {
-			h.press("down", "d")
-			id := h.lookup("component", "remove", "shipper")
-			h.finishID(id, failed(exitcode.NotFound, "no such component"))
-			Expect(h.view()).To(ContainSubstring("removing shipper failed"))
+			// given
+			driver.press("down", "d")
+			id := driver.lookup("component", "remove", "shipper")
+
+			// when
+			driver.finishID(id, failed(exitcode.NotFound, "no such component"))
+
+			// then
+			Expect(driver.view()).To(ContainSubstring("removing shipper failed"))
 			Expect(listRuns()).To(Equal(2))
 		})
 	})
 
 	It("says so when the list cannot be read", func() {
-		h.press("8")
-		h.finish(failed(exitcode.Usage, "components are disabled: FFT_COMPONENT_DIR is set to the empty string"),
+		// given
+		driver.press("8")
+
+		// when
+		driver.finish(failed(exitcode.Usage, "components are disabled: FFT_COMPONENT_DIR is set to the empty string"),
 			"component", "list")
-		Expect(h.view()).To(ContainSubstring("listing the components failed: exit 2"))
-		Expect(h.view()).To(ContainSubstring("components are disabled"))
+
+		// then
+		Expect(driver.view()).To(ContainSubstring("listing the components failed: exit 2"))
+		Expect(driver.view()).To(ContainSubstring("components are disabled"))
 	})
 })

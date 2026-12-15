@@ -33,32 +33,32 @@ type collectionMeta struct {
 // the synthesized response body and records it as that collection's items-key. A
 // list operation's answer wins over a search's when both are present — they agree in
 // practice, but the list envelope is the one the GET paginator decodes.
-func inferCollections(ops []api.Operation) map[string]collectionMeta {
+func inferCollections(operations []api.Operation) map[string]collectionMeta {
 	metas := map[string]collectionMeta{}
 
-	set := func(coll, key string, preferred bool) {
-		if coll == "" || key == "" {
+	set := func(collection, key string, preferred bool) {
+		if collection == "" || key == "" {
 			return
 		}
-		m, ok := metas[coll]
+		meta, ok := metas[collection]
 		if !ok {
-			m = collectionMeta{name: coll, itemsKey: coll, idField: defaultIDField}
+			meta = collectionMeta{name: collection, itemsKey: collection, idField: defaultIDField}
 		}
 		// The segment-name default is always overridable; a real key only yields to a
 		// preferred one.
-		if m.itemsKey == coll || preferred {
-			m.itemsKey = key
+		if meta.itemsKey == collection || preferred {
+			meta.itemsKey = key
 		}
-		metas[coll] = m
+		metas[collection] = meta
 	}
 
-	for _, op := range ops {
-		coll, _, kind := classify(op)
+	for _, operation := range operations {
+		collection, _, kind := classify(operation)
 		switch kind {
 		case kindList:
-			set(coll, arrayKey(op.SampleResponse, coll), true)
+			set(collection, arrayKey(operation.SampleResponse, collection), true)
 		case kindSearch:
-			set(coll, arrayKey(op.SampleResponse, coll), false)
+			set(collection, arrayKey(operation.SampleResponse, collection), false)
 		}
 	}
 	return metas
@@ -71,10 +71,10 @@ func inferCollections(ops []api.Operation) map[string]collectionMeta {
 //
 // Most envelopes carry exactly one array, but some (getRerouteDescriptions: both
 // "reasons" and "rerouteDescriptions") carry more than one. When that happens, the
-// array whose key matches coll (the collection's path segment, case-insensitively —
+// array whose key matches collection (the collection's path segment, case-insensitively —
 // "reroutedescriptions" vs. "rerouteDescriptions") wins; sorted key order is only the
 // fallback tie-break for the rest.
-func arrayKey(sampleResponse, coll string) string {
+func arrayKey(sampleResponse, collection string) string {
 	if sampleResponse == "" {
 		return ""
 	}
@@ -92,7 +92,7 @@ func arrayKey(sampleResponse, coll string) string {
 		if first == "" {
 			first = key
 		}
-		if strings.EqualFold(key, coll) {
+		if strings.EqualFold(key, collection) {
 			return key
 		}
 	}
@@ -100,8 +100,8 @@ func arrayKey(sampleResponse, coll string) string {
 }
 
 func isJSONArray(raw json.RawMessage) bool {
-	for _, b := range raw {
-		switch b {
+	for _, character := range raw {
+		switch character {
 		case ' ', '\t', '\n', '\r':
 			continue
 		case '[':

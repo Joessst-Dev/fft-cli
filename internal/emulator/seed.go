@@ -24,7 +24,7 @@ func seed(store *Store, dir string) error {
 			continue
 		}
 
-		coll := strings.TrimSuffix(entry.Name(), ".json")
+		collection := strings.TrimSuffix(entry.Name(), ".json")
 		path := filepath.Join(dir, entry.Name())
 
 		raw, err := os.ReadFile(path) // #nosec G304 -- a seed directory the user chose
@@ -37,7 +37,7 @@ func seed(store *Store, dir string) error {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		for _, doc := range docs {
-			store.Create(coll, doc)
+			store.Create(collection, doc)
 		}
 	}
 	return nil
@@ -51,19 +51,19 @@ func decodeSeed(raw []byte) ([]entityDoc, error) {
 		return nil, nil
 	}
 
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.UseNumber()
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
 
 	if trimmed[0] == '[' {
 		var docs []entityDoc
-		if err := dec.Decode(&docs); err != nil {
+		if err := decoder.Decode(&docs); err != nil {
 			return nil, fmt.Errorf("invalid JSON: %w", err)
 		}
 		return docs, nil
 	}
 
 	var doc entityDoc
-	if err := dec.Decode(&doc); err != nil {
+	if err := decoder.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("invalid JSON: %w", err)
 	}
 	return []entityDoc{doc}, nil

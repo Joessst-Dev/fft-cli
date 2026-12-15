@@ -117,14 +117,14 @@ const (
 var Scopes = []string{ScopeAll, ScopeManaged}
 
 // ParseScope checks a --scope value and returns it as a snapshot stores it.
-func ParseScope(s string) (string, error) {
-	switch s {
+func ParseScope(text string) (string, error) {
+	switch text {
 	case "", ScopeAll:
 		return "", nil
 	case ScopeManaged:
 		return ScopeManaged, nil
 	}
-	return "", fmt.Errorf("--scope must be one of %s, not %q", strings.Join(Scopes, ", "), s)
+	return "", fmt.Errorf("--scope must be one of %s, not %q", strings.Join(Scopes, ", "), text)
 }
 
 // ScopeName is the scope as a person reads it: [ScopeAll] for a complete snapshot.
@@ -138,15 +138,15 @@ func (s *Snapshot) ScopeName() string {
 // Scoped reports whether the crawl left some facilities' connections unread.
 func (s *Snapshot) Scoped() bool { return s.Scope != "" }
 
-// ConnectionsRead reports whether the crawl read f's connections. Where it did
-// not, the snapshot holds none for f, and that says nothing about the tenant: a
-// rule must not read it as "f has no connections".
-func (s *Snapshot) ConnectionsRead(f Facility) bool {
-	return connectionsRead(s.Scope, f)
+// ConnectionsRead reports whether the crawl read facility's connections. Where it did
+// not, the snapshot holds none for facility, and that says nothing about the tenant: a
+// rule must not read it as "facility has no connections".
+func (s *Snapshot) ConnectionsRead(facility Facility) bool {
+	return connectionsRead(s.Scope, facility)
 }
 
-func connectionsRead(scope string, f Facility) bool {
-	return scope != ScopeManaged || f.Type == TypeManaged
+func connectionsRead(scope string, facility Facility) bool {
+	return scope != ScopeManaged || facility.Type == TypeManaged
 }
 
 // Stats is how the crawl went.
@@ -344,18 +344,18 @@ func (e *SnapshotError) ExitCode() int { return exitcode.Config }
 // Hint says what to do about it.
 func (e *SnapshotError) Hint() string { return e.hint }
 
-// Save writes s to path, gzipped, readable by its owner only: a snapshot is the
+// Save writes snapshot to path, gzipped, readable by its owner only: a snapshot is the
 // tenant's whole network, and it is nobody else's business on a shared machine.
-func Save(path string, s *Snapshot) error {
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	if err := json.NewEncoder(zw).Encode(s); err != nil {
+func Save(path string, snapshot *Snapshot) error {
+	var buffer bytes.Buffer
+	writer := gzip.NewWriter(&buffer)
+	if err := json.NewEncoder(writer).Encode(snapshot); err != nil {
 		return fmt.Errorf("encode the snapshot: %w", err)
 	}
-	if err := zw.Close(); err != nil {
+	if err := writer.Close(); err != nil {
 		return fmt.Errorf("compress the snapshot: %w", err)
 	}
-	if err := atomicfile.Write(path, buf.Bytes()); err != nil {
+	if err := atomicfile.Write(path, buffer.Bytes()); err != nil {
 		return fmt.Errorf("write the snapshot %s: %w", path, err)
 	}
 	return nil
@@ -369,23 +369,23 @@ func (s *Snapshot) HasConnectionDetails() bool { return s.SchemaVersion >= 2 }
 
 // Load reads a snapshot [Save] wrote.
 func Load(path string) (*Snapshot, error) {
-	zr, done, err := openSnapshot(path)
+	reader, done, err := openSnapshot(path)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
 
-	var s Snapshot
-	if err := json.NewDecoder(io.LimitReader(zr, maxSnapshot)).Decode(&s); err != nil {
+	var snapshot Snapshot
+	if err := json.NewDecoder(io.LimitReader(reader, maxSnapshot)).Decode(&snapshot); err != nil {
 		return nil, corruptSnapshot(path, err)
 	}
-	if err := checkVersion(path, s.SchemaVersion); err != nil {
+	if err := checkVersion(path, snapshot.SchemaVersion); err != nil {
 		return nil, err
 	}
-	if err := s.validate(); err != nil {
+	if err := snapshot.validate(); err != nil {
 		return nil, corruptSnapshot(path, err)
 	}
-	return &s, nil
+	return &snapshot, nil
 }
 
 // Header is the part of a snapshot that says what it is, without its network.
@@ -407,47 +407,47 @@ func (h Header) ScopeName() string { return (&Snapshot{Scope: h.Scope}).ScopeNam
 // come first because [Snapshot] declares them first, and encoding/json writes
 // fields in declaration order.
 func ReadHeader(path string) (Header, error) {
-	var h Header
-	zr, done, err := openSnapshot(path)
+	var header Header
+	reader, done, err := openSnapshot(path)
 	if err != nil {
-		return h, err
+		return header, err
 	}
 	defer done()
 
-	dec := json.NewDecoder(io.LimitReader(zr, maxSnapshot))
+	dec := json.NewDecoder(io.LimitReader(reader, maxSnapshot))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return h, corruptSnapshot(path, errors.New("it is not a JSON object"))
+		return header, corruptSnapshot(path, errors.New("it is not a JSON object"))
 	}
 	fields := map[string]any{
-		"schemaVersion": &h.SchemaVersion,
-		"fftVersion":    &h.FFTVersion,
-		"createdAt":     &h.CreatedAt,
-		"source":        &h.Source,
-		"scope":         &h.Scope,
-		"stats":         &h.Stats,
+		"schemaVersion": &header.SchemaVersion,
+		"fftVersion":    &header.FFTVersion,
+		"createdAt":     &header.CreatedAt,
+		"source":        &header.Source,
+		"scope":         &header.Scope,
+		"stats":         &header.Stats,
 	}
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
-			return h, corruptSnapshot(path, err)
+			return header, corruptSnapshot(path, err)
 		}
 		into, ok := fields[tok.(string)]
 		if !ok {
 			break
 		}
 		if err := dec.Decode(into); err != nil {
-			return h, corruptSnapshot(path, err)
+			return header, corruptSnapshot(path, err)
 		}
 	}
-	if err := checkVersion(path, h.SchemaVersion); err != nil {
-		return h, err
+	if err := checkVersion(path, header.SchemaVersion); err != nil {
+		return header, err
 	}
-	return h, nil
+	return header, nil
 }
 
 // openSnapshot opens path for reading through gzip; done closes it.
 func openSnapshot(path string) (io.Reader, func(), error) {
-	f, err := os.Open(path)
+	file, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, &SnapshotError{Path: path, Err: errors.New("there is no snapshot there"),
 			hint: "Take one first: fft network snapshot"}
@@ -455,12 +455,12 @@ func openSnapshot(path string) (io.Reader, func(), error) {
 	if err != nil {
 		return nil, nil, &SnapshotError{Path: path, Err: err}
 	}
-	zr, err := gzip.NewReader(f)
+	reader, err := gzip.NewReader(file)
 	if err != nil {
-		_ = f.Close()
+		_ = file.Close()
 		return nil, nil, corruptSnapshot(path, err)
 	}
-	return zr, func() { _ = f.Close() }, nil
+	return reader, func() { _ = file.Close() }, nil
 }
 
 func corruptSnapshot(path string, err error) error {
@@ -469,13 +469,13 @@ func corruptSnapshot(path string, err error) error {
 }
 
 // checkVersion refuses a format this fft cannot read.
-func checkVersion(path string, v int) error {
+func checkVersion(path string, version int) error {
 	switch {
-	case v == 0:
+	case version == 0:
 		return corruptSnapshot(path, errors.New("it has no schema version"))
-	case v > SchemaVersion:
+	case version > SchemaVersion:
 		return &SnapshotError{Path: path,
-			Err:  fmt.Errorf("it is format %d, and this fft reads up to %d", v, SchemaVersion),
+			Err:  fmt.Errorf("it is format %d, and this fft reads up to %d", version, SchemaVersion),
 			hint: "Upgrade fft, or take a new snapshot with this one: fft network snapshot"}
 	}
 	return nil
@@ -490,16 +490,24 @@ func (s *Snapshot) validate() error {
 		// no rule could say which of its findings to trust.
 		return fmt.Errorf("it has the unknown scope %q", s.Scope)
 	}
-	for _, e := range s.Edges {
-		for _, c := range e.Context {
-			if c.Values < 0 || c.Values >= len(s.ValueSets) {
-				return fmt.Errorf("connection %s has a context entry with no value set", e.ID)
-			}
+	for i := range s.Edges {
+		if err := s.validateEdge(&s.Edges[i]); err != nil {
+			return err
 		}
-		for _, i := range []*int{e.Cutoffs, e.NonDelivery, e.Packaging} {
-			if i != nil && (*i < 0 || *i >= len(s.Schedules)) {
-				return fmt.Errorf("connection %s points at a schedule the snapshot does not have", e.ID)
-			}
+	}
+	return nil
+}
+
+// validateEdge is [Snapshot.validate] for one connection.
+func (s *Snapshot) validateEdge(edge *Edge) error {
+	for _, entry := range edge.Context {
+		if entry.Values < 0 || entry.Values >= len(s.ValueSets) {
+			return fmt.Errorf("connection %s has a context entry with no value set", edge.ID)
+		}
+	}
+	for _, i := range []*int{edge.Cutoffs, edge.NonDelivery, edge.Packaging} {
+		if i != nil && (*i < 0 || *i >= len(s.Schedules)) {
+			return fmt.Errorf("connection %s points at a schedule the snapshot does not have", edge.ID)
 		}
 	}
 	return nil
@@ -538,14 +546,14 @@ func (b *builder) internSchedule(raw json.RawMessage) (*int, bool, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
+	var value any
+	if err := dec.Decode(&value); err != nil {
 		return nil, false, err
 	}
-	if emptyValue(v) {
+	if emptyValue(value) {
 		return nil, false, nil
 	}
-	canon, err := json.Marshal(v)
+	canon, err := json.Marshal(value)
 	if err != nil {
 		return nil, false, err
 	}
@@ -561,22 +569,27 @@ func (b *builder) internSchedule(raw json.RawMessage) (*int, bool, error) {
 // emptyValue reports whether a decoded JSON value says nothing: null, an empty
 // list, or an object all of whose members say nothing. The API sends
 // {"weekdays":[],"overwrites":[]} for a connection with no cut-off.
-func emptyValue(v any) bool {
-	switch v := v.(type) {
+func emptyValue(value any) bool {
+	switch typed := value.(type) {
 	case nil:
 		return true
 	case []any:
-		return len(v) == 0
+		return len(typed) == 0
 	case map[string]any:
-		for _, m := range v {
-			if !emptyValue(m) {
-				return false
-			}
-		}
-		return true
+		return emptyObject(typed)
 	default:
 		return false
 	}
+}
+
+// emptyObject reports whether every member of a decoded JSON object says nothing.
+func emptyObject(object map[string]any) bool {
+	for _, member := range object {
+		if !emptyValue(member) {
+			return false
+		}
+	}
+	return true
 }
 
 // intern returns the index of values' set, and whether it is new.
@@ -628,57 +641,67 @@ func (b *builder) edges(source string, raws []json.RawMessage) ([]Edge, interned
 	out := make([]Edge, 0, len(raws))
 	var fresh interned
 	for _, raw := range raws {
-		var c rawConnection
-		if err := json.Unmarshal(raw, &c); err != nil {
+		var connection rawConnection
+		if err := json.Unmarshal(raw, &connection); err != nil {
 			return nil, interned{}, fmt.Errorf("decode a connection of %s: %w", source, err)
 		}
-		e := Edge{
-			ID:     c.ID,
-			Source: source,
-			Target: Target{
-				Type:               c.Target.Type,
-				FacilityRef:        c.Target.FacilityRef,
-				ExcludedFacilities: c.Target.ExcludedFacilities,
-				ExcludedGroups:     c.Target.ExcludedGroups,
-			},
-			Transit: c.Transit,
+		edge, err := b.edge(source, &connection, &fresh)
+		if err != nil {
+			return nil, interned{}, err
 		}
-		for _, ctx := range c.Context {
-			i, isNew := b.intern(ctx.Values)
-			if isNew {
-				fresh.values = append(fresh.values, i)
-			}
-			e.Context = append(e.Context, ContextEntry{Type: ctx.Type, Operator: ctx.Operator, Values: i})
-		}
-		for _, d := range []struct {
-			raw  json.RawMessage
-			dst  **int
-			what string
-		}{{c.CutoffTimes, &e.Cutoffs, "cutoffTimes"}, {c.NonDeliveryDays, &e.NonDelivery, "nonDeliveryDays"},
-			{c.Packaging, &e.Packaging, "packagingUnitsByContexts"}} {
-			i, isNew, err := b.internSchedule(d.raw)
-			if err != nil {
-				return nil, interned{}, fmt.Errorf("decode the %s of connection %s: %w", d.what, c.ID, err)
-			}
-			if isNew {
-				fresh.schedules = append(fresh.schedules, *i)
-			}
-			*d.dst = i
-		}
-		for _, fc := range c.FallbackCosts {
-			places := defaultDecimalPlaces
-			if fc.DecimalPlaces != nil {
-				places = *fc.DecimalPlaces
-			}
-			cost := Cost{Amount: fc.Value / math.Pow10(places), Currency: fc.Currency}
-			if fc.Coefficient != nil {
-				cost.Unit = fc.Coefficient.MeasurementUnit
-			}
-			e.Costs = append(e.Costs, cost)
-		}
-		out = append(out, e)
+		out = append(out, edge)
 	}
 	return out, fresh, nil
+}
+
+// edge is one decoded connection of source, with what it interned for the first
+// time added to fresh.
+func (b *builder) edge(source string, connection *rawConnection, fresh *interned) (Edge, error) {
+	edge := Edge{
+		ID:     connection.ID,
+		Source: source,
+		Target: Target{
+			Type:               connection.Target.Type,
+			FacilityRef:        connection.Target.FacilityRef,
+			ExcludedFacilities: connection.Target.ExcludedFacilities,
+			ExcludedGroups:     connection.Target.ExcludedGroups,
+		},
+		Transit: connection.Transit,
+	}
+	for _, rawEntry := range connection.Context {
+		i, isNew := b.intern(rawEntry.Values)
+		if isNew {
+			fresh.values = append(fresh.values, i)
+		}
+		edge.Context = append(edge.Context, ContextEntry{Type: rawEntry.Type, Operator: rawEntry.Operator, Values: i})
+	}
+	for _, field := range []struct {
+		raw  json.RawMessage
+		dst  **int
+		what string
+	}{{connection.CutoffTimes, &edge.Cutoffs, "cutoffTimes"}, {connection.NonDeliveryDays, &edge.NonDelivery, "nonDeliveryDays"},
+		{connection.Packaging, &edge.Packaging, "packagingUnitsByContexts"}} {
+		i, isNew, err := b.internSchedule(field.raw)
+		if err != nil {
+			return Edge{}, fmt.Errorf("decode the %s of connection %s: %w", field.what, connection.ID, err)
+		}
+		if isNew {
+			fresh.schedules = append(fresh.schedules, *i)
+		}
+		*field.dst = i
+	}
+	for _, fallback := range connection.FallbackCosts {
+		places := defaultDecimalPlaces
+		if fallback.DecimalPlaces != nil {
+			places = *fallback.DecimalPlaces
+		}
+		cost := Cost{Amount: fallback.Value / math.Pow10(places), Currency: fallback.Currency}
+		if fallback.Coefficient != nil {
+			cost.Unit = fallback.Coefficient.MeasurementUnit
+		}
+		edge.Costs = append(edge.Costs, cost)
+	}
+	return edge, nil
 }
 
 // rawFacility is a facility as the facility search answers it.
@@ -696,25 +719,25 @@ type rawFacility struct {
 }
 
 func decodeFacility(raw json.RawMessage) (Facility, error) {
-	var f rawFacility
-	if err := json.Unmarshal(raw, &f); err != nil {
+	var facility rawFacility
+	if err := json.Unmarshal(raw, &facility); err != nil {
 		return Facility{}, fmt.Errorf("decode a facility: %w", err)
 	}
-	if f.ID == "" {
+	if facility.ID == "" {
 		return Facility{}, errors.New("the API returned a facility with no id")
 	}
-	attrs := f.CustomAttributes
+	attrs := facility.CustomAttributes
 	if string(attrs) == "null" {
 		attrs = nil
 	}
 	return Facility{
-		ID:               f.ID,
-		TenantFacilityID: f.TenantFacilityID,
-		Name:             f.Name,
-		Type:             f.Type,
-		Status:           f.Status,
-		Country:          f.Address.Country,
-		PostalCode:       f.Address.PostalCode,
+		ID:               facility.ID,
+		TenantFacilityID: facility.TenantFacilityID,
+		Name:             facility.Name,
+		Type:             facility.Type,
+		Status:           facility.Status,
+		Country:          facility.Address.Country,
+		PostalCode:       facility.Address.PostalCode,
 		CustomAttributes: attrs,
 	}, nil
 }

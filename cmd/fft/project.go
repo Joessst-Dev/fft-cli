@@ -102,19 +102,19 @@ type projectView struct {
 	Ephemeral   bool   `json:"ephemeral,omitempty" yaml:"ephemeral,omitempty"`
 }
 
-func newProjectView(p config.Project, active bool, store secrets.Store) projectView {
+func newProjectView(project config.Project, active bool, store secrets.Store) projectView {
 	return projectView{
-		Name:        p.Name,
+		Name:        project.Name,
 		Active:      active,
-		BaseURL:     p.BaseURL,
-		Email:       p.Email,
-		Credential:  credentialStatus(store, p),
-		ReadOnly:    p.ReadOnly,
-		Username:    p.Username,
-		Tenant:      p.Tenant,
-		ProjectID:   p.ProjectID,
-		Environment: p.Environment,
-		Ephemeral:   p.Ephemeral,
+		BaseURL:     project.BaseURL,
+		Email:       project.Email,
+		Credential:  credentialStatus(store, project),
+		ReadOnly:    project.ReadOnly,
+		Username:    project.Username,
+		Tenant:      project.Tenant,
+		ProjectID:   project.ProjectID,
+		Environment: project.Environment,
+		Ephemeral:   project.Ephemeral,
 	}
 }
 
@@ -140,8 +140,8 @@ func (v projectView) row() []string {
 
 func projectRows(views []projectView) output.Rows {
 	rows := make([][]string, 0, len(views))
-	for _, v := range views {
-		rows = append(rows, v.row())
+	for _, view := range views {
+		rows = append(rows, view.row())
 	}
 	return output.Rows{Headers: projectHeaders, Rows: rows}
 }

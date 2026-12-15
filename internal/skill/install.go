@@ -106,8 +106,8 @@ func NewPlan(root string) (Plan, error) {
 	record := readManifest(dir)
 
 	ours := make([]string, 0, 8)
-	err = fs.WalkDir(tree, ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+	err = fs.WalkDir(tree, ".", func(name string, dirEntry fs.DirEntry, err error) error {
+		if err != nil || dirEntry.IsDir() {
 			return err
 		}
 		ours = append(ours, name)
@@ -139,19 +139,19 @@ func NewPlan(root string) (Plan, error) {
 	}
 
 	// SKILL.md first, then the rest in walk order, then the strays.
-	slices.SortStableFunc(plan.Files, func(a, b Change) int {
-		return entry(a) - entry(b)
+	slices.SortStableFunc(plan.Files, func(left, right Change) int {
+		return entry(left) - entry(right)
 	})
 	return plan, nil
 }
 
 // entry ranks a change for display: SKILL.md, then the files fft ships, then the
 // ones it is about to take away.
-func entry(c Change) int {
+func entry(change Change) int {
 	switch {
-	case c.File == Doc:
+	case change.File == Doc:
 		return 0
-	case c.Status == StatusStale, c.Status == StatusObsolete:
+	case change.Status == StatusStale, change.Status == StatusObsolete:
 		return 2
 	default:
 		return 1
@@ -252,8 +252,8 @@ func vacant(dir string) (bool, error) {
 		return false, err
 	}
 
-	for _, e := range entries {
-		if e.Name() != ManifestName && !strings.HasPrefix(e.Name(), atomicfile.TempPrefix) {
+	for _, dirEntry := range entries {
+		if dirEntry.Name() != ManifestName && !strings.HasPrefix(dirEntry.Name(), atomicfile.TempPrefix) {
 			return false, nil
 		}
 	}
@@ -342,12 +342,12 @@ func retired(dir, name string, record manifest) Status {
 func strays(dir string, ours []string) ([]string, error) {
 	var out []string
 
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+	err := filepath.WalkDir(dir, func(walked string, dirEntry fs.DirEntry, err error) error {
+		if err != nil || dirEntry.IsDir() {
 			return err
 		}
 
-		rel, err := filepath.Rel(dir, p)
+		rel, err := filepath.Rel(dir, walked)
 		if err != nil {
 			return err
 		}
@@ -371,7 +371,7 @@ func strays(dir string, ours []string) ([]string, error) {
 		// same bug as the symlinked skill root, one level down: a link fft did not make
 		// is not a file fft may remove. Following the link here is what tells the two
 		// apart.
-		info, err := os.Stat(p)
+		info, err := os.Stat(walked)
 		if err != nil {
 			// Dangling: it points at nothing, so there is nothing it could be shadowing,
 			// and it is litter by any reading. Prune it with the rest.
@@ -408,14 +408,14 @@ func strays(dir string, ours []string) ([]string, error) {
 // when it goes.
 func (p Plan) Pending() []Change {
 	var out []Change
-	for _, c := range p.Files {
-		if c.Status != StatusConflict && c.Status != StatusStale {
+	for _, change := range p.Files {
+		if change.Status != StatusConflict && change.Status != StatusStale {
 			continue
 		}
-		if litter(c.File) {
+		if litter(change.File) {
 			continue
 		}
-		out = append(out, c)
+		out = append(out, change)
 	}
 	return out
 }
@@ -444,42 +444,17 @@ func (p Plan) Apply() (Plan, error) {
 
 	var emptied []string
 
-	for _, c := range p.Files {
-		target := filepath.Join(p.Dir, filepath.FromSlash(c.File))
+	for _, change := range p.Files {
+		target := filepath.Join(p.Dir, filepath.FromSlash(change.File))
 
-		switch c.Status {
-		case StatusUnchanged:
-			done.Files = append(done.Files, c)
-			continue
-
-		case StatusStale, StatusObsolete:
-			// os.Remove, never os.RemoveAll: a stray that is a symlink must lose the link
-			// and not whatever it points at, which may be a file of the user's somewhere
-			// else entirely. strays() has already ruled out a directory.
-			if err := os.Remove(target); err != nil {
-				return Plan{}, fmt.Errorf("remove %s: %w", target, err)
-			}
-			emptied = append(emptied, filepath.Dir(target))
-			done.Files = append(done.Files, Change{File: c.File, Status: StatusRemoved})
-			continue
-		}
-
-		data, err := content(c.File)
+		applied, err := applyChange(change, target)
 		if err != nil {
-			return Plan{}, fmt.Errorf("read the embedded %s: %w", c.File, err)
-		}
-		if err := atomicfile.WriteMode(target, data, fileMode, dirMode); err != nil {
 			return Plan{}, err
 		}
-
-		status := StatusWritten
-		switch c.Status {
-		case StatusOutdated:
-			status = StatusUpdated
-		case StatusConflict:
-			status = StatusReplaced
+		if applied.Status == StatusRemoved {
+			emptied = append(emptied, filepath.Dir(target))
 		}
-		done.Files = append(done.Files, Change{File: c.File, Status: status})
+		done.Files = append(done.Files, applied)
 	}
 
 	// Last, so that a record only ever describes files that are already there: an
@@ -493,6 +468,41 @@ func (p Plan) Apply() (Plan, error) {
 	return done, nil
 }
 
+// applyChange carries out one change of the plan on target and reports what
+// became of it.
+func applyChange(change Change, target string) (Change, error) {
+	switch change.Status {
+	case StatusUnchanged:
+		return change, nil
+
+	case StatusStale, StatusObsolete:
+		// os.Remove, never os.RemoveAll: a stray that is a symlink must lose the link
+		// and not whatever it points at, which may be a file of the user's somewhere
+		// else entirely. strays() has already ruled out a directory.
+		if err := os.Remove(target); err != nil {
+			return Change{}, fmt.Errorf("remove %s: %w", target, err)
+		}
+		return Change{File: change.File, Status: StatusRemoved}, nil
+	}
+
+	data, err := content(change.File)
+	if err != nil {
+		return Change{}, fmt.Errorf("read the embedded %s: %w", change.File, err)
+	}
+	if err := atomicfile.WriteMode(target, data, fileMode, dirMode); err != nil {
+		return Change{}, err
+	}
+
+	status := StatusWritten
+	switch change.Status {
+	case StatusOutdated:
+		status = StatusUpdated
+	case StatusConflict:
+		status = StatusReplaced
+	}
+	return Change{File: change.File, Status: status}, nil
+}
+
 // tidy removes the directories that pruning emptied — and only those.
 //
 // It walks up from each pruned file towards the skill's own directory, stopping at
@@ -501,11 +511,17 @@ func (p Plan) Apply() (Plan, error) {
 // of the user's in it survives, and so does one fft never emptied.
 func (p Plan) tidy(emptied []string) {
 	for _, dir := range emptied {
-		for dir != p.Dir && strings.HasPrefix(dir, p.Dir+string(filepath.Separator)) {
-			if os.Remove(dir) != nil {
-				break
-			}
-			dir = filepath.Dir(dir)
+		p.removeEmptyParents(dir)
+	}
+}
+
+// removeEmptyParents removes dir and then each parent in turn, up to but not
+// including the skill's own directory, until one will not go.
+func (p Plan) removeEmptyParents(dir string) {
+	for dir != p.Dir && strings.HasPrefix(dir, p.Dir+string(filepath.Separator)) {
+		if os.Remove(dir) != nil {
+			return
 		}
+		dir = filepath.Dir(dir)
 	}
 }

@@ -18,30 +18,30 @@ func captureProcessStreams() func() (stdout, stderr string) {
 	GinkgoHelper()
 
 	drain := func(target **os.File) func() string {
-		r, w, err := os.Pipe()
+		reader, writer, err := os.Pipe()
 		Expect(err).NotTo(HaveOccurred())
 		original := *target
-		*target = w
+		*target = writer
 
 		got := make(chan string, 1)
 		go func() {
 			defer GinkgoRecover()
-			data, err := io.ReadAll(r)
+			data, err := io.ReadAll(reader)
 			Expect(err).NotTo(HaveOccurred())
 			got <- string(data)
 		}()
 
 		restore := func() string {
 			*target = original
-			Expect(w.Close()).To(Succeed())
+			Expect(writer.Close()).To(Succeed())
 			text := <-got
-			Expect(r.Close()).To(Succeed())
+			Expect(reader.Close()).To(Succeed())
 			return text
 		}
 		// Restored even when the spec fails before it asks, so that no later spec
 		// writes into a pipe nobody reads.
 		DeferCleanup(func() {
-			if *target == w {
+			if *target == writer {
 				restore()
 			}
 		})
@@ -59,37 +59,49 @@ func captureProcessStreams() func() (stdout, stderr string) {
 // sets the process's stdout explicitly moves those messages onto stdout, and into
 // whatever a script is piping it to.
 var _ = Describe("a command line run on the process's own streams", func() {
-	var c *cli
+	var harness *cli
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 	})
 
 	It("reports an unknown help topic on stderr, leaving stdout empty", func() {
+		// given
 		finish := captureProcessStreams()
-		code := runProcess(context.Background(), c.deps, []string{"help", "nonsense"})
+
+		// when
+		code := runProcess(context.Background(), harness.deps, []string{"help", "nonsense"})
 		stdout, stderr := finish()
 
+		// then
 		Expect(code).To(Equal(exitcode.OK))
 		Expect(stdout).To(BeEmpty())
 		Expect(stderr).To(ContainSubstring("Unknown help topic"))
 	})
 
 	It("still prints help that was asked for on stdout", func() {
+		// given
 		finish := captureProcessStreams()
-		code := runProcess(context.Background(), c.deps, []string{"--help"})
+
+		// when
+		code := runProcess(context.Background(), harness.deps, []string{"--help"})
 		stdout, stderr := finish()
 
+		// then
 		Expect(code).To(Equal(exitcode.OK))
 		Expect(stdout).To(ContainSubstring("Usage:"))
 		Expect(stderr).To(BeEmpty())
 	})
 
 	It("reports a failure on stderr", func() {
+		// given
 		finish := captureProcessStreams()
-		code := runProcess(context.Background(), c.deps, []string{"facility", "--bogus"})
+
+		// when
+		code := runProcess(context.Background(), harness.deps, []string{"facility", "--bogus"})
 		stdout, stderr := finish()
 
+		// then
 		Expect(code).To(Equal(exitcode.Usage))
 		Expect(stdout).To(BeEmpty())
 		Expect(stderr).To(ContainSubstring("unknown flag: --bogus"))

@@ -48,8 +48,8 @@ func runComponentList(deps *Deps) error {
 	}
 
 	views := make([]componentView, 0, len(all))
-	for _, c := range all {
-		views = append(views, newComponentView(c))
+	for _, installed := range all {
+		views = append(views, newComponentView(installed))
 	}
 	return deps.Printer.Render(componentRows(deps.Printer.Style(), views), views)
 }

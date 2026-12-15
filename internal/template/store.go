@@ -89,22 +89,22 @@ func ValidateName(name string) error {
 			maxNameLen, name, utf8.RuneCountInString(name))}
 	}
 
-	for i, r := range name {
-		ok := r == '-' || r == '_' || r == '.' ||
-			(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+	for i, char := range name {
+		ok := char == '-' || char == '_' || char == '.' ||
+			(char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9')
 		if !ok {
 			return exitcode.UsageError{Err: fmt.Errorf(
 				"a template name may only hold letters, digits, '-', '_' and '.', and %q holds %q",
-				name, string(r))}
+				name, string(char))}
 		}
-		if i == 0 && r == '.' {
+		if i == 0 && char == '.' {
 			return exitcode.UsageError{Err: fmt.Errorf(
 				"a template name cannot start with a dot, and %q does", name)}
 		}
 		// A name is typed on its own after the command, where a leading dash makes
 		// it a flag: `fft template render -rush` is a parse error, and a committed
 		// --yes.json would be read as the flag by anything that runs its name.
-		if i == 0 && r == '-' {
+		if i == 0 && char == '-' {
 			return exitcode.UsageError{Err: fmt.Errorf(
 				"a template name cannot start with a dash, and %q does", name)}
 		}
@@ -137,11 +137,11 @@ func UserDir(lookup func(string) (string, bool)) (string, error) {
 // template from a repository the user has merely wandered into, and a body that
 // changes stock is not something to inherit by accident.
 func ProjectDir() (string, error) {
-	wd, err := os.Getwd()
+	workingDir, err := os.Getwd()
 	if err != nil {
 		return "", fmt.Errorf("locate the current directory: %w", err)
 	}
-	return filepath.Join(wd, projectDirName, "templates"), nil
+	return filepath.Join(workingDir, projectDirName, "templates"), nil
 }
 
 // Store is the two directories fft looks in, project first.
@@ -257,28 +257,34 @@ func (s *Store) List() (Listing, error) {
 		out.Problems = append(out.Problems, refused...)
 
 		for _, name := range names {
-			saved, err := s.Load(name, scope)
-			if err != nil {
-				if errors.Is(err, os.ErrNotExist) {
-					continue
-				}
-				path, _ := s.Path(name, scope)
-				out.Problems = append(out.Problems, Problem{Path: path, Err: err})
-				continue
-			}
-
-			if seen[name] {
-				out.Shadowed = append(out.Shadowed, saved)
-				continue
-			}
-			seen[name] = true
-			out.Found = append(out.Found, saved)
+			s.listOne(name, scope, &out, seen)
 		}
 	}
 
-	slices.SortFunc(out.Found, func(a, b Saved) int { return strings.Compare(a.Name, b.Name) })
-	slices.SortFunc(out.Shadowed, func(a, b Saved) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(out.Found, func(left, right Saved) int { return strings.Compare(left.Name, right.Name) })
+	slices.SortFunc(out.Shadowed, func(left, right Saved) int { return strings.Compare(left.Name, right.Name) })
 	return out, nil
+}
+
+// listOne files the named template of scope into out, where seen holds the names
+// a scope listed earlier has already claimed.
+func (s *Store) listOne(name string, scope Scope, out *Listing, seen map[string]bool) {
+	saved, err := s.Load(name, scope)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		path, _ := s.Path(name, scope)
+		out.Problems = append(out.Problems, Problem{Path: path, Err: err})
+		return
+	}
+
+	if seen[name] {
+		out.Shadowed = append(out.Shadowed, saved)
+		return
+	}
+	seen[name] = true
+	out.Found = append(out.Found, saved)
 }
 
 // Write saves a template, creating the directory if it is not there yet.
@@ -286,13 +292,13 @@ func (s *Store) List() (Listing, error) {
 // The file is 0600 in both scopes. A project template is meant to be shared, but
 // it is git that shares it; widening the mode on this machine first would only
 // widen it for whoever else is logged into this machine.
-func (s *Store) Write(name string, scope Scope, t *Template) (string, error) {
+func (s *Store) Write(name string, scope Scope, template *Template) (string, error) {
 	path, err := s.Path(name, scope)
 	if err != nil {
 		return "", err
 	}
 
-	data, err := Encode(t)
+	data, err := Encode(template)
 	if err != nil {
 		return "", err
 	}
@@ -360,13 +366,13 @@ func (s *Store) scan(scope Scope) ([]string, []Problem, error) {
 		names   []string
 		refused []Problem
 	)
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ext) || strings.HasPrefix(e.Name(), ".") {
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ext) || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		name := strings.TrimSuffix(e.Name(), ext)
+		name := strings.TrimSuffix(entry.Name(), ext)
 		if err := ValidateName(name); err != nil {
-			refused = append(refused, Problem{Path: filepath.Join(dir, e.Name()), Err: err})
+			refused = append(refused, Problem{Path: filepath.Join(dir, entry.Name()), Err: err})
 			continue
 		}
 		names = append(names, name)

@@ -27,7 +27,7 @@ func newFacilityGetCmd(deps *Deps) *cobra.Command {
 		Annotations: map[string]string{annotationOperationID: "getFacility"},
 
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -35,7 +35,7 @@ func newFacilityGetCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			raw, err := getFacility(ctx, c, client.FacilityRef(args[0]))
+			raw, err := getFacility(ctx, apiClient, client.FacilityRef(args[0]))
 			if err != nil {
 				return err
 			}

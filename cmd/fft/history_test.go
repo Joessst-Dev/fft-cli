@@ -48,47 +48,58 @@ func (c *cli) historyTenant() *tenant {
 
 var _ = Describe("request history", func() {
 	var (
-		c   *cli
-		log history.Log
+		harness *cli
+		log     history.Log
 	)
 
 	BeforeEach(func() {
-		c = newCLI()
-		log = c.withHistory()
+		harness = newCLI()
+		log = harness.withHistory()
 	})
 
 	When("a configured project is used", func() {
 		BeforeEach(func() {
-			c.historyTenant()
+			harness.historyTenant()
 		})
 
 		It("records the request: what, where, and how it ended", func() {
+			// given
 			before := time.Now().UTC()
-			Expect(c.run("facility", "list", "--status", "ONLINE", "--all")).To(Equal(exitcode.OK), c.errOut())
 
+			// when
+			exit := harness.run("facility", "list", "--status", "ONLINE", "--all")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			entries := recorded(log)
 			Expect(entries).To(HaveLen(1))
-			e := entries[0]
-			Expect(e.V).To(Equal(history.Version))
-			Expect(e.Source).To(Equal(history.SourceCLI))
-			Expect(e.Project).To(Equal("prod"))
-			Expect(e.OperationID).To(Equal("searchFacility"))
-			Expect(e.Command).To(Equal("fft facility list"))
-			Expect(e.Args).To(Equal([]string{"--all", "--status=ONLINE"}))
-			Expect(e.Status).To(Equal(http.StatusOK))
-			Expect(e.Exit).To(Equal(exitcode.OK))
-			Expect(e.TS).To(BeTemporally(">=", before.Truncate(time.Second)))
+			entry := entries[0]
+			Expect(entry.V).To(Equal(history.Version))
+			Expect(entry.Source).To(Equal(history.SourceCLI))
+			Expect(entry.Project).To(Equal("prod"))
+			Expect(entry.OperationID).To(Equal("searchFacility"))
+			Expect(entry.Command).To(Equal("fft facility list"))
+			Expect(entry.Args).To(Equal([]string{"--all", "--status=ONLINE"}))
+			Expect(entry.Status).To(Equal(http.StatusOK))
+			Expect(entry.Exit).To(Equal(exitcode.OK))
+			Expect(entry.TS).To(BeTemporally(">=", before.Truncate(time.Second)))
 		})
 
 		It("records the project a run named, not the active one", func() {
-			Expect(c.run("facility", "get", "f-1", "--project", "other")).To(Equal(exitcode.OK), c.errOut())
+			// when
+			exit := harness.run("facility", "get", "f-1", "--project", "other")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			Expect(recorded(log)).To(ConsistOf(HaveField("Project", "other")))
 		})
 
 		It("records a failure with its status and exit code", func() {
-			Expect(c.run("facility", "get", "missing")).To(Equal(exitcode.NotFound))
+			// when
+			exit := harness.run("facility", "get", "missing")
 
+			// then
+			Expect(exit).To(Equal(exitcode.NotFound))
 			Expect(recorded(log)).To(ConsistOf(And(
 				HaveField("OperationID", "getFacility"),
 				HaveField("Status", http.StatusNotFound),
@@ -98,17 +109,21 @@ var _ = Describe("request history", func() {
 		})
 
 		It("records an argument that starts with a dash after the flags, where a shell needs it", func() {
-			Expect(c.run("facility", "get", "-o", "json", "--", "--BER-01")).To(Equal(exitcode.OK), c.errOut())
+			// when / then
+			Expect(harness.run("facility", "get", "-o", "json", "--", "--BER-01")).To(Equal(exitcode.OK), harness.errOut())
 
 			Expect(recorded(log)).To(ConsistOf(HaveField("Args", []string{"--output=json", "--", "--BER-01"})))
 
-			Expect(c.run("history", "list")).To(Equal(exitcode.OK), c.errOut())
-			Expect(c.out()).To(ContainSubstring("fft facility get --output=json -- --BER-01"))
+			Expect(harness.run("history", "list")).To(Equal(exitcode.OK), harness.errOut())
+			Expect(harness.out()).To(ContainSubstring("fft facility get --output=json -- --BER-01"))
 		})
 
 		It("records an operation reached through fft api by the operation it names", func() {
-			Expect(c.run("api", "getFacility", "--param", "facilityId=f-1")).To(Equal(exitcode.OK), c.errOut())
+			// when
+			exit := harness.run("api", "getFacility", "--param", "facilityId=f-1")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			Expect(recorded(log)).To(ConsistOf(And(
 				HaveField("OperationID", "getFacility"),
 				HaveField("Command", "fft api"),
@@ -117,8 +132,11 @@ var _ = Describe("request history", func() {
 		})
 
 		It("records a usage error on a known operation, though nothing was sent", func() {
-			Expect(c.run("api", "getFacility")).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("api", "getFacility")
 
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(recorded(log)).To(ConsistOf(And(
 				HaveField("OperationID", "getFacility"),
 				HaveField("Status", 0),
@@ -127,8 +145,11 @@ var _ = Describe("request history", func() {
 		})
 
 		It("records a write the read-only gate refused", func() {
-			Expect(c.run("--read-only", "facility", "delete", "f-1", "--yes")).To(Equal(exitcode.ReadOnly))
+			// when
+			exit := harness.run("--read-only", "facility", "delete", "f-1", "--yes")
 
+			// then
+			Expect(exit).To(Equal(exitcode.ReadOnly))
 			Expect(recorded(log)).To(ConsistOf(And(
 				HaveField("OperationID", "deleteFacility"),
 				HaveField("Project", "prod"),
@@ -137,11 +158,14 @@ var _ = Describe("request history", func() {
 		})
 
 		It("keeps no request body, header value or credential", func() {
-			Expect(c.run("api", "addPickJob",
+			// when
+			exit := harness.run("api", "addPickJob",
 				"--data", `{"pickLineItems":[],"secret":"s3cret"}`,
 				"--header", "X-Trace=s3cret",
-			)).To(Equal(exitcode.OK), c.errOut())
+			)
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			data, err := os.ReadFile(log.Path)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(data)).NotTo(ContainSubstring("s3cret"))
@@ -151,15 +175,23 @@ var _ = Describe("request history", func() {
 		})
 
 		It("keeps where a body came from", func() {
-			c.stdin.WriteString(`{"pickLineItems":[]}`)
-			Expect(c.run("api", "addPickJob", "--data", "-")).To(Equal(exitcode.OK), c.errOut())
+			// given
+			harness.stdin.WriteString(`{"pickLineItems":[]}`)
 
+			// when
+			exit := harness.run("api", "addPickJob", "--data", "-")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			Expect(recorded(log)).To(ConsistOf(HaveField("Args", ConsistOf("addPickJob", "--data=-"))))
 		})
 
 		DescribeTable("records nothing for a command line that sent nothing of its own",
 			func(args ...string) {
-				c.run(args...)
+				// when
+				harness.run(args...)
+
+				// then
 				Expect(recorded(log)).To(BeEmpty())
 			},
 			Entry("help", "facility", "list", "--help"),
@@ -172,17 +204,27 @@ var _ = Describe("request history", func() {
 		)
 
 		It("records nothing for a component, whose requests fft never sees", func() {
-			c.installFake(fakeManifest("hello"))
-			Expect(c.run("hello")).To(Equal(exitcode.OK))
+			// given
+			harness.installFake(fakeManifest("hello"))
 
+			// when
+			exit := harness.run("hello")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(recorded(log)).To(BeEmpty())
 		})
 
 		It("records a run from fft tui as the UI's", func() {
-			r := c.newRunner()
-			id := start(r, tui.Invocation{Args: []string{"facility", "list"}})
-			Expect(awaitDone(r, id)[id].ExitCode).To(Equal(exitcode.OK))
+			// given
+			runner := harness.newRunner()
 
+			// when
+			id := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
+			results := awaitDone(runner, id)
+
+			// then
+			Expect(results[id].ExitCode).To(Equal(exitcode.OK))
 			Expect(recorded(log)).To(ConsistOf(And(
 				HaveField("Source", history.SourceTUI),
 				HaveField("Status", http.StatusOK),
@@ -190,69 +232,100 @@ var _ = Describe("request history", func() {
 		})
 
 		It("tells the UI which of its runs were recorded", func() {
-			r := c.newRunner()
-			read := start(r, tui.Invocation{Args: []string{"facility", "list"}})
-			bare := start(r, tui.Invocation{Args: []string{"project", "list"}})
-			results := awaitDone(r, read, bare)
+			// given
+			runner := harness.newRunner()
 
+			// when
+			read := start(runner, tui.Invocation{Args: []string{"facility", "list"}})
+			bare := start(runner, tui.Invocation{Args: []string{"project", "list"}})
+			results := awaitDone(runner, read, bare)
+
+			// then
 			Expect(results[read].Recorded).To(BeTrue())
 			Expect(results[bare].Recorded).To(BeFalse(), "project list addresses no operation")
 		})
 
 		It("records nothing for a run the UI started on its own", func() {
-			r := c.newRunner()
-			id := start(r, tui.Invocation{Args: []string{"auth", "whoami"}, Background: true})
-			res := awaitDone(r, id)[id]
-			Expect(res.ExitCode).To(Equal(exitcode.OK), string(res.Stderr))
-			Expect(res.Recorded).To(BeFalse())
+			// given
+			runner := harness.newRunner()
+
+			// when / then
+			id := start(runner, tui.Invocation{Args: []string{"auth", "whoami"}, Background: true})
+			result := awaitDone(runner, id)[id]
+			Expect(result.ExitCode).To(Equal(exitcode.OK), string(result.Stderr))
+			Expect(result.Recorded).To(BeFalse())
 			Expect(recorded(log)).To(BeEmpty())
 
-			id = start(r, tui.Invocation{Args: []string{"auth", "whoami"}})
-			Expect(awaitDone(r, id)[id].Recorded).To(BeTrue())
+			id = start(runner, tui.Invocation{Args: []string{"auth", "whoami"}})
+			Expect(awaitDone(runner, id)[id].Recorded).To(BeTrue())
 			Expect(recorded(log)).To(ConsistOf(HaveField("OperationID", "getEffectivePermissions")))
 		})
 
 		It("does not carry a background run's exemption over to the next run", func() {
-			r := c.newRunner()
-			id := start(r, tui.Invocation{Args: []string{"facility", "list"}, Background: true})
-			awaitDone(r, id)
-			id = start(r, tui.Invocation{Args: []string{"facility", "list"}})
-			awaitDone(r, id)
+			// given
+			runner := harness.newRunner()
+			id := start(runner, tui.Invocation{Args: []string{"facility", "list"}, Background: true})
+			awaitDone(runner, id)
+
+			// when
+			id = start(runner, tui.Invocation{Args: []string{"facility", "list"}})
+			awaitDone(runner, id)
+
+			// then
 			Expect(recorded(log)).To(HaveLen(1))
 		})
 
 		It("records nothing when the config file says not to", func() {
-			cfg, err := c.deps.Config.Load()
+			// given
+			fileConfig, err := harness.deps.Config.Load()
 			Expect(err).NotTo(HaveOccurred())
-			cfg.Settings.NoHistory = true
-			Expect(c.deps.Config.Save(cfg)).To(Succeed())
+			fileConfig.Settings.NoHistory = true
+			Expect(harness.deps.Config.Save(fileConfig)).To(Succeed())
 
-			Expect(c.run("facility", "list")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "list")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(recorded(log)).To(BeEmpty())
 		})
 
 		It("records nothing when FFT_HISTORY is off", func() {
-			c.setenv(config.EnvHistory, "off")
+			// given
+			harness.setenv(config.EnvHistory, "off")
 
-			Expect(c.run("facility", "list")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("facility", "list")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(recorded(log)).To(BeEmpty())
 		})
 
 		It("says under --debug why an entry could not be written", func() {
+			// given
 			blocker := filepath.Join(GinkgoT().TempDir(), "a-file")
 			Expect(os.WriteFile(blocker, nil, 0o600)).To(Succeed())
-			c.deps.HistoryPath = filepath.Join(blocker, "history.jsonl")
+			harness.deps.HistoryPath = filepath.Join(blocker, "history.jsonl")
 
-			Expect(c.run("facility", "list", "--debug")).To(Equal(exitcode.OK))
-			Expect(c.errOut()).To(ContainSubstring("history: not recorded"))
+			// when
+			exit := harness.run("facility", "list", "--debug")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.errOut()).To(ContainSubstring("history: not recorded"))
 		})
 
 		It("stays within its size limit however much is recorded", func() {
-			c.deps.historyMaxBytes = 2048
+			// given
+			harness.deps.historyMaxBytes = 2048
+
+			// when
 			for range 30 {
-				Expect(c.run("facility", "list", "--status", "ONLINE")).To(Equal(exitcode.OK))
+				Expect(harness.run("facility", "list", "--status", "ONLINE")).To(Equal(exitcode.OK))
 			}
 
+			// then
 			info, err := os.Stat(log.Path)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(info.Size()).To(BeNumerically("<=", 2048))
@@ -262,23 +335,32 @@ var _ = Describe("request history", func() {
 
 	When("fft runs from the environment", func() {
 		BeforeEach(func() {
-			c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"facilities":[],"total":0}`))
 			})
 		})
 
 		It("records nothing: a CI job's history is a file nobody reads", func() {
-			Expect(c.run("facility", "list")).To(Equal(exitcode.OK), c.errOut())
+			// when
+			exit := harness.run("facility", "list")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			Expect(recorded(log)).To(BeEmpty())
 		})
 
 		It("records a run that names a configured project, which is not headless", func() {
-			c.configuredTenant(func(w http.ResponseWriter, _ *http.Request) {
+			// given
+			harness.configuredTenant(func(w http.ResponseWriter, _ *http.Request) {
 				answerJSON(w, `{"facilities":[],"total":0}`)
 			})
 
-			Expect(c.run("facility", "list", "--project", "prod")).To(Equal(exitcode.OK), c.errOut())
+			// when
+			exit := harness.run("facility", "list", "--project", "prod")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			Expect(recorded(log)).To(ConsistOf(And(
 				HaveField("Project", "prod"),
 				HaveField("OperationID", "searchFacility"),
@@ -286,26 +368,40 @@ var _ = Describe("request history", func() {
 		})
 
 		It("records nothing for a run that names the environment's project", func() {
-			Expect(c.run("facility", "list", "--project", config.EphemeralName)).To(Equal(exitcode.OK), c.errOut())
+			// when
+			exit := harness.run("facility", "list", "--project", config.EphemeralName)
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			Expect(recorded(log)).To(BeEmpty())
 		})
 
 		It("records when FFT_HISTORY=on asks it to", func() {
-			c.setenv(config.EnvHistory, "on")
+			// given
+			harness.setenv(config.EnvHistory, "on")
 
-			Expect(c.run("facility", "list")).To(Equal(exitcode.OK), c.errOut())
+			// when
+			exit := harness.run("facility", "list")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			Expect(recorded(log)).To(ConsistOf(HaveField("OperationID", "searchFacility")))
 		})
 
 		It("lists the environment's own requests, and not a configured project's", func() {
-			c.setenv(config.EnvHistory, "on")
+			// given
+			harness.setenv(config.EnvHistory, "on")
 			Expect(log.Append(history.Entry{V: history.Version, Project: "prod", OperationID: "getFacility"})).To(Succeed())
-			Expect(c.run("facility", "list")).To(Equal(exitcode.OK), c.errOut())
-			c.stdout.Reset()
+			Expect(harness.run("facility", "list")).To(Equal(exitcode.OK), harness.errOut())
+			harness.stdout.Reset()
 
-			Expect(c.run("history", "list", "-o", "json")).To(Equal(exitcode.OK), c.errOut())
+			// when
+			exit := harness.run("history", "list", "-o", "json")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			var got []history.Entry
-			Expect(json.Unmarshal(c.stdout.Bytes(), &got)).To(Succeed(), c.out())
+			Expect(json.Unmarshal(harness.stdout.Bytes(), &got)).To(Succeed(), harness.out())
 			Expect(got).To(ConsistOf(And(
 				HaveField("Project", config.EphemeralName),
 				HaveField("OperationID", "searchFacility"),
@@ -318,27 +414,30 @@ var _ = Describe("request history", func() {
 	// must be exactly the same.
 	DescribeTable("never changes what a command prints or how it exits",
 		func(args ...string) {
+			// given
 			type outcome struct {
 				code           int
 				stdout, stderr string
 			}
 			runWith := func(setup func(*cli)) outcome {
-				c := newCLI()
-				c.withHistory()
-				c.historyTenant()
-				setup(c)
-				code := c.run(args...)
-				return outcome{code, c.out(), c.errOut()}
+				harness := newCLI()
+				harness.withHistory()
+				harness.historyTenant()
+				setup(harness)
+				code := harness.run(args...)
+				return outcome{code, harness.out(), harness.errOut()}
 			}
 
+			// when
 			on := runWith(func(*cli) {})
-			off := runWith(func(c *cli) { c.setenv(config.EnvHistory, "off") })
-			broken := runWith(func(c *cli) {
+			off := runWith(func(harness *cli) { harness.setenv(config.EnvHistory, "off") })
+			broken := runWith(func(harness *cli) {
 				blocker := filepath.Join(GinkgoT().TempDir(), "a-file")
 				Expect(os.WriteFile(blocker, nil, 0o600)).To(Succeed())
-				c.deps.HistoryPath = filepath.Join(blocker, "history.jsonl")
+				harness.deps.HistoryPath = filepath.Join(blocker, "history.jsonl")
 			})
 
+			// then
 			Expect(off).To(Equal(on))
 			Expect(broken).To(Equal(on))
 		},
@@ -352,14 +451,14 @@ var _ = Describe("request history", func() {
 
 var _ = Describe("fft history", func() {
 	var (
-		c   *cli
-		log history.Log
+		harness *cli
+		log     history.Log
 	)
 
 	seed := func(entries ...history.Entry) {
 		GinkgoHelper()
-		for _, e := range entries {
-			Expect(log.Append(e)).To(Succeed())
+		for _, entry := range entries {
+			Expect(log.Append(entry)).To(Succeed())
 		}
 	}
 
@@ -378,9 +477,9 @@ var _ = Describe("fft history", func() {
 	}
 
 	BeforeEach(func() {
-		c = newCLI()
-		log = c.withHistory()
-		c.historyTenant()
+		harness = newCLI()
+		log = harness.withHistory()
+		harness.historyTenant()
 	})
 
 	Describe("list", func() {
@@ -393,10 +492,13 @@ var _ = Describe("fft history", func() {
 		})
 
 		It("prints the current project's requests as recorded, newest first", func() {
-			Expect(c.run("history", "list", "-o", "json")).To(Equal(exitcode.OK), c.errOut())
+			// when
+			exit := harness.run("history", "list", "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			var got []history.Entry
-			Expect(json.Unmarshal(c.stdout.Bytes(), &got)).To(Succeed(), c.out())
+			Expect(json.Unmarshal(harness.stdout.Bytes(), &got)).To(Succeed(), harness.out())
 			Expect(got).To(Equal([]history.Entry{
 				at("prod", "searchFacility", 3),
 				at("prod", "getFacility", 1),
@@ -404,10 +506,13 @@ var _ = Describe("fft history", func() {
 		})
 
 		It("prints every project's requests with --all-projects", func() {
-			Expect(c.run("history", "list", "--all-projects", "-o", "json")).To(Equal(exitcode.OK), c.errOut())
+			// when
+			exit := harness.run("history", "list", "--all-projects", "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			var got []history.Entry
-			Expect(json.Unmarshal(c.stdout.Bytes(), &got)).To(Succeed(), c.out())
+			Expect(json.Unmarshal(harness.stdout.Bytes(), &got)).To(Succeed(), harness.out())
 			Expect(got).To(Equal([]history.Entry{
 				at("prod", "searchFacility", 3),
 				at("other", "addPickJob", 2),
@@ -416,70 +521,105 @@ var _ = Describe("fft history", func() {
 		})
 
 		It("prints a table of them", func() {
-			Expect(c.run("history", "list")).To(Equal(exitcode.OK), c.errOut())
+			// when
+			exit := harness.run("history", "list")
 
-			lines := strings.Split(strings.TrimSpace(c.out()), "\n")
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
+			lines := strings.Split(strings.TrimSpace(harness.out()), "\n")
 			Expect(lines).To(HaveLen(3))
 			Expect(lines[0]).To(MatchRegexp(`^WHEN\s+PROJECT\s+OPERATION\s+STATUS\s+EXIT\s+TOOK\s+COMMAND$`))
 			Expect(lines[1]).To(MatchRegexp(`prod\s+searchFacility\s+200\s+0\s+42ms\s+fft api searchFacility$`))
 		})
 
 		It("stops at --limit", func() {
-			Expect(c.run("history", "list", "--limit", "1", "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("history", "list", "--limit", "1", "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			var got []history.Entry
-			Expect(json.Unmarshal(c.stdout.Bytes(), &got)).To(Succeed())
+			Expect(json.Unmarshal(harness.stdout.Bytes(), &got)).To(Succeed())
 			Expect(got).To(ConsistOf(HaveField("OperationID", "searchFacility")))
 		})
 
 		It("lists one project's requests when --project names it", func() {
-			Expect(c.run("history", "list", "--project", "other", "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("history", "list", "--project", "other", "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			var got []history.Entry
-			Expect(json.Unmarshal(c.stdout.Bytes(), &got)).To(Succeed())
+			Expect(json.Unmarshal(harness.stdout.Bytes(), &got)).To(Succeed())
 			Expect(got).To(ConsistOf(HaveField("OperationID", "addPickJob")))
 		})
 
 		It("asks for a project when there is no current one", func() {
-			cfg, err := c.deps.Config.Load()
+			// given
+			fileConfig, err := harness.deps.Config.Load()
 			Expect(err).NotTo(HaveOccurred())
-			cfg.ActiveProject = ""
-			Expect(c.deps.Config.Save(cfg)).To(Succeed())
+			fileConfig.ActiveProject = ""
+			Expect(harness.deps.Config.Save(fileConfig)).To(Succeed())
 
-			Expect(c.run("history", "list")).To(Equal(exitcode.Config))
-			Expect(c.errOut()).To(ContainSubstring("--all-projects"))
-			Expect(c.out()).To(BeEmpty())
+			// when
+			exit := harness.run("history", "list")
+
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
+			Expect(harness.errOut()).To(ContainSubstring("--all-projects"))
+			Expect(harness.out()).To(BeEmpty())
 		})
 
 		It("refuses a negative --limit", func() {
-			Expect(c.run("history", "list", "--limit", "-1")).To(Equal(exitcode.Usage))
-			Expect(c.out()).To(BeEmpty())
+			// when
+			exit := harness.run("history", "list", "--limit", "-1")
+
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
+			Expect(harness.out()).To(BeEmpty())
 		})
 
 		It("is not recorded itself", func() {
-			Expect(c.run("history", "list")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("history", "list")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(recorded(log)).To(HaveLen(3))
 		})
 	})
 
 	Describe("list with nothing recorded", func() {
 		It("prints an empty JSON list", func() {
-			Expect(c.run("history", "list", "-o", "json")).To(Equal(exitcode.OK))
-			Expect(strings.TrimSpace(c.out())).To(Equal("[]"))
+			// when
+			exit := harness.run("history", "list", "-o", "json")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(strings.TrimSpace(harness.out())).To(Equal("[]"))
 		})
 
 		It("says so on stderr and prints no table", func() {
-			Expect(c.run("history", "list")).To(Equal(exitcode.OK))
-			Expect(c.out()).To(BeEmpty())
-			Expect(c.errOut()).To(ContainSubstring("No recorded requests found."))
+			// when
+			exit := harness.run("history", "list")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(BeEmpty())
+			Expect(harness.errOut()).To(ContainSubstring("No recorded requests found."))
 		})
 
 		It("says why when recording is off", func() {
-			c.setenv(config.EnvHistory, "off")
+			// given
+			harness.setenv(config.EnvHistory, "off")
 
-			Expect(c.run("history", "list", "-o", "json")).To(Equal(exitcode.OK))
-			Expect(strings.TrimSpace(c.out())).To(Equal("[]"))
-			Expect(c.errOut()).To(ContainSubstring("Requests are not being recorded: FFT_HISTORY is off."))
+			// when
+			exit := harness.run("history", "list", "-o", "json")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(strings.TrimSpace(harness.out())).To(Equal("[]"))
+			Expect(harness.errOut()).To(ContainSubstring("Requests are not being recorded: FFT_HISTORY is off."))
 		})
 	})
 
@@ -496,10 +636,13 @@ var _ = Describe("fft history", func() {
 		})
 
 		It("counts the current project's operations, most used first", func() {
-			Expect(c.run("history", "top", "-o", "json")).To(Equal(exitcode.OK), c.errOut())
+			// when
+			exit := harness.run("history", "top", "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			var got []history.Usage
-			Expect(json.Unmarshal(c.stdout.Bytes(), &got)).To(Succeed(), c.out())
+			Expect(json.Unmarshal(harness.stdout.Bytes(), &got)).To(Succeed(), harness.out())
 			Expect(got).To(Equal([]history.Usage{
 				{Project: "prod", OperationID: "getFacility", Command: "fft api", Count: 2, LastUsed: at("", "", 3).TS},
 				{Project: "prod", OperationID: "searchFacility", Command: "fft api", Count: 1, LastUsed: at("", "", 2).TS},
@@ -507,18 +650,24 @@ var _ = Describe("fft history", func() {
 		})
 
 		It("counts the project --project names", func() {
-			Expect(c.run("history", "top", "--project", "other", "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("history", "top", "--project", "other", "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			var got []history.Usage
-			Expect(json.Unmarshal(c.stdout.Bytes(), &got)).To(Succeed())
+			Expect(json.Unmarshal(harness.stdout.Bytes(), &got)).To(Succeed())
 			Expect(got).To(ConsistOf(And(HaveField("OperationID", "addPickJob"), HaveField("Count", 3))))
 		})
 
 		It("counts every project with --all-projects, and stops at --limit", func() {
-			Expect(c.run("history", "top", "--all-projects", "--limit", "2", "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("history", "top", "--all-projects", "--limit", "2", "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			var got []history.Usage
-			Expect(json.Unmarshal(c.stdout.Bytes(), &got)).To(Succeed())
+			Expect(json.Unmarshal(harness.stdout.Bytes(), &got)).To(Succeed())
 			Expect(got).To(HaveExactElements(
 				And(HaveField("Project", "other"), HaveField("Count", 3)),
 				And(HaveField("Project", "prod"), HaveField("Count", 2)),
@@ -526,33 +675,46 @@ var _ = Describe("fft history", func() {
 		})
 
 		It("prints a table", func() {
-			Expect(c.run("history", "top")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("history", "top")
 
-			lines := strings.Split(strings.TrimSpace(c.out()), "\n")
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			lines := strings.Split(strings.TrimSpace(harness.out()), "\n")
 			Expect(lines).To(HaveLen(3))
 			Expect(lines[0]).To(MatchRegexp(`^COUNT\s+LAST USED\s+PROJECT\s+OPERATION\s+COMMAND$`))
 			Expect(lines[1]).To(MatchRegexp(`^2\s+.*prod\s+getFacility\s+fft api$`))
 		})
 
 		It("prints an empty JSON list for a project with no history", func() {
-			cfg, err := c.deps.Config.Load()
+			// given
+			fileConfig, err := harness.deps.Config.Load()
 			Expect(err).NotTo(HaveOccurred())
-			cfg.Upsert(config.Project{Name: "quiet", BaseURL: "https://quiet.api.fulfillmenttools.com", Email: "bot@quiet.com"})
-			Expect(c.deps.Config.Save(cfg)).To(Succeed())
+			fileConfig.Upsert(config.Project{Name: "quiet", BaseURL: "https://quiet.api.fulfillmenttools.com", Email: "bot@quiet.com"})
+			Expect(harness.deps.Config.Save(fileConfig)).To(Succeed())
 
-			Expect(c.run("history", "top", "--project", "quiet", "-o", "json")).To(Equal(exitcode.OK))
-			Expect(strings.TrimSpace(c.out())).To(Equal("[]"))
+			// when
+			exit := harness.run("history", "top", "--project", "quiet", "-o", "json")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(strings.TrimSpace(harness.out())).To(Equal("[]"))
 		})
 
 		It("asks for a project when there is no current one", func() {
-			cfg, err := c.deps.Config.Load()
+			// given
+			fileConfig, err := harness.deps.Config.Load()
 			Expect(err).NotTo(HaveOccurred())
-			cfg.ActiveProject = ""
-			Expect(c.deps.Config.Save(cfg)).To(Succeed())
+			fileConfig.ActiveProject = ""
+			Expect(harness.deps.Config.Save(fileConfig)).To(Succeed())
 
-			Expect(c.run("history", "top")).To(Equal(exitcode.Config))
-			Expect(c.errOut()).To(ContainSubstring("--all-projects"))
-			Expect(c.out()).To(BeEmpty())
+			// when
+			exit := harness.run("history", "top")
+
+			// then
+			Expect(exit).To(Equal(exitcode.Config))
+			Expect(harness.errOut()).To(ContainSubstring("--all-projects"))
+			Expect(harness.out()).To(BeEmpty())
 		})
 	})
 
@@ -562,33 +724,49 @@ var _ = Describe("fft history", func() {
 		})
 
 		It("deletes the history with --yes, and says so on stderr", func() {
-			Expect(c.run("history", "clear", "--yes")).To(Equal(exitcode.OK), c.errOut())
+			// when
+			exit := harness.run("history", "clear", "--yes")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK), harness.errOut())
 			Expect(recorded(log)).To(BeEmpty())
-			Expect(c.out()).To(BeEmpty())
-			Expect(c.errOut()).To(ContainSubstring("Cleared 2 entries"))
+			Expect(harness.out()).To(BeEmpty())
+			Expect(harness.errOut()).To(ContainSubstring("Cleared 2 entries"))
 		})
 
 		It("asks first, and keeps the history on a no", func() {
-			c.answer("n")
-			Expect(c.run("history", "clear")).To(Equal(exitcode.OK))
+			// given
+			harness.answer("n")
 
+			// when
+			exit := harness.run("history", "clear")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(recorded(log)).To(HaveLen(2))
-			Expect(c.errOut()).To(ContainSubstring("Delete the whole request history?"))
+			Expect(harness.errOut()).To(ContainSubstring("Delete the whole request history?"))
 		})
 
 		It("clears on a yes", func() {
-			c.answer("y")
-			Expect(c.run("history", "clear")).To(Equal(exitcode.OK))
+			// given
+			harness.answer("y")
 
+			// when
+			exit := harness.run("history", "clear")
+
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(recorded(log)).To(BeEmpty())
 		})
 
 		It("refuses without a terminal to ask on", func() {
-			Expect(c.run("history", "clear")).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("history", "clear")
 
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(recorded(log)).To(HaveLen(2))
-			Expect(c.errOut()).To(ContainSubstring("--yes"))
+			Expect(harness.errOut()).To(ContainSubstring("--yes"))
 		})
 	})
 })
@@ -605,33 +783,36 @@ var _ = Describe("the history's redaction of every flag in the tree", func() {
 	}
 
 	It("drops the value of every flag that could carry a body, a credential or a person's data", func() {
+		// given
 		root := newRootCmd(newCLI().deps)
 
 		var walk func(cmd *cobra.Command)
 		walk = func(cmd *cobra.Command) {
-			cmd.Flags().VisitAll(func(f *pflag.Flag) {
-				if !strings.Contains(f.Value.Type(), "string") {
+			cmd.Flags().VisitAll(func(flag *pflag.Flag) {
+				if !strings.Contains(flag.Value.Type(), "string") {
 					return
 				}
-				credential := looksCredential(f.Name)
-				personal := looksPersonal(f.Name)
-				body := strings.Contains(strings.ToLower(f.Usage), "json")
-				if _, excused := notABody[f.Name]; excused {
+				credential := looksCredential(flag.Name)
+				personal := looksPersonal(flag.Name)
+				body := strings.Contains(strings.ToLower(flag.Usage), "json")
+				if _, excused := notABody[flag.Name]; excused {
 					body = false
 				}
 				if !credential && !personal && !body {
 					return
 				}
 
-				arg := "--" + f.Name + "=plainly-a-secret"
+				arg := "--" + flag.Name + "=plainly-a-secret"
 				Expect(strings.Join(history.Redact([]string{arg}), " ")).NotTo(ContainSubstring("plainly-a-secret"),
 					"%s --%s (%q) would be recorded in the clear: teach history.Redact about it",
-					cmd.CommandPath(), f.Name, f.Usage)
+					cmd.CommandPath(), flag.Name, flag.Usage)
 			})
-			for _, sub := range cmd.Commands() {
-				walk(sub)
+			for _, subcommand := range cmd.Commands() {
+				walk(subcommand)
 			}
 		}
+
+		// when / then
 		walk(root)
 	})
 })

@@ -19,14 +19,18 @@ var _ = Describe("unpack", func() {
 	// the extractor ever goes back to writing through plain os calls.
 	DescribeTable("will not write through a symlink already inside the directory",
 		func(asset string, archive []byte) {
+			// given
 			dir := GinkgoT().TempDir()
 			outside := GinkgoT().TempDir()
 			if err := os.Symlink(outside, filepath.Join(dir, "bin")); err != nil {
 				Skip("symlinks unsupported here: " + err.Error())
 			}
 
-			Expect(unpack(asset, archive, dir)).To(MatchError(ContainSubstring("create")))
+			// when
+			err := unpack(asset, archive, dir)
 
+			// then
+			Expect(err).To(MatchError(ContainSubstring("create")))
 			escaped, err := os.ReadDir(outside)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(escaped).To(BeEmpty())
@@ -39,7 +43,12 @@ var _ = Describe("unpack", func() {
 var _ = Describe("localPath", func() {
 	DescribeTable("accepts a name that stays inside the component",
 		func(name, want string) {
-			Expect(localPath(name)).To(Equal(filepath.FromSlash(want)))
+			// when
+			local, err := localPath(name)
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(local).To(Equal(filepath.FromSlash(want)))
 		},
 		Entry("a file at the root", "component.yaml", "component.yaml"),
 		Entry("a nested file", "bin/fft-weather", "bin/fft-weather"),
@@ -50,7 +59,10 @@ var _ = Describe("localPath", func() {
 
 	DescribeTable("refuses a name that does not",
 		func(name, reason string) {
+			// when
 			_, err := localPath(name)
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring(reason)))
 		},
 		Entry("a parent", "..", "outside the component"),
@@ -63,33 +75,33 @@ var _ = Describe("localPath", func() {
 })
 
 func oneFileTarGz(name string) []byte {
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
+	var buffer bytes.Buffer
+	gzipWriter := gzip.NewWriter(&buffer)
+	tarWriter := tar.NewWriter(gzipWriter)
 
 	body := []byte("#!/bin/sh\n")
-	Expect(tw.WriteHeader(&tar.Header{
+	Expect(tarWriter.WriteHeader(&tar.Header{
 		Name: name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg,
 	})).To(Succeed())
-	_, err := tw.Write(body)
+	_, err := tarWriter.Write(body)
 	Expect(err).NotTo(HaveOccurred())
 
-	Expect(tw.Close()).To(Succeed())
-	Expect(gz.Close()).To(Succeed())
-	return buf.Bytes()
+	Expect(tarWriter.Close()).To(Succeed())
+	Expect(gzipWriter.Close()).To(Succeed())
+	return buffer.Bytes()
 }
 
 func oneFileZip(name string) []byte {
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
+	var buffer bytes.Buffer
+	zipWriter := zip.NewWriter(&buffer)
 
 	header := &zip.FileHeader{Name: name, Method: zip.Deflate}
 	header.SetMode(0o755)
-	w, err := zw.CreateHeader(header)
+	entryWriter, err := zipWriter.CreateHeader(header)
 	Expect(err).NotTo(HaveOccurred())
-	_, err = w.Write([]byte("#!/bin/sh\n"))
+	_, err = entryWriter.Write([]byte("#!/bin/sh\n"))
 	Expect(err).NotTo(HaveOccurred())
 
-	Expect(zw.Close()).To(Succeed())
-	return buf.Bytes()
+	Expect(zipWriter.Close()).To(Succeed())
+	return buffer.Bytes()
 }

@@ -73,10 +73,10 @@ func newSkillInstallCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.BoolVar(&local, "local", false, "Install into ./.claude/skills instead of ~/.claude/skills")
-	f.StringVar(&dir, "dir", "", "Install into this directory instead (the skill lands in DIR/fft)")
-	f.BoolVar(&force, "force", false, "Replace files that differ from the ones fft ships")
+	flags := cmd.Flags()
+	flags.BoolVar(&local, "local", false, "Install into ./.claude/skills instead of ~/.claude/skills")
+	flags.StringVar(&dir, "dir", "", "Install into this directory instead (the skill lands in DIR/fft)")
+	flags.BoolVar(&force, "force", false, "Replace files that differ from the ones fft ships")
 
 	cmd.MarkFlagsMutuallyExclusive("local", "dir")
 	if err := cmd.MarkFlagDirname("dir"); err != nil {
@@ -173,8 +173,8 @@ func confirmSkillOverwrite(deps *Deps, dir string, pending []skill.Change, force
 		return true, nil
 	}
 
-	for _, c := range pending {
-		deps.Printer.Warnf("%s: %s", c.Status, c.File)
+	for _, change := range pending {
+		deps.Printer.Warnf("%s: %s", change.Status, change.File)
 	}
 
 	if !deps.Prompt.CanConfirm() {
@@ -190,8 +190,8 @@ func confirmSkillOverwrite(deps *Deps, dir string, pending []skill.Change, force
 // for the second and every later run, and is worth saying out loud rather than
 // claiming to have installed something.
 func unchanged(plan skill.Plan) bool {
-	for _, c := range plan.Files {
-		if c.Status != skill.StatusUnchanged {
+	for _, change := range plan.Files {
+		if change.Status != skill.StatusUnchanged {
 			return false
 		}
 	}
@@ -199,16 +199,16 @@ func unchanged(plan skill.Plan) bool {
 }
 
 // count is "1 file" or "3 files". [plural], in stock_create.go, picks the word.
-func count(n int, noun string) string {
-	return fmt.Sprintf("%d %s", n, plural(n, noun, noun+"s"))
+func count(total int, noun string) string {
+	return fmt.Sprintf("%d %s", total, plural(total, noun, noun+"s"))
 }
 
 func skillRows(deps *Deps, plan skill.Plan) output.Rows {
 	style := deps.Printer.Style()
 
 	rows := make([][]string, 0, len(plan.Files))
-	for _, c := range plan.Files {
-		rows = append(rows, []string{c.File, skillStatusCell(style, c.Status)})
+	for _, change := range plan.Files {
+		rows = append(rows, []string{change.File, skillStatusCell(style, change.Status)})
 	}
 
 	return output.Rows{

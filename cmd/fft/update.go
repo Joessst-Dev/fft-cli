@@ -115,11 +115,11 @@ func runUpdateCheck(cmd *cobra.Command, deps *Deps) error {
 
 var updateHeaders = []string{"CURRENT", "LATEST", "STATUS"}
 
-func updateRows(v updateView) output.Rows {
+func updateRows(view updateView) output.Rows {
 	status := "unknown (not a release build)"
 	switch {
-	case v.UpToDate == nil:
-	case *v.UpToDate:
+	case view.UpToDate == nil:
+	case *view.UpToDate:
 		status = "up to date"
 	default:
 		status = "update available"
@@ -127,7 +127,7 @@ func updateRows(v updateView) output.Rows {
 
 	return output.Rows{
 		Headers: updateHeaders,
-		Rows:    [][]string{{v.Current, v.Latest, status}},
+		Rows:    [][]string{{view.Current, view.Latest, status}},
 	}
 }
 
@@ -231,8 +231,8 @@ func (d *Deps) reportUpdate() {
 	state := d.updateState
 	if state == nil {
 		select {
-		case s := <-d.updates:
-			state = &s
+		case received := <-d.updates:
+			state = &received
 		default:
 			return
 		}
@@ -280,11 +280,11 @@ func (d *Deps) updateAllowed(cmd *cobra.Command) bool {
 		return true
 	}
 
-	cfg, err := d.LoadConfig()
+	projectConfig, err := d.LoadConfig()
 	if err != nil {
 		return false
 	}
-	return cfg.Settings.UpdateCheck
+	return projectConfig.Settings.UpdateCheck
 }
 
 // terminal reports whether the notice would be seen: whether stderr, where it is

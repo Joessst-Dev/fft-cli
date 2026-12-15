@@ -64,12 +64,12 @@ func newStockListCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&facility, "facility", "", "Only the stocks of this facility, by tenantFacilityId or platform UUID")
-	f.StringSliceVar(&articles, "tenant-article-id", nil, "Only the stocks of these articles")
-	f.StringVar(&sortBy, "sort", "",
+	flags := cmd.Flags()
+	flags.StringVar(&facility, "facility", "", "Only the stocks of this facility, by tenantFacilityId or platform UUID")
+	flags.StringSliceVar(&articles, "tenant-article-id", nil, "Only the stocks of these articles")
+	flags.StringVar(&sortBy, "sort", "",
 		"Sort by one field, as field:asc or field:desc ("+strings.Join(stockSortFields, ", ")+")")
-	page.register(f, "stocks", client.DefaultSize)
+	page.register(flags, "stocks", client.DefaultSize)
 
 	return cmd
 }
@@ -99,17 +99,17 @@ func stockQuery(facility string, articles []string) api.StockSearchQuery {
 }
 
 // stockSort parses --sort into the API's sort object.
-func stockSort(v string) ([]api.StockSort, error) {
-	return parseSort(v, stockSortFields, func(s *api.StockSort, field, dir string) bool {
+func stockSort(value string) ([]api.StockSort, error) {
+	return parseSort(value, stockSortFields, func(entry *api.StockSort, field, dir string) bool {
 		switch field {
 		case "tenantarticleid":
-			s.TenantArticleId = ptr(api.StockSortTenantArticleId(dir))
+			entry.TenantArticleId = ptr(api.StockSortTenantArticleId(dir))
 		case "value":
-			s.Value = ptr(api.StockSortValue(dir))
+			entry.Value = ptr(api.StockSortValue(dir))
 		case "locationname":
-			s.LocationName = ptr(api.StockSortLocationName(dir))
+			entry.LocationName = ptr(api.StockSortLocationName(dir))
 		case "lastmodified":
-			s.LastModified = ptr(api.StockSortLastModified(dir))
+			entry.LastModified = ptr(api.StockSortLastModified(dir))
 		default:
 			return false
 		}

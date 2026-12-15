@@ -32,7 +32,7 @@ func newListingGetCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -40,7 +40,7 @@ func newListingGetCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			raw, err := getListing(ctx, c, ref, args[0])
+			raw, err := getListing(ctx, apiClient, ref, args[0])
 			if err != nil {
 				return err
 			}

@@ -20,15 +20,15 @@ type handlers struct {
 // list answers GET /api/{coll} with the startAfterId envelope: the entities under
 // their inferred items-key, and a total that is always present and accurate — the
 // client's ListAll cross-checks a short page against it to know when to stop.
-func (h *handlers) list(coll string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		all := h.store.List(coll)
-		size := clampSize(atoiOr(c.Query("size"), 0), defaultListSize)
-		page := paginateAfterID(all, c.Query("startAfterId"), size)
+func (h *handlers) list(collection string) fiber.Handler {
+	return func(request *fiber.Ctx) error {
+		all := h.store.List(collection)
+		size := clampSize(atoiOr(request.Query("size"), 0), defaultListSize)
+		page := paginateAfterID(all, request.Query("startAfterId"), size)
 
-		return writeJSON(c, fiber.StatusOK, map[string]any{
-			h.store.meta(coll).itemsKey: toAnySlice(page),
-			"total":                     len(all),
+		return writeJSON(request, fiber.StatusOK, map[string]any{
+			h.store.meta(collection).itemsKey: toAnySlice(page),
+			"total":                           len(all),
 		})
 	}
 }
@@ -36,22 +36,22 @@ func (h *handlers) list(coll string) fiber.Handler {
 // search answers POST /api/{coll}/search with the cursor envelope. It omits the
 // total unless the request asked for it, because the client tells an absent total
 // apart from a count of zero.
-func (h *handlers) search(coll string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		req, err := decodeSearch(c.Body())
+func (h *handlers) search(collection string) fiber.Handler {
+	return func(request *fiber.Ctx) error {
+		query, err := decodeSearch(request.Body())
 		if err != nil {
-			return writeError(c, fiber.StatusBadRequest, err.Error())
+			return writeError(request, fiber.StatusBadRequest, err.Error())
 		}
 
-		all := h.store.List(coll)
-		size := clampSize(req.size, defaultSearchSize)
-		page, err := paginateCursor(all, req.after, size, req.withTotal)
+		all := h.store.List(collection)
+		size := clampSize(query.size, defaultSearchSize)
+		page, err := paginateCursor(all, query.after, size, query.withTotal)
 		if err != nil {
-			return writeError(c, fiber.StatusBadRequest, err.Error())
+			return writeError(request, fiber.StatusBadRequest, err.Error())
 		}
 
 		body := map[string]any{
-			h.store.meta(coll).itemsKey: toAnySlice(page.items),
+			h.store.meta(collection).itemsKey: toAnySlice(page.items),
 			"pageInfo": map[string]any{
 				"hasNextPage":     page.hasNext,
 				"endCursor":       page.endCursor,
@@ -62,7 +62,7 @@ func (h *handlers) search(coll string) fiber.Handler {
 		if page.total != nil {
 			body["total"] = *page.total
 		}
-		return writeJSON(c, fiber.StatusOK, body)
+		return writeJSON(request, fiber.StatusOK, body)
 	}
 }
 
@@ -70,21 +70,21 @@ func (h *handlers) search(coll string) fiber.Handler {
 // and version. Unlike seed(), which calls Store.Create directly to preserve a
 // fixture's captured id/version, a live create strips both first — the real API
 // assigns them server-side and does not let a caller dictate them.
-func (h *handlers) create(coll string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		doc, err := decodeBody(c.Body())
+func (h *handlers) create(collection string) fiber.Handler {
+	return func(request *fiber.Ctx) error {
+		doc, err := decodeBody(request.Body())
 		if err != nil {
-			return writeError(c, fiber.StatusBadRequest, err.Error())
+			return writeError(request, fiber.StatusBadRequest, err.Error())
 		}
 		delete(doc, defaultIDField)
 		delete(doc, "version")
-		created, ok := h.store.Create(coll, doc)
+		created, ok := h.store.Create(collection, doc)
 		if !ok {
-			return writeError(c, fiber.StatusInsufficientStorage,
-				fmt.Sprintf("collection %q is full (%d entities); the emulator caps growth so a runaway loop cannot exhaust memory", coll, maxEntitiesPerCollection))
+			return writeError(request, fiber.StatusInsufficientStorage,
+				fmt.Sprintf("collection %q is full (%d entities); the emulator caps growth so a runaway loop cannot exhaust memory", collection, maxEntitiesPerCollection))
 		}
-		h.events.onCreate(coll, created)
-		return writeJSON(c, fiber.StatusCreated, created)
+		h.events.onCreate(collection, created)
+		return writeJSON(request, fiber.StatusCreated, created)
 	}
 }
 
@@ -92,69 +92,69 @@ func (h *handlers) create(coll string) fiber.Handler {
 // delete-then-get and a get-before-create both behave like the real API. It re-checks
 // existence on its own Get rather than trusting resolve's — a concurrent delete
 // between the two would otherwise surface as a 200 with a null body instead of 404.
-func (h *handlers) get(coll, idParam string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		raw := c.Params(idParam)
-		id, ok := h.resolve(coll, raw)
+func (h *handlers) get(collection, idParam string) fiber.Handler {
+	return func(request *fiber.Ctx) error {
+		raw := request.Params(idParam)
+		id, ok := h.resolve(collection, raw)
 		if !ok {
-			return notFound(c, coll, raw)
+			return notFound(request, collection, raw)
 		}
-		doc, ok := h.store.Get(coll, id)
+		doc, ok := h.store.Get(collection, id)
 		if !ok {
-			return notFound(c, coll, raw)
+			return notFound(request, collection, raw)
 		}
-		return writeJSON(c, fiber.StatusOK, doc)
+		return writeJSON(request, fiber.StatusOK, doc)
 	}
 }
 
 // update answers PUT/PATCH /api/{coll}/{id}, enforcing the body-carried optimistic
 // lock and bumping the version.
-func (h *handlers) update(coll, idParam string, patch bool) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		raw := c.Params(idParam)
-		doc, err := decodeBody(c.Body())
+func (h *handlers) update(collection, idParam string, patch bool) fiber.Handler {
+	return func(request *fiber.Ctx) error {
+		raw := request.Params(idParam)
+		doc, err := decodeBody(request.Body())
 		if err != nil {
-			return writeError(c, fiber.StatusBadRequest, err.Error())
+			return writeError(request, fiber.StatusBadRequest, err.Error())
 		}
 
-		id, ok := h.resolve(coll, raw)
+		id, ok := h.resolve(collection, raw)
 		if !ok {
-			return notFound(c, coll, raw)
+			return notFound(request, collection, raw)
 		}
 
-		updated, err := h.store.Update(coll, id, doc, patch)
+		updated, err := h.store.Update(collection, id, doc, patch)
 		if err != nil {
 			var conflict *conflictError
 			if errors.As(err, &conflict) {
-				return writeConflict(c, conflict.requestVersion, conflict.version)
+				return writeConflict(request, conflict.requestVersion, conflict.version)
 			}
 			var missing *notFoundError
 			if errors.As(err, &missing) {
-				return writeError(c, fiber.StatusNotFound, err.Error())
+				return writeError(request, fiber.StatusNotFound, err.Error())
 			}
-			return writeError(c, fiber.StatusInternalServerError, err.Error())
+			return writeError(request, fiber.StatusInternalServerError, err.Error())
 		}
-		h.events.onUpdate(coll, updated)
-		return writeJSON(c, fiber.StatusOK, updated)
+		h.events.onUpdate(collection, updated)
+		return writeJSON(request, fiber.StatusOK, updated)
 	}
 }
 
 // remove answers DELETE /api/{coll}/{id}.
-func (h *handlers) remove(coll, idParam string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		raw := c.Params(idParam)
-		id, ok := h.resolve(coll, raw)
+func (h *handlers) remove(collection, idParam string) fiber.Handler {
+	return func(request *fiber.Ctx) error {
+		raw := request.Params(idParam)
+		id, ok := h.resolve(collection, raw)
 		if !ok {
-			return notFound(c, coll, raw)
+			return notFound(request, collection, raw)
 		}
 		// Read the entity before removing it: the deleted event carries the entity that
 		// was deleted, which the store no longer holds once Delete returns.
-		doc, _ := h.store.Get(coll, id)
-		if !h.store.Delete(coll, id) {
-			return notFound(c, coll, raw)
+		doc, _ := h.store.Get(collection, id)
+		if !h.store.Delete(collection, id) {
+			return notFound(request, collection, raw)
 		}
-		h.events.onRemove(coll, doc)
-		return c.SendStatus(fiber.StatusNoContent)
+		h.events.onRemove(collection, doc)
+		return request.SendStatus(fiber.StatusNoContent)
 	}
 }
 
@@ -163,49 +163,49 @@ func (h *handlers) remove(coll, idParam string) fiber.Handler {
 // lifecycle events the CRUD handlers emit — the state-transition events that do not
 // map to a plain create/update/delete are reached only through here. The route lives
 // outside /api so it can never collide with a real operation.
-func (h *handlers) emit(c *fiber.Ctx) error {
-	body, err := decodeBody(c.Body())
+func (h *handlers) emit(request *fiber.Ctx) error {
+	body, err := decodeBody(request.Body())
 	if err != nil {
-		return writeError(c, fiber.StatusBadRequest, err.Error())
+		return writeError(request, fiber.StatusBadRequest, err.Error())
 	}
 
 	event := mapString(body, "event")
 	if event == "" {
-		return writeError(c, fiber.StatusBadRequest, "event is required")
+		return writeError(request, fiber.StatusBadRequest, "event is required")
 	}
 
 	payload := map[string]any{}
 	if raw, present := body["payload"]; present {
-		m, ok := raw.(map[string]any)
+		object, ok := raw.(map[string]any)
 		if !ok {
-			return writeError(c, fiber.StatusBadRequest, "payload must be a JSON object")
+			return writeError(request, fiber.StatusBadRequest, "payload must be a JSON object")
 		}
-		payload = m
+		payload = object
 	}
-	return writeJSON(c, fiber.StatusOK, h.events.emit(event, payload))
+	return writeJSON(request, fiber.StatusOK, h.events.emit(event, payload))
 }
 
 // resolve turns a path id parameter into the id the store keeps. A value the store
 // holds directly is used as is — a platform id. Otherwise a URN selector of the form
 // urn:fft:<type>:<field>:<value> (the shape client.FacilityRef builds) is resolved by
 // matching that field, exactly as the real API resolves it.
-func (h *handlers) resolve(coll, param string) (string, bool) {
-	if _, ok := h.store.Get(coll, param); ok {
+func (h *handlers) resolve(collection, param string) (string, bool) {
+	if _, ok := h.store.Get(collection, param); ok {
 		return param, true
 	}
 	if field, value, ok := parseURN(param); ok {
-		return h.store.FindBy(coll, field, value)
+		return h.store.FindBy(collection, field, value)
 	}
 	return "", false
 }
 
 // parseURN pulls the selector field and value out of a urn:fft:<type>:<field>:<value>
 // path id. ok is false for anything that is not such a URN.
-func parseURN(s string) (field, value string, ok bool) {
-	if !strings.HasPrefix(strings.ToLower(s), "urn:") {
+func parseURN(urn string) (field, value string, ok bool) {
+	if !strings.HasPrefix(strings.ToLower(urn), "urn:") {
 		return "", "", false
 	}
-	parts := strings.Split(s, ":")
+	parts := strings.Split(urn, ":")
 	if len(parts) < 5 {
 		return "", "", false
 	}
@@ -217,12 +217,12 @@ func parseURN(s string) (field, value string, ok bool) {
 // non-JSON one) gets an empty 204.
 func stateless(sample []byte) fiber.Handler {
 	body := bytes.TrimSpace(sample)
-	return func(c *fiber.Ctx) error {
+	return func(request *fiber.Ctx) error {
 		if len(body) == 0 {
-			return c.SendStatus(fiber.StatusNoContent)
+			return request.SendStatus(fiber.StatusNoContent)
 		}
-		c.Status(fiber.StatusOK).Type("json")
-		return c.Send(body)
+		request.Status(fiber.StatusOK).Type("json")
+		return request.Send(body)
 	}
 }
 
@@ -249,17 +249,17 @@ func decodeSearch(body []byte) (searchRequest, error) {
 		return searchRequest{}, fmt.Errorf("invalid search body: %w", err)
 	}
 
-	req := searchRequest{}
+	parsed := searchRequest{}
 	if raw.After != nil {
-		req.after = *raw.After
+		parsed.after = *raw.After
 	}
 	if raw.Size != nil {
-		req.size = *raw.Size
+		parsed.size = *raw.Size
 	}
 	if raw.Options != nil && raw.Options.WithTotal != nil {
-		req.withTotal = *raw.Options.WithTotal
+		parsed.withTotal = *raw.Options.WithTotal
 	}
-	return req, nil
+	return parsed, nil
 }
 
 // decodeBody reads a request body into a document, decoding numbers as json.Number
@@ -271,9 +271,9 @@ func decodeBody(body []byte) (entityDoc, error) {
 	}
 
 	var doc entityDoc
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	if err := dec.Decode(&doc); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if err := decoder.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("invalid JSON body: %w", err)
 	}
 	return doc, nil
@@ -283,15 +283,15 @@ func decodeBody(body []byte) (entityDoc, error) {
 // the difference between "no results" and a decode error on the client.
 func toAnySlice(docs []entityDoc) []any {
 	out := make([]any, 0, len(docs))
-	for _, d := range docs {
-		out = append(out, d)
+	for _, doc := range docs {
+		out = append(out, doc)
 	}
 	return out
 }
 
-func atoiOr(s string, fallback int) int {
-	if n, err := strconv.Atoi(s); err == nil {
-		return n
+func atoiOr(text string, fallback int) int {
+	if number, err := strconv.Atoi(text); err == nil {
+		return number
 	}
 	return fallback
 }

@@ -225,18 +225,18 @@ func jwtExpiry(token string) (time.Time, bool) {
 
 var authStatusHeaders = []string{"PROJECT", "STORE", "SIGN-IN", "STORED", "TOKEN", "EXPIRES AT"}
 
-func authStatusRows(v authStatusView) output.Rows {
+func authStatusRows(view authStatusView) output.Rows {
 	stored := make([]string, 0, 3)
-	for _, s := range []struct {
+	for _, credential := range []struct {
 		has  bool
 		name string
 	}{
-		{v.HasPassword, "password"},
-		{v.HasRefreshToken, "refresh token"},
-		{v.HasIDToken, "id token"},
+		{view.HasPassword, "password"},
+		{view.HasRefreshToken, "refresh token"},
+		{view.HasIDToken, "id token"},
 	} {
-		if s.has {
-			stored = append(stored, s.name)
+		if credential.has {
+			stored = append(stored, credential.name)
 		}
 	}
 	if len(stored) == 0 {
@@ -247,24 +247,24 @@ func authStatusRows(v authStatusView) output.Rows {
 		signInPassword: "password",
 		signInIDToken:  "id token",
 		signInNone:     "none",
-	}[v.SignIn]
+	}[view.SignIn]
 
-	token := v.Token
+	token := view.Token
 	expiresAt := ""
-	if v.ExpiresAt != nil {
-		expiresAt = v.ExpiresAt.Format(time.RFC3339)
-		if v.Expired {
-			token += " (" + strings.TrimPrefix(v.ExpiresIn, "-") + " ago)"
+	if view.ExpiresAt != nil {
+		expiresAt = view.ExpiresAt.Format(time.RFC3339)
+		if view.Expired {
+			token += " (" + strings.TrimPrefix(view.ExpiresIn, "-") + " ago)"
 		} else {
-			token += " (" + v.ExpiresIn + " left)"
+			token += " (" + view.ExpiresIn + " left)"
 		}
 	}
 
 	return output.Rows{
 		Headers: authStatusHeaders,
 		Rows: [][]string{{
-			v.Project,
-			v.Store,
+			view.Project,
+			view.Store,
 			signIn,
 			strings.Join(stored, ", "),
 			token,

@@ -26,6 +26,26 @@ description: How to write and fix specs in fft — Ginkgo v2 + Gomega BDD style,
 - `It` states the observable behaviour as a sentence a user would recognise:
   `It("exits 7 on a stale --if-version, and says which version to send")`, never
   `It("tests the error path")`.
+- Every `It` body and every `DescribeTable` function is split into three blocks, in this order,
+  each opened by its comment on its own line and separated by a blank line: `// given` (the fake
+  tenant, files, flags, and any `Expect` on a precondition the spec relies on), `// when`
+  (the call or calls under test, their outcome kept in a named variable such as
+  `exit := harness.run(...)`), `// then` (the assertions, and reads of what the when produced,
+  such as `put := api.calls[1]` or decoding `harness.out()`; nothing that starts another run or
+  calls the code under test again). Leave out `// given` when there is nothing to set up;
+  `BeforeEach` setup is the given of every `It`, and an `It` that only reads what its `BeforeEach`
+  computed labels that read as its when. When
+  the call and its assertion cannot be pulled apart, or a spec is a sequence of steps each checked
+  before the next runs (several `harness.run`s in turn, a run of key presses), write one
+  `// when / then` block. A single `harness.run(...)` is always separable. Never gather the steps
+  of a sequence into one `// when` to empty the `then`: when a step must run after an earlier
+  step's check (a quiet window, a kill that may land late), moving it forward changes what the
+  spec proves. Likewise, a label never reorders calls on a shared object, and the snapshot or
+  config the subject was handed is shared even when the reference builds its own network from
+  it: before the subject, a reference warms a shared graph's caches; after it, the reference
+  would show a subject's write to the graph, snapshot or config that changes what the spec
+  compares. Keep the order, and put the reference in `// when` if it has to follow. In a table,
+  the `Entry` parameters are the given.
 - `DescribeTable`/`Entry` only for genuine input permutations (see "refusing a value the API would
   reject" in `facility_test.go`).
 - Clean up with `DeferCleanup`, not teardown by convention. Wait with `Eventually`/`Consistently`,
@@ -42,15 +62,15 @@ and a static token source. No spec ever talks to Google or a real tenant.
 
 | Helper | Use |
 |---|---|
-| `newCLI()` | a fresh harness per spec (in `BeforeEach`). It also calls `hermeticEnv()`, which unsets every `FFT_*` variable and points HOME/XDG_* into temp dirs, so the developer's or CI's environment cannot leak in |
-| `c.fakeTenant(func(w, r, body))` | an `httptest` tenant that records each **call** (`Method`, `Path`, `Query`, `RawQuery`, `Body`) and points the project at it (headless). This is the default choice |
-| `c.fakeAPI(handler)` | the older variant that records `*http.Request` without bodies. Use `fakeTenant` for new specs |
+| `newCLI()` | a fresh harness per spec (`harness = newCLI()` in `BeforeEach`). It also calls `hermeticEnv()`, which unsets every `FFT_*` variable and points HOME/XDG_* into temp dirs, so the developer's or CI's environment cannot leak in |
+| `harness.fakeTenant(func(w, r, body))` | an `httptest` tenant that records each **call** (`Method`, `Path`, `Query`, `RawQuery`, `Body`) and points the project at it (headless). This is the default choice |
+| `harness.fakeAPI(handler)` | the older variant that records `*http.Request` without bodies. Use `fakeTenant` for new specs |
 | `api.calls` / `api.recorded()` / `api.only()` | the requests made. `only()` asserts exactly one. Use `recorded()` while requests may still be arriving (TUI runner) |
 | `call.json()` | the request body decoded into a `map[string]any` |
-| `c.run(args...) int` | runs one command line on a fresh tree and returns the exit code. Config and components are re-read between runs, as in a second process |
-| `c.out()` / `c.errOut()` | stdout (the data a pipe sees) and stderr (notices, prompts, warnings) |
-| `c.setenv`, `c.headless()` | set a variable for the spec, or synthesize the CI project from `FFT_*` |
-| `c.answer(lines...)` | pretend to be a terminal and queue what the user types (confirmations) |
+| `harness.run(args...) int` | runs one command line on a fresh tree and returns the exit code. Config and components are re-read between runs, as in a second process |
+| `harness.out()` / `harness.errOut()` | stdout (the data a pipe sees) and stderr (notices, prompts, warnings) |
+| `harness.setenv`, `harness.headless()` | set a variable for the spec, or synthesize the CI project from `FFT_*` |
+| `harness.answer(lines...)` | pretend to be a terminal and queue what the user types (confirmations) |
 | `fixture(name)`, `writeJSON(w, status, body)`, `tempFile(content)` | `testdata/*.json` bodies, a tenant-style JSON answer, a `--file` to read (in `facility_test.go`) |
 
 `internal/testsupport` holds the cross-suite, per-platform assertions (`ExpectOwnerOnlyFile/Dir`,
@@ -73,13 +93,17 @@ A worked example from `facility_test.go`:
 
 ```go
 It("reads the facility for its version, then replaces it with the file", func() {
-    api := c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+    // given
+    api := harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
         writeJSON(w, http.StatusOK, fixture("facility_managed.json"))
     })
     file := tempFile(`{"type":"MANAGED_FACILITY","name":"Berlin Neu","address":{"city":"Berlin"}}`)
 
-    Expect(c.run("facility", "update", "BER-01", "--file", file)).To(Equal(exitcode.OK))
+    // when
+    exit := harness.run("facility", "update", "BER-01", "--file", file)
 
+    // then
+    Expect(exit).To(Equal(exitcode.OK))
     Expect(api.calls).To(HaveLen(2))
     put := api.calls[1]
     Expect(put.Method).To(Equal(http.MethodPut))

@@ -208,12 +208,12 @@ func RoutingDecisionLogs(filter RoutingDecisionLogsFilter) ListOp[json.RawMessag
 	}
 }
 
-// nonZero is a pointer to v, or nil when v is its type's zero value: the shape of
+// nonZero is a pointer to value, or nil when value is its type's zero value: the shape of
 // an optional query param, which the generated client omits when nil.
-func nonZero[T comparable](v T) *T {
+func nonZero[T comparable](value T) *T {
 	var zero T
-	if v == zero {
+	if value == zero {
 		return nil
 	}
-	return &v
+	return &value
 }

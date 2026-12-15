@@ -11,15 +11,32 @@ linters:
     - copyloopvar
     - errcheck
     - errorlint
+    - funlen
+    - gocognit
     - gosec
     - govet
     - ineffassign
     - misspell
+    - nestif
     - revive
     - staticcheck
     - unused
 
   settings:
+    # The go-conventions house rules: functions under 80 lines (so 79 at most),
+    # nesting at most two levels. The linters below only approximate the second:
+    # revive's max-control-nesting does not count range loops and nestif scores
+    # only if chains, so review holds the rule. Specs are exempt from funlen only,
+    # and the exemption reaches little: an It inside var _ = Describe(...) is in
+    # no function, so funlen never measures it, and what it frees is a named
+    # spec helper or Test function that holds a long table of fixtures.
+    funlen:
+      lines: 79
+      statements: -1
+      ignore-comments: true
+    gocognit:
+      min-complexity: 20
+
     govet:
       enable-all: true
       disable:
@@ -51,6 +68,8 @@ linters:
         - name: error-strings
         - name: exported
         - name: increment-decrement
+        - name: max-control-nesting
+          arguments: [2]
         - name: indent-error-flow
         - name: package-comments
         - name: range
@@ -80,6 +99,9 @@ linters:
       - std-error-handling
     rules:
       # --- Specs -------------------------------------------------------------
+      - path: _test\.go$
+        linters:
+          - funlen
       # Specs assert on behaviour, not on hardening: subprocesses, file modes and
       # unchecked teardown inside a test are not security or correctness findings.
       - path: _test\.go$
@@ -189,6 +211,7 @@ linters:
 formatters:
   enable:
     - gofmt
+    - goimports
   exclusions:
     generated: strict
 

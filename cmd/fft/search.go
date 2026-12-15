@@ -71,24 +71,24 @@ type pageFlags struct {
 // ([client.DefaultListSize]). fft does not get to average them. A help text that
 // promised 20 to a command that would be given 25 is a small lie, and it is exactly
 // the kind a user only discovers by counting the rows.
-func (p *pageFlags) register(f *pflag.FlagSet, noun string, defaultSize int) {
-	p.registerSized(f, noun, fmt.Sprintf(" (default %d)", defaultSize))
+func (p *pageFlags) register(flags *pflag.FlagSet, noun string, defaultSize int) {
+	p.registerSized(flags, noun, fmt.Sprintf(" (default %d)", defaultSize))
 }
 
 // registerWithFile is register for a command whose --file body may carry a size of
 // its own. The request form shows the usage beside that body, and a default of 20
 // next to a body saying 10 has to say which one wins.
-func (p *pageFlags) registerWithFile(f *pflag.FlagSet, noun string, defaultSize int) {
-	p.registerSized(f, noun, fmt.Sprintf(", in place of the file's size (default: the file's, else %d)", defaultSize))
+func (p *pageFlags) registerWithFile(flags *pflag.FlagSet, noun string, defaultSize int) {
+	p.registerSized(flags, noun, fmt.Sprintf(", in place of the file's size (default: the file's, else %d)", defaultSize))
 }
 
-func (p *pageFlags) registerSized(f *pflag.FlagSet, noun, sizeDefault string) {
-	f.IntVar(&p.size, "size", 0,
+func (p *pageFlags) registerSized(flags *pflag.FlagSet, noun, sizeDefault string) {
+	flags.IntVar(&p.size, "size", 0,
 		fmt.Sprintf("%s per page, %d–%d%s",
 			strings.ToUpper(noun[:1])+noun[1:], client.MinSize, client.MaxSize, sizeDefault))
-	f.BoolVar(&p.all, "all", false, "Page to the end and return every match, not just the first page (--timeout bounds the whole walk; raise it for large lists)")
-	f.BoolVar(&p.total, "total", false, "Also count the matches, and report the total on stderr")
-	f.IntVar(&p.maxItems, "max-items", client.DefaultMaxItems,
+	flags.BoolVar(&p.all, "all", false, "Page to the end and return every match, not just the first page (--timeout bounds the whole walk; raise it for large lists)")
+	flags.BoolVar(&p.total, "total", false, "Also count the matches, and report the total on stderr")
+	flags.IntVar(&p.maxItems, "max-items", client.DefaultMaxItems,
 		fmt.Sprintf("With --all, stop after this many %s", noun))
 }
 
@@ -98,9 +98,9 @@ func (p *pageFlags) registerSized(f *pflag.FlagSet, noun, sizeDefault string) {
 // value being non-zero: --size 0 is out of range, and letting it fall through as
 // "unset" would silently give the user the API's default of 20 while --size 500
 // is refused. Both ends of the range have to fail the same way.
-func applyPage[Q, S any](p pageFlags, payload client.SearchPayload[Q, S], sized bool) client.SearchPayload[Q, S] {
+func applyPage[Q, S any](page pageFlags, payload client.SearchPayload[Q, S], sized bool) client.SearchPayload[Q, S] {
 	if sized {
-		size := p.size
+		size := page.size
 		payload.Size = &size
 	}
 
@@ -108,7 +108,7 @@ func applyPage[Q, S any](p pageFlags, payload client.SearchPayload[Q, S], sized 
 	// number of entities fft actually yielded, so asking the API to count them
 	// again on every page of the cursor would be paying for an answer we already
 	// have.
-	if p.total && !p.all {
+	if page.total && !page.all {
 		payload = payload.WithTotal()
 	}
 	return payload
@@ -144,7 +144,7 @@ func checkMaxItems(cmd *cobra.Command, page pageFlags) error {
 // `fft listing list` does not: the listing search can only filter on facilityRef,
 // so a --facility given as a tenantFacilityId has to be *resolved* to a platform
 // id first — which takes a request, which takes a client.
-type buildFn[Q, S any] func(ctx context.Context, c *client.Client) (client.SearchPayload[Q, S], error)
+type buildFn[Q, S any] func(ctx context.Context, apiClient *client.Client) (client.SearchPayload[Q, S], error)
 
 // staticQuery is the buildFn of a command whose query needs nothing from the API.
 func staticQuery[Q, S any](payload client.SearchPayload[Q, S]) buildFn[Q, S] {
@@ -155,14 +155,14 @@ func staticQuery[Q, S any](payload client.SearchPayload[Q, S]) buildFn[Q, S] {
 
 // runSearch is the body of every `list` and every `search`: they differ only in
 // where the query came from.
-func runSearch[Q, S any](cmd *cobra.Command, deps *Deps, op client.Op[json.RawMessage],
+func runSearch[Q, S any](cmd *cobra.Command, deps *Deps, operation client.Op[json.RawMessage],
 	build buildFn[Q, S], page pageFlags, view listView,
 ) error {
 	if err := checkMaxItems(cmd, page); err != nil {
 		return err
 	}
 
-	c, err := tenantClient(deps)
+	apiClient, err := tenantClient(deps)
 	if err != nil {
 		return err
 	}
@@ -170,16 +170,16 @@ func runSearch[Q, S any](cmd *cobra.Command, deps *Deps, op client.Op[json.RawMe
 	ctx, cancel := deps.Context(cmd)
 	defer cancel()
 
-	payload, err := build(ctx, c)
+	payload, err := build(ctx, apiClient)
 	if err != nil {
 		return err
 	}
 	payload = applyPage(page, payload, cmd.Flags().Changed("size"))
 
 	if page.all {
-		return renderSeq(deps, client.SearchAll(ctx, c, op, payload, client.MaxItems(page.maxItems)), page, view)
+		return renderSeq(deps, client.SearchAll(ctx, apiClient, operation, payload, client.MaxItems(page.maxItems)), page, view)
 	}
-	return renderPage(ctx, deps, c, op, payload, view)
+	return renderPage(ctx, deps, apiClient, operation, payload, view)
 }
 
 // listOpFn produces the ListOp once the client exists.
@@ -187,7 +187,7 @@ func runSearch[Q, S any](cmd *cobra.Command, deps *Deps, op client.Op[json.RawMe
 // It is [buildFn] for the GET lists, and it exists for the same reason: `fft
 // connection list --target BER-01` has to *resolve* that target to a platform id
 // before it can be a query filter, which takes a request, which takes a client.
-type listOpFn func(ctx context.Context, c *client.Client) (client.ListOp[json.RawMessage], error)
+type listOpFn func(ctx context.Context, apiClient *client.Client) (client.ListOp[json.RawMessage], error)
 
 // runList is the body of a `list` backed by a GET that pages by startAfterId.
 //
@@ -199,7 +199,7 @@ func runList(cmd *cobra.Command, deps *Deps, build listOpFn, page pageFlags, vie
 		return err
 	}
 
-	c, err := tenantClient(deps)
+	apiClient, err := tenantClient(deps)
 	if err != nil {
 		return err
 	}
@@ -207,7 +207,7 @@ func runList(cmd *cobra.Command, deps *Deps, build listOpFn, page pageFlags, vie
 	ctx, cancel := deps.Context(cmd)
 	defer cancel()
 
-	op, err := build(ctx, c)
+	operation, err := build(ctx, apiClient)
 	if err != nil {
 		return err
 	}
@@ -222,10 +222,10 @@ func runList(cmd *cobra.Command, deps *Deps, build listOpFn, page pageFlags, vie
 	}
 
 	if page.all {
-		return renderSeq(deps, client.ListAll(ctx, c, op, size, client.MaxItems(page.maxItems)), page, view)
+		return renderSeq(deps, client.ListAll(ctx, apiClient, operation, size, client.MaxItems(page.maxItems)), page, view)
 	}
 
-	result, err := client.List(ctx, c, op, "", size)
+	result, err := client.List(ctx, apiClient, operation, "", size)
 	if err != nil {
 		return err
 	}
@@ -240,27 +240,32 @@ func runList(cmd *cobra.Command, deps *Deps, build listOpFn, page pageFlags, vie
 	// The total is also how this model knows there is more: there is no hasNextPage to
 	// read, so "did I see all of them?" is a subtraction.
 	if result.Total > len(result.Items) && deps.Printer.Format() == output.Table {
-		if op.Unpageable {
-			// --all is still the remedy when everything fits in the one page it reads:
-			// it asks for MaxSize at once, where a plain run gets the API's default.
-			// Beyond that no flag helps, only a narrower query.
-			if result.Total <= client.MaxSize {
-				deps.Printer.Notef("There are more %s. Pass --all to read them in one page (the API cannot page past the first page).", view.Noun)
-			} else {
-				deps.Printer.Notef("There are more %s than one page of %d can hold, and the API cannot page past the first page. Narrow with a filter.", view.Noun, client.MaxSize)
-			}
-			return renderList(deps, view, result.Items)
-		}
-		deps.Printer.Notef("There are more %s. Pass --all to fetch them.", view.Noun)
+		noteMoreItems(deps, view.Noun, result.Total, operation.Unpageable)
 	}
 
 	return renderList(deps, view, result.Items)
 }
 
-func renderPage[Q, S any](ctx context.Context, deps *Deps, c *client.Client, op client.Op[json.RawMessage],
+// noteMoreItems says how to read the items one page left out.
+func noteMoreItems(deps *Deps, noun string, total int, unpageable bool) {
+	if !unpageable {
+		deps.Printer.Notef("There are more %s. Pass --all to fetch them.", noun)
+		return
+	}
+	// --all is still the remedy when everything fits in the one page it reads:
+	// it asks for MaxSize at once, where a plain run gets the API's default.
+	// Beyond that no flag helps, only a narrower query.
+	if total <= client.MaxSize {
+		deps.Printer.Notef("There are more %s. Pass --all to read them in one page (the API cannot page past the first page).", noun)
+	} else {
+		deps.Printer.Notef("There are more %s than one page of %d can hold, and the API cannot page past the first page. Narrow with a filter.", noun, client.MaxSize)
+	}
+}
+
+func renderPage[Q, S any](ctx context.Context, deps *Deps, apiClient *client.Client, operation client.Op[json.RawMessage],
 	payload client.SearchPayload[Q, S], view listView,
 ) error {
-	result, err := client.Search(ctx, c, op, payload)
+	result, err := client.Search(ctx, apiClient, operation, payload)
 	if err != nil {
 		return err
 	}
@@ -357,21 +362,21 @@ func renderList(deps *Deps, view listView, items []json.RawMessage) error {
 // "name:desc" becomes {Name: "DESC"} — and it accepts exactly one field, which is
 // why every caller returns a slice of at most one. set assigns the direction to
 // the named field, or reports that the field cannot be sorted on.
-func parseSort[S any](v string, fields []string, set func(*S, string, string) bool) ([]S, error) {
-	if strings.TrimSpace(v) == "" {
+func parseSort[S any](value string, fields []string, set func(*S, string, string) bool) ([]S, error) {
+	if strings.TrimSpace(value) == "" {
 		return nil, nil
 	}
 
-	name, order, ok := strings.Cut(v, ":")
+	name, order, ok := strings.Cut(value, ":")
 	if !ok {
 		return nil, exitcode.UsageError{Err: fmt.Errorf(
-			"--sort %q is not field:asc or field:desc: for example --sort %s:asc", v, fields[0])}
+			"--sort %q is not field:asc or field:desc: for example --sort %s:asc", value, fields[0])}
 	}
 
 	dir := strings.ToUpper(strings.TrimSpace(order))
 	if dir != "ASC" && dir != "DESC" {
 		return nil, exitcode.UsageError{Err: fmt.Errorf(
-			"--sort %q: the direction must be asc or desc, not %q", v, order)}
+			"--sort %q: the direction must be asc or desc, not %q", value, order)}
 	}
 
 	var sort S

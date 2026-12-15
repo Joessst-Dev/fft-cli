@@ -246,7 +246,7 @@ func newCLIRunner(ctx context.Context, deps *Deps, session uiRun) *cliRunner {
 	// given is never nil and can always be replaced by one read later.
 	deps.openComponents()
 	tree := newRootCmd(deps.forRun(nil, session))
-	r := &cliRunner{
+	runner := &cliRunner{
 		deps:    deps,
 		session: session,
 		ctx:     ctx,
@@ -266,8 +266,8 @@ func newCLIRunner(ctx context.Context, deps *Deps, session uiRun) *cliRunner {
 		streamFlush: runnerStreamFlush,
 		streamChunk: runnerStreamChunk,
 	}
-	r.components.Store(deps.Components)
-	return r
+	runner.components.Store(deps.Components)
+	return runner
 }
 
 // Start implements [tui.Runner].
@@ -296,18 +296,18 @@ func (r *cliRunner) Start(inv tui.Invocation) (tui.RunID, error) {
 	j.ui.background = inv.Background
 	j.ui.stream = inv.Stream
 
-	cl := r.classify(inv.Args)
-	if r.emulator != "" && !cl.managesProjects {
+	class := r.classify(inv.Args)
+	if r.emulator != "" && !class.managesProjects {
 		// The emulator is reached the way a shell reaches it: through the environment,
 		// which is also the only way — it cannot stand in for Google's sign-in. The
 		// selected project goes with it, since that environment names its own.
 		j.ui.env = config.EmulatorEnv(r.emulator)
 		j.ui.project = ""
 	}
-	j.confirm = cl.confirm
-	j.rewritesConfig = cl.rewrites == exclusiveConfig
-	j.rescansComponents = cl.rescans
-	j.exclusive = inv.Exclusive || cl.rewrites != ""
+	j.confirm = class.confirm
+	j.rewritesConfig = class.rewrites == exclusiveConfig
+	j.rescansComponents = class.rescans
+	j.exclusive = inv.Exclusive || class.rewrites != ""
 	inv.Exclusive = j.exclusive
 	j.inv = inv
 	if j.exclusive {
@@ -354,20 +354,20 @@ func (r *cliRunner) classify(args []string) classification {
 	if err != nil {
 		return classification{}
 	}
-	cl := classification{
+	class := classification{
 		rewrites: target.Annotations[annotationExclusive],
 		rescans:  target.Annotations[annotationRescans] != "",
 	}
-	for c := target; c != nil; c = c.Parent() {
-		if c.Annotations[annotationManagesProjects] != "" {
-			cl.managesProjects = true
+	for cmd := target; cmd != nil; cmd = cmd.Parent() {
+		if cmd.Annotations[annotationManagesProjects] != "" {
+			class.managesProjects = true
 			break
 		}
 	}
 	if word := target.Annotations[annotationConfirms]; word != confirmsYes {
-		cl.confirm = word
+		class.confirm = word
 	}
-	return cl
+	return class
 }
 
 // Cancel implements [tui.Runner].
@@ -381,10 +381,10 @@ func (r *cliRunner) Cancel(id tui.RunID) {
 }
 
 // Answer implements [tui.Runner].
-func (r *cliRunner) Answer(id tui.RunID, q uint64, yes bool) {
+func (r *cliRunner) Answer(id tui.RunID, question uint64, yes bool) {
 	r.mu.Lock()
-	p := r.questions[id]
-	if p == nil || p.id != q {
+	pending := r.questions[id]
+	if pending == nil || pending.id != question {
 		r.mu.Unlock()
 		return
 	}
@@ -392,7 +392,7 @@ func (r *cliRunner) Answer(id tui.RunID, q uint64, yes bool) {
 	// one slot is always free for it.
 	delete(r.questions, id)
 	r.mu.Unlock()
-	p.answer <- yes
+	pending.answer <- yes
 }
 
 // pendingQuestion is a question a run is waiting on.
@@ -406,13 +406,13 @@ type pendingQuestion struct {
 // yes, even when an answer arrives with it.
 func (r *cliRunner) confirmer(ctx context.Context, id tui.RunID, j job) prompt.Confirmer {
 	return func(text string) (bool, error) {
-		p := &pendingQuestion{id: r.nextQuestion.Add(1), answer: make(chan bool, 1)}
+		pending := &pendingQuestion{id: r.nextQuestion.Add(1), answer: make(chan bool, 1)}
 		r.mu.Lock()
-		r.questions[id] = p
+		r.questions[id] = pending
 		r.mu.Unlock()
 		defer func() {
 			r.mu.Lock()
-			if r.questions[id] == p {
+			if r.questions[id] == pending {
 				delete(r.questions, id)
 			}
 			r.mu.Unlock()
@@ -420,10 +420,10 @@ func (r *cliRunner) confirmer(ctx context.Context, id tui.RunID, j job) prompt.C
 
 		r.emit(tui.RunEvent{
 			ID: id, State: tui.RunRunning, Invocation: j.inv, At: time.Now(),
-			Question: &tui.Question{ID: p.id, Text: text, Confirm: j.confirm},
+			Question: &tui.Question{ID: pending.id, Text: text, Confirm: j.confirm},
 		})
 		select {
-		case yes := <-p.answer:
+		case yes := <-pending.answer:
 			if err := ctx.Err(); err != nil {
 				return false, err
 			}
@@ -458,13 +458,13 @@ func (r *cliRunner) sessionRun() uiRun {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	ui := r.session
-	ui.project = r.project
+	session := r.session
+	session.project = r.project
 	if r.emulator != "" {
-		ui.env = config.EmulatorEnv(r.emulator)
-		ui.project = ""
+		session.env = config.EmulatorEnv(r.emulator)
+		session.project = ""
 	}
-	return ui
+	return session
 }
 
 // SetEmulator implements [tui.Runner]. It applies to the runs started after it.
@@ -601,12 +601,12 @@ func (r *cliRunner) execute(ctx context.Context, id tui.RunID, j job) tui.Result
 	// live view and the final one agree about what was written.
 	var out, errOut io.Writer = &stdout, &stderr
 	if j.inv.Stream {
-		so := &streamWriter{to: &stdout, limit: r.streamChunk}
-		se := &streamWriter{to: &stderr, limit: r.streamChunk, stderr: true}
-		out, errOut = so, se
+		stdoutStream := &streamWriter{to: &stdout, limit: r.streamChunk}
+		stderrStream := &streamWriter{to: &stderr, limit: r.streamChunk, stderr: true}
+		out, errOut = stdoutStream, stderrStream
 		// Deferred, so the last of the output is forwarded before execute returns
 		// and the run is reported done.
-		defer r.stream(id, j.inv, so, se)()
+		defer r.stream(id, j.inv, stdoutStream, stderrStream)()
 	}
 
 	// The run has no terminal, so its questions are asked in the UI. Everything
@@ -624,7 +624,7 @@ func (r *cliRunner) execute(ctx context.Context, id tui.RunID, j job) tui.Result
 		r.rescanComponents()
 	}
 
-	res := tui.Result{
+	result := tui.Result{
 		ExitCode:        code,
 		Status:          int(status.Load()),
 		Stdout:          stdout.buf,
@@ -634,10 +634,10 @@ func (r *cliRunner) execute(ctx context.Context, id tui.RunID, j job) tui.Result
 		Duration:        time.Since(started),
 		Recorded:        deps.run.recorded.Load(),
 	}
-	if p := deps.run.project.Load(); p != nil {
-		res.Project = *p
+	if project := deps.run.project.Load(); project != nil {
+		result.Project = *project
 	}
-	return res
+	return result
 }
 
 // rescanComponents reads the component root again, so that the runs after an
@@ -665,7 +665,7 @@ func (r *cliRunner) rescanComponents() {
 	}
 
 	next := component.Open(root)
-	if slices.ContainsFunc(next.Problems(), func(p component.Problem) bool { return p.Dir == root }) {
+	if slices.ContainsFunc(next.Problems(), func(problem component.Problem) bool { return problem.Dir == root }) {
 		return
 	}
 	r.components.Store(next)
@@ -687,17 +687,17 @@ type streamWriter struct {
 	dropped bool
 }
 
-func (w *streamWriter) Write(p []byte) (int, error) {
-	n, err := w.to.Write(p)
+func (w *streamWriter) Write(body []byte) (int, error) {
+	written, err := w.to.Write(body)
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.pending = append(w.pending, p...)
+	w.pending = append(w.pending, body...)
 	if len(w.pending) > w.limit {
 		w.pending = w.pending[len(w.pending)-w.limit:]
 		w.dropped = true
 	}
-	return n, err
+	return written, err
 }
 
 // take is the output written since the last take, and nil when there is none.
@@ -709,9 +709,9 @@ func (w *streamWriter) take() *tui.Chunk {
 	if len(w.pending) == 0 && !w.dropped {
 		return nil
 	}
-	c := &tui.Chunk{Stderr: w.stderr, Bytes: w.pending, Dropped: w.dropped}
+	chunk := &tui.Chunk{Stderr: w.stderr, Bytes: w.pending, Dropped: w.dropped}
 	w.pending, w.dropped = nil, false
-	return c
+	return chunk
 }
 
 // drop records that a chunk never reached the UI, so that the next one that does
@@ -729,11 +729,11 @@ func (r *cliRunner) stream(id tui.RunID, inv tui.Invocation, writers ...*streamW
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		t := time.NewTicker(r.streamFlush)
-		defer t.Stop()
+		ticker := time.NewTicker(r.streamFlush)
+		defer ticker.Stop()
 		for {
 			select {
-			case <-t.C:
+			case <-ticker.C:
 				r.flush(id, inv, writers)
 			case <-done:
 				return
@@ -754,16 +754,16 @@ func (r *cliRunner) stream(id tui.RunID, inv tui.Invocation, writers ...*streamW
 // stop a command mid-write because the UI is busy drawing, and the whole of what
 // was written is in the run's Result either way.
 func (r *cliRunner) flush(id tui.RunID, inv tui.Invocation, writers []*streamWriter) {
-	for _, w := range writers {
-		c := w.take()
-		if c == nil {
+	for _, stream := range writers {
+		chunk := stream.take()
+		if chunk == nil {
 			continue
 		}
-		ev := tui.RunEvent{ID: id, State: tui.RunRunning, Invocation: inv, At: time.Now(), Chunk: c}
+		event := tui.RunEvent{ID: id, State: tui.RunRunning, Invocation: inv, At: time.Now(), Chunk: chunk}
 		select {
-		case r.events <- ev:
+		case r.events <- event:
 		default:
-			w.drop()
+			stream.drop()
 		}
 	}
 }
@@ -781,10 +781,10 @@ type cappedBuffer struct {
 
 // Write never fails, and always reports everything as written: a command whose
 // output the UI has stopped keeping must still finish, and report how it ended.
-func (b *cappedBuffer) Write(p []byte) (int, error) {
+func (b *cappedBuffer) Write(body []byte) (int, error) {
 	room := max(b.limit-len(b.buf), 0)
-	kept := p[:min(room, len(p))]
-	if len(kept) < len(p) {
+	kept := body[:min(room, len(body))]
+	if len(kept) < len(body) {
 		b.dropped = true
 	}
 	if need := len(b.buf) + len(kept); need > cap(b.buf) {
@@ -793,7 +793,7 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 		b.buf = grown
 	}
 	b.buf = append(b.buf, kept...)
-	return len(p), nil
+	return len(body), nil
 }
 
 // grownCap is the capacity to grow to for need bytes: double the current one, but
@@ -806,23 +806,23 @@ func (b *cappedBuffer) grownCap(need int) int {
 	return min(max(2*cap(b.buf), need), b.limit)
 }
 
-func (r *cliRunner) finish(id tui.RunID, inv tui.Invocation, res tui.Result) {
-	r.emit(tui.RunEvent{ID: id, State: tui.RunDone, Invocation: inv, At: time.Now(), Result: res})
+func (r *cliRunner) finish(id tui.RunID, inv tui.Invocation, result tui.Result) {
+	r.emit(tui.RunEvent{ID: id, State: tui.RunDone, Invocation: inv, At: time.Now(), Result: result})
 }
 
-// emit delivers ev, or drops it once the runner is shutting down and nobody is
+// emit delivers event, or drops it once the runner is shutting down and nobody is
 // left to read it. Blocking there would keep Close waiting forever.
-func (r *cliRunner) emit(ev tui.RunEvent) {
+func (r *cliRunner) emit(event tui.RunEvent) {
 	// Room in the buffer wins outright. A select over both cases would pick at
 	// random once shutdown has begun, dropping events there was space for.
 	select {
-	case r.events <- ev:
+	case r.events <- event:
 		return
 	default:
 	}
 
 	select {
-	case r.events <- ev:
+	case r.events <- event:
 	case <-r.ctx.Done():
 	}
 }

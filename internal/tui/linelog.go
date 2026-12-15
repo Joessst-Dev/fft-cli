@@ -32,16 +32,16 @@ func newLineLog(keep, partialLimit int) lineLog {
 
 // write takes a chunk, and returns the lines it completed, sanitized, so that a
 // caller can look for one it is waiting for.
-func (l *lineLog) write(c *Chunk) []string {
+func (l *lineLog) write(chunk *Chunk) []string {
 	var done []string
-	if c.Dropped {
+	if chunk.Dropped {
 		done = append(done, l.add("… some output was dropped while the screen was busy …"))
 	}
 	held := &l.partialOut
-	if c.Stderr {
+	if chunk.Stderr {
 		held = &l.partialErr
 	}
-	pieces := strings.Split(*held+string(c.Bytes), "\n")
+	pieces := strings.Split(*held+string(chunk.Bytes), "\n")
 	// The last piece has no newline after it yet, and is held until it does.
 	*held = pieces[len(pieces)-1]
 	for _, line := range pieces[:len(pieces)-1] {
@@ -57,10 +57,10 @@ func (l *lineLog) write(c *Chunk) []string {
 // flush shows whatever each stream's fragment still holds. It is for a run that
 // has ended, since write otherwise never learns that no more bytes are coming.
 func (l *lineLog) flush() {
-	for _, p := range []*string{&l.partialOut, &l.partialErr} {
-		if *p != "" {
-			l.add(*p)
-			*p = ""
+	for _, partial := range []*string{&l.partialOut, &l.partialErr} {
+		if *partial != "" {
+			l.add(*partial)
+			*partial = ""
 		}
 	}
 }

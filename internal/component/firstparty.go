@@ -76,7 +76,7 @@ type Option func(*Registry)
 // waiting for one to be shipped, and for `fft gen-docs`, which needs the table
 // without the disk.
 func WithFirstParty(table []Manifest) Option {
-	return func(r *Registry) { r.firstParty = table }
+	return func(registry *Registry) { registry.firstParty = table }
 }
 
 // firstPartyComponents resolves a table into components rooted at root.
@@ -89,12 +89,12 @@ func firstPartyComponents(table []Manifest, root string) []Component {
 	}
 
 	out := make([]Component, 0, len(table))
-	for _, m := range table {
+	for _, manifest := range table {
 		dir := ""
 		if root != "" {
-			dir = filepath.Join(root, m.Name)
+			dir = filepath.Join(root, manifest.Name)
 		}
-		out = append(out, newComponent(m, dir, true))
+		out = append(out, newComponent(manifest, dir, true))
 	}
 	return out
 }

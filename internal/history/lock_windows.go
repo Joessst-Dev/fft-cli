@@ -22,30 +22,36 @@ func tryLock(path string, wait time.Duration) (unlock func(), locked bool, err e
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
 		return nil, false, fmt.Errorf("%s: %w", path, errNotRegular)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, atomicfile.FileMode)
+	lockFile, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, atomicfile.FileMode)
 	if err != nil {
 		return nil, false, err
 	}
-	handle := windows.Handle(f.Fd())
+	handle := windows.Handle(lockFile.Fd())
 
 	deadline := time.Now().Add(wait)
 	for {
-		ol := new(windows.Overlapped)
-		err := windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, ol)
+		overlapped := new(windows.Overlapped)
+		err := windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, overlapped)
 		if err == nil {
 			return func() {
 				// Closing the handle releases the lock whatever UnlockFileEx would say.
-				_ = windows.UnlockFileEx(handle, 0, 1, 0, ol)
-				_ = f.Close()
+				_ = windows.UnlockFileEx(handle, 0, 1, 0, overlapped)
+				_ = lockFile.Close()
 			}, true, nil
 		}
 		if !errors.Is(err, windows.ERROR_LOCK_VIOLATION) || time.Now().After(deadline) {
-			closeErr := f.Close()
-			if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
-				return nil, false, closeErr
-			}
-			return nil, false, errors.Join(fmt.Errorf("LockFileEx: %w", err), closeErr)
+			return nil, false, giveUpLock(err, lockFile)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// giveUpLock closes the lock file once trying has stopped. Another process keeping
+// the lock is not an error; anything else LockFileEx answered is.
+func giveUpLock(lockErr error, lockFile *os.File) error {
+	closeErr := lockFile.Close()
+	if errors.Is(lockErr, windows.ERROR_LOCK_VIOLATION) {
+		return closeErr
+	}
+	return errors.Join(fmt.Errorf("LockFileEx: %w", lockErr), closeErr)
 }

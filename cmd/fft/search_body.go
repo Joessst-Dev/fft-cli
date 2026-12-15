@@ -77,7 +77,7 @@ type fileSearch struct {
 
 // newFileSearchCmd builds a `search --file` command, checking the body against the
 // query and sort schemas Q and S.
-func newFileSearchCmd[Q, S any](deps *Deps, s fileSearch) *cobra.Command {
+func newFileSearchCmd[Q, S any](deps *Deps, search fileSearch) *cobra.Command {
 	var (
 		file    string
 		example bool
@@ -86,12 +86,12 @@ func newFileSearchCmd[Q, S any](deps *Deps, s fileSearch) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "search --file <file>",
-		Short: s.short,
-		Long:  s.long,
+		Short: search.short,
+		Long:  search.long,
 		Args:  usageArgs(cobra.NoArgs),
 
 		Annotations: map[string]string{
-			annotationOperationID:      s.operationID,
+			annotationOperationID:      search.operationID,
 			annotationSharedReadSender: "true",
 		},
 
@@ -105,19 +105,19 @@ func newFileSearchCmd[Q, S any](deps *Deps, s fileSearch) *cobra.Command {
 				return err
 			}
 
-			payload, err := searchPayload[Q, S](deps, file, s.entity)
+			payload, err := searchPayload[Q, S](deps, file, search.entity)
 			if err != nil {
 				return err
 			}
 
-			return runSearch(cmd, deps, s.op, staticQuery(payload), page, s.view)
+			return runSearch(cmd, deps, search.op, staticQuery(payload), page, search.view)
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&file, "file", "", "JSON file holding the search payload ('-' for stdin)")
-	f.BoolVar(&example, "example", false, "Print a sample request body and exit")
-	page.registerWithFile(f, s.view.Noun, client.DefaultSize)
+	flags := cmd.Flags()
+	flags.StringVar(&file, "file", "", "JSON file holding the search payload ('-' for stdin)")
+	flags.BoolVar(&example, "example", false, "Print a sample request body and exit")
+	page.registerWithFile(flags, search.view.Noun, client.DefaultSize)
 
 	cmd.MarkFlagsMutuallyExclusive("file", "example")
 
@@ -140,17 +140,17 @@ var jsonUnmarshaler = reflect.TypeFor[json.Unmarshaler]()
 // Where the schema is opaque to reflection — a union with its own UnmarshalJSON, a
 // map of anything — only duplicates can be checked.
 func checkSearchKeys(raw []byte, schema reflect.Type) error {
-	w := keyWalker{dec: json.NewDecoder(bytes.NewReader(raw))}
-	w.dec.UseNumber()
-	return w.value(knownSchema(schema), "")
+	walker := keyWalker{dec: json.NewDecoder(bytes.NewReader(raw))}
+	walker.dec.UseNumber()
+	return walker.value(knownSchema(schema), "")
 }
 
 type keyWalker struct {
 	dec *json.Decoder
 }
 
-// value walks the next JSON value, which the schema types as t (nil if unknown).
-func (w keyWalker) value(t reflect.Type, at string) error {
+// value walks the next JSON value, which the schema types as goType (nil if unknown).
+func (w keyWalker) value(goType reflect.Type, at string) error {
 	tok, err := w.dec.Token()
 	if err != nil {
 		return err
@@ -158,25 +158,25 @@ func (w keyWalker) value(t reflect.Type, at string) error {
 
 	switch tok {
 	case nil:
-		if t != nil {
+		if goType != nil {
 			return fmt.Errorf("%s is null: leave it out instead", describePath(at))
 		}
 	case json.Delim('{'):
-		return w.object(t, at)
+		return w.object(goType, at)
 	case json.Delim('['):
 		var elem reflect.Type
-		if t != nil && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) {
-			elem = knownSchema(t.Elem())
+		if goType != nil && (goType.Kind() == reflect.Slice || goType.Kind() == reflect.Array) {
+			elem = knownSchema(goType.Elem())
 		}
 		return w.array(elem, at)
 	}
 	return nil
 }
 
-func (w keyWalker) object(t reflect.Type, at string) error {
+func (w keyWalker) object(goType reflect.Type, at string) error {
 	var fields map[string]reflect.Type
-	if t != nil && t.Kind() == reflect.Struct {
-		fields = jsonFields(t)
+	if goType != nil && goType.Kind() == reflect.Struct {
+		fields = jsonFields(goType)
 	}
 
 	seen := make(map[string]bool)
@@ -199,24 +199,32 @@ func (w keyWalker) object(t reflect.Type, at string) error {
 		}
 		seen[key] = true
 
-		var child reflect.Type
-		switch {
-		case fields != nil:
-			ft, ok := fields[key]
-			if !ok {
-				return misspelled(path, key, fields)
-			}
-			child = knownSchema(ft)
-		case t != nil && t.Kind() == reflect.Map:
-			child = knownSchema(t.Elem())
+		child, err := childSchema(goType, fields, path, key)
+		if err != nil {
+			return err
 		}
-
 		if err := w.value(child, path); err != nil {
 			return err
 		}
 	}
 	_, err := w.dec.Token()
 	return err
+}
+
+// childSchema is the schema of the value under key in an object of goType, whose
+// struct fields are fields (nil when goType is not a struct).
+func childSchema(goType reflect.Type, fields map[string]reflect.Type, path, key string) (reflect.Type, error) {
+	switch {
+	case fields != nil:
+		fieldType, ok := fields[key]
+		if !ok {
+			return nil, misspelled(path, key, fields)
+		}
+		return knownSchema(fieldType), nil
+	case goType != nil && goType.Kind() == reflect.Map:
+		return knownSchema(goType.Elem()), nil
+	}
+	return nil, nil
 }
 
 func (w keyWalker) array(elem reflect.Type, at string) error {
@@ -247,42 +255,52 @@ func describePath(at string) string {
 	return at
 }
 
-// knownSchema is t without its pointers, or nil when reflection cannot say what
-// JSON t accepts: an interface, or a type that decodes itself.
-func knownSchema(t reflect.Type) reflect.Type {
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
+// knownSchema is goType without its pointers, or nil when reflection cannot say what
+// JSON goType accepts: an interface, or a type that decodes itself.
+func knownSchema(goType reflect.Type) reflect.Type {
+	for goType != nil && goType.Kind() == reflect.Pointer {
+		goType = goType.Elem()
 	}
-	if t == nil || t.Kind() == reflect.Interface || reflect.PointerTo(t).Implements(jsonUnmarshaler) {
+	if goType == nil || goType.Kind() == reflect.Interface || reflect.PointerTo(goType).Implements(jsonUnmarshaler) {
 		return nil
 	}
-	return t
+	return goType
 }
 
-// jsonFields maps each JSON name of struct t to its field's type, as encoding/json
+// jsonFields maps each JSON name of struct goType to its field's type, as encoding/json
 // names them — embedded structs without a tag contribute their own fields.
-func jsonFields(t reflect.Type) map[string]reflect.Type {
+func jsonFields(goType reflect.Type) map[string]reflect.Type {
 	fields := make(map[string]reflect.Type)
-	for f := range t.Fields() {
-		tag := f.Tag.Get("json")
+	for field := range goType.Fields() {
+		tag := field.Tag.Get("json")
 		if tag == "-" {
 			continue
 		}
 		name, _, _ := strings.Cut(tag, ",")
 
-		if f.Anonymous && name == "" {
-			if inner := knownSchema(f.Type); inner != nil && inner.Kind() == reflect.Struct {
-				maps.Copy(fields, jsonFields(inner))
-				continue
-			}
+		if inner := embeddedStruct(field, name); inner != nil {
+			maps.Copy(fields, jsonFields(inner))
+			continue
 		}
-		if !f.IsExported() {
+		if !field.IsExported() {
 			continue
 		}
 		if name == "" {
-			name = f.Name
+			name = field.Name
 		}
-		fields[name] = f.Type
+		fields[name] = field.Type
 	}
 	return fields
+}
+
+// embeddedStruct is the struct an untagged embedded field promotes its fields from,
+// or nil when field is not one.
+func embeddedStruct(field reflect.StructField, name string) reflect.Type {
+	if !field.Anonymous || name != "" {
+		return nil
+	}
+	if inner := knownSchema(field.Type); inner != nil && inner.Kind() == reflect.Struct {
+		return inner
+	}
+	return nil
 }

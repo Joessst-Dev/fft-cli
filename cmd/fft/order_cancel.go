@@ -81,11 +81,11 @@ func newOrderCancelCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.BoolVar(&force, "force", false,
+	flags := cmd.Flags()
+	flags.BoolVar(&force, "force", false,
 		"Force-cancel past the point normal cancellation allows (needs the tenant to permit it)")
-	f.StringVar(&reasonID, "reason-id", "", "The id of a configured cancelation reason")
-	version.register(f)
+	flags.StringVar(&reasonID, "reason-id", "", "The id of a configured cancelation reason")
+	version.register(flags)
 
 	return cmd
 }

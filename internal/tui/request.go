@@ -157,25 +157,25 @@ type sentForm struct {
 	body []byte
 }
 
-func newRequestScreen(s *session, st styles, nav navigator) *requestScreen {
-	return &requestScreen{s: s, st: st, nav: nav, keys: newRequestKeys()}
+func newRequestScreen(shared *session, theme styles, nav navigator) *requestScreen {
+	return &requestScreen{s: shared, st: theme, nav: nav, keys: newRequestKeys()}
 }
 
-// open replaces the form with one for op.
-func (r *requestScreen) open(op Operation) {
+// open replaces the form with one for operation.
+func (r *requestScreen) open(operation Operation) {
 	r.gen++
-	r.op = &op
+	r.op = &operation
 	r.fields = nil
 	r.cursor, r.editing = 0, false
 	r.body, r.example, r.busy, r.from = nil, nil, false, ""
 	r.sent, r.saved, r.recalled = nil, nil, nil
 	r.dialog, r.notice, r.problems, r.failure, r.notes = nil, "", nil, nil, nil
 
-	for i := range op.Command.Args {
-		r.fields = append(r.fields, r.newField(&op.Command.Args[i], nil))
+	for i := range operation.Command.Args {
+		r.fields = append(r.fields, r.newField(&operation.Command.Args[i], nil))
 	}
-	for i := range op.Command.Flags {
-		r.fields = append(r.fields, r.newField(nil, &op.Command.Flags[i]))
+	for i := range operation.Command.Flags {
+		r.fields = append(r.fields, r.newField(nil, &operation.Command.Flags[i]))
 	}
 }
 
@@ -191,20 +191,20 @@ func (r *requestScreen) newField(arg *Arg, flag *Flag) *requestField {
 
 // placeholderFor is the hint an empty field shows: what the command does without
 // it, or what kind of value it takes.
-func placeholderFor(f Flag) string {
-	hint := kindName(f.Kind)
+func placeholderFor(flag Flag) string {
+	hint := kindName(flag.Kind)
 	switch {
-	case len(f.Enum) > 0:
-		hint = strings.Join(f.Enum, " | ")
-	case f.Kind == FlagBool:
+	case len(flag.Enum) > 0:
+		hint = strings.Join(flag.Enum, " | ")
+	case flag.Kind == FlagBool:
 		hint = "unset"
-	case f.Kind == FlagList:
+	case flag.Kind == FlagList:
 		hint = "comma-separated"
-	case f.Kind == FlagPairs:
+	case flag.Kind == FlagPairs:
 		hint = "name=value, comma-separated"
 	}
-	if f.Default != "" {
-		hint += ", default " + f.Default
+	if flag.Default != "" {
+		hint += ", default " + flag.Default
 	}
 	return output.SanitizeCell(hint)
 }
@@ -212,21 +212,21 @@ func placeholderFor(f Flag) string {
 func (r *requestScreen) focused() bool { return r.editing || r.dialog != nil }
 
 func (r *requestScreen) selected() *requestField {
-	f, _ := pick(r.fields, &r.cursor)
-	return f
+	field, _ := pick(r.fields, &r.cursor)
+	return field
 }
 
-func (r *requestScreen) update(msg tea.Msg) tea.Cmd {
+func (r *requestScreen) update(message tea.Msg) tea.Cmd {
 	if r.dialog != nil {
-		return updateDialog(&r.dialog, msg)
+		return updateDialog(&r.dialog, message)
 	}
 	if r.op == nil {
 		return nil
 	}
 	if r.editing {
-		return r.editKey(msg)
+		return r.editKey(message)
 	}
-	keyMsg, isKey := msg.(tea.KeyPressMsg)
+	keyMsg, isKey := message.(tea.KeyPressMsg)
 	if !isKey {
 		return nil
 	}
@@ -239,23 +239,23 @@ func (r *requestScreen) update(msg tea.Msg) tea.Cmd {
 		r.cursor++
 		r.selected()
 	case key.Matches(keyMsg, r.keys.toggle):
-		if f := r.selected(); f != nil && f.toggle() {
-			f.switched = f.switched.next()
+		if field := r.selected(); field != nil && field.toggle() {
+			field.switched = field.switched.next()
 		}
 	case key.Matches(keyMsg, r.keys.edit):
-		f := r.selected()
+		field := r.selected()
 		switch {
-		case f == nil:
-		case f.toggle():
-			f.switched = f.switched.next()
+		case field == nil:
+		case field.toggle():
+			field.switched = field.switched.next()
 		default:
-			r.editing, r.before = true, f.input.Value()
-			return f.input.Focus()
+			r.editing, r.before = true, field.input.Value()
+			return field.input.Focus()
 		}
 	case key.Matches(keyMsg, r.keys.clear):
-		if f := r.selected(); f != nil {
-			f.input.SetValue("")
-			f.switched = switchUnset
+		if field := r.selected(); field != nil {
+			field.input.SetValue("")
+			field.switched = switchUnset
 		}
 	case key.Matches(keyMsg, r.keys.editor):
 		return r.editBody()
@@ -270,46 +270,52 @@ func (r *requestScreen) update(msg tea.Msg) tea.Cmd {
 }
 
 // editKey handles a key or a paste while a field has the keyboard.
-func (r *requestScreen) editKey(msg tea.Msg) tea.Cmd {
-	f := r.selected()
-	if keyMsg, isKey := msg.(tea.KeyPressMsg); isKey {
+func (r *requestScreen) editKey(message tea.Msg) tea.Cmd {
+	field := r.selected()
+	if keyMsg, isKey := message.(tea.KeyPressMsg); isKey {
 		switch {
 		case key.Matches(keyMsg, r.keys.done):
 			r.stopEditing()
 			return nil
 		case key.Matches(keyMsg, r.keys.revert):
-			f.input.SetValue(r.before)
+			field.input.SetValue(r.before)
 			r.stopEditing()
 			return nil
 		case key.Matches(keyMsg, r.keys.sendEdit):
 			r.stopEditing()
 			return r.send()
 		case key.Matches(keyMsg, r.keys.next), key.Matches(keyMsg, r.keys.prev):
-			r.stopEditing()
-			if key.Matches(keyMsg, r.keys.next) {
-				r.cursor++
-			} else {
-				r.cursor--
-			}
-			// An on/off row takes no typing, so the form stops there.
-			if next := r.selected(); next != nil && !next.toggle() {
-				r.editing, r.before = true, next.input.Value()
-				return next.input.Focus()
-			}
-			return nil
+			return r.editAdjacent(keyMsg)
 		}
 	}
 	// A copied value brings its line break along, which no argument wants.
-	msg = trimPaste(msg)
+	message = trimPaste(message)
 	var cmd tea.Cmd
-	f.input, cmd = f.input.Update(msg)
+	field.input, cmd = field.input.Update(message)
 	return cmd
+}
+
+// editAdjacent moves the keyboard from the field being edited to the next or the
+// previous one.
+func (r *requestScreen) editAdjacent(keyMsg tea.KeyPressMsg) tea.Cmd {
+	r.stopEditing()
+	if key.Matches(keyMsg, r.keys.next) {
+		r.cursor++
+	} else {
+		r.cursor--
+	}
+	// An on/off row takes no typing, so the form stops there.
+	if next := r.selected(); next != nil && !next.toggle() {
+		r.editing, r.before = true, next.input.Value()
+		return next.input.Focus()
+	}
+	return nil
 }
 
 func (r *requestScreen) stopEditing() {
 	r.editing = false
-	if f := r.selected(); f != nil {
-		f.input.Blur()
+	if field := r.selected(); field != nil {
+		field.input.Blur()
 	}
 }
 
@@ -334,18 +340,18 @@ func (r *requestScreen) editBody() tea.Cmd {
 	// The command prints an example of its own, and the form's flags may shape it:
 	// fft connection create --type CUSTOMER prints a customer connection.
 	args := r.exampleArgs()
-	a := action{inv: Invocation{Args: args}, display: commandLine(args)}
+	act := action{inv: Invocation{Args: args}, display: commandLine(args)}
 	gen := r.gen
 	r.busy = true
 	r.say("Fetching the example body…")
-	return r.s.start(a, func(res Result) tea.Cmd {
+	return r.s.start(act, func(result Result) tea.Cmd {
 		if gen != r.gen {
 			return nil
 		}
 		r.busy = false
-		example := res.Stdout
+		example := result.Stdout
 		note := ""
-		if res.ExitCode != exitcode.OK || !json.Valid(example) {
+		if result.ExitCode != exitcode.OK || !json.Valid(example) {
 			example = []byte(sampleOf(*r.op))
 			note = "The command did not print an example, so this is the operation's sample body."
 		}
@@ -368,18 +374,18 @@ func (r *requestScreen) editBody() tea.Cmd {
 // arguments, and those of its flags that may go with --example.
 func (r *requestScreen) exampleArgs() []string {
 	args := slices.Clone(r.op.Command.Path)
-	for _, f := range r.fields {
-		if f.flag != nil && !f.flag.WithExample {
+	for _, field := range r.fields {
+		if field.flag != nil && !field.flag.WithExample {
 			continue
 		}
-		args = append(args, r.fieldArgs(f)...)
+		args = append(args, r.fieldArgs(field)...)
 	}
 	return append(args, "--example")
 }
 
-func sampleOf(op Operation) string {
-	if op.SampleBody != "" {
-		return op.SampleBody
+func sampleOf(operation Operation) string {
+	if operation.SampleBody != "" {
+		return operation.SampleBody
 	}
 	return "{}\n"
 }
@@ -395,8 +401,8 @@ func (r *requestScreen) launchEditor(body []byte) tea.Cmd {
 }
 
 // receive takes the editor's exit.
-func (r *requestScreen) receive(msg tea.Msg) tea.Cmd {
-	done, ok := msg.(editorDoneMsg)
+func (r *requestScreen) receive(message tea.Msg) tea.Cmd {
+	done, ok := message.(editorDoneMsg)
 	if !ok {
 		return nil
 	}
@@ -442,43 +448,11 @@ func (r *requestScreen) fail(what string, err error) {
 // validate finds what the command would refuse, so that the form can say so before
 // anything runs. It is a courtesy: the command checks again.
 func (r *requestScreen) validate() []string {
-	var problems []string
-	// An argument is known by its place, so one left empty would have the next one
-	// filled in taken for it.
-	var emptyArg *requestField
-	for _, f := range r.fields {
-		v := f.value()
-		if f.toggle() {
-			continue
-		}
-		if v == "" {
-			if f.required() {
-				problems = append(problems, f.label()+" is required")
-			}
-			if f.arg != nil && emptyArg == nil {
-				emptyArg = f
-			}
-			continue
-		}
-		if f.flag == nil {
-			if emptyArg != nil && !emptyArg.required() {
-				problems = append(problems, fmt.Sprintf("%s needs %s filled in before it", f.label(), emptyArg.label()))
-			}
-			continue
-		}
-		var err error
-		switch f.flag.Kind {
-		case FlagInt:
-			_, err = strconv.ParseInt(v, 10, 64)
-		case FlagFloat:
-			_, err = strconv.ParseFloat(v, 64)
-		case FlagDuration:
-			_, err = time.ParseDuration(v)
-		}
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s wants %s, not %q", f.label(), kindName(f.flag.Kind), v))
-		}
+	var check requestCheck
+	for _, field := range r.fields {
+		check.field(field)
 	}
+	problems := check.problems
 	cmd := r.op.Command
 	switch {
 	case cmd.BodyRequired && r.body == nil:
@@ -489,15 +463,59 @@ func (r *requestScreen) validate() []string {
 	return problems
 }
 
-// fieldArgs is what f adds to the command line.
-func (r *requestScreen) fieldArgs(f *requestField) []string {
-	if f.arg != nil {
+// requestCheck is validate's walk through the fields, in order.
+type requestCheck struct {
+	problems []string
+
+	// emptyArg is the first argument left empty. An argument is known by its
+	// place, so one left empty would have the next one filled in taken for it.
+	emptyArg *requestField
+}
+
+// field checks the next field.
+func (check *requestCheck) field(field *requestField) {
+	value := field.value()
+	if field.toggle() {
+		return
+	}
+	if value == "" {
+		if field.required() {
+			check.problems = append(check.problems, field.label()+" is required")
+		}
+		if field.arg != nil && check.emptyArg == nil {
+			check.emptyArg = field
+		}
+		return
+	}
+	if field.flag == nil {
+		if check.emptyArg != nil && !check.emptyArg.required() {
+			check.problems = append(check.problems, fmt.Sprintf("%s needs %s filled in before it", field.label(), check.emptyArg.label()))
+		}
+		return
+	}
+	var err error
+	switch field.flag.Kind {
+	case FlagInt:
+		_, err = strconv.ParseInt(value, 10, 64)
+	case FlagFloat:
+		_, err = strconv.ParseFloat(value, 64)
+	case FlagDuration:
+		_, err = time.ParseDuration(value)
+	}
+	if err != nil {
+		check.problems = append(check.problems, fmt.Sprintf("%s wants %s, not %q", field.label(), kindName(field.flag.Kind), value))
+	}
+}
+
+// fieldArgs is what field adds to the command line.
+func (r *requestScreen) fieldArgs(field *requestField) []string {
+	if field.arg != nil {
 		return nil
 	}
-	name := "--" + f.flag.Name
+	name := "--" + field.flag.Name
 	switch {
-	case f.toggle():
-		switch f.switched {
+	case field.toggle():
+		switch field.switched {
 		case switchOn:
 			return []string{name}
 		case switchOff:
@@ -505,23 +523,28 @@ func (r *requestScreen) fieldArgs(f *requestField) []string {
 		default:
 			return nil
 		}
-	case f.value() == "":
+	case field.value() == "":
 		return nil
-	case f.flag.Kind == FlagList, f.flag.Kind == FlagPairs:
-		values := strings.Split(f.value(), ",")
-		if f.flag.Kind == FlagPairs {
-			values = splitPairs(f.value())
-		}
-		var out []string
-		for _, v := range values {
-			if v = strings.TrimSpace(v); v != "" {
-				out = append(out, flagArg(name, v)...)
-			}
-		}
-		return out
+	case field.flag.Kind == FlagList, field.flag.Kind == FlagPairs:
+		return listArgs(name, field)
 	default:
-		return flagArg(name, f.value())
+		return flagArg(name, field.value())
 	}
+}
+
+// listArgs is what a list field adds: the flag once for each of its values.
+func listArgs(name string, field *requestField) []string {
+	values := strings.Split(field.value(), ",")
+	if field.flag.Kind == FlagPairs {
+		values = splitPairs(field.value())
+	}
+	var out []string
+	for _, value := range values {
+		if value = strings.TrimSpace(value); value != "" {
+			out = append(out, flagArg(name, value)...)
+		}
+	}
+	return out
 }
 
 // splitPairs splits "a=1, b=x,y" into "a=1" and " b=x,y": a comma separates two
@@ -529,32 +552,32 @@ func (r *requestScreen) fieldArgs(f *requestField) []string {
 // list value — status=OPEN,CLOSED — stays one pair. A value whose own comma is
 // followed by something that looks like a name= is split; the form cannot tell it
 // from a second pair, and the command line shows what was made of it.
-func splitPairs(s string) []string {
+func splitPairs(text string) []string {
 	var pairs []string
 	start := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] != ',' {
+	for i := 0; i < len(text); i++ {
+		if text[i] != ',' {
 			continue
 		}
-		name, _, found := strings.Cut(strings.TrimLeft(s[i+1:], " "), "=")
+		name, _, found := strings.Cut(strings.TrimLeft(text[i+1:], " "), "=")
 		if found && isPairName(name) {
-			pairs = append(pairs, s[start:i])
+			pairs = append(pairs, text[start:i])
 			start = i + 1
 		}
 	}
-	return append(pairs, s[start:])
+	return append(pairs, text[start:])
 }
 
-// isPairName reports whether s can be the name in a name=value pair: a query
+// isPairName reports whether name can be the name in a name=value pair: a query
 // parameter, a path parameter or a header name.
-func isPairName(s string) bool {
-	if s == "" {
+func isPairName(name string) bool {
+	if name == "" {
 		return false
 	}
-	for _, r := range s {
+	for _, char := range name {
 		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		case strings.ContainsRune("-_.[]", r):
+		case char >= 'a' && char <= 'z', char >= 'A' && char <= 'Z', char >= '0' && char <= '9':
+		case strings.ContainsRune("-_.[]", char):
 		default:
 			return false
 		}
@@ -582,17 +605,17 @@ func (r *requestScreen) args() []string {
 
 	var positional []string
 	dashed := false
-	for _, f := range r.fields {
-		if f.arg != nil && f.value() != "" {
-			positional = append(positional, f.value())
-			dashed = dashed || strings.HasPrefix(f.value(), "-")
+	for _, field := range r.fields {
+		if field.arg != nil && field.value() != "" {
+			positional = append(positional, field.value())
+			dashed = dashed || strings.HasPrefix(field.value(), "-")
 		}
 	}
 	if !dashed {
 		args = append(args, positional...)
 	}
-	for _, f := range r.fields {
-		args = append(args, r.fieldArgs(f)...)
+	for _, field := range r.fields {
+		args = append(args, r.fieldArgs(field)...)
 	}
 	if r.body != nil {
 		args = append(args, "--file", "-")
@@ -643,16 +666,16 @@ func (r *requestScreen) preview() *bodyPreview {
 	return previewOf(r.body, r.from)
 }
 
-// asksFirst reports whether the UI asks before sending op. A write is asked about,
+// asksFirst reports whether the UI asks before sending operation. A write is asked about,
 // except by a command that asks its own question: that one names what it is about
 // to change, and asking twice teaches the user to say yes without reading.
-func asksFirst(op Operation) bool {
-	return op.Mutates && !op.Command.Confirms
+func asksFirst(operation Operation) bool {
+	return operation.Mutates && !operation.Command.Confirms
 }
 
-// writeDetail is what the question about sending op says under it.
-func writeDetail(op Operation, readOnly bool) string {
-	detail := fmt.Sprintf("%s %s changes data on the tenant.", op.Method, op.Path)
+// writeDetail is what the question about sending operation says under it.
+func writeDetail(operation Operation, readOnly bool) string {
+	detail := fmt.Sprintf("%s %s changes data on the tenant.", operation.Method, operation.Path)
 	if readOnly {
 		detail += " This project or session is read-only, so fft will refuse it and send nothing."
 	}
@@ -676,10 +699,10 @@ func (r *requestScreen) start(project string) tea.Cmd {
 		project: project,
 		from:    r.from,
 	}
-	a := action{inv: sent.inv, display: r.display(project)}
+	act := action{inv: sent.inv, display: r.display(project)}
 	r.sent = &sentForm{args: sent.inv.Args, body: sent.inv.Stdin}
 	r.notice, r.failure = "", nil
-	return r.s.sendRequest(r.nav, a, sent)
+	return r.s.sendRequest(r.nav, act, sent)
 }
 
 // unsent names the form and says what it holds that a form for body would lose:
@@ -700,8 +723,8 @@ func (r *requestScreen) unsent(body []byte) (form, lost string) {
 
 	var parts []string
 	filled := 0
-	for _, f := range r.fields {
-		if f.value() != "" || f.switched != switchUnset {
+	for _, field := range r.fields {
+		if field.value() != "" || field.switched != switchUnset {
 			filled++
 		}
 	}
@@ -720,11 +743,11 @@ func (r *requestScreen) unsent(body []byte) (form, lost string) {
 	return form, strings.Join(parts, " and ")
 }
 
-// sendBody opens a form for op holding body, which came from from, and sends it
+// sendBody opens a form for operation holding body, which came from from, and sends it
 // unless the command needs more than the body, in which case the form waits for
 // the rest.
-func (r *requestScreen) sendBody(op Operation, body []byte, from string) tea.Cmd {
-	r.open(op)
+func (r *requestScreen) sendBody(operation Operation, body []byte, from string) tea.Cmd {
+	r.open(operation)
 	r.body = bytes.Clone(body)
 	r.from = from
 	if problems := r.validate(); len(problems) > 0 {
@@ -735,30 +758,36 @@ func (r *requestScreen) sendBody(op Operation, body []byte, from string) tea.Cmd
 	return r.send()
 }
 
-// openRecalled replaces the form with one for op, filled in with what rc recalls.
+// openRecalled replaces the form with one for operation, filled in with what prior recalls.
 // A value history did not keep is left empty rather than filled with its marker.
-func (r *requestScreen) openRecalled(op Operation, rc recalled) {
-	r.open(op)
-	r.say(rc.notice())
-	r.notes = rc.warnings()
-	if !rc.kept {
+func (r *requestScreen) openRecalled(operation Operation, prior recalled) {
+	r.open(operation)
+	r.say(prior.notice())
+	r.notes = prior.warnings()
+	if !prior.kept {
 		return
 	}
 	positional := 0
-	for _, f := range r.fields {
+	for _, field := range r.fields {
 		switch {
-		case f.arg != nil:
-			if positional < len(rc.args) {
-				f.input.SetValue(rc.args[positional])
-			}
+		case field.arg != nil:
+			fillArg(field, prior.args, positional)
 			positional++
-		case f.toggle():
-			f.switched = rc.switches[f.flag.Name]
+		case field.toggle():
+			field.switched = prior.switches[field.flag.Name]
 		default:
-			f.input.SetValue(rc.values[f.flag.Name])
+			field.input.SetValue(prior.values[field.flag.Name])
 		}
 	}
 	r.recalled = r.args()
+}
+
+// fillArg fills in an argument's field with the positional-th of args, where
+// there is one.
+func fillArg(field *requestField, args []string, positional int) {
+	if positional < len(args) {
+		field.input.SetValue(args[positional])
+	}
 }
 
 // askTemplateName asks what to call the template the form's body is saved as.
@@ -782,39 +811,39 @@ func (r *requestScreen) askTemplateName() {
 	// Taken now: what is saved is the body the user was looking at when they asked,
 	// and the project the form sends to is the one the template is recorded under.
 	body := bytes.Clone(r.body)
-	op := *r.op
+	operation := *r.op
 	project := r.s.target()
 	r.dialog = newInputDialog(r.st, "Save this request's body as a template named:",
 		"Only the body is kept, in your own templates, not the repository's. "+
 			"The form's arguments and flags are not part of a template.",
-		op.ID,
-		func(name string) tea.Cmd { return r.saveTemplate(strings.TrimSpace(name), op, body, project) })
+		operation.ID,
+		func(name string) tea.Cmd { return r.saveTemplate(strings.TrimSpace(name), operation, body, project) })
 }
 
 // saveTemplate runs `template save` with the body on stdin. The command refuses a
 // name that is taken, and the form says so.
-func (r *requestScreen) saveTemplate(name string, op Operation, body []byte, project string) tea.Cmd {
-	args := nounArgs("template", "save", name, "--operation", op.ID, "--file", "-")
-	a := action{inv: Invocation{Args: args, Stdin: body, Project: project}, display: r.s.displayFor(args, project)}
+func (r *requestScreen) saveTemplate(name string, operation Operation, body []byte, project string) tea.Cmd {
+	args := nounArgs("template", "save", name, "--operation", operation.ID, "--file", "-")
+	act := action{inv: Invocation{Args: args, Stdin: body, Project: project}, display: r.s.displayFor(args, project)}
 	gen := r.gen
 	r.say("Saving the template " + name + "…")
-	return r.s.start(a, func(res Result) tea.Cmd {
-		if res.ExitCode == exitcode.OK {
+	return r.s.start(act, func(result Result) tea.Cmd {
+		if result.ExitCode == exitcode.OK {
 			r.nav.templatesChanged()
 		}
 		if gen != r.gen {
 			return nil
 		}
-		if res.ExitCode != exitcode.OK {
+		if result.ExitCode != exitcode.OK {
 			r.notice = ""
-			r.failure = &failure{what: "saving the template " + name, result: res}
+			r.failure = &failure{what: "saving the template " + name, result: result}
 			return nil
 		}
 		r.saved = body
-		r.say(savedNotice(name, res.Stdout))
+		r.say(savedNotice(name, result.Stdout))
 		// What save said besides: a version it dropped from the body, a project
 		// template that hides this one.
-		r.notes = stderrTail(res.Stderr, 4)
+		r.notes = stderrTail(result.Stderr, 4)
 		return nil
 	})
 }
@@ -838,8 +867,8 @@ func savedNotice(name string, stdout []byte) string {
 }
 
 // sendRequest starts a request and shows its response, whatever becomes of it.
-func (s *session) sendRequest(nav navigator, a action, sent *sentRequest) tea.Cmd {
-	id, cmd := s.launch(a, func(Result) tea.Cmd { return nil })
+func (s *session) sendRequest(nav navigator, act action, sent *sentRequest) tea.Cmd {
+	id, cmd := s.launch(act, func(Result) tea.Cmd { return nil })
 	if id == 0 {
 		return cmd
 	}
@@ -849,37 +878,37 @@ func (s *session) sendRequest(nav navigator, a action, sent *sentRequest) tea.Cm
 }
 
 func (r *requestScreen) bindings() []key.Binding {
-	k := r.keys
+	keys := r.keys
 	switch {
 	case r.dialog != nil:
 		return r.dialog.bindings()
 	case r.editing:
-		return []key.Binding{k.done, k.next, k.revert, k.sendEdit}
+		return []key.Binding{keys.done, keys.next, keys.revert, keys.sendEdit}
 	case r.op == nil:
 		return nil
 	}
-	keys := []key.Binding{k.up, k.edit}
-	if f := r.selected(); f != nil && f.toggle() {
-		keys = append(keys, k.toggle)
+	bindings := []key.Binding{keys.up, keys.edit}
+	if field := r.selected(); field != nil && field.toggle() {
+		bindings = append(bindings, keys.toggle)
 	}
-	keys = append(keys, k.clear)
+	bindings = append(bindings, keys.clear)
 	if r.op.Command.Body {
-		keys = append(keys, k.editor, k.save)
+		bindings = append(bindings, keys.editor, keys.save)
 	}
-	return append(keys, k.send, k.back)
+	return append(bindings, keys.send, keys.back)
 }
 
 func (r *requestScreen) legend() []legendSection {
-	k := r.keys
+	keys := r.keys
 	main := legendSection{entries: []legendEntry{
-		{of: k.up, desc: "select a field"},
-		{of: k.edit, desc: "edit the field, or cycle an on/off flag"},
-		{of: k.toggle, keys: "space", desc: "cycle an on/off flag (on, off, unset)"},
-		{of: k.clear, desc: "clear the field"},
-		{of: k.editor, desc: "edit the body in $VISUAL or $EDITOR"},
-		{of: k.save, desc: "save the body as a template"},
-		{of: k.send, keys: "s, ctrl+s", desc: "send the request"},
-		{of: k.back, desc: "back to Operations"},
+		{of: keys.up, desc: "select a field"},
+		{of: keys.edit, desc: "edit the field, or cycle an on/off flag"},
+		{of: keys.toggle, keys: "space", desc: "cycle an on/off flag (on, off, unset)"},
+		{of: keys.clear, desc: "clear the field"},
+		{of: keys.editor, desc: "edit the body in $VISUAL or $EDITOR"},
+		{of: keys.save, desc: "save the body as a template"},
+		{of: keys.send, keys: "s, ctrl+s", desc: "send the request"},
+		{of: keys.back, desc: "back to Operations"},
 	}}
 	switch {
 	case r.op == nil:
@@ -891,10 +920,10 @@ func (r *requestScreen) legend() []legendSection {
 		title:   "While typing in a field",
 		compact: true,
 		entries: []legendEntry{
-			{of: k.done, desc: "done"},
-			{of: k.next, keys: "tab/shift+tab", desc: "next/previous field"},
-			{of: k.revert, desc: "undo"},
-			{of: k.sendEdit, desc: "send"},
+			{of: keys.done, desc: "done"},
+			{of: keys.next, keys: "tab/shift+tab", desc: "next/previous field"},
+			{of: keys.revert, desc: "undo"},
+			{of: keys.sendEdit, desc: "send"},
 		},
 	}}
 }
@@ -910,95 +939,95 @@ func (r *requestScreen) equivalent() shellCommand {
 }
 
 func (r *requestScreen) view(width, height int) string {
-	st := r.st
+	theme := r.st
 	if r.op == nil {
-		return st.title.Render("Request") + "\n\nChoose an operation on the Operations screen (2), and press enter."
+		return theme.title.Render("Request") + "\n\nChoose an operation on the Operations screen (2), and press enter."
 	}
-	op := *r.op
+	operation := *r.op
 	header := []string{
-		st.title.Render(output.SanitizeCell(cmp.Or(op.Summary, op.ID))),
-		st.dim.Render(output.SanitizeCell(op.Method + " " + op.Path + " · " + op.ID)),
+		theme.title.Render(output.SanitizeCell(cmp.Or(operation.Summary, operation.ID))),
+		theme.dim.Render(output.SanitizeCell(operation.Method + " " + operation.Path + " · " + operation.ID)),
 	}
 	if r.dialog != nil {
-		return strings.Join(append(header, "", r.dialog.view(st, width, height-len(header)-1)), "\n")
+		return strings.Join(append(header, "", r.dialog.view(theme, width, height-len(header)-1)), "\n")
 	}
 
 	lines := header
-	if op.Mutates {
+	if operation.Mutates {
 		access := "This request changes data: sending it asks first."
-		if op.Command.Confirms {
+		if operation.Command.Confirms {
 			access = "This request changes data: the command asks first, once it has looked up what it changes."
 		}
 		if r.s.readOnly() {
 			access = lockBadge + " This project or session is read-only: fft will refuse this write."
 		}
-		lines = append(lines, st.warnText.Render(access))
+		lines = append(lines, theme.warnText.Render(access))
 	}
-	if note := lackingNote(r.s.lacking(op)); note != "" {
-		lines = append(lines, wrap(st.warnText.Render(note), width))
+	if note := lackingNote(r.s.lacking(operation)); note != "" {
+		lines = append(lines, wrap(theme.warnText.Render(note), width))
 	}
 	lines = append(lines, "")
 
 	labelWidth := 0
-	for _, f := range r.fields {
-		labelWidth = max(labelWidth, len(f.label())+len(requiredMark(true)))
+	for _, field := range r.fields {
+		labelWidth = max(labelWidth, len(field.label())+len(requiredMark(true)))
 	}
 	if len(r.fields) == 0 {
-		lines = append(lines, st.dim.Render("This command takes no arguments or flags."))
+		lines = append(lines, theme.dim.Render("This command takes no arguments or flags."))
 	}
-	for i, f := range r.fields {
-		lines = append(lines, r.row(f, i == r.cursor, labelWidth, width))
+	for i, field := range r.fields {
+		lines = append(lines, r.row(field, i == r.cursor, labelWidth, width))
 	}
-	if f := r.selected(); f != nil && f.flag != nil && f.flag.Usage != "" {
-		lines = append(lines, "", st.dim.Render(clip(output.SanitizeCell(f.flag.Usage), width)))
+	if field := r.selected(); field != nil && field.flag != nil && field.flag.Usage != "" {
+		lines = append(lines, "", theme.dim.Render(clip(output.SanitizeCell(field.flag.Usage), width)))
 	}
 
 	lines = append(lines, "", r.bodyLine())
 	if r.notice != "" {
-		lines = append(lines, "", wrap(st.okText.Render(output.SanitizeCell(r.notice)), width))
+		lines = append(lines, "", wrap(theme.okText.Render(output.SanitizeCell(r.notice)), width))
 	}
 	for _, note := range r.notes {
-		lines = append(lines, wrap(st.warnText.Render(note), width))
+		lines = append(lines, wrap(theme.warnText.Render(note), width))
 	}
-	for _, p := range r.problems {
-		lines = append(lines, st.errorText.Render("• "+output.SanitizeCell(p)))
+	for _, problem := range r.problems {
+		lines = append(lines, theme.errorText.Render("• "+output.SanitizeCell(problem)))
 	}
 	if r.failure != nil {
-		lines = append(lines, r.failure.view(st, width))
+		lines = append(lines, r.failure.view(theme, width))
 	}
 	return strings.Join(lines, "\n")
 }
 
-func (r *requestScreen) row(f *requestField, selected bool, labelWidth, width int) string {
-	st := r.st
+func (r *requestScreen) row(field *requestField, selected bool, labelWidth, width int) string {
+	theme := r.st
 	marker := "  "
 	if selected {
 		marker = "> "
 	}
-	label := fmt.Sprintf("%-*s", labelWidth, output.SanitizeCell(f.label())+requiredMark(f.required()))
+	label := fmt.Sprintf("%-*s", labelWidth, output.SanitizeCell(field.label())+requiredMark(field.required()))
 	if selected {
-		label = st.selected.Render(label)
+		label = theme.selected.Render(label)
 	}
 
-	var val string
+	var value string
 	switch {
-	case f.toggle():
-		switch f.switched {
+	case field.toggle():
+		switch field.switched {
 		case switchOn:
-			val = "[x] on"
+			value = "[x] on"
 		case switchOff:
-			val = "[-] off"
+			value = "[-] off"
 		default:
-			val = "[ ] " + st.dim.Render(f.input.Placeholder)
+			value = "[ ] " + theme.dim.Render(field.input.Placeholder)
 		}
 	case selected && r.editing:
-		val = f.input.View()
-	case f.value() == "":
-		val = st.dim.Render(f.input.Placeholder)
+		value = field.input.View()
+	case field.value() == "":
+		value = theme.dim.Render(field.input.Placeholder)
 	default:
-		val = output.SanitizeCell(f.input.Value())
+		value = output.SanitizeCell(field.input.Value())
 	}
-	return clip(marker+label+"  "+val, width)
+	return clip(marker+label+"  "+value, width)
 }
 
 func (r *requestScreen) bodyLine() string {

@@ -90,7 +90,7 @@ func newStockUpdateCmd(deps *Deps) *cobra.Command {
 					file, got, id)}
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -99,15 +99,15 @@ func newStockUpdateCmd(deps *Deps) *cobra.Command {
 			defer cancel()
 
 			get := func(ctx context.Context) (entityDoc, int, error) {
-				return getStockDoc(ctx, c, id)
+				return getStockDoc(ctx, apiClient, id)
 			}
 
 			// The mutation is a replacement: whatever was read, the file wins. That is
 			// what makes this a PUT — and it is why, with --if-version, the file has to be
 			// the *whole* stock: there is no read for it to be merged into.
-			answer, err := putVersioned(ctx, c, "update stock "+id, get, replaceWith(body), version.value(),
+			answer, err := putVersioned(ctx, apiClient, "update stock "+id, get, replaceWith(body), version.value(),
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().UpdateStockWithBody(ctx, id, contentTypeJSON, body)
+					return apiClient.API().UpdateStockWithBody(ctx, id, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err

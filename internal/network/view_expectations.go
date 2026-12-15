@@ -81,220 +81,273 @@ const expectationsNoProfile = "its profiles match none of the snapshot's kinds o
 
 // viewExpectations lists the config's expectations with what the check found
 // of each. It reads the findings by their evidence's expectation name, which is
-// what a suppression matches them by, and their indices in v.FindingList,
+// what a suppression matches them by, and their indices in view.FindingList,
 // which listFindings has filled in the check's order.
-func (n *Network) viewExpectations(v *View, cfg Config, r Report) {
-	if len(cfg.Expect) == 0 {
+func (n *Network) viewExpectations(view *View, config Config, report Report) {
+	if len(config.Expect) == 0 {
 		return
 	}
-	ran := len(cfg.Rules) == 0 || slices.Contains(cfg.Rules, RuleExpect)
-	skipped := map[string]string{}
-	for _, s := range r.Skipped {
-		if _, ok := skipped[s.Rule]; !ok {
-			skipped[s.Rule] = s.Reason
-		}
-	}
-	type stores struct {
-		order []string
-		byKey map[string]*ViewExpectStore
-	}
-	byExp := map[string]*stores{}
-	store := func(exp, label string) *ViewExpectStore {
-		s, ok := byExp[exp]
-		if !ok {
-			s = &stores{byKey: map[string]*ViewExpectStore{}}
-			byExp[exp] = s
-		}
-		st, ok := s.byKey[label]
-		if !ok {
-			st = &ViewExpectStore{Store: label}
-			s.byKey[label] = st
-			s.order = append(s.order, label)
-		}
-		return st
-	}
+	ran := len(config.Rules) == 0 || slices.Contains(config.Rules, RuleExpect)
+	skipped := firstReasons(report.Skipped)
+	byExp := expectStoreIndex{}
 	// own is why the check judged none of an expectation's stores, from the
 	// finding about the expectation itself (a role nobody defined), which names
 	// no store and so is no row of Stores and no count of Fails.
 	own := map[string]string{}
-	for i, f := range r.Findings {
-		if name, ok := expectationOf(f); ok {
-			if aboutExpectation(f) {
-				own[name] = strings.TrimPrefix(f.Detail, name+": ")
-				continue
-			}
-			st := store(name, f.Subject)
-			st.Findings = append(st.Findings, i)
-		}
-	}
-	for k, f := range r.Suppressed {
-		if name, ok := expectationOf(f); ok {
-			if aboutExpectation(f) {
-				// Accepted or not, the stores were still not judged.
-				own[name] = strings.TrimPrefix(f.Detail, name+": ")
-				continue
-			}
-			st := store(name, f.Subject)
-			st.Suppressed = append(st.Suppressed, ViewSuppressedFinding{Detail: f.Detail, Profiles: f.Profiles, By: r.SuppressedBy[k]})
-		}
-	}
-	sources := n.expectationSources(v, cfg, r.Roles)
+	byExp.addFindings(report, own)
+	sources := n.expectationSources(view, config, report.Roles)
 
-	v.Expectations = make([]ViewExpectation, len(cfg.Expect))
-	for k, exp := range cfg.Expect {
-		ve := ViewExpectation{Name: exp.Name, For: exp.forWords(), Requires: exp.requires(), Source: sources[exp.Name]}
+	view.Expectations = make([]ViewExpectation, len(config.Expect))
+	for index, exp := range config.Expect {
+		viewed := ViewExpectation{Name: exp.Name, For: exp.forWords(), Requires: exp.requires(), Source: sources[exp.Name]}
 		if len(exp.Profiles) > 0 {
-			ve.Scoped = true
-			for p, pc := range r.Profiles {
-				if exp.matchesProfile(pc.Profile) {
-					ve.Profiles = append(ve.Profiles, p)
-				}
-			}
+			viewed.Scoped = true
+			viewed.Profiles = matchingProfiles(exp, report.Profiles)
 		}
-		switch reason, ok := skipped[exp.Name]; {
-		case !ran:
-			ve.Skipped = expectationsNotRun
-		case ok:
-			ve.Skipped = reason
-		case ve.Scoped && len(ve.Profiles) == 0 && exp.ReachableFrom.given():
-			// The check evaluates its reach for no kind of order, which yields no
-			// finding: that is not every store holding it.
-			ve.Skipped = expectationsNoProfile
-		}
-		if reason, ok := own[exp.Name]; ok && ve.Skipped == "" {
-			ve.Skipped = reason
-		}
+		viewed.Skipped = expectationSkipReason(exp, viewed, ran, skipped, own)
 
-		var failing, suppressedOnly []ViewExpectStore
-		if s := byExp[exp.Name]; s != nil {
-			for _, label := range s.order {
-				st := s.byKey[label]
-				if len(st.Findings) > 0 {
-					failing = append(failing, *st)
-				} else {
-					suppressedOnly = append(suppressedOnly, *st)
-				}
-			}
-		}
+		failing, suppressedOnly := byExp[exp.Name].rows()
 		// The check sorts its findings by subject, but leaves the suppressed ones
 		// in the order the rules found them.
-		slices.SortStableFunc(suppressedOnly, func(a, b ViewExpectStore) int { return strings.Compare(a.Store, b.Store) })
-		ve.Fails, ve.Suppressed = len(failing), len(suppressedOnly)
+		slices.SortStableFunc(suppressedOnly, func(left, right ViewExpectStore) int { return strings.Compare(left.Store, right.Store) })
+		viewed.Fails, viewed.Suppressed = len(failing), len(suppressedOnly)
 		all := append(failing, suppressedOnly...)
-		ve.Stores = all[:min(len(all), MaxExpectationStores)]
-		ve.More = len(all) - len(ve.Stores)
+		viewed.Stores = all[:min(len(all), MaxExpectationStores)]
+		viewed.More = len(all) - len(viewed.Stores)
 
-		targets, ok := n.expectTargets(exp, r)
+		targets, ok := n.expectTargets(exp, report)
 		if ok {
-			ve.Targets = targets.Count()
+			viewed.Targets = targets.Count()
 		}
-		if ok && ve.Skipped == "" {
+		if ok && viewed.Skipped == "" {
 			targets.Each(func(i int) {
-				if s := byExp[exp.Name]; s == nil || s.byKey[n.Facility(i).Label()] == nil {
-					ve.Holds++
+				if expStores := byExp[exp.Name]; expStores == nil || expStores.byKey[n.Facility(i).Label()] == nil {
+					viewed.Holds++
 				}
 			})
 		}
-		v.Expectations[k] = ve
+		view.Expectations[index] = viewed
 	}
 }
 
-// expectationOf is the name of the expectation f is a finding of, if it is
-// one: the same evidence a suppression matches it by.
-func expectationOf(f Finding) (string, bool) {
-	if f.Rule != RuleExpect {
+// expectationSkipReason is why the check judged none of exp's stores, or ""
+// when it judged them; viewed is exp as the view has it so far.
+func expectationSkipReason(exp Expectation, viewed ViewExpectation, ran bool, skipped, own map[string]string) string {
+	var why string
+	switch reason, ok := skipped[exp.Name]; {
+	case !ran:
+		why = expectationsNotRun
+	case ok:
+		why = reason
+	case viewed.Scoped && len(viewed.Profiles) == 0 && exp.ReachableFrom.given():
+		// The check evaluates its reach for no kind of order, which yields no
+		// finding: that is not every store holding it.
+		why = expectationsNoProfile
+	}
+	if reason, ok := own[exp.Name]; ok && why == "" {
+		why = reason
+	}
+	return why
+}
+
+// firstReasons is the reason each skipped rule was first skipped for.
+func firstReasons(skipped []Skipped) map[string]string {
+	reasons := map[string]string{}
+	for _, skip := range skipped {
+		if _, ok := reasons[skip.Rule]; !ok {
+			reasons[skip.Rule] = skip.Reason
+		}
+	}
+	return reasons
+}
+
+// matchingProfiles is the indices of the profiles exp is scoped to.
+func matchingProfiles(exp Expectation, profiles []ProfileCount) []int {
+	var matching []int
+	for profileIndex, profileCount := range profiles {
+		if exp.matchesProfile(profileCount.Profile) {
+			matching = append(matching, profileIndex)
+		}
+	}
+	return matching
+}
+
+// expectStores is the stores an expectation's findings name, in the order
+// they were first named.
+type expectStores struct {
+	order []string
+	byKey map[string]*ViewExpectStore
+}
+
+// expectStoreIndex is each expectation's stores, by its name.
+type expectStoreIndex map[string]*expectStores
+
+// store is the row for label among exp's stores, added if it is new.
+func (index expectStoreIndex) store(exp, label string) *ViewExpectStore {
+	expStores, ok := index[exp]
+	if !ok {
+		expStores = &expectStores{byKey: map[string]*ViewExpectStore{}}
+		index[exp] = expStores
+	}
+	found, ok := expStores.byKey[label]
+	if !ok {
+		found = &ViewExpectStore{Store: label}
+		expStores.byKey[label] = found
+		expStores.order = append(expStores.order, label)
+	}
+	return found
+}
+
+// addFindings files the report's expectation findings, live and suppressed,
+// under their stores, and the ones about an expectation itself in own.
+func (index expectStoreIndex) addFindings(report Report, own map[string]string) {
+	for i, finding := range report.Findings {
+		name, ok := expectationOf(finding)
+		if !ok {
+			continue
+		}
+		if aboutExpectation(finding) {
+			own[name] = strings.TrimPrefix(finding.Detail, name+": ")
+			continue
+		}
+		viewStore := index.store(name, finding.Subject)
+		viewStore.Findings = append(viewStore.Findings, i)
+	}
+	for position, finding := range report.Suppressed {
+		name, ok := expectationOf(finding)
+		if !ok {
+			continue
+		}
+		if aboutExpectation(finding) {
+			// Accepted or not, the stores were still not judged.
+			own[name] = strings.TrimPrefix(finding.Detail, name+": ")
+			continue
+		}
+		viewStore := index.store(name, finding.Subject)
+		viewStore.Suppressed = append(viewStore.Suppressed, ViewSuppressedFinding{Detail: finding.Detail, Profiles: finding.Profiles, By: report.SuppressedBy[position]})
+	}
+}
+
+// rows splits the stores into those a live finding names and those only a
+// suppressed one does, each in the order they were named. Nil has none.
+func (stores *expectStores) rows() (failing, suppressedOnly []ViewExpectStore) {
+	if stores == nil {
+		return nil, nil
+	}
+	for _, label := range stores.order {
+		viewStore := stores.byKey[label]
+		if len(viewStore.Findings) > 0 {
+			failing = append(failing, *viewStore)
+		} else {
+			suppressedOnly = append(suppressedOnly, *viewStore)
+		}
+	}
+	return failing, suppressedOnly
+}
+
+// expectationOf is the name of the expectation that finding is about, if it is an
+// expectation's: the same evidence a suppression matches it by.
+func expectationOf(finding Finding) (string, bool) {
+	if finding.Rule != RuleExpect {
 		return "", false
 	}
-	name, ok := f.Evidence["expectation"].(string)
+	name, ok := finding.Evidence["expectation"].(string)
 	return name, ok
 }
 
-// aboutExpectation reports whether f is a finding about the expectation rather
+// aboutExpectation reports whether finding is one about the expectation rather
 // than about a store: undefinedRole's, whose subject is the expectation's name.
 // It is told apart by its evidence, for a store may be labelled like the
 // expectation; the findings about a store carry counts or fields, never a role.
-func aboutExpectation(f Finding) bool {
-	_, ok := f.Evidence["role"]
+func aboutExpectation(finding Finding) bool {
+	_, ok := finding.Evidence["role"]
 	return ok
 }
 
 // expectationSources maps each expectation to the matrix of its sources that
 // the view carries: the set its reachableFrom names, the custom role, or the
 // kind of source, hub or supplier. Stores as sources have no matrix.
-func (n *Network) expectationSources(v *View, cfg Config, roles Roles) map[string]string {
+func (n *Network) expectationSources(view *View, config Config, roles Roles) map[string]string {
 	drawn := map[string]bool{}
-	for _, m := range v.Coverage {
-		drawn[m.Source] = true
+	for _, matrix := range view.Coverage {
+		drawn[matrix.Source] = true
 	}
 	// An expectation's own key names its set's matrix, or is an alias of the
 	// matrix it shares with an earlier expectation naming the same set.
 	key := map[string]string{}
-	for _, s := range n.viewSources(cfg, roles) {
-		if s.group != SourceGroupExpectations {
+	for _, source := range n.viewSources(config, roles) {
+		if source.group != SourceGroupExpectations {
 			continue
 		}
-		key[s.key] = s.key
-		for _, alias := range s.aliases {
-			key[alias] = s.key
+		key[source.key] = source.key
+		for _, alias := range source.aliases {
+			key[alias] = source.key
 		}
 	}
 	out := map[string]string{}
-	for _, exp := range cfg.Expect {
-		rf := exp.ReachableFrom
-		if !rf.given() {
+	for _, exp := range config.Expect {
+		from := exp.ReachableFrom
+		if !from.given() {
 			continue
 		}
-		k := key["expect:"+exp.Name]
-		if !rf.namesSet() {
-			switch Kind(rf.Role) {
-			case KindHub, KindSupplier:
-				k = "kind:" + rf.Role
-			case KindStore:
-			default:
-				k = "role:" + rf.Role
-			}
-		}
-		if drawn[k] {
-			out[exp.Name] = k
+		matrixKey := fromMatrixKey(from, key["expect:"+exp.Name])
+		if drawn[matrixKey] {
+			out[exp.Name] = matrixKey
 		}
 	}
 	return out
 }
 
+// fromMatrixKey is the key of the matrix of from's sources: setKey for a set
+// it names, else its role's or its kind's. Stores as sources keep setKey.
+func fromMatrixKey(from *ExpectFrom, setKey string) string {
+	if from.namesSet() {
+		return setKey
+	}
+	switch Kind(from.Role) {
+	case KindHub, KindSupplier:
+		return "kind:" + from.Role
+	case KindStore:
+		return setKey
+	default:
+		return "role:" + from.Role
+	}
+}
+
 // forWords is the stores an expectation is about, in words.
 func (e Expectation) forWords() string {
-	s := "role:" + e.For.Role
+	words := "role:" + e.For.Role
 	if len(e.For.Where) > 0 {
-		s += ", " + whereString(e.For.Where)
+		words += ", " + whereString(e.For.Where)
 	}
-	return s
+	return words
 }
 
 // requires is what an expectation asks of each store, a phrase per part,
 // worded as its findings word the bounds.
 func (e Expectation) requires() []string {
 	var out []string
-	if rf := e.ReachableFrom; rf.given() {
-		count := func(k int) string { return roleCount(k, rf.Role) }
-		if rf.namesSet() {
-			count = func(k int) string { return fmt.Sprintf("%d of %s", k, rf.end()) }
+	if from := e.ReachableFrom; from.given() {
+		count := func(members int) string { return roleCount(members, from.Role) }
+		if from.namesSet() {
+			count = func(members int) string { return fmt.Sprintf("%d of %s", members, from.end()) }
 		}
-		var s string
+		var words string
 		switch {
-		case rf.AtMost == nil:
-			s = "reachable from at least " + count(rf.AtLeast)
-		case rf.AtLeast > 0:
-			s = fmt.Sprintf("reachable from at least %d and at most %s", rf.AtLeast, count(*rf.AtMost))
+		case from.AtMost == nil:
+			words = "reachable from at least " + count(from.AtLeast)
+		case from.AtLeast > 0:
+			words = fmt.Sprintf("reachable from at least %d and at most %s", from.AtLeast, count(*from.AtMost))
 		default:
-			s = "reachable from at most " + count(*rf.AtMost)
+			words = "reachable from at most " + count(*from.AtMost)
 		}
-		if d := rf.MaxTransitDays; d != nil {
-			s += fmt.Sprintf(" within %g days", *d)
+		if days := from.MaxTransitDays; days != nil {
+			words += fmt.Sprintf(" within %g days", *days)
 		}
-		if c := rf.MaxCost; c != nil {
-			s += fmt.Sprintf(" at a cost of at most %g", *c)
+		if cost := from.MaxCost; cost != nil {
+			words += fmt.Sprintf(" at a cost of at most %g", *cost)
 		}
-		out = append(out, s)
+		out = append(out, words)
 	}
 	for _, path := range sortedStrings(e.Has) {
 		out = append(out, path+" should "+e.Has[path].describe())

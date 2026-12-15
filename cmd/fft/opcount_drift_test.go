@@ -61,27 +61,27 @@ var (
 
 var _ = Describe("the operation counts the repo documents", func() {
 	It("states only numbers the spec still makes true", func() {
-		c := countSpec()
+		// given
+		counts := countSpec()
 		valid := map[string]string{
-			strconv.Itoa(c.total):           "the whole API",
-			strconv.Itoa(c.total - c.typed): "operations with no typed method",
-			strconv.Itoa(c.withBody):        "operations taking a request body",
-			strconv.Itoa(c.permissions):     "operations declaring a permission",
+			strconv.Itoa(counts.total):                "the whole API",
+			strconv.Itoa(counts.total - counts.typed): "operations with no typed method",
+			strconv.Itoa(counts.withBody):             "operations taking a request body",
+			strconv.Itoa(counts.permissions):          "operations declaring a permission",
 		}
 
 		var wrong []string
-		for _, f := range prose() {
-			body, err := os.ReadFile(f) // #nosec G304 -- a repo file this gate walks
+
+		// when
+		for _, path := range prose() {
+			body, err := os.ReadFile(path) // #nosec G304 -- a repo file this gate walks
 			Expect(err).NotTo(HaveOccurred())
-			for _, re := range []*regexp.Regexp{countRE, ofTheRE} {
-				for _, m := range re.FindAllStringSubmatch(string(body), -1) {
-					if _, ok := valid[m[1]]; !ok {
-						wrong = append(wrong, strings.TrimPrefix(f, repoRoot+"/")+": "+m[0])
-					}
-				}
+			for _, pattern := range []*regexp.Regexp{countRE, ofTheRE} {
+				wrong = append(wrong, opcountDriftSpecInvalidCounts(path, string(body), pattern, valid)...)
 			}
 		}
 
+		// then
 		// If this fails the swagger moved, and these sentences describe an API
 		// that no longer exists. Replace each with whichever quantity it meant.
 		// The GitHub repo description states the total too, and no test can
@@ -91,11 +91,27 @@ var _ = Describe("the operation counts the repo documents", func() {
 	})
 
 	It("agrees with the generated operation table", func() {
+		// when
+		total := countSpec().total
+
+		// then
 		// countSpec parses the swagger; api.Operations() is generated from it by
 		// specgen. If these disagree, one of the two is reading it wrongly.
-		Expect(countSpec().total).To(Equal(len(api.Operations())))
+		Expect(total).To(Equal(len(api.Operations())))
 	})
 })
+
+// opcountDriftSpecInvalidCounts lists the counts pattern finds in text that
+// valid does not hold, each prefixed with the file it was found in.
+func opcountDriftSpecInvalidCounts(path, text string, pattern *regexp.Regexp, valid map[string]string) []string {
+	var wrong []string
+	for _, match := range pattern.FindAllStringSubmatch(text, -1) {
+		if _, ok := valid[match[1]]; !ok {
+			wrong = append(wrong, strings.TrimPrefix(path, repoRoot+"/")+": "+match[0])
+		}
+	}
+	return wrong
+}
 
 // prose is every file in the repo that can state a count: documentation, the Go
 // comments that justify the three-tier design, and the YAML comments in the
@@ -111,20 +127,18 @@ func prose() []string {
 	skip := []string{"node_modules", ".vitepress/dist", ".git", ".claude", "internal/skill/testdata"}
 
 	var out []string
-	err := filepath.WalkDir(repoRoot, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(repoRoot, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		rel := filepath.ToSlash(strings.TrimPrefix(path, repoRoot+"/"))
-		for _, s := range skip {
-			if strings.HasPrefix(rel, s) || strings.Contains(rel, "/"+s+"/") {
-				if d.IsDir() {
-					return fs.SkipDir
-				}
-				return nil
+		if opcountDriftSpecSkipped(rel, skip) {
+			if entry.IsDir() {
+				return fs.SkipDir
 			}
+			return nil
 		}
-		if d.IsDir() {
+		if entry.IsDir() {
 			return nil
 		}
 		switch filepath.Ext(path) {
@@ -140,6 +154,17 @@ func prose() []string {
 	return out
 }
 
+// opcountDriftSpecSkipped reports whether rel is, or lies under, one of the
+// trees in skip.
+func opcountDriftSpecSkipped(rel string, skip []string) bool {
+	for _, prefix := range skip {
+		if strings.HasPrefix(rel, prefix) || strings.Contains(rel, "/"+prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // specCounts are the figures the design comments quote, all read from the one
 // spec so they can never disagree with each other.
 type specCounts struct{ total, typed, permissions, withBody int }
@@ -147,51 +172,55 @@ type specCounts struct{ total, typed, permissions, withBody int }
 func countSpec() specCounts {
 	data, err := os.ReadFile(specPath)
 	Expect(err).NotTo(HaveOccurred())
+	type operationEntry struct {
+		Tags        []string       `yaml:"tags"`
+		RequestBody map[string]any `yaml:"requestBody"`
+	}
 	var spec struct {
-		Paths map[string]map[string]struct {
-			Tags        []string       `yaml:"tags"`
-			RequestBody map[string]any `yaml:"requestBody"`
-		} `yaml:"paths"`
+		Paths map[string]map[string]operationEntry `yaml:"paths"`
 	}
 	Expect(yaml.Unmarshal(data, &spec)).To(Succeed())
 
-	cfg, err := os.ReadFile(codegenPath)
+	codegenConfig, err := os.ReadFile(codegenPath)
 	Expect(err).NotTo(HaveOccurred())
 	var codegen struct {
 		OutputOptions struct {
 			IncludeTags []string `yaml:"include-tags"`
 		} `yaml:"output-options"`
 	}
-	Expect(yaml.Unmarshal(cfg, &codegen)).To(Succeed())
+	Expect(yaml.Unmarshal(codegenConfig, &codegen)).To(Succeed())
 	included := map[string]bool{}
-	for _, t := range codegen.OutputOptions.IncludeTags {
-		included[t] = true
+	for _, tag := range codegen.OutputOptions.IncludeTags {
+		included[tag] = true
 	}
 
 	methods := map[string]bool{"get": true, "put": true, "post": true, "delete": true, "patch": true, "head": true, "options": true, "trace": true}
 
-	var c specCounts
+	var counts specCounts
+	countOperation := func(method string, operation operationEntry) {
+		if !methods[strings.ToLower(method)] {
+			return
+		}
+		counts.total++
+		for _, tag := range operation.Tags {
+			if included[tag] {
+				counts.typed++
+				break
+			}
+		}
+		if operation.RequestBody != nil {
+			counts.withBody++
+		}
+	}
 	for _, item := range spec.Paths {
-		for method, op := range item {
-			if !methods[strings.ToLower(method)] {
-				continue
-			}
-			c.total++
-			for _, t := range op.Tags {
-				if included[t] {
-					c.typed++
-					break
-				}
-			}
-			if op.RequestBody != nil {
-				c.withBody++
-			}
+		for method, operation := range item {
+			countOperation(method, operation)
 		}
 	}
-	for _, op := range api.Operations() {
-		if len(op.Permissions) > 0 {
-			c.permissions++
+	for _, operation := range api.Operations() {
+		if len(operation.Permissions) > 0 {
+			counts.permissions++
 		}
 	}
-	return c
+	return counts
 }

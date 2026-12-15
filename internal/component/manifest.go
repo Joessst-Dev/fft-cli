@@ -110,22 +110,22 @@ var nameRE = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 // source names the file in error messages; it is the path the manifest was read
 // from, or a description of where it came from.
 func ParseManifest(data []byte, source string) (Manifest, error) {
-	var m Manifest
+	var manifest Manifest
 
-	dec := yaml.NewDecoder(strings.NewReader(string(data)))
+	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
 	// An unknown field is a manifest written against a contract this build does not
 	// have, and the version check below cannot catch it on its own: a component that
 	// adds a field without bumping apiVersion would otherwise run with that field
 	// silently dropped.
-	dec.KnownFields(true)
-	if err := dec.Decode(&m); err != nil {
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&manifest); err != nil {
 		return Manifest{}, fmt.Errorf("read %s: %w", source, err)
 	}
 
-	if err := m.Validate(); err != nil {
+	if err := manifest.Validate(); err != nil {
 		return Manifest{}, fmt.Errorf("%s: %w", source, err)
 	}
-	return m, nil
+	return manifest, nil
 }
 
 // Validate reports what is wrong with a manifest, in terms its author can act on.
@@ -141,7 +141,14 @@ func (m Manifest) Validate() error {
 	if err := validExec(m.Exec); err != nil {
 		return err
 	}
+	if err := m.validKind(); err != nil {
+		return err
+	}
+	return validEnv(m.Env)
+}
 
+// validKind checks what the manifest declares against what its kind may declare.
+func (m Manifest) validKind() error {
 	switch m.Kind {
 	case KindCommand:
 		if len(m.Commands) == 0 {
@@ -150,16 +157,7 @@ func (m Manifest) Validate() error {
 		if len(m.Targets) > 0 {
 			return fmt.Errorf("kind %q cannot declare targets: only a %q component delivers events", KindCommand, KindTransport)
 		}
-		seen := make(map[string]bool, len(m.Commands))
-		for _, c := range m.Commands {
-			if err := validCommand(c); err != nil {
-				return err
-			}
-			if seen[c.Name] {
-				return fmt.Errorf("command %q is declared twice", c.Name)
-			}
-			seen[c.Name] = true
-		}
+		return validCommands(m.Commands)
 
 	case KindTransport:
 		if len(m.Targets) == 0 {
@@ -168,12 +166,31 @@ func (m Manifest) Validate() error {
 		if len(m.Commands) > 0 {
 			return fmt.Errorf("kind %q cannot declare commands: it is addressed by the emulator, not by the user", KindTransport)
 		}
+		return nil
 
 	default:
 		return fmt.Errorf("unknown kind %q: want %s or %s", m.Kind, KindCommand, KindTransport)
 	}
+}
 
-	for _, name := range m.Env {
+// validCommands checks each declared command, and that none is declared twice.
+func validCommands(commands []Command) error {
+	seen := make(map[string]bool, len(commands))
+	for _, command := range commands {
+		if err := validCommand(command); err != nil {
+			return err
+		}
+		if seen[command.Name] {
+			return fmt.Errorf("command %q is declared twice", command.Name)
+		}
+		seen[command.Name] = true
+	}
+	return nil
+}
+
+// validEnv checks the variables a manifest asks for by name.
+func validEnv(names []string) error {
+	for _, name := range names {
 		if strings.HasPrefix(name, "FFT_") && !forwardable[name] {
 			// The FFT_ namespace is fft's to hand over, and the session level decides what
 			// of it a component sees. A manifest that could ask for FFT_PASSWORD by name
@@ -211,43 +228,43 @@ func forwardableNames() []string {
 // userinfo is removed; a value that does not parse as a URL, or carries none, is
 // returned untouched.
 func withoutUserinfo(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.User == nil {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.User == nil {
 		return raw
 	}
-	u.User = nil
-	return u.String()
+	parsed.User = nil
+	return parsed.String()
 }
 
 // validCommand checks one declared command.
-func validCommand(c Command) error {
-	if !nameRE.MatchString(c.Name) {
-		return fmt.Errorf("command name %q must be lowercase letters, digits and dashes, starting with a letter", c.Name)
+func validCommand(command Command) error {
+	if !nameRE.MatchString(command.Name) {
+		return fmt.Errorf("command name %q must be lowercase letters, digits and dashes, starting with a letter", command.Name)
 	}
-	if strings.TrimSpace(c.Short) == "" {
-		return fmt.Errorf("command %q has no short description, so `fft --help` would list it blank", c.Name)
+	if strings.TrimSpace(command.Short) == "" {
+		return fmt.Errorf("command %q has no short description, so `fft --help` would list it blank", command.Name)
 	}
 
-	switch c.Session {
+	switch command.Session {
 	case SessionNone, SessionRead:
-		if c.Mutates {
+		if command.Mutates {
 			// Not a contradiction fft can resolve by picking one. A command that writes
 			// needs a session that can, and one that declares it writes while asking for a
 			// read-only session would be refused by the tenant at the worst moment.
 			return fmt.Errorf("command %q declares mutates with session %q: a write needs session %q",
-				c.Name, c.Session, SessionWrite)
+				command.Name, command.Session, SessionWrite)
 		}
 	case SessionWrite:
-		if !c.Mutates {
+		if !command.Mutates {
 			// The read-only gate reads Mutates, not Session. A command holding a writable
 			// session while declaring it writes nothing would sail through a gate that
 			// exists precisely to stop it.
 			return fmt.Errorf("command %q asks for session %q but does not declare mutates: "+
-				"the read-only gate reads mutates, so it would not be gated", c.Name, SessionWrite)
+				"the read-only gate reads mutates, so it would not be gated", command.Name, SessionWrite)
 		}
 	default:
 		return fmt.Errorf("command %q has unknown session %q: want %s, %s or %s",
-			c.Name, c.Session, SessionNone, SessionRead, SessionWrite)
+			command.Name, command.Session, SessionNone, SessionRead, SessionWrite)
 	}
 	return nil
 }

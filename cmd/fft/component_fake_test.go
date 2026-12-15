@@ -76,8 +76,8 @@ type fakeReport struct {
 // streams straight through by asserting that this stdout is fft's stdout, byte for
 // byte, with fft's own notices nowhere in it.
 func runFakeComponent(stdout, stderr io.Writer, args []string) {
-	if ms, _ := strconv.Atoi(os.Getenv(envFakeSleep)); ms > 0 {
-		time.Sleep(time.Duration(ms) * time.Millisecond)
+	if sleepMillis, _ := strconv.Atoi(os.Getenv(envFakeSleep)); sleepMillis > 0 {
+		time.Sleep(time.Duration(sleepMillis) * time.Millisecond)
 	}
 
 	report := fakeReport{Args: args, Env: map[string]string{}}
@@ -91,9 +91,9 @@ func runFakeComponent(stdout, stderr io.Writer, args []string) {
 	if custom := os.Getenv(envFakeStdout); custom != "" {
 		fmt.Fprint(stdout, custom)
 	} else {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(report)
+		encoder := json.NewEncoder(stdout)
+		encoder.SetIndent("", "  ")
+		_ = encoder.Encode(report)
 	}
 
 	fmt.Fprintf(stderr, "fake component %s speaking\n", os.Getenv(component.EnvName))
@@ -146,14 +146,14 @@ func fakeComponentBinary() string {
 	return fakeBinaryPath
 }
 
-func copyExecutable(src, dst string) error {
-	in, err := os.Open(src) //nolint:gosec // the path is this test binary's own
+func copyExecutable(source, destination string) error {
+	in, err := os.Open(source) //nolint:gosec // the path is this test binary's own
 	if err != nil {
 		return err
 	}
 	defer func() { _ = in.Close() }()
 
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755) //nolint:gosec // a temp dir this spec made
+	out, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755) //nolint:gosec // a temp dir this spec made
 	if err != nil {
 		return err
 	}
@@ -171,15 +171,15 @@ func copyExecutable(src, dst string) error {
 // install`, because most specs are about what happens *after* a component is
 // installed, and routing every one of them through the installer would make them
 // specs about the installer.
-func (c *cli) installFake(m component.Manifest) string {
+func (c *cli) installFake(manifest component.Manifest) string {
 	GinkgoHelper()
 
 	root := c.componentRoot()
-	dir := filepath.Join(root, m.Name)
-	Expect(os.MkdirAll(filepath.Dir(filepath.Join(dir, filepath.FromSlash(m.Exec))), 0o755)).To(Succeed())
+	dir := filepath.Join(root, manifest.Name)
+	Expect(os.MkdirAll(filepath.Dir(filepath.Join(dir, filepath.FromSlash(manifest.Exec))), 0o755)).To(Succeed())
 
-	Expect(copyExecutable(fakeComponentBinary(), componentExecPath(dir, m.Exec))).To(Succeed())
-	writeManifestFile(dir, m)
+	Expect(copyExecutable(fakeComponentBinary(), componentExecPath(dir, manifest.Exec))).To(Succeed())
+	writeManifestFile(dir, manifest)
 
 	// The child is this test binary, so it has to be told to be a component rather
 	// than to run the suite again. It inherits the variable from fft's own
@@ -202,10 +202,10 @@ func componentExecPath(dir, exec string) string {
 
 // writeManifestFile writes a component.yaml, whether or not it is valid — an invalid
 // one is a thing the specs need to be able to produce.
-func writeManifestFile(dir string, m component.Manifest) {
+func writeManifestFile(dir string, manifest component.Manifest) {
 	GinkgoHelper()
 
-	data, err := yaml.Marshal(m)
+	data, err := yaml.Marshal(manifest)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(os.MkdirAll(dir, 0o755)).To(Succeed())
 	Expect(os.WriteFile(filepath.Join(dir, component.ManifestName), data, 0o600)).To(Succeed())
@@ -247,7 +247,7 @@ func fakeManifest(name string) component.Manifest {
 func (c *cli) report() fakeReport {
 	GinkgoHelper()
 
-	var r fakeReport
-	Expect(json.Unmarshal([]byte(c.out()), &r)).To(Succeed(), "stdout was not the fake component's report: %s", c.out())
-	return r
+	var printed fakeReport
+	Expect(json.Unmarshal([]byte(c.out()), &printed)).To(Succeed(), "stdout was not the fake component's report: %s", c.out())
+	return printed
 }

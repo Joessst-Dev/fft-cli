@@ -51,30 +51,30 @@ type legendSection struct {
 // legendLines draws sections width columns wide, 0 for a width nobody knows.
 // The key column is as wide as the widest key of any tabular section, so that
 // the descriptions line up down the whole legend.
-func legendLines(st styles, width int, sections []legendSection) []string {
+func legendLines(theme styles, width int, sections []legendSection) []string {
 	keyWidth := 0
 	for _, sec := range sections {
 		if sec.compact {
 			continue
 		}
-		for _, e := range sec.entries {
-			keyWidth = max(keyWidth, ansi.StringWidth(e.label()))
+		for _, entry := range sec.entries {
+			keyWidth = max(keyWidth, ansi.StringWidth(entry.label()))
 		}
 	}
 
 	var lines []string
 	for _, sec := range sections {
 		if sec.title != "" {
-			lines = append(lines, " "+st.title.Render(sec.title))
+			lines = append(lines, " "+theme.title.Render(sec.title))
 		}
 		if sec.note != "" {
-			lines = append(lines, "  "+st.dim.Render(output.SanitizeCell(sec.note)))
+			lines = append(lines, "  "+theme.dim.Render(output.SanitizeCell(sec.note)))
 		}
 		switch {
 		case sec.compact:
-			lines = append(lines, compactLines(st, width, sec.entries)...)
+			lines = append(lines, compactLines(theme, width, sec.entries)...)
 		default:
-			lines = append(lines, tableLines(st, width, keyWidth, sec)...)
+			lines = append(lines, tableLines(theme, width, keyWidth, sec)...)
 		}
 	}
 	for i, line := range lines {
@@ -88,10 +88,10 @@ const legendIndent = "  "
 // legendGap is the space between a key and what it does, and between two columns.
 const legendGap = "  "
 
-func compactLines(st styles, width int, entries []legendEntry) []string {
+func compactLines(theme styles, width int, entries []legendEntry) []string {
 	items := make([]string, 0, len(entries))
-	for _, e := range entries {
-		items = append(items, st.hint.key.Render(e.label())+" "+e.desc)
+	for _, entry := range entries {
+		items = append(items, theme.hint.key.Render(entry.label())+" "+entry.desc)
 	}
 	packed := pack(items, " · ", max(width-len(legendIndent), 0))
 	for i, line := range packed {
@@ -100,15 +100,15 @@ func compactLines(st styles, width int, entries []legendEntry) []string {
 	return packed
 }
 
-func tableLines(st styles, width, keyWidth int, sec legendSection) []string {
+func tableLines(theme styles, width, keyWidth int, sec legendSection) []string {
 	cells := make([]string, 0, len(sec.entries))
 	descWidth := 0
-	for _, e := range sec.entries {
-		descWidth = max(descWidth, ansi.StringWidth(e.desc))
+	for _, entry := range sec.entries {
+		descWidth = max(descWidth, ansi.StringWidth(entry.desc))
 	}
-	for _, e := range sec.entries {
-		label := e.label()
-		cell := st.hint.key.Render(label) + strings.Repeat(" ", keyWidth-ansi.StringWidth(label)) + legendGap + e.desc
+	for _, entry := range sec.entries {
+		label := entry.label()
+		cell := theme.hint.key.Render(label) + strings.Repeat(" ", keyWidth-ansi.StringWidth(label)) + legendGap + entry.desc
 		cells = append(cells, cell)
 	}
 
@@ -116,8 +116,8 @@ func tableLines(st styles, width, keyWidth int, sec legendSection) []string {
 	twoFit := width <= 0 || len(legendIndent)+2*cellWidth+len(legendGap) <= width
 	if !sec.columns || !twoFit {
 		lines := make([]string, len(cells))
-		for i, c := range cells {
-			lines[i] = legendIndent + c
+		for i, cell := range cells {
+			lines[i] = legendIndent + cell
 		}
 		return lines
 	}
@@ -175,11 +175,11 @@ func (m *app) legendScrolls() bool {
 
 // legendBindings is what the hint offers while the legend is open.
 func (m *app) legendBindings(scrolls bool) helpKeys {
-	h := helpKeys{global: []key.Binding{m.keys.quit, m.legendKeys.close}}
+	help := helpKeys{global: []key.Binding{m.keys.quit, m.legendKeys.close}}
 	if scrolls {
-		h.local = []key.Binding{m.legendKeys.up}
+		help.local = []key.Binding{m.legendKeys.up}
 	}
-	return h
+	return help
 }
 
 // legendView draws the legend within height rows, scrolled as far as the user

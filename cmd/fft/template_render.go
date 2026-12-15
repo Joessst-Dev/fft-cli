@@ -101,12 +101,12 @@ func newTemplateRenderCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.Var(sets.value(false), "set",
+	flags := cmd.Flags()
+	flags.Var(sets.value(false), "set",
 		"Set a parameter or a path: --set email=a@b.de (repeatable)")
-	f.Var(sets.value(true), "set-string",
+	flags.Var(sets.value(true), "set-string",
 		"Set a value as a string, whatever it looks like: --set-string id=12345 (repeatable)")
-	f.StringVar(&ifDigest, "if-digest", "",
+	flags.StringVar(&ifDigest, "if-digest", "",
 		"Render only if the template's digest, as 'fft template show' prints it, is still this one")
 
 	return cmd
@@ -166,21 +166,21 @@ func (v *setFlagValue) Set(arg string) error {
 // order they were typed.
 func (s *setFlags) parse() ([]template.Set, error) {
 	out := make([]template.Set, 0, len(s.raw))
-	for _, r := range s.raw {
+	for _, raw := range s.raw {
 		flag := "set"
-		if r.asString {
+		if raw.asString {
 			flag = "set-string"
 		}
-		name, value, err := pair(flag, r.arg)
+		name, value, err := pair(flag, raw.arg)
 		if err != nil {
 			return nil, err
 		}
 
-		var v any = value
-		if !r.asString {
-			v = template.ParseValue(value)
+		var setValue any = value
+		if !raw.asString {
+			setValue = template.ParseValue(value)
 		}
-		out = append(out, template.Set{Key: name, Value: v})
+		out = append(out, template.Set{Key: name, Value: setValue})
 	}
 	return out, nil
 }
@@ -236,8 +236,8 @@ func templateName(deps *Deps, store *template.Store, args []string) (string, err
 				output.SanitizeCell(saved.Description), output.SanitizeCell(saved.OperationID))))
 	}
 
-	answer, err := deps.Prompt.Validated("Which one", func(s string) error {
-		return validChoice(s, len(listing.Found))
+	answer, err := deps.Prompt.Validated("Which one", func(choice string) error {
+		return validChoice(choice, len(listing.Found))
 	})
 	if err != nil {
 		return "", err
@@ -250,13 +250,13 @@ func templateName(deps *Deps, store *template.Store, args []string) (string, err
 	return listing.Found[index-1].Name, nil
 }
 
-func validChoice(s string, n int) error {
+func validChoice(answer string, count int) error {
 	var i int
-	if _, err := fmt.Sscanf(strings.TrimSpace(s), "%d", &i); err != nil {
-		return fmt.Errorf("type the number of a template, 1 to %d", n)
+	if _, err := fmt.Sscanf(strings.TrimSpace(answer), "%d", &i); err != nil {
+		return fmt.Errorf("type the number of a template, 1 to %d", count)
 	}
-	if i < 1 || i > n {
-		return fmt.Errorf("there is no template %d: pick one from 1 to %d", i, n)
+	if i < 1 || i > count {
+		return fmt.Errorf("there is no template %d: pick one from 1 to %d", i, count)
 	}
 	return nil
 }

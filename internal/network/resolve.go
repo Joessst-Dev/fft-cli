@@ -27,56 +27,62 @@ type Network struct {
 	valueSets    map[int]map[string]bool
 }
 
-// New indexes s.
-func New(s *Snapshot) *Network {
-	n := &Network{
-		snap:         s,
-		refs:         make(map[string]int, 2*len(s.Facilities)),
+// New indexes snapshot.
+func New(snapshot *Snapshot) *Network {
+	network := &Network{
+		snap:         snapshot,
+		refs:         make(map[string]int, 2*len(snapshot.Facilities)),
 		byType:       map[string]Bitset{},
-		groups:       make(map[string]Bitset, len(s.Groups)),
+		groups:       make(map[string]Bitset, len(snapshot.Groups)),
 		facilitySets: map[int]Bitset{},
 		groupSets:    map[int]Bitset{},
 		valueSets:    map[int]map[string]bool{},
 	}
-	for i, f := range s.Facilities {
+	for i, facility := range snapshot.Facilities {
 		// A context value, a target and an exclusion may name a facility by its
 		// platform id or by its tenant id's URN; both lead here.
-		n.refs[f.ID] = i
-		if f.TenantFacilityID != "" {
-			n.refs[client.FacilityRef(f.TenantFacilityID)] = i
+		network.refs[facility.ID] = i
+		if facility.TenantFacilityID != "" {
+			network.refs[client.FacilityRef(facility.TenantFacilityID)] = i
 		}
-		if n.online == nil {
-			n.online = n.empty()
+		if network.online == nil {
+			network.online = network.empty()
 		}
-		if f.Online() {
-			n.online.Set(i)
+		if facility.Online() {
+			network.online.Set(i)
 		}
-		set, ok := n.byType[f.Type]
+		set, ok := network.byType[facility.Type]
 		if !ok {
-			set = n.empty()
-			n.byType[f.Type] = set
+			set = network.empty()
+			network.byType[facility.Type] = set
 		}
 		set.Set(i)
 	}
-	n.unread = n.empty()
-	for i, f := range s.Facilities {
-		if !s.ConnectionsRead(f) {
-			n.unread.Set(i)
+	network.unread = network.empty()
+	for i, facility := range snapshot.Facilities {
+		if !snapshot.ConnectionsRead(facility) {
+			network.unread.Set(i)
 		}
 	}
-	for _, g := range s.Groups {
-		set := n.empty()
-		for _, ref := range g.Members {
-			if i, ok := n.refs[ref]; ok {
-				set.Set(i)
-			}
-		}
-		n.groups[g.ID] = set
-		if g.TenantID != "" {
-			n.groups[g.TenantID] = set
+	for _, group := range snapshot.Groups {
+		set := network.memberSet(group.Members)
+		network.groups[group.ID] = set
+		if group.TenantID != "" {
+			network.groups[group.TenantID] = set
 		}
 	}
-	return n
+	return network
+}
+
+// memberSet is the facilities of a group's members that the snapshot holds.
+func (n *Network) memberSet(members []string) Bitset {
+	set := n.empty()
+	for _, ref := range members {
+		if i, ok := n.refs[ref]; ok {
+			set.Set(i)
+		}
+	}
+	return set
 }
 
 // Snapshot is the snapshot n indexes.
@@ -101,7 +107,7 @@ func (n *Network) HasGroup(id string) bool {
 }
 
 // Values is the value list a context entry points at.
-func (n *Network) Values(c ContextEntry) []string { return n.snap.ValueSets[c.Values] }
+func (n *Network) Values(entry ContextEntry) []string { return n.snap.ValueSets[entry.Values] }
 
 func (n *Network) empty() Bitset { return NewBitset(len(n.snap.Facilities)) }
 
@@ -137,11 +143,11 @@ type Recipient struct {
 
 // NewProfile is the profile of an order carrying tags.
 func NewProfile(tags []TagValue) Profile {
-	p := Profile{Tags: slices.Clone(tags), values: make(map[string]bool, len(tags))}
+	profile := Profile{Tags: slices.Clone(tags), values: make(map[string]bool, len(tags))}
 	for _, t := range tags {
-		p.values[t.Value] = true
+		profile.values[t.Value] = true
 	}
-	return p
+	return profile
 }
 
 // With is p for an order whose items are in categories and whose recipient is
@@ -151,8 +157,8 @@ func (p Profile) With(categories []string, recipient *Recipient) Profile {
 	p.Categories = slices.Compact(slices.Sorted(slices.Values(categories)))
 	p.Recipient = nil
 	if recipient != nil && recipient.Country != "" {
-		r := *recipient
-		p.Recipient = &r
+		copied := *recipient
+		p.Recipient = &copied
 	}
 	return p
 }
@@ -194,18 +200,18 @@ func (p Profile) TagKey() string { return NewProfile(p.Tags).String() }
 // them with the values on the order. Which tag a value belongs to is a tenant's
 // naming convention, not a rule, so the comparison is on the value alone.
 func (p Profile) matches(values []string) (string, bool) {
-	for _, v := range values {
-		if p.values[v] {
-			return v, true
+	for _, value := range values {
+		if p.values[value] {
+			return value, true
 		}
 	}
 	return "", false
 }
 
-// decides reports whether p says enough to evaluate a context entry of type t,
+// decides reports whether p says enough to evaluate a context entry of type contextType,
 // instead of leaving it conditional.
-func (p Profile) decides(t string) bool {
-	switch t {
+func (p Profile) decides(contextType string) bool {
+	switch contextType {
 	case ContextTag:
 		return true
 	case ContextCategory:
@@ -236,34 +242,44 @@ const (
 // A single-valued property (a tag, the recipient's country) is all or none. A
 // CATEGORY entry is judged against every declared category: deciding it on one
 // would let a lane count as covered while the items in the others have no source.
-func (p Profile) matchesEntry(t string, values []string) ([]string, overlap) {
-	switch t {
+func (p Profile) matchesEntry(contextType string, values []string) ([]string, overlap) {
+	switch contextType {
 	case ContextCategory:
-		var listed []string
-		for _, c := range p.Categories {
-			if slices.Contains(values, c) {
-				listed = append(listed, c)
-			}
-		}
-		switch len(listed) {
-		case 0:
-			return nil, overlapNone
-		case len(p.Categories):
-			return listed, overlapAll
-		}
-		return listed, overlapSome
+		return categoryOverlap(p.Categories, values)
 	case ContextTargetCountry:
-		// Case-insensitive: the profile's country is validated upper case, but
-		// a connection can be configured with either.
-		for _, v := range values {
-			if strings.EqualFold(v, p.Recipient.Country) {
-				return []string{v}, overlapAll
-			}
-		}
-		return nil, overlapNone
+		return countryOverlap(p.Recipient.Country, values)
 	}
-	if v, ok := p.matches(values); ok {
-		return []string{v}, overlapAll
+	if matched, ok := p.matches(values); ok {
+		return []string{matched}, overlapAll
+	}
+	return nil, overlapNone
+}
+
+// categoryOverlap is [Profile.matchesEntry] for a CATEGORY entry.
+func categoryOverlap(categories, values []string) ([]string, overlap) {
+	var listed []string
+	for _, category := range categories {
+		if slices.Contains(values, category) {
+			listed = append(listed, category)
+		}
+	}
+	switch len(listed) {
+	case 0:
+		return nil, overlapNone
+	case len(categories):
+		return listed, overlapAll
+	}
+	return listed, overlapSome
+}
+
+// countryOverlap is [Profile.matchesEntry] for a recipient's country.
+func countryOverlap(country string, values []string) ([]string, overlap) {
+	// Case-insensitive: the profile's country is validated upper case, but
+	// a connection can be configured with either.
+	for _, value := range values {
+		if strings.EqualFold(value, country) {
+			return []string{value}, overlapAll
+		}
 	}
 	return nil, overlapNone
 }
@@ -305,71 +321,84 @@ type Reach struct {
 	Entry int
 }
 
-// Reach resolves e for p: which facilities it leads to, if it applies at all.
+// Reach resolves edge for profile: which facilities it leads to, if it applies at all.
 //
 // The rules are the router's, as connections-semantics.md records them: entries
 // combine with AND and the values of one entry with OR; FACILITY and
 // FACILITY_GROUP match the receiving facility; NOT means none of the values may
 // match; a tag the order lacks passes NOT and fails a positive entry.
-func (n *Network) Reach(e *Edge, p Profile) Reach {
-	verdict, entry := n.Applies(e, p)
+func (n *Network) Reach(edge *Edge, profile Profile) Reach {
+	verdict, entry := n.Applies(edge, profile)
 	if verdict == Excluded {
 		return Reach{Verdict: Excluded, Entry: entry}
 	}
-	return Reach{Targets: n.StaticTargets(e), Verdict: verdict, Entry: entry}
+	return Reach{Targets: n.StaticTargets(edge), Verdict: verdict, Entry: entry}
 }
 
-// Applies is the half of [Network.Reach] that depends on the order: whether e
-// applies to p at all, and if not, or only conditionally, because of which
+// Applies is the half of [Network.Reach] that depends on the order: whether edge
+// applies to profile at all, and if not, or only conditionally, because of which
 // context entry (-1 for none).
-func (n *Network) Applies(e *Edge, p Profile) (Verdict, int) {
-	r := Reach{Verdict: Applies, Entry: -1}
-	for i, c := range e.Context {
-		switch {
-		case !knownOperator(c.Operator):
-			r.conditional(i)
-		case p.decides(c.Type):
-			_, o := p.matchesEntry(c.Type, n.Values(c))
-			switch {
-			case o == overlapSome:
-				r.conditional(i)
-			case (o == overlapAll) == (c.Operator == OperatorNot):
-				return Excluded, i
-			}
-		case c.Type == ContextFacility, c.Type == ContextFacilityGroup:
-		default:
-			// CATEGORY and the recipient's address when the profile does not
-			// declare them, and any type the API grows later: true for some
-			// orders of this profile, false for others.
-			r.conditional(i)
+func (n *Network) Applies(edge *Edge, profile Profile) (Verdict, int) {
+	result := Reach{Verdict: Applies, Entry: -1}
+	for i := range edge.Context {
+		switch n.entryVerdict(&edge.Context[i], &profile) {
+		case Conditional:
+			result.conditional(i)
+		case Excluded:
+			return Excluded, i
 		}
 	}
-	return r.Verdict, r.Entry
+	return result.Verdict, result.Entry
+}
+
+// entryVerdict is what one context entry does to whether a connection applies
+// to profile; Applies when it changes nothing.
+func (n *Network) entryVerdict(entry *ContextEntry, profile *Profile) Verdict {
+	switch {
+	case !knownOperator(entry.Operator):
+		return Conditional
+	case profile.decides(entry.Type):
+		_, found := profile.matchesEntry(entry.Type, n.Values(*entry))
+		switch {
+		case found == overlapSome:
+			return Conditional
+		case (found == overlapAll) == (entry.Operator == OperatorNot):
+			return Excluded
+		}
+		return Applies
+	case entry.Type == ContextFacility, entry.Type == ContextFacilityGroup:
+		return Applies
+	default:
+		// CATEGORY and the recipient's address when the profile does not
+		// declare them, and any type the API grows later: true for some
+		// orders of this profile, false for others.
+		return Conditional
+	}
 }
 
 // StaticTargets is the half of [Network.Reach] that does not depend on the
-// order: the facilities e leads to whenever it applies. It is nil for a
+// order: the facilities edge leads to whenever it applies. It is nil for a
 // CUSTOMER target. A check resolves it once per connection and reuses it for
 // every order profile.
-func (n *Network) StaticTargets(e *Edge) Bitset {
-	if e.Target.Type == TypeCustomer {
+func (n *Network) StaticTargets(edge *Edge) Bitset {
+	if edge.Target.Type == TypeCustomer {
 		return nil
 	}
-	targets := n.targets(e)
-	for _, c := range e.Context {
-		if !knownOperator(c.Operator) {
+	targets := n.targets(edge)
+	for _, entry := range edge.Context {
+		if !knownOperator(entry.Operator) {
 			continue
 		}
 		var set Bitset
-		switch c.Type {
+		switch entry.Type {
 		case ContextFacility:
-			set = n.facilitySet(c.Values)
+			set = n.facilitySet(entry.Values)
 		case ContextFacilityGroup:
-			set = n.groupSet(c.Values)
+			set = n.groupSet(entry.Values)
 		default:
 			continue
 		}
-		if c.Operator == OperatorNot {
+		if entry.Operator == OperatorNot {
 			targets.AndNot(set)
 		} else {
 			targets.And(set)
@@ -384,42 +413,42 @@ func (r *Reach) conditional(entry int) {
 	}
 }
 
-func knownOperator(op string) bool { return op == "" || op == OperatorNot }
+func knownOperator(operator string) bool { return operator == "" || operator == OperatorNot }
 
-// targets is the set e's target names before its context narrows it: one
+// targets is the set edge's target names before its context narrows it: one
 // facility, or every facility of the target type, less the exclusions. The
 // source is never its own target.
-func (n *Network) targets(e *Edge) Bitset {
+func (n *Network) targets(edge *Edge) Bitset {
 	var set Bitset
-	if e.Target.FacilityRef != "" {
+	if edge.Target.FacilityRef != "" {
 		set = n.empty()
-		if i, ok := n.refs[e.Target.FacilityRef]; ok {
+		if i, ok := n.refs[edge.Target.FacilityRef]; ok {
 			set.Set(i)
 		}
-	} else if all, ok := n.byType[e.Target.Type]; ok {
+	} else if all, ok := n.byType[edge.Target.Type]; ok {
 		set = all.Clone()
 	} else {
 		set = n.empty()
 	}
 
-	if i, ok := n.refs[e.Source]; ok {
+	if i, ok := n.refs[edge.Source]; ok {
 		set.AndNot(single(n.Len(), i))
 	}
-	for _, ref := range e.Target.ExcludedFacilities {
+	for _, ref := range edge.Target.ExcludedFacilities {
 		if i, ok := n.refs[ref]; ok {
 			set.AndNot(single(n.Len(), i))
 		}
 	}
-	for _, g := range e.Target.ExcludedGroups {
-		set.AndNot(n.groups[g])
+	for _, group := range edge.Target.ExcludedGroups {
+		set.AndNot(n.groups[group])
 	}
 	return set
 }
 
 func single(size, i int) Bitset {
-	b := NewBitset(size)
-	b.Set(i)
-	return b
+	set := NewBitset(size)
+	set.Set(i)
+	return set
 }
 
 // facilitySet is the facilities a FACILITY value list names. A value that names
@@ -443,17 +472,22 @@ func (n *Network) facilitySet(values int) Bitset {
 // from two goroutines, so a view that works on several at once fills them first;
 // afterwards they are only read.
 func (n *Network) warmSets() {
-	for k := range n.snap.Edges {
-		for _, c := range n.snap.Edges[k].Context {
-			// Explain reads facilitySet for a group entry too, before it picks groupSet.
-			switch c.Type {
-			case ContextFacility:
-				n.facilitySet(c.Values)
-			case ContextFacilityGroup:
-				n.facilitySet(c.Values)
-				n.groupSet(c.Values)
-			}
+	for edgeIndex := range n.snap.Edges {
+		for _, entry := range n.snap.Edges[edgeIndex].Context {
+			n.warmEntry(entry.Type, entry.Values)
 		}
+	}
+}
+
+// warmEntry fills the caches for the value list of one context entry.
+func (n *Network) warmEntry(contextType string, values int) {
+	// Explain reads facilitySet for a group entry too, before it picks groupSet.
+	switch contextType {
+	case ContextFacility:
+		n.facilitySet(values)
+	case ContextFacilityGroup:
+		n.facilitySet(values)
+		n.groupSet(values)
 	}
 }
 
@@ -463,8 +497,8 @@ func (n *Network) groupSet(values int) Bitset {
 		return set
 	}
 	set := n.empty()
-	for _, g := range n.snap.ValueSets[values] {
-		set.Or(n.groups[g])
+	for _, group := range n.snap.ValueSets[values] {
+		set.Or(n.groups[group])
 	}
 	n.groupSets[values] = set
 	return set
@@ -481,40 +515,36 @@ type Reason struct {
 	Why   string
 }
 
-// Explain says why e does or does not lead to the facility at index i for p.
+// Explain says why edge does or does not lead to the facility at index i for profile.
 // It names the first thing that rules the facility out, in the order the router
 // would meet it: the target, its exclusions, then each context entry.
-func (n *Network) Explain(e *Edge, i int, p Profile) Reason {
-	f := n.Facility(i)
-	out := func(entry int, format string, args ...any) Reason {
-		return Reason{Entry: entry, Why: fmt.Sprintf(format, args...)}
-	}
-
-	if j, ok := n.refs[e.Source]; ok && j == i {
-		return out(-1, "it is the connection's own source")
+func (n *Network) Explain(edge *Edge, i int, profile Profile) Reason {
+	facility := n.Facility(i)
+	if j, ok := n.refs[edge.Source]; ok && j == i {
+		return explained(-1, "it is the connection's own source")
 	}
 	switch {
-	case e.Target.Type == TypeCustomer:
-		return out(-1, "the connection leads to the customer, not to a facility")
-	case e.Target.FacilityRef != "":
-		if j, ok := n.refs[e.Target.FacilityRef]; !ok || j != i {
-			return out(-1, "the connection targets %s only", e.Target.FacilityRef)
+	case edge.Target.Type == TypeCustomer:
+		return explained(-1, "the connection leads to the customer, not to a facility")
+	case edge.Target.FacilityRef != "":
+		if j, ok := n.refs[edge.Target.FacilityRef]; !ok || j != i {
+			return explained(-1, "the connection targets %s only", edge.Target.FacilityRef)
 		}
-	case e.Target.Type != f.Type:
-		return out(-1, "the connection targets %s facilities, and this is a %s", e.Target.Type, f.Type)
+	case edge.Target.Type != facility.Type:
+		return explained(-1, "the connection targets %s facilities, and this is a %s", edge.Target.Type, facility.Type)
 	}
-	for _, ref := range e.Target.ExcludedFacilities {
+	for _, ref := range edge.Target.ExcludedFacilities {
 		if j, ok := n.refs[ref]; ok && j == i {
-			return out(-1, "the target's excludedFacilityRefs lists it")
+			return explained(-1, "the target's excludedFacilityRefs lists it")
 		}
 	}
-	for _, g := range e.Target.ExcludedGroups {
-		if n.groups[g].Has(i) {
-			return out(-1, "the target's excludedFacilityGroupRefs lists group %s, which contains it", g)
+	for _, group := range edge.Target.ExcludedGroups {
+		if n.groups[group].Has(i) {
+			return explained(-1, "the target's excludedFacilityGroupRefs lists group %s, which contains it", group)
 		}
 	}
 
-	return n.explainContext(e.Context, i, p)
+	return n.explainContext(edge.Context, i, profile)
 }
 
 // explainContext is Explain's verdict on a connection's context, once its
@@ -522,46 +552,15 @@ func (n *Network) Explain(e *Edge, i int, p Profile) Reason {
 // nothing of the connection but its context, and nothing of i but the facility
 // lists a FACILITY or FACILITY_GROUP entry holds, so a report works it out once
 // for every connection that shares a context.
-func (n *Network) explainContext(context []ContextEntry, i int, p Profile) Reason {
-	out := func(entry int, format string, args ...any) Reason {
-		return Reason{Entry: entry, Why: fmt.Sprintf(format, args...)}
-	}
+func (n *Network) explainContext(context []ContextEntry, i int, profile Profile) Reason {
 	conditional := Reason{Entry: -1}
-	for k, c := range context {
-		values := n.Values(c)
-		not := c.Operator == OperatorNot
-		switch {
-		case !knownOperator(c.Operator):
-			if conditional.Entry < 0 {
-				conditional = out(k, "context[%d] has the operator %s, which fft cannot evaluate", k, c.Operator)
-			}
-		case p.decides(c.Type):
-			listed, o := p.matchesEntry(c.Type, values)
-			switch {
-			case o == overlapSome:
-				if conditional.Entry < 0 {
-					conditional = out(k, "context[%d] %s%s: %s", k, c.Type, notSuffix(not), p.partial(listed))
-				}
-			case not && o == overlapAll:
-				return out(k, "context[%d] %s NOT: %s", k, c.Type, p.holds(c.Type, listed))
-			case !not && o == overlapNone:
-				return out(k, "context[%d] %s: %s", k, c.Type, p.lacks(c.Type, values))
-			}
-		case c.Type == ContextFacility || c.Type == ContextFacilityGroup:
-			set := n.facilitySet(c.Values)
-			if c.Type == ContextFacilityGroup {
-				set = n.groupSet(c.Values)
-			}
-			switch in := set.Has(i); {
-			case not && in:
-				return out(k, "context[%d] %s NOT lists it", k, c.Type)
-			case !not && !in:
-				return out(k, "context[%d] %s does not list it", k, c.Type)
-			}
-		default:
-			if conditional.Entry < 0 {
-				conditional = out(k, "context[%d] %s depends on the order line or the recipient, not on tags", k, c.Type)
-			}
+	for entryIndex := range context {
+		reason, final := n.entryReason(&context[entryIndex], entryIndex, i, &profile, conditional.Entry < 0)
+		if final {
+			return reason
+		}
+		if reason.Entry >= 0 {
+			conditional = reason
 		}
 	}
 
@@ -572,6 +571,51 @@ func (n *Network) explainContext(context []ContextEntry, i int, p Profile) Reaso
 	return Reason{Applies: true, Entry: -1, Why: "every context entry passes"}
 }
 
+// entryReason is explainContext's word on the entry at entryIndex: a reason
+// that settles the connection (final), one that makes it conditional, or none
+// (Entry -1). A conditional reason is worked out only when wantConditional is
+// set, since only the first one is reported.
+func (n *Network) entryReason(entry *ContextEntry, entryIndex, i int, profile *Profile, wantConditional bool) (Reason, bool) {
+	values := n.Values(*entry)
+	not := entry.Operator == OperatorNot
+	switch {
+	case !knownOperator(entry.Operator):
+		if wantConditional {
+			return explained(entryIndex, "context[%d] has the operator %s, which fft cannot evaluate", entryIndex, entry.Operator), false
+		}
+	case profile.decides(entry.Type):
+		listed, found := profile.matchesEntry(entry.Type, values)
+		switch {
+		case found == overlapSome && wantConditional:
+			return explained(entryIndex, "context[%d] %s%s: %s", entryIndex, entry.Type, notSuffix(not), profile.partial(listed)), false
+		case not && found == overlapAll:
+			return explained(entryIndex, "context[%d] %s NOT: %s", entryIndex, entry.Type, profile.holds(entry.Type, listed)), true
+		case !not && found == overlapNone:
+			return explained(entryIndex, "context[%d] %s: %s", entryIndex, entry.Type, profile.lacks(entry.Type, values)), true
+		}
+	case entry.Type == ContextFacility || entry.Type == ContextFacilityGroup:
+		set := n.facilitySet(entry.Values)
+		if entry.Type == ContextFacilityGroup {
+			set = n.groupSet(entry.Values)
+		}
+		switch in := set.Has(i); {
+		case not && in:
+			return explained(entryIndex, "context[%d] %s NOT lists it", entryIndex, entry.Type), true
+		case !not && !in:
+			return explained(entryIndex, "context[%d] %s does not list it", entryIndex, entry.Type), true
+		}
+	default:
+		if wantConditional {
+			return explained(entryIndex, "context[%d] %s depends on the order line or the recipient, not on tags", entryIndex, entry.Type), false
+		}
+	}
+	return Reason{Entry: -1}, false
+}
+
+func explained(entry int, format string, args ...any) Reason {
+	return Reason{Entry: entry, Why: fmt.Sprintf(format, args...)}
+}
+
 func notSuffix(not bool) string {
 	if not {
 		return " NOT"
@@ -580,18 +624,18 @@ func notSuffix(not bool) string {
 }
 
 // holds says what the profile has that a NOT entry names.
-func (p Profile) holds(t string, listed []string) string {
-	v := strings.Join(listed, ", ")
-	switch t {
+func (p Profile) holds(contextType string, listed []string) string {
+	joined := strings.Join(listed, ", ")
+	switch contextType {
 	case ContextCategory:
 		if len(listed) > 1 {
-			return "the order lines are in categories " + v
+			return "the order lines are in categories " + joined
 		}
-		return "the order line is in category " + v
+		return "the order line is in category " + joined
 	case ContextTargetCountry:
-		return "the recipient is in " + v
+		return "the recipient is in " + joined
 	}
-	return "the order carries " + v
+	return "the order carries " + joined
 }
 
 // partial says why an entry that lists only some of the profile's categories
@@ -605,8 +649,8 @@ func (p Profile) partial(listed []string) string {
 }
 
 // lacks says why a positive entry lists nothing the profile has.
-func (p Profile) lacks(t string, values []string) string {
-	switch t {
+func (p Profile) lacks(contextType string, values []string) string {
+	switch contextType {
 	case ContextCategory:
 		return "the order line is in none of " + list(values)
 	case ContextTargetCountry:

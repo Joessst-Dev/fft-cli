@@ -13,12 +13,18 @@ import (
 
 var _ = Describe("Key", func() {
 	It("namespaces a secret by project and kind", func() {
-		Expect(secrets.Key("staging", secrets.KindRefreshToken)).To(Equal("fft:staging:refreshToken"))
+		// when
+		key := secrets.Key("staging", secrets.KindRefreshToken)
+
+		// then
+		Expect(key).To(Equal("fft:staging:refreshToken"))
 	})
 
 	It("round-trips through ParseKey", func() {
+		// when
 		project, kind, ok := secrets.ParseKey(secrets.Key("staging", secrets.KindIDToken))
 
+		// then
 		Expect(ok).To(BeTrue())
 		Expect(project).To(Equal("staging"))
 		Expect(kind).To(Equal(secrets.KindIDToken))
@@ -26,8 +32,10 @@ var _ = Describe("Key", func() {
 
 	DescribeTable("rejecting a key it did not produce",
 		func(key string) {
+			// when
 			_, _, ok := secrets.ParseKey(key)
 
+			// then
 			Expect(ok).To(BeFalse())
 		},
 		Entry("without the fft prefix", "staging:password"),
@@ -40,7 +48,11 @@ var _ = Describe("Key", func() {
 var _ = Describe("ValidateProjectName", func() {
 	DescribeTable("accepts an ordinary name",
 		func(name string) {
-			Expect(secrets.ValidateProjectName(name)).To(Succeed())
+			// when
+			err := secrets.ValidateProjectName(name)
+
+			// then
+			Expect(err).To(Succeed())
 		},
 		Entry("simple", "staging"),
 		Entry("with a dash and dot", "acme-prod.eu"),
@@ -50,7 +62,11 @@ var _ = Describe("ValidateProjectName", func() {
 
 	DescribeTable("rejects a name that would break the storage key",
 		func(name string) {
-			Expect(secrets.ValidateProjectName(name)).To(HaveOccurred())
+			// when
+			err := secrets.ValidateProjectName(name)
+
+			// then
+			Expect(err).To(HaveOccurred())
 		},
 		// A colon is Key's separator, so it would break the Key/ParseKey round-trip.
 		Entry("with a colon", "a:b"),
@@ -77,53 +93,84 @@ func storeContract(name string, newStore func() secrets.Store) {
 		})
 
 		It("returns what it was given", func() {
+			// given
 			Expect(store.Set("fft:staging:password", "s3cret")).To(Succeed())
 
-			Expect(store.Get("fft:staging:password")).To(Equal("s3cret"))
+			// when
+			secret, err := store.Get("fft:staging:password")
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(secret).To(Equal("s3cret"))
 		})
 
 		It("reports a key it holds nothing for as ErrNotFound", func() {
+			// when
 			_, err := store.Get("fft:staging:password")
 
+			// then
 			Expect(err).To(MatchError(secrets.ErrNotFound))
 		})
 
 		It("replaces a secret rather than appending to it", func() {
+			// given
 			Expect(store.Set("fft:staging:password", "old")).To(Succeed())
-			Expect(store.Set("fft:staging:password", "new")).To(Succeed())
 
+			// when
+			setErr := store.Set("fft:staging:password", "new")
+
+			// then
+			Expect(setErr).To(Succeed())
 			Expect(store.Get("fft:staging:password")).To(Equal("new"))
 		})
 
 		It("forgets a deleted secret", func() {
+			// given
 			Expect(store.Set("fft:staging:password", "s3cret")).To(Succeed())
-			Expect(store.Delete("fft:staging:password")).To(Succeed())
 
+			// when
+			deleteErr := store.Delete("fft:staging:password")
+
+			// then
+			Expect(deleteErr).To(Succeed())
 			_, err := store.Get("fft:staging:password")
 			Expect(err).To(MatchError(secrets.ErrNotFound))
 		})
 
 		It("treats deleting a secret it never had as a no-op, not a failure", func() {
-			Expect(store.Delete("fft:staging:password")).To(Succeed())
+			// when
+			deleteErr := store.Delete("fft:staging:password")
+
+			// then
+			Expect(deleteErr).To(Succeed())
 		})
 
 		It("says whether a key holds a secret, and counts an empty one as none", func() {
+			// given
 			Expect(secrets.Exists(store, "fft:staging:password")).To(BeFalse())
-
 			Expect(store.Set("fft:staging:password", "s3cret")).To(Succeed())
 			Expect(store.Set("fft:staging:idToken", "")).To(Succeed())
 
+			// when / then
 			Expect(secrets.Exists(store, "fft:staging:password")).To(BeTrue())
 			Expect(secrets.Exists(store, "fft:staging:idToken")).To(BeFalse())
 			Expect(secrets.Exists(store, "fft:prod:password")).To(BeFalse())
 		})
 
 		It("keeps one project's secrets separate from another's", func() {
+			// given
 			Expect(store.Set("fft:staging:password", "staging-secret")).To(Succeed())
 			Expect(store.Set("fft:prod:password", "prod-secret")).To(Succeed())
 
-			Expect(store.Get("fft:staging:password")).To(Equal("staging-secret"))
-			Expect(store.Get("fft:prod:password")).To(Equal("prod-secret"))
+			// when
+			stagingSecret, stagingErr := store.Get("fft:staging:password")
+			prodSecret, prodErr := store.Get("fft:prod:password")
+
+			// then
+			Expect(stagingErr).NotTo(HaveOccurred())
+			Expect(stagingSecret).To(Equal("staging-secret"))
+			Expect(prodErr).NotTo(HaveOccurred())
+			Expect(prodSecret).To(Equal("prod-secret"))
 		})
 	})
 }
@@ -147,14 +194,26 @@ var _ = Describe("the store implementations", func() {
 
 var _ = Describe("Exists", func() {
 	It("asks a store that can answer without the secret, and never reads it", func() {
+		// given
 		store := &checkingStore{Store: secrets.NewMem(), exists: true}
-		Expect(secrets.Exists(store, "fft:staging:password")).To(BeTrue())
+
+		// when
+		exists, err := secrets.Exists(store, "fft:staging:password")
+
+		// then
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exists).To(BeTrue())
 		Expect(store.reads).To(BeZero())
 	})
 
 	It("passes on a store's failure to answer", func() {
+		// given
 		store := &checkingStore{Store: secrets.NewMem(), err: secrets.ErrKeyringUnavailable}
+
+		// when
 		_, err := secrets.Exists(store, "fft:staging:password")
+
+		// then
 		Expect(err).To(MatchError(secrets.ErrKeyringUnavailable))
 	})
 })
@@ -182,20 +241,33 @@ var _ = Describe("the file store", func() {
 	})
 
 	It("writes the credentials file with mode 0600 and its directory with 0700", func() {
-		Expect(secrets.NewFile(path).Set("fft:staging:password", "s3cret")).To(Succeed())
+		// when
+		setErr := secrets.NewFile(path).Set("fft:staging:password", "s3cret")
 
+		// then
+		Expect(setErr).To(Succeed())
 		testsupport.ExpectOwnerOnlyFile(path)
 		testsupport.ExpectOwnerOnlyDir(filepath.Dir(path))
 	})
 
 	It("survives a new process reading what an old one wrote", func() {
+		// given
 		Expect(secrets.NewFile(path).Set("fft:staging:password", "s3cret")).To(Succeed())
 
-		Expect(secrets.NewFile(path).Get("fft:staging:password")).To(Equal("s3cret"))
+		// when
+		secret, err := secrets.NewFile(path).Get("fft:staging:password")
+
+		// then
+		Expect(err).NotTo(HaveOccurred())
+		Expect(secret).To(Equal("s3cret"))
 	})
 
 	It("names itself 'file', which is what the CREDENTIAL column shows", func() {
-		Expect(secrets.NewFile(path).Kind()).To(Equal("file"))
+		// when
+		kind := secrets.NewFile(path).Kind()
+
+		// then
+		Expect(kind).To(Equal("file"))
 	})
 })
 
@@ -204,8 +276,8 @@ var _ = Describe("the environment store", func() {
 
 	store := func() secrets.Store {
 		return secrets.NewEnv(func(name string) (string, bool) {
-			v, ok := env[name]
-			return v, ok
+			value, ok := env[name]
+			return value, ok
 		})
 	}
 
@@ -217,46 +289,77 @@ var _ = Describe("the environment store", func() {
 	})
 
 	It("reads the password from FFT_PASSWORD", func() {
-		Expect(store().Get(secrets.Key("env", secrets.KindPassword))).To(Equal("s3cret"))
+		// when
+		secret, err := store().Get(secrets.Key("env", secrets.KindPassword))
+
+		// then
+		Expect(err).NotTo(HaveOccurred())
+		Expect(secret).To(Equal("s3cret"))
 	})
 
 	It("reads the id token from FFT_ID_TOKEN", func() {
-		Expect(store().Get(secrets.Key("env", secrets.KindIDToken))).To(Equal("eyJhbGciOi..."))
+		// when
+		secret, err := store().Get(secrets.Key("env", secrets.KindIDToken))
+
+		// then
+		Expect(err).NotTo(HaveOccurred())
+		Expect(secret).To(Equal("eyJhbGciOi..."))
 	})
 
 	It("ignores the project part of the key, because a CI job has exactly one project", func() {
-		Expect(store().Get(secrets.Key("anything-at-all", secrets.KindPassword))).To(Equal("s3cret"))
+		// when
+		secret, err := store().Get(secrets.Key("anything-at-all", secrets.KindPassword))
+
+		// then
+		Expect(err).NotTo(HaveOccurred())
+		Expect(secret).To(Equal("s3cret"))
 	})
 
 	It("reports an unset variable as ErrNotFound", func() {
+		// when
 		_, err := store().Get(secrets.Key("env", secrets.KindRefreshToken))
 
+		// then
 		Expect(err).To(MatchError(secrets.ErrNotFound))
 	})
 
 	It("counts a whitespace-only value as unset, as config.FromEnv does", func() {
+		// given
 		// FromEnv decides "no password, so token-only" from the trimmed value; if the
 		// store disagreed, a token-only project would be signed in with a blank password.
 		env["FFT_PASSWORD"] = "  \t"
 
+		// when
 		_, err := store().Get(secrets.Key("env", secrets.KindPassword))
 
+		// then
 		Expect(err).To(MatchError(secrets.ErrNotFound))
 	})
 
 	It("says which secrets the environment holds without handing them over", func() {
+		// given
 		checker, ok := store().(secrets.Checker)
 		Expect(ok).To(BeTrue())
+
+		// when / then
 		Expect(checker.Exists(secrets.Key("env", secrets.KindPassword))).To(BeTrue())
 		Expect(checker.Exists(secrets.Key("env", secrets.KindRefreshToken))).To(BeFalse())
 	})
 
 	It("refuses to be written to, because a CI runner has nowhere durable to put a token", func() {
-		Expect(store().Set(secrets.Key("env", secrets.KindIDToken), "new")).To(MatchError(secrets.ErrReadOnly))
+		// when
+		err := store().Set(secrets.Key("env", secrets.KindIDToken), "new")
+
+		// then
+		Expect(err).To(MatchError(secrets.ErrReadOnly))
 	})
 
 	It("names itself 'env', which is what the CREDENTIAL column shows", func() {
-		Expect(store().Kind()).To(Equal("env"))
+		// when
+		kind := store().Kind()
+
+		// then
+		Expect(kind).To(Equal("env"))
 	})
 })
 
@@ -271,10 +374,13 @@ var _ = Describe("storing a project's secrets", func() {
 		// The Windows Credential Manager caps one credential at roughly 2.5 KB and
 		// a Firebase id token alone is about 1 KB, so a blob holding them all would
 		// silently fail to save there.
+
+		// when
 		for _, kind := range secrets.AllKinds() {
 			Expect(store.Set(secrets.Key("staging", kind), "value-of-"+kind)).To(Succeed())
 		}
 
+		// then
 		Expect(store.Snapshot()).To(HaveLen(len(secrets.AllKinds())))
 		Expect(store.Snapshot()).To(HaveKey("fft:staging:password"))
 		Expect(store.Snapshot()).To(HaveKey("fft:staging:refreshToken"))
@@ -292,50 +398,84 @@ var _ = Describe("storing a project's secrets", func() {
 		})
 
 		It("removes every one of the project's keys, leaving nothing in the keychain", func() {
-			Expect(secrets.DeleteAll(store, "staging")).To(Succeed())
+			// when
+			deleteAllErr := secrets.DeleteAll(store, "staging")
 
+			// then
+			Expect(deleteAllErr).To(Succeed())
 			Expect(store.Snapshot()).To(HaveLen(1))
 			Expect(store.Snapshot()).To(HaveKey("fft:prod:password"))
 		})
 
 		It("leaves another project's secrets alone", func() {
-			Expect(secrets.DeleteAll(store, "staging")).To(Succeed())
+			// when
+			deleteAllErr := secrets.DeleteAll(store, "staging")
 
+			// then
+			Expect(deleteAllErr).To(Succeed())
 			Expect(store.Get("fft:prod:password")).To(Equal("other"))
 		})
 
 		It("succeeds on a project that has no secrets at all", func() {
-			Expect(secrets.DeleteAll(store, "never-configured")).To(Succeed())
+			// when
+			deleteAllErr := secrets.DeleteAll(store, "never-configured")
+
+			// then
+			Expect(deleteAllErr).To(Succeed())
 		})
 	})
 
 	Describe("Has", func() {
 		It("is true when a password is stored", func() {
+			// given
 			Expect(store.Set(secrets.Key("staging", secrets.KindPassword), "s3cret")).To(Succeed())
 
-			Expect(secrets.Has(store, "staging")).To(BeTrue())
+			// when
+			has := secrets.Has(store, "staging")
+
+			// then
+			Expect(has).To(BeTrue())
 		})
 
 		It("is true when only an id token is stored, which is credential enough", func() {
+			// given
 			Expect(store.Set(secrets.Key("staging", secrets.KindIDToken), "eyJ...")).To(Succeed())
 
-			Expect(secrets.Has(store, "staging")).To(BeTrue())
+			// when
+			has := secrets.Has(store, "staging")
+
+			// then
+			Expect(has).To(BeTrue())
 		})
 
 		It("is false when only a refresh token's expiry is stored", func() {
+			// given
 			Expect(store.Set(secrets.Key("staging", secrets.KindIDTokenExp), "123")).To(Succeed())
 
-			Expect(secrets.Has(store, "staging")).To(BeFalse())
+			// when
+			has := secrets.Has(store, "staging")
+
+			// then
+			Expect(has).To(BeFalse())
 		})
 
 		It("is false when only the API key is stored, which is not a sign-in credential", func() {
+			// given
 			Expect(store.Set(secrets.Key("staging", secrets.KindAPIKey), "AIzaSy...")).To(Succeed())
 
-			Expect(secrets.Has(store, "staging")).To(BeFalse())
+			// when
+			has := secrets.Has(store, "staging")
+
+			// then
+			Expect(has).To(BeFalse())
 		})
 
 		It("is false for a project with nothing stored", func() {
-			Expect(secrets.Has(store, "staging")).To(BeFalse())
+			// when
+			has := secrets.Has(store, "staging")
+
+			// then
+			Expect(has).To(BeFalse())
 		})
 	})
 })
@@ -343,7 +483,11 @@ var _ = Describe("storing a project's secrets", func() {
 var _ = Describe("LooksLikeCredential", func() {
 	DescribeTable("recognises a name that holds a credential, however it is spelled",
 		func(name string, want bool) {
-			Expect(secrets.LooksLikeCredential(name)).To(Equal(want))
+			// when
+			looksLike := secrets.LooksLikeCredential(name)
+
+			// then
+			Expect(looksLike).To(Equal(want))
 		},
 		Entry("a JSON key", "clientSecret", true),
 		Entry("a camel-cased key", "firebaseWebApiKey", true),

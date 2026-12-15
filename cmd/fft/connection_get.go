@@ -34,7 +34,7 @@ func newConnectionGetCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -42,7 +42,7 @@ func newConnectionGetCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			raw, err := getConnection(ctx, c, client.FacilityRef(facility), args[0])
+			raw, err := getConnection(ctx, apiClient, client.FacilityRef(facility), args[0])
 			if err != nil {
 				return err
 			}

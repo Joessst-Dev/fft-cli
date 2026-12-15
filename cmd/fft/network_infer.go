@@ -38,9 +38,9 @@ without --force.`
 
 func newNetworkInferCmd(deps *Deps) *cobra.Command {
 	var (
-		snapshot string
-		out      string
-		force    bool
+		snapshotFlag string
+		out          string
+		force        bool
 	)
 
 	cmd := &cobra.Command{
@@ -50,16 +50,16 @@ func newNetworkInferCmd(deps *Deps) *cobra.Command {
 		Args:  usageArgs(cobra.NoArgs),
 
 		RunE: func(_ *cobra.Command, _ []string) error {
-			path, err := snapshotPath(deps, snapshot)
+			path, err := snapshotPath(deps, snapshotFlag)
 			if err != nil {
 				return err
 			}
-			s, err := network.Load(path)
+			snapshot, err := network.Load(path)
 			if err != nil {
 				return err
 			}
-			describeScope(deps, s)
-			text := network.New(s).InferFile(time.Now())
+			describeScope(deps, snapshot)
+			text := network.New(snapshot).InferFile(time.Now())
 
 			if out == "-" {
 				_, err := deps.Printer.Out().Write(text)
@@ -81,10 +81,10 @@ func newNetworkInferCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&snapshot, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
-	f.StringVar(&out, "out", network.DefaultConfigFile, "Write the config here; '-' prints it on stdout")
-	f.BoolVar(&force, "force", false, "Replace the file if it exists")
+	flags := cmd.Flags()
+	flags.StringVar(&snapshotFlag, "snapshot", "", "Read this snapshot instead of the project's file in the cache directory")
+	flags.StringVar(&out, "out", network.DefaultConfigFile, "Write the config here; '-' prints it on stdout")
+	flags.BoolVar(&force, "force", false, "Replace the file if it exists")
 
 	return cmd
 }

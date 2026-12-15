@@ -174,12 +174,12 @@ func totalQuantity(items []handledItem) float64 {
 // anywhere. Rendering that as a bland empty table would be the worst answer
 // available: it looks exactly like a successful search with no hits.
 func renderSourcing(deps *Deps, raw []byte) error {
-	var res sourcingResponse
-	if err := json.Unmarshal(raw, &res); err != nil {
+	var result sourcingResponse
+	if err := json.Unmarshal(raw, &result); err != nil {
 		return fmt.Errorf("decode the sourcing options: %w", err)
 	}
 
-	if len(res.Result.Options) == 0 {
+	if len(result.Result.Options) == 0 {
 		deps.Printer.Warnf(
 			"The router found no way to fulfil this order: no facility, or no combination of them, could source it. This is an answer, not a failure — check that the articles are listed and in stock somewhere, and that a connection reaches the customer.")
 
@@ -194,14 +194,14 @@ func renderSourcing(deps *Deps, raw []byte) error {
 		return deps.Printer.Empty("sourcing options")
 	}
 
-	options := rankedOptions(res.Result.Options)
+	options := rankedOptions(result.Result.Options)
 	rows, err := sourcingRows(deps.Printer.Style(), options)
 	if err != nil {
 		return err
 	}
 
-	if unsourced := slices.ContainsFunc(options, func(o sourcingOption) bool {
-		return len(o.NonAssignedOrderLineItems) > 0
+	if unsourced := slices.ContainsFunc(options, func(option sourcingOption) bool {
+		return len(option.NonAssignedOrderLineItems) > 0
 	}); unsourced {
 		deps.Printer.Warnf("Some options cannot source every item — see the UNSOURCED column. An option that leaves items behind will not fulfil the whole order.")
 	}
@@ -213,8 +213,8 @@ func renderSourcing(deps *Deps, raw []byte) error {
 // penalty, so that the router's favourite is the one at the top.
 func rankedOptions(options []sourcingOption) []sourcingOption {
 	ranked := slices.Clone(options)
-	slices.SortStableFunc(ranked, func(a, b sourcingOption) int {
-		return cmp.Compare(a.TotalPenalty, b.TotalPenalty)
+	slices.SortStableFunc(ranked, func(left, right sourcingOption) int {
+		return cmp.Compare(left.TotalPenalty, right.TotalPenalty)
 	})
 	return ranked
 }
@@ -224,22 +224,22 @@ var sourcingHeaders = []string{"#", "PENALTY", "ROUTE", "SOURCED", "UNSOURCED", 
 func sourcingRows(style output.Style, options []sourcingOption) (output.Rows, error) {
 	rows := make([][]string, 0, len(options))
 
-	for i, o := range options {
+	for i, option := range options {
 		var cost string
-		if o.TotalCosts != nil {
-			cost = o.TotalCosts.TotalCosts.String()
+		if option.TotalCosts != nil {
+			cost = option.TotalCosts.TotalCosts.String()
 		}
 
 		rows = append(rows, []string{
 			fmt.Sprintf("%d", i+1),
-			fmt.Sprintf("%g", o.TotalPenalty),
-			field(style, route(o)),
-			fmt.Sprintf("%g", sourced(o)),
-			unsourcedCell(style, o),
+			fmt.Sprintf("%g", option.TotalPenalty),
+			field(style, route(option)),
+			fmt.Sprintf("%g", sourced(option)),
+			unsourcedCell(style, option),
 			field(style, cost),
-			field(style, eta(o)),
-			field(style, o.ValidUntil),
-			field(style, o.ID),
+			field(style, eta(option)),
+			field(style, option.ValidUntil),
+			field(style, option.ID),
 		})
 	}
 	return output.Rows{Headers: sourcingHeaders, Rows: rows}, nil
@@ -248,12 +248,12 @@ func sourcingRows(style output.Style, options []sourcingOption) (output.Rows, er
 // eta is the date this option lands: delivered, or — for a click-and-collect option —
 // ready to be picked up. They are different promises, so the one that is not a
 // delivery says so.
-func eta(o sourcingOption) string {
-	if o.EstimatedDeliveryDate != "" {
-		return o.EstimatedDeliveryDate
+func eta(option sourcingOption) string {
+	if option.EstimatedDeliveryDate != "" {
+		return option.EstimatedDeliveryDate
 	}
-	if o.EstimatedPickupDate != "" {
-		return o.EstimatedPickupDate + " (pickup)"
+	if option.EstimatedPickupDate != "" {
+		return option.EstimatedPickupDate + " (pickup)"
 	}
 	return ""
 }
@@ -273,16 +273,16 @@ func eta(o sourcingOption) string {
 //
 // An option with no transfers has no edges, so every node is a sink and there is no leg
 // for anything to be double-counted across.
-func sourced(o sourcingOption) float64 {
-	out := make(map[string]int, len(o.Transfers))
-	for _, t := range o.Transfers {
-		out[t.SourceNodeRef]++
+func sourced(option sourcingOption) float64 {
+	out := make(map[string]int, len(option.Transfers))
+	for _, transfer := range option.Transfers {
+		out[transfer.SourceNodeRef]++
 	}
 
 	var total float64
-	for _, n := range o.Nodes {
-		if out[n.ID] == 0 {
-			total += totalQuantity(n.LineItems)
+	for _, node := range option.Nodes {
+		if out[node.ID] == 0 {
+			total += totalQuantity(node.LineItems)
 		}
 	}
 	return total
@@ -291,12 +291,12 @@ func sourced(o sourcingOption) float64 {
 // unsourcedCell is the column that stops a half-empty option from reading as a
 // healthy one. It is coloured for the same reason a facility that is not ONLINE is:
 // it is the cell a reader is scanning for.
-func unsourcedCell(style output.Style, o sourcingOption) string {
-	n := totalQuantity(o.NonAssignedOrderLineItems)
-	if n == 0 {
+func unsourcedCell(style output.Style, option sourcingOption) string {
+	unassigned := totalQuantity(option.NonAssignedOrderLineItems)
+	if unassigned == 0 {
 		return style.Faint("0")
 	}
-	return style.Red(fmt.Sprintf("%g", n))
+	return style.Red(fmt.Sprintf("%g", unassigned))
 }
 
 // route renders the path the goods would take, as the chain of nodes the transfers
@@ -306,24 +306,24 @@ func unsourcedCell(style output.Style, o sourcingOption) string {
 // start. A branching or cyclic graph — an order split across two facilities — cannot
 // be a single chain, so rather than pretending it is one, the nodes are simply listed.
 // A route that is a lie reads exactly like a route that is true.
-func route(o sourcingOption) string {
-	if len(o.Nodes) == 0 {
+func route(option sourcingOption) string {
+	if len(option.Nodes) == 0 {
 		return ""
 	}
 
-	label := make(map[string]string, len(o.Nodes))
-	for _, n := range o.Nodes {
-		label[n.ID] = nodeLabel(n.Type, n.FacilityRef, n.TenantFacilityID)
+	label := make(map[string]string, len(option.Nodes))
+	for _, node := range option.Nodes {
+		label[node.ID] = nodeLabel(node.Type, node.FacilityRef, node.TenantFacilityID)
 	}
 
-	next := make(map[string]string, len(o.Transfers))
-	into := make(map[string]int, len(o.Transfers))
-	out := make(map[string]int, len(o.Transfers))
+	next := make(map[string]string, len(option.Transfers))
+	into := make(map[string]int, len(option.Transfers))
+	out := make(map[string]int, len(option.Transfers))
 
-	for _, t := range o.Transfers {
-		next[t.SourceNodeRef] = t.TargetNodeRef
-		out[t.SourceNodeRef]++
-		into[t.TargetNodeRef]++
+	for _, transfer := range option.Transfers {
+		next[transfer.SourceNodeRef] = transfer.TargetNodeRef
+		out[transfer.SourceNodeRef]++
+		into[transfer.TargetNodeRef]++
 	}
 
 	// The start is the node with nothing coming into it. Exactly one, or this is not a
@@ -335,42 +335,42 @@ func route(o sourcingOption) string {
 		}
 	}
 
-	if len(starts) != 1 || len(o.Transfers) == 0 {
-		return listNodes(o)
+	if len(starts) != 1 || len(option.Transfers) == 0 {
+		return listNodes(option)
 	}
 
-	chain := make([]string, 0, len(o.Nodes))
-	seen := make(map[string]bool, len(o.Nodes))
+	chain := make([]string, 0, len(option.Nodes))
+	seen := make(map[string]bool, len(option.Nodes))
 
 	for id := starts[0]; id != ""; id = next[id] {
 		// A cycle, or a fork. Neither is a chain, and following it would either loop
 		// forever or quietly drop a branch.
 		if seen[id] || out[id] > 1 {
-			return listNodes(o)
+			return listNodes(option)
 		}
 		seen[id] = true
 
 		name, ok := label[id]
 		if !ok {
-			return listNodes(o)
+			return listNodes(option)
 		}
 		chain = append(chain, name)
 	}
 
 	// Every node has to appear, or the chain is a partial account of the option that
 	// looks like a complete one.
-	if len(chain) != len(o.Nodes) {
-		return listNodes(o)
+	if len(chain) != len(option.Nodes) {
+		return listNodes(option)
 	}
 	return strings.Join(chain, " → ")
 }
 
 // listNodes is the fallback for an option whose graph is not a single line: the nodes,
 // named, in the order the API gave them.
-func listNodes(o sourcingOption) string {
-	names := make([]string, 0, len(o.Nodes))
-	for _, n := range o.Nodes {
-		names = append(names, nodeLabel(n.Type, n.FacilityRef, n.TenantFacilityID))
+func listNodes(option sourcingOption) string {
+	names := make([]string, 0, len(option.Nodes))
+	for _, node := range option.Nodes {
+		names = append(names, nodeLabel(node.Type, node.FacilityRef, node.TenantFacilityID))
 	}
 	return strings.Join(names, ", ")
 }

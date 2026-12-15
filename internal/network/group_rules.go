@@ -16,46 +16,46 @@ const RuleFacilityUngrouped = "facility-ungrouped"
 
 // groupLabel names a group the way a person wrote it down: by its tenant id
 // when it has one, as Facility.Label does.
-func groupLabel(g Group) string {
-	return cmp.Or(g.TenantID, g.ID)
+func groupLabel(group Group) string {
+	return cmp.Or(group.TenantID, group.ID)
 }
 
 // ungrouped reports every store of a peer group that is in no facility group,
 // when the group is large enough to compare and most of it is grouped, using
 // the same thresholds as peer-coverage.
-func (n *Network) ungrouped(cfg Config, r Report) []Finding {
+func (n *Network) ungrouped(config Config, report Report) []Finding {
 	// n.groups keys a group by both its id and its tenant id, so the snapshot's
 	// groups are walked, not the map: each group would count twice.
 	grouped := n.empty()
-	for _, g := range n.snap.Groups {
-		grouped.Or(n.groups[g.ID])
+	for _, group := range n.snap.Groups {
+		grouped.Or(n.groups[group.ID])
 	}
 
 	var out []Finding
-	for _, pg := range r.Peers {
-		in := pg.members.Clone()
+	for _, peer := range report.Peers {
+		in := peer.members.Clone()
 		in.And(grouped)
 		have := in.Count()
 		// Nothing grouped is a peer group that never uses groups, which leaves
 		// nothing to compare a store with; saying so for every store would be noise.
-		if have == 0 || pg.Size < cfg.PeerMinSize || have == pg.Size ||
-			float64(have)/float64(pg.Size) < cfg.PeerShare {
+		if have == 0 || peer.Size < config.PeerMinSize || have == peer.Size ||
+			float64(have)/float64(peer.Size) < config.PeerShare {
 			continue
 		}
 
-		peers := n.peersInGroups(pg)
-		pct := share(have, pg.Size)
-		missing := pg.members.Clone()
+		peers := n.peersInGroups(peer)
+		pct := share(have, peer.Size)
+		missing := peer.members.Clone()
 		missing.AndNot(grouped)
 		missing.Each(func(i int) {
-			f := n.Facility(i)
+			facility := n.Facility(i)
 			out = append(out, Finding{
 				Rule:       RuleFacilityUngrouped,
-				Subject:    f.Label(),
-				Facilities: []string{f.Label()},
-				Detail:     fmt.Sprintf("it is in no facility group, though %s of its peers in %s are in one", pct, pg.Key),
+				Subject:    facility.Label(),
+				Facilities: []string{facility.Label()},
+				Detail:     fmt.Sprintf("it is in no facility group, though %s of its peers in %s are in one", pct, peer.Key),
 				Evidence: map[string]any{
-					"peerGroup":     pg.Key,
+					"peerGroup":     peer.Key,
 					"peerShare":     pct,
 					"groups":        []string{},
 					"peersInGroups": peers,
@@ -71,28 +71,28 @@ func (n *Network) ungrouped(cfg Config, r Report) []Finding {
 
 // peersInGroups counts, for each group, how many of a peer group's stores are in
 // it, keeping the maxEvidence largest: a network can have hundreds of groups.
-func (n *Network) peersInGroups(pg PeerGroup) map[string]int {
+func (n *Network) peersInGroups(peerGroup PeerGroup) map[string]int {
 	type count struct {
 		label string
 		n     int
 	}
 	var counts []count
-	for _, g := range n.snap.Groups {
-		in := pg.members.Clone()
-		in.And(n.groups[g.ID])
-		if c := in.Count(); c > 0 {
-			counts = append(counts, count{groupLabel(g), c})
+	for _, group := range n.snap.Groups {
+		in := peerGroup.members.Clone()
+		in.And(n.groups[group.ID])
+		if members := in.Count(); members > 0 {
+			counts = append(counts, count{groupLabel(group), members})
 		}
 	}
-	slices.SortFunc(counts, func(a, b count) int {
-		return cmp.Or(cmp.Compare(b.n, a.n), strings.Compare(a.label, b.label))
+	slices.SortFunc(counts, func(left, right count) int {
+		return cmp.Or(cmp.Compare(right.n, left.n), strings.Compare(left.label, right.label))
 	})
 	if len(counts) > maxEvidence {
 		counts = counts[:maxEvidence]
 	}
 	out := make(map[string]int, len(counts))
-	for _, c := range counts {
-		out[c.label] = c.n
+	for _, entry := range counts {
+		out[entry.label] = entry.n
 	}
 	return out
 }

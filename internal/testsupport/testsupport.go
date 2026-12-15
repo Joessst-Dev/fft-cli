@@ -100,10 +100,10 @@ func MakeUnwritableDir(dir string) {
 func expectNoFileCanBeCreatedIn(dir string) {
 	ginkgo.GinkgoHelper()
 
-	f, err := os.CreateTemp(dir, ".probe-*")
+	probe, err := os.CreateTemp(dir, ".probe-*")
 	if err == nil {
-		name := f.Name()
-		gomega.Expect(f.Close()).To(gomega.Succeed())
+		name := probe.Name()
+		gomega.Expect(probe.Close()).To(gomega.Succeed())
 		gomega.Expect(os.Remove(name)).To(gomega.Succeed())
 		ginkgo.Fail(fmt.Sprintf(
 			"%s was supposed to be unwritable, but creating %s in it succeeded — "+

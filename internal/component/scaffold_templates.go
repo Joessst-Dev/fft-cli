@@ -353,39 +353,39 @@ func main() {
 // readme is the one document a scaffold ships: the two things — the release-archive
 // layout and the install flow — that the docs otherwise make an author work out.
 func (s Scaffold) readme() string {
-	var b strings.Builder
+	var builder strings.Builder
 
-	fmt.Fprintf(&b, "# %s\n\n", s.Name)
-	fmt.Fprintf(&b, "A fft %s component, scaffolded by `fft component init`.\n\n", s.Kind)
+	fmt.Fprintf(&builder, "# %s\n\n", s.Name)
+	fmt.Fprintf(&builder, "A fft %s component, scaffolded by `fft component init`.\n\n", s.Kind)
 
-	b.WriteString("## Build and install locally\n\n")
-	b.WriteString("```sh\n")
+	builder.WriteString("## Build and install locally\n\n")
+	builder.WriteString("```sh\n")
 	switch s.Lang {
 	case LangGo:
-		b.WriteString("go mod tidy\n")
-		fmt.Fprintf(&b, "go build -o bin/%s .\n", s.execName())
+		builder.WriteString("go mod tidy\n")
+		fmt.Fprintf(&builder, "go build -o bin/%s .\n", s.execName())
 	case LangPython:
-		b.WriteString("# needs python3 on PATH\n")
+		builder.WriteString("# needs python3 on PATH\n")
 	case LangNode:
-		b.WriteString("# needs node on PATH\n")
+		builder.WriteString("# needs node on PATH\n")
 	}
-	b.WriteString("fft component install --path .\n")
-	b.WriteString("```\n\n")
+	builder.WriteString("fft component install --path .\n")
+	builder.WriteString("```\n\n")
 
 	if s.Kind == KindCommand {
-		fmt.Fprintf(&b, "Then `fft %s` runs it. Replace the executable's body with your own logic.\n\n", s.Name)
+		fmt.Fprintf(&builder, "Then `fft %s` runs it. Replace the executable's body with your own logic.\n\n", s.Name)
 	} else {
-		fmt.Fprintf(&b, "The fft emulator starts it to deliver the `%s` target type. Replace the\n", placeholderTarget)
-		b.WriteString("placeholder target and the `hello`/`plan`/`send` bodies with a real broker client.\n\n")
+		fmt.Fprintf(&builder, "The fft emulator starts it to deliver the `%s` target type. Replace the\n", placeholderTarget)
+		builder.WriteString("placeholder target and the `hello`/`plan`/`send` bodies with a real broker client.\n\n")
 	}
 
-	b.WriteString("## Publishing a release\n\n")
-	b.WriteString("`fft component install owner/repo` installs from a GitHub release. Each release\n")
-	b.WriteString("archive is one component for one platform, named\n\n")
-	fmt.Fprintf(&b, "    fft-component-%s_<version>_<os>_<arch>\n\n", s.Name)
-	fmt.Fprintf(&b, "with `component.yaml` at its root and the executable under `bin/%s`. Publish a\n", s.execName())
-	b.WriteString("`checksums.txt` alongside the archives — fft refuses to install a release without\n")
-	b.WriteString("one. GoReleaser produces this layout; see the fft repository's `.goreleaser.yaml`.\n")
+	builder.WriteString("## Publishing a release\n\n")
+	builder.WriteString("`fft component install owner/repo` installs from a GitHub release. Each release\n")
+	builder.WriteString("archive is one component for one platform, named\n\n")
+	fmt.Fprintf(&builder, "    fft-component-%s_<version>_<os>_<arch>\n\n", s.Name)
+	fmt.Fprintf(&builder, "with `component.yaml` at its root and the executable under `bin/%s`. Publish a\n", s.execName())
+	builder.WriteString("`checksums.txt` alongside the archives — fft refuses to install a release without\n")
+	builder.WriteString("one. GoReleaser produces this layout; see the fft repository's `.goreleaser.yaml`.\n")
 
-	return b.String()
+	return builder.String()
 }

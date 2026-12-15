@@ -78,7 +78,7 @@ func newListingPatchCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -90,11 +90,11 @@ func newListingPatchCmd(deps *Deps) *cobra.Command {
 			// version and the actions, and nothing else — sending back the fields fft did
 			// not touch would turn a patch into a replace.
 			get := func(ctx context.Context) (entityDoc, int, error) {
-				_, v, err := getListingDoc(ctx, c, ref, article)
+				_, currentVersion, err := getListingDoc(ctx, apiClient, ref, article)
 				if err != nil {
 					return nil, 0, err
 				}
-				return entityDoc{}, v, nil
+				return entityDoc{}, currentVersion, nil
 			}
 
 			// Re-applied to the *fresh* listing after a 409, which is the whole point of
@@ -104,10 +104,10 @@ func newListingPatchCmd(deps *Deps) *cobra.Command {
 				return nil
 			}
 
-			op := fmt.Sprintf("patch listing %s of facility %s", article, ref)
-			raw, err := putVersioned(ctx, c, op, get, apply, version.value(),
+			operation := fmt.Sprintf("patch listing %s of facility %s", article, ref)
+			raw, err := putVersioned(ctx, apiClient, operation, get, apply, version.value(),
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().PatchFacilityListingWithBody(ctx, ref, article, contentTypeJSON, body)
+					return apiClient.API().PatchFacilityListingWithBody(ctx, ref, article, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err
@@ -118,12 +118,12 @@ func newListingPatchCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&facility, "facility", "", "The facility, by tenantFacilityId or platform UUID (required)")
-	f.StringVar(&status, "status", "", "New state: "+strings.Join(listingStatuses(), ", "))
-	f.StringVar(&title, "title", "", "New title")
-	f.Float64Var(&price, "price", 0, "New price")
-	version.register(f)
+	flags := cmd.Flags()
+	flags.StringVar(&facility, "facility", "", "The facility, by tenantFacilityId or platform UUID (required)")
+	flags.StringVar(&status, "status", "", "New state: "+strings.Join(listingStatuses(), ", "))
+	flags.StringVar(&title, "title", "", "New title")
+	flags.Float64Var(&price, "price", 0, "New price")
+	version.register(flags)
 
 	registerEnumCompletion(cmd, "status", listingStatuses())
 
@@ -155,11 +155,11 @@ func listingChanges(cmd *cobra.Command, status, title string, price float64) (en
 		changed = true
 	}
 	if cmd.Flags().Changed("status") {
-		v, err := enumValue("status", status, listingStatuses())
+		validStatus, err := enumValue("status", status, listingStatuses())
 		if err != nil {
 			return nil, err
 		}
-		action["status"] = v
+		action["status"] = validStatus
 		changed = true
 	}
 

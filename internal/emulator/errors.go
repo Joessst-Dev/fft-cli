@@ -15,45 +15,45 @@ import (
 // prints nothing.
 
 // writeError answers with a single-summary error envelope at the given status.
-func writeError(c *fiber.Ctx, status int, summary string) error {
-	return writeErrors(c, status, []api.ErrorInner{{Summary: summary}})
+func writeError(request *fiber.Ctx, status int, summary string) error {
+	return writeErrors(request, status, []api.ErrorInner{{Summary: summary}})
 }
 
-// notFound answers the 404 for an id, as the caller spelled it, that coll does
+// notFound answers the 404 for an id, as the caller spelled it, that collection does
 // not hold.
-func notFound(c *fiber.Ctx, coll, id string) error {
-	return writeError(c, fiber.StatusNotFound, fmt.Sprintf("no %s with id %q", coll, id))
+func notFound(request *fiber.Ctx, collection, id string) error {
+	return writeError(request, fiber.StatusNotFound, fmt.Sprintf("no %s with id %q", collection, id))
 }
 
 // writeConflict answers with the 409 the client's optimistic locking reads: an
 // envelope carrying both the version the request sent and the one the store holds,
 // so the CLI can tell the user exactly how stale they were.
-func writeConflict(c *fiber.Ctx, requestVersion, version int) error {
-	rv, v := int64(requestVersion), int64(version)
-	return writeErrors(c, fiber.StatusConflict, []api.ErrorInner{{
+func writeConflict(request *fiber.Ctx, requestVersion, version int) error {
+	sent, stored := int64(requestVersion), int64(version)
+	return writeErrors(request, fiber.StatusConflict, []api.ErrorInner{{
 		Summary:        "version conflict",
-		RequestVersion: &rv,
-		Version:        &v,
+		RequestVersion: &sent,
+		Version:        &stored,
 	}})
 }
 
-func writeErrors(c *fiber.Ctx, status int, errs []api.ErrorInner) error {
-	c.Status(status).Type("json")
-	body, err := json.Marshal(errs)
+func writeErrors(request *fiber.Ctx, status int, envelope []api.ErrorInner) error {
+	request.Status(status).Type("json")
+	body, err := json.Marshal(envelope)
 	if err != nil {
 		return err
 	}
-	return c.Send(body)
+	return request.Send(body)
 }
 
-// writeJSON marshals v — a map holding decoded entities — and sends it as JSON. The
+// writeJSON marshals value — a map holding decoded entities — and sends it as JSON. The
 // entities carry json.Number values from the store, which encoding/json renders as
 // the bare number, so ids and versions survive without being floated.
-func writeJSON(c *fiber.Ctx, status int, v any) error {
-	body, err := json.Marshal(v)
+func writeJSON(request *fiber.Ctx, status int, value any) error {
+	body, err := json.Marshal(value)
 	if err != nil {
-		return writeError(c, fiber.StatusInternalServerError, err.Error())
+		return writeError(request, fiber.StatusInternalServerError, err.Error())
 	}
-	c.Status(status).Type("json")
-	return c.Send(body)
+	request.Status(status).Type("json")
+	return request.Send(body)
 }

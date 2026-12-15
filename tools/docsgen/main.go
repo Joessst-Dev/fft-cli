@@ -65,19 +65,19 @@ var skillPages = []skillPage{
 // link.
 var skillLinks = func() map[string]string {
 	links := make(map[string]string, len(skillPages))
-	for _, p := range skillPages {
-		links[path.Base(p.src)] = strings.TrimSuffix(p.out, ".md")
+	for _, page := range skillPages {
+		links[path.Base(page.src)] = strings.TrimSuffix(page.out, ".md")
 	}
 	return links
 }()
 
 func run(args []string) error {
-	fs := flag.NewFlagSet("docsgen", flag.ContinueOnError)
+	flags := flag.NewFlagSet("docsgen", flag.ContinueOnError)
 	var (
-		skill = fs.String("skill", "internal/skill/assets", "path to the skill assets directory")
-		out   = fs.String("out", "docs/guide", "directory to write the guide pages to")
+		skill = flags.String("skill", "internal/skill/assets", "path to the skill assets directory")
+		out   = flags.String("out", "docs/guide", "directory to write the guide pages to")
 	)
-	if err := fs.Parse(args); err != nil {
+	if err := flags.Parse(args); err != nil {
 		return err
 	}
 
@@ -86,19 +86,19 @@ func run(args []string) error {
 	}
 
 	written := make(map[string]bool, len(skillPages))
-	for _, p := range skillPages {
-		body, err := os.ReadFile(filepath.Join(*skill, p.src))
+	for _, page := range skillPages {
+		body, err := os.ReadFile(filepath.Join(*skill, page.src))
 		if err != nil {
-			return fmt.Errorf("read skill %s: %w", p.src, err)
+			return fmt.Errorf("read skill %s: %w", page.src, err)
 		}
 		// Forward slashes whatever the host: this is a repository path in an
 		// edit URL, not a path anything opens, and a Windows run must produce
 		// the same bytes as a Linux one or the no-drift gate fails on it.
-		source := filepath.ToSlash(filepath.Join(*skill, p.src))
-		if err := writePage(*out, p.out, p.title, source, rewriteLinks(stripFrontMatter(string(body)))); err != nil {
+		source := filepath.ToSlash(filepath.Join(*skill, page.src))
+		if err := writePage(*out, page.out, page.title, source, rewriteLinks(stripFrontMatter(string(body)))); err != nil {
 			return err
 		}
-		written[p.out] = true
+		written[page.out] = true
 	}
 
 	return sweep(*out, written)
@@ -113,9 +113,9 @@ func sweep(dir string, written map[string]bool) error {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", dir, err)
 	}
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".md") || written[name] {
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".md") || written[name] {
 			continue
 		}
 		generated, err := hasSourceKey(filepath.Join(dir, name))
@@ -136,21 +136,21 @@ func sweep(dir string, written map[string]bool) error {
 // reads only the front matter: a "source:" line in the body is prose, not
 // ownership.
 func hasSourceKey(file string) (bool, error) {
-	f, err := os.Open(file) // #nosec G304 -- a page in the output directory docsgen owns
+	opened, err := os.Open(file) // #nosec G304 -- a page in the output directory docsgen owns
 	if err != nil {
 		return false, fmt.Errorf("open %s: %w", file, err)
 	}
-	defer func() { _ = f.Close() }()
+	defer func() { _ = opened.Close() }()
 
-	sc := bufio.NewScanner(f)
-	if !sc.Scan() {
-		return false, sc.Err()
+	scanner := bufio.NewScanner(opened)
+	if !scanner.Scan() {
+		return false, scanner.Err()
 	}
-	if sc.Text() != "---" {
+	if scanner.Text() != "---" {
 		return false, nil
 	}
-	for sc.Scan() {
-		line := sc.Text()
+	for scanner.Scan() {
+		line := scanner.Text()
 		if line == "---" {
 			return false, nil
 		}
@@ -158,7 +158,7 @@ func hasSourceKey(file string) (bool, error) {
 			return true, nil
 		}
 	}
-	return false, sc.Err()
+	return false, scanner.Err()
 }
 
 // writePage prepends VitePress front matter and writes one guide page.
@@ -180,14 +180,14 @@ func writePage(dir, name, title, source, body string) error {
 // stripFrontMatter drops a leading YAML front-matter block. The skill's SKILL.md
 // carries one (name + description for the agent runtime); the reference files do
 // not, and are returned untouched.
-func stripFrontMatter(s string) string {
-	if !strings.HasPrefix(s, "---\n") {
-		return s
+func stripFrontMatter(text string) string {
+	if !strings.HasPrefix(text, "---\n") {
+		return text
 	}
-	if end := strings.Index(s[4:], "\n---\n"); end >= 0 {
-		return strings.TrimLeft(s[4+end+len("\n---\n"):], "\n")
+	if end := strings.Index(text[4:], "\n---\n"); end >= 0 {
+		return strings.TrimLeft(text[4+end+len("\n---\n"):], "\n")
 	}
-	return s
+	return text
 }
 
 var linkRE = regexp.MustCompile(`\]\(([^)]+)\)`)
@@ -201,8 +201,8 @@ func rewriteLinks(body string) string {
 		if strings.HasPrefix(target, "#") {
 			return target
 		}
-		p, frag, _ := strings.Cut(target, "#")
-		slugName, ok := skillLinks[filepath.Base(p)]
+		linkPath, frag, _ := strings.Cut(target, "#")
+		slugName, ok := skillLinks[filepath.Base(linkPath)]
 		if !ok {
 			return target
 		}
@@ -222,8 +222,8 @@ func rewriteLinks(body string) string {
 		if inFence {
 			continue
 		}
-		lines[i] = linkRE.ReplaceAllStringFunc(line, func(m string) string {
-			return "](" + resolve(linkRE.FindStringSubmatch(m)[1]) + ")"
+		lines[i] = linkRE.ReplaceAllStringFunc(line, func(match string) string {
+			return "](" + resolve(linkRE.FindStringSubmatch(match)[1]) + ")"
 		})
 	}
 	return strings.Join(lines, "\n")

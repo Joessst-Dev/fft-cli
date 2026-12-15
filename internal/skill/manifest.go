@@ -67,41 +67,41 @@ func readManifest(dir string) manifest {
 		return manifest{}
 	}
 
-	var m manifest
-	if err := json.Unmarshal(data, &m); err != nil {
+	var record manifest
+	if err := json.Unmarshal(data, &record); err != nil {
 		return manifest{}
 	}
-	return m
+	return record
 }
 
 // ours reports whether data is a text fft wrote to name: the one this install
 // recorded, or one a release shipped before installs recorded anything.
 func (m manifest) ours(name string, data []byte) bool {
-	d := digest(data)
-	return m.Files[name] == d || slices.Contains(legacy[name], d)
+	sum := digest(data)
+	return m.Files[name] == sum || slices.Contains(legacy[name], sum)
 }
 
 // shippedManifest is the record of installing this binary's skill, encoded as it
 // is written.
 func shippedManifest() ([]byte, error) {
-	m := manifest{Version: buildinfo.Version, Files: map[string]string{}}
+	record := manifest{Version: buildinfo.Version, Files: map[string]string{}}
 
-	err := fs.WalkDir(tree, ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+	err := fs.WalkDir(tree, ".", func(name string, dirEntry fs.DirEntry, err error) error {
+		if err != nil || dirEntry.IsDir() {
 			return err
 		}
 		data, err := content(name)
 		if err != nil {
 			return err
 		}
-		m.Files[name] = digest(data)
+		record.Files[name] = digest(data)
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("hash the embedded skill: %w", err)
 	}
 
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {
 		return nil, err
 	}

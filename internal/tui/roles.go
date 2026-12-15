@@ -82,14 +82,14 @@ type rolesScreen struct {
 	scroll int
 }
 
-func newRolesScreen(s *session, st styles, cat Catalog) *rolesScreen {
-	r := &rolesScreen{s: s, st: st, keys: newRoleKeys()}
+func newRolesScreen(shared *session, theme styles, cat Catalog) *rolesScreen {
+	roles := &rolesScreen{s: shared, st: theme, keys: newRoleKeys()}
 	if cat != nil {
-		for _, g := range cat.Groups() {
-			r.ops = append(r.ops, g.Operations...)
+		for _, group := range cat.Groups() {
+			roles.ops = append(roles.ops, group.Operations...)
 		}
 	}
-	return r
+	return roles
 }
 
 func (r *rolesScreen) focused() bool { return false }
@@ -135,11 +135,11 @@ func (r *rolesScreen) load(background bool) tea.Cmd {
 		return nil
 	}
 
-	a := r.s.scoped("auth", "whoami")
+	act := r.s.scoped("auth", "whoami")
 	target := r.s.target()
-	a.inv.Project = target
-	a.inv.Background = background
-	return r.s.start(a, func(res Result) tea.Cmd {
+	act.inv.Project = target
+	act.inv.Background = background
+	return r.s.start(act, func(result Result) tea.Cmd {
 		// An answer for a project the UI has left is not about this one, and the
 		// switch asks again once the roles are looked at.
 		if gen != r.gen || r.s.switches != asked.switches {
@@ -150,18 +150,18 @@ func (r *rolesScreen) load(background bool) tea.Cmd {
 		r.me, r.missing, r.failure, r.notice = nil, nil, nil, ""
 		r.s.grants = nil
 
-		switch res.ExitCode {
+		switch result.ExitCode {
 		case exitcode.OK:
 		case exitcode.Config:
 			r.notice = "No project is selected, so there are no roles to show. Add or choose one on the Projects screen (1)."
 			return nil
 		default:
-			r.failure = &failure{what: "reading your roles", result: res}
+			r.failure = &failure{what: "reading your roles", result: result}
 			return nil
 		}
 
 		var me whoami
-		if err := json.Unmarshal(res.Stdout, &me); err != nil {
+		if err := json.Unmarshal(result.Stdout, &me); err != nil {
 			r.failure = &failure{
 				what:   "reading your roles",
 				result: errorResult(err),
@@ -169,19 +169,19 @@ func (r *rolesScreen) load(background bool) tea.Cmd {
 			return nil
 		}
 		r.me = &me
-		r.project = cmp.Or(res.Project, target, asked.project)
+		r.project = cmp.Or(result.Project, target, asked.project)
 		r.s.grants = newGrants(r.project, me.Roles)
-		for _, op := range r.ops {
-			if r.s.grants.check(op) == accessLacking {
-				r.missing = append(r.missing, op)
+		for _, operation := range r.ops {
+			if r.s.grants.check(operation) == accessLacking {
+				r.missing = append(r.missing, operation)
 			}
 		}
 		return nil
 	})
 }
 
-func (r *rolesScreen) update(msg tea.Msg) tea.Cmd {
-	keyMsg, isKey := msg.(tea.KeyPressMsg)
+func (r *rolesScreen) update(message tea.Msg) tea.Cmd {
+	keyMsg, isKey := message.(tea.KeyPressMsg)
 	if !isKey {
 		return nil
 	}
@@ -212,25 +212,25 @@ func (r *rolesScreen) equivalent() shellCommand {
 }
 
 func (r *rolesScreen) view(width, height int) string {
-	st := r.st
-	head := []string{st.title.Render("Roles"), ""}
+	theme := r.st
+	head := []string{theme.title.Render("Roles"), ""}
 	current := r.shown == r.s.scope()
 
 	switch {
 	case r.loading && (!current || r.me == nil):
-		head = append(head, st.dim.Render("Reading your roles…"))
+		head = append(head, theme.dim.Render("Reading your roles…"))
 		return strings.Join(head, "\n")
 	case !r.requested || !current:
-		head = append(head, st.dim.Render("Your roles are read when you look at them. Press r to read them now."))
+		head = append(head, theme.dim.Render("Your roles are read when you look at them. Press r to read them now."))
 		return strings.Join(head, "\n")
 	case r.notice != "":
 		head = append(head, wrap(r.notice, width))
 		return strings.Join(head, "\n")
 	case r.failure != nil:
 		head = append(head,
-			r.failure.view(st, width),
+			r.failure.view(theme, width),
 			"",
-			wrap(st.warnText.Render("Your roles are unknown, so no operation is greyed. Press r to try again."), width))
+			wrap(theme.warnText.Render("Your roles are unknown, so no operation is greyed. Press r to try again."), width))
 		return strings.Join(head, "\n")
 	}
 
@@ -246,7 +246,7 @@ func (r *rolesScreen) view(width, height int) string {
 	body = append(body, "")
 	body = append(body, r.missingLines(width)...)
 	body = append(body, "")
-	body = append(body, strings.Split(wrap(st.dim.Render("Greying is only a hint: a role can be limited to some "+
+	body = append(body, strings.Split(wrap(theme.dim.Render("Greying is only a hint: a role can be limited to some "+
 		"facilities, which fft cannot see. A greyed operation can still be sent, and the tenant decides."), width), "\n")...)
 
 	top := strings.Join(head, "\n")
@@ -259,7 +259,7 @@ func (r *rolesScreen) view(width, height int) string {
 // roleLines is the role → permissions table, a role's permissions wrapped under
 // its column.
 func (r *rolesScreen) roleLines(width int) []string {
-	st := r.st
+	theme := r.st
 	if len(r.me.Roles) == 0 {
 		return strings.Split(wrap("You hold no roles on this project, so the tenant refuses every request "+
 			"that needs a permission.", width), "\n")
@@ -269,7 +269,7 @@ func (r *rolesScreen) roleLines(width int) []string {
 		nameWidth = max(nameWidth, ansi.StringWidth(output.SanitizeCell(role.Name)))
 	}
 	gap := strings.Repeat(" ", nameWidth+2)
-	lines := []string{st.dim.Render(pad("ROLE", nameWidth) + "  PERMISSIONS")}
+	lines := []string{theme.dim.Render(pad("ROLE", nameWidth) + "  PERMISSIONS")}
 	for _, role := range r.me.Roles {
 		perms := "none"
 		if len(role.Permissions) > 0 {
@@ -286,7 +286,7 @@ func (r *rolesScreen) roleLines(width int) []string {
 
 // missingLines lists the operations the roles appear not to permit.
 func (r *rolesScreen) missingLines(width int) []string {
-	st := r.st
+	theme := r.st
 	if len(r.missing) == 0 {
 		return []string{"Your roles permit every operation whose permission the API documents."}
 	}
@@ -294,11 +294,11 @@ func (r *rolesScreen) missingLines(width int) []string {
 	if len(r.missing) == 1 {
 		noun = "operation"
 	}
-	lines := []string{st.title.Render(fmt.Sprintf("You appear to lack the permission for %d %s", len(r.missing), noun))}
-	for _, op := range r.missing {
-		line := "  " + pad(output.SanitizeCell(op.ID), opIDWidth) + " " +
-			output.SanitizeCell(op.Method+" "+op.Path) + "  " +
-			st.dim.Render("needs "+needs(op.Permissions))
+	lines := []string{theme.title.Render(fmt.Sprintf("You appear to lack the permission for %d %s", len(r.missing), noun))}
+	for _, operation := range r.missing {
+		line := "  " + pad(output.SanitizeCell(operation.ID), opIDWidth) + " " +
+			output.SanitizeCell(operation.Method+" "+operation.Path) + "  " +
+			theme.dim.Render("needs "+needs(operation.Permissions))
 		lines = append(lines, clip(line, width))
 	}
 	return lines

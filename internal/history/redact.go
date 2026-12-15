@@ -74,7 +74,7 @@ func redactArg(arg string) string {
 	if !hasValue {
 		return arg
 	}
-	redact := func(v string) string { return "--" + name + "=" + v }
+	redact := func(replacement string) string { return "--" + name + "=" + replacement }
 
 	switch {
 	case withheldName(name), looksLikeJSON(value):

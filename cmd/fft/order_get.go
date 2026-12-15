@@ -24,7 +24,7 @@ func newOrderGetCmd(deps *Deps) *cobra.Command {
 		Annotations: map[string]string{annotationOperationID: "getOrder"},
 
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -32,7 +32,7 @@ func newOrderGetCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			raw, err := getOrder(ctx, c, args[0])
+			raw, err := getOrder(ctx, apiClient, args[0])
 			if err != nil {
 				return err
 			}

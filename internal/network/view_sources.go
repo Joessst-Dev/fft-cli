@@ -63,88 +63,101 @@ type viewSource struct {
 // reaches it, as the expectation would report it.
 //
 // It returns the members of each matrix it adds, by CoverageMatrix.Source.
-func (n *Network) sourceMatrices(v *View, cfg Config, r Report, flags flagIndex) map[string]Bitset {
-	all := n.viewSources(cfg, r.Roles)
+func (n *Network) sourceMatrices(view *View, config Config, report Report, flags flagIndex) map[string]Bitset {
+	all := n.viewSources(config, report.Roles)
 
 	// A source whose connections the crawl did not read would show "reaches
 	// nothing" for lack of data, so it gets no matrix, as a kind's column does.
 	var sources []viewSource
-	for _, s := range all {
-		if n.unreadIn(s.members) > 0 {
-			v.SourcesUnread = append(v.SourcesUnread, s.leftOut())
+	for _, source := range all {
+		if n.unreadIn(source.members) > 0 {
+			view.SourcesUnread = append(view.SourcesUnread, source.leftOut())
 			continue
 		}
-		sources = append(sources, s)
+		sources = append(sources, source)
 	}
 	// The cap keeps the sources a team named first: the sets its expectations
 	// guard, then its roles, and only then the hubs, which a large network has
 	// dozens of.
 	priority := map[string]int{SourceGroupExpectations: 0, SourceGroupRoles: 1, SourceGroupHubs: 2}
 	byPriority := slices.Clone(sources)
-	slices.SortStableFunc(byPriority, func(a, b viewSource) int { return cmp.Compare(priority[a.group], priority[b.group]) })
+	slices.SortStableFunc(byPriority, func(left, right viewSource) int { return cmp.Compare(priority[left.group], priority[right.group]) })
 	kept := map[string]bool{}
-	for k, s := range byPriority {
-		if k < MaxSourceMatrices {
-			kept[s.key] = true
+	for position, source := range byPriority {
+		if position < MaxSourceMatrices {
+			kept[source.key] = true
 		} else {
-			v.SourcesOmitted = append(v.SourcesOmitted, s.leftOut())
+			view.SourcesOmitted = append(view.SourcesOmitted, source.leftOut())
 		}
 	}
-	sources = slices.DeleteFunc(sources, func(s viewSource) bool { return !kept[s.key] })
+	sources = slices.DeleteFunc(sources, func(source viewSource) bool { return !kept[source.key] })
 	if len(sources) == 0 {
 		return nil
 	}
 
 	sets := make([]Bitset, len(sources))
-	for s, src := range sources {
-		sets[s] = src.members
+	for sourceIndex, source := range sources {
+		sets[sourceIndex] = source.members
 	}
-	reached := n.setsReach(sets, r.Roles.Stores, r.Profiles, nil)
+	reached := n.setsReach(sets, report.Roles.Stores, report.Profiles, nil)
 
-	stores := n.peerStores(r.Peers)
-	for s, src := range sources {
-		m := CoverageMatrix{Source: src.key, Label: src.label, Group: src.group, From: src.from, Cells: make([][]Cell, len(r.Peers))}
-		hit := flags.hits(src.members, src.key, src.aliases...)
-		if src.named {
-			m.SourceCount = src.members.Count()
-			m.Sources = make([]string, 0, min(m.SourceCount, MaxBundleSources))
-			src.members.Each(func(i int) { m.Sources = append(m.Sources, n.Facility(i).Label()) })
-			slices.Sort(m.Sources)
-			m.Sources = m.Sources[:min(len(m.Sources), MaxBundleSources)]
-		}
-		for gi, pg := range r.Peers {
-			m.Cells[gi] = make([]Cell, len(r.Profiles))
-			for pi, pc := range r.Profiles {
-				profile := pc.Profile.String()
-				missing := pg.members.Clone()
-				missing.AndNot(reached[s][pi])
-				c := &m.Cells[gi][pi]
-				c.Have = pg.Size - missing.Count()
-				var idx []int
-				missing.Each(func(i int) { idx = append(idx, i) })
-				// Sorted before the cap, so the names are the first of what
-				// 'fft network coverage --missing' lists.
-				slices.SortFunc(idx, func(a, b int) int { return strings.Compare(n.Facility(a).Label(), n.Facility(b).Label()) })
-				for _, i := range idx {
-					flags.count(c, hit, n.Facility(i).Label(), profile)
-				}
-				for k, i := range idx {
-					if k == MaxSourceMissing {
-						c.More = len(idx) - k
-						break
-					}
-					c.Missing = append(c.Missing, v.describe(n, i))
-				}
-			}
-		}
-		m.Folds = foldByReach(reached[s], stores)
-		v.Coverage = append(v.Coverage, m)
+	stores := n.peerStores(report.Peers)
+	for sourceIndex, source := range sources {
+		matrix := n.perSourceMatrix(view, report, source, reached[sourceIndex], flags)
+		matrix.Folds = foldByReach(reached[sourceIndex], stores)
+		view.Coverage = append(view.Coverage, matrix)
 	}
 	members := make(map[string]Bitset, len(sources))
-	for _, src := range sources {
-		members[src.key] = src.members
+	for _, source := range sources {
+		members[source.key] = source.members
 	}
 	return members
+}
+
+// perSourceMatrix is the coverage matrix of one source, reach[p] being what it
+// reaches for profile p, its folds left to the caller.
+func (n *Network) perSourceMatrix(view *View, report Report, source viewSource, reach []Bitset, flags flagIndex) CoverageMatrix {
+	matrix := CoverageMatrix{Source: source.key, Label: source.label, Group: source.group, From: source.from, Cells: make([][]Cell, len(report.Peers))}
+	hit := flags.hits(source.members, source.key, source.aliases...)
+	if source.named {
+		matrix.SourceCount = source.members.Count()
+		matrix.Sources = make([]string, 0, min(matrix.SourceCount, MaxBundleSources))
+		source.members.Each(func(i int) { matrix.Sources = append(matrix.Sources, n.Facility(i).Label()) })
+		slices.Sort(matrix.Sources)
+		matrix.Sources = matrix.Sources[:min(len(matrix.Sources), MaxBundleSources)]
+	}
+	for groupIndex, peerGroup := range report.Peers {
+		matrix.Cells[groupIndex] = make([]Cell, len(report.Profiles))
+		for profileIndex, profileCount := range report.Profiles {
+			profile := profileCount.Profile.String()
+			missing := peerGroup.members.Clone()
+			missing.AndNot(reach[profileIndex])
+			cell := &matrix.Cells[groupIndex][profileIndex]
+			cell.Have = peerGroup.Size - missing.Count()
+			n.listSourceMissing(view, cell, missing, hit, flags, profile)
+		}
+	}
+	return matrix
+}
+
+// listSourceMissing counts the flags of the stores missing from cell, and
+// names the first of them.
+func (n *Network) listSourceMissing(view *View, cell *Cell, missing Bitset, hit []bool, flags flagIndex, profile string) {
+	var missingIndices []int
+	missing.Each(func(i int) { missingIndices = append(missingIndices, i) })
+	// Sorted before the cap, so the names are the first of what
+	// 'fft network coverage --missing' lists.
+	slices.SortFunc(missingIndices, func(left, right int) int { return strings.Compare(n.Facility(left).Label(), n.Facility(right).Label()) })
+	for _, i := range missingIndices {
+		flags.count(cell, hit, n.Facility(i).Label(), profile)
+	}
+	for position, i := range missingIndices {
+		if position == MaxSourceMissing {
+			cell.More = len(missingIndices) - position
+			break
+		}
+		cell.Missing = append(cell.Missing, view.describe(n, i))
+	}
 }
 
 // viewSources are the per-source matrices a view could carry, in the order the
@@ -153,7 +166,7 @@ func (n *Network) sourceMatrices(v *View, cfg Config, r Report, flags flagIndex)
 // expectations' reachableFrom names by selector. An expectation that names a
 // role is that role's matrix. Expectations that name the same facilities share
 // one matrix, called by all their names.
-func (n *Network) viewSources(cfg Config, roles Roles) []viewSource {
+func (n *Network) viewSources(config Config, roles Roles) []viewSource {
 	var out []viewSource
 	if roles.Hubs.Count() > 1 {
 		var hubs []viewSource
@@ -164,7 +177,7 @@ func (n *Network) viewSources(cfg Config, roles Roles) []viewSource {
 			hubs = append(hubs, viewSource{key: "hub:" + label, label: label, group: SourceGroupHubs,
 				from: fromArg(fromItem{label, fromFacility}), members: set})
 		})
-		slices.SortFunc(hubs, func(a, b viewSource) int { return strings.Compare(a.label, b.label) })
+		slices.SortFunc(hubs, func(left, right viewSource) int { return strings.Compare(left.label, right.label) })
 		out = append(out, hubs...)
 	}
 	for _, name := range roles.CustomNames() {
@@ -173,27 +186,27 @@ func (n *Network) viewSources(cfg Config, roles Roles) []viewSource {
 	}
 
 	bySet := map[string]int{}
-	for _, exp := range cfg.Expect {
-		rf := exp.ReachableFrom
-		if !rf.given() || !rf.namesSet() {
+	for _, exp := range config.Expect {
+		from := exp.ReachableFrom
+		if !from.given() || !from.namesSet() {
 			continue
 		}
 		// Validate refuses a selector coverageSources cannot read, so only a
 		// config built in code gets an error here, and its expectation is
 		// reported by the check already.
-		set, _, err := n.coverageSources(rf.end(), roles)
+		set, _, err := n.coverageSources(from.end(), roles)
 		if err != nil {
 			continue
 		}
 		key := setKey(set)
-		if k, ok := bySet[key]; ok {
-			out[k].label += ", " + exp.Name
-			out[k].aliases = append(out[k].aliases, "expect:"+exp.Name)
+		if existing, ok := bySet[key]; ok {
+			out[existing].label += ", " + exp.Name
+			out[existing].aliases = append(out[existing].aliases, "expect:"+exp.Name)
 			continue
 		}
 		bySet[key] = len(out)
 		out = append(out, viewSource{key: "expect:" + exp.Name, label: exp.Name, group: SourceGroupExpectations,
-			from: fromArg(selectorItems(rf.end())...), members: set, named: true})
+			from: fromArg(selectorItems(from.end())...), members: set, named: true})
 	}
 	return out
 }
@@ -216,15 +229,15 @@ const (
 )
 
 // selectorItems spells a selector the way 'coverage --from' reads it.
-func selectorItems(e ConnectionEnd) []fromItem {
+func selectorItems(end ConnectionEnd) []fromItem {
 	var items []fromItem
-	if e.Type != "" {
-		items = append(items, fromItem{"type:" + e.Type, fromType})
+	if end.Type != "" {
+		items = append(items, fromItem{"type:" + end.Type, fromType})
 	}
-	for _, field := range slices.Sorted(maps.Keys(e.Where)) {
-		items = append(items, fromItem{field + "=" + e.Where[field], fromWhere})
+	for _, field := range slices.Sorted(maps.Keys(end.Where)) {
+		items = append(items, fromItem{field + "=" + end.Where[field], fromWhere})
 	}
-	for _, id := range e.Facilities {
+	for _, id := range end.Facilities {
 		items = append(items, fromItem{id, fromFacility})
 	}
 	return items
@@ -275,27 +288,27 @@ func fromArg(items ...fromItem) string {
 // it.
 func (n *Network) setsReach(sets []Bitset, targets Bitset, profiles []ProfileCount, maxDays *float64) [][]Bitset {
 	union := n.empty()
-	for _, s := range sets {
-		union.Or(s)
+	for _, set := range sets {
+		union.Or(set)
 	}
 	reached := make([][]Bitset, len(sets))
-	for s := range reached {
-		reached[s] = make([]Bitset, len(profiles))
-		for p := range reached[s] {
-			reached[s][p] = n.empty()
+	for setIndex := range reached {
+		reached[setIndex] = make([]Bitset, len(profiles))
+		for profileIndex := range reached[setIndex] {
+			reached[setIndex][profileIndex] = n.empty()
 		}
 	}
-	n.eachSourceReach(union, targets, profiles, maxDays, nil, func(src, p int, got Bitset) {
-		for s := range sets {
-			if !sets[s].Has(src) {
+	n.eachSourceReach(union, targets, profiles, maxDays, nil, func(source, profileIndex int, got Bitset) {
+		for setIndex := range sets {
+			if !sets[setIndex].Has(source) {
 				continue
 			}
-			acc := reached[s][p]
-			had := acc.Has(src)
+			acc := reached[setIndex][profileIndex]
+			had := acc.Has(source)
 			acc.Or(got)
 			// A source is never its own source; another member may still reach it.
-			if !had && got.Has(src) {
-				acc[src/64] &^= 1 << (uint(src) % 64)
+			if !had && got.Has(source) {
+				acc[source/64] &^= 1 << (uint(source) % 64)
 			}
 		}
 	})
@@ -303,25 +316,25 @@ func (n *Network) setsReach(sets []Bitset, targets Bitset, profiles []ProfileCou
 }
 
 // setKey is a set as a map key.
-func setKey(b Bitset) string {
-	k := make([]byte, 0, 8*len(b))
-	for _, w := range b {
-		k = binary.LittleEndian.AppendUint64(k, w)
+func setKey(set Bitset) string {
+	key := make([]byte, 0, 8*len(set))
+	for _, word := range set {
+		key = binary.LittleEndian.AppendUint64(key, word)
 	}
-	return string(k)
+	return string(key)
 }
 
 // describe adds the facility at i to the view's facilities, once, and is its
 // label.
-func (v *View) describe(n *Network, i int) string {
-	f := n.Facility(i)
-	if _, ok := v.Facilities[f.Label()]; ok {
-		return f.Label()
+func (v *View) describe(network *Network, i int) string {
+	facility := network.Facility(i)
+	if _, ok := v.Facilities[facility.Label()]; ok {
+		return facility.Label()
 	}
-	arg, portable := shellquote.Quote(f.Label())
-	v.Facilities[f.Label()] = ViewFacility{
-		Name: f.Name, Type: f.Type, Status: f.Status, Country: f.Country,
+	arg, portable := shellquote.Quote(facility.Label())
+	v.Facilities[facility.Label()] = ViewFacility{
+		Name: facility.Name, Type: facility.Type, Status: facility.Status, Country: facility.Country,
 		ReachArg: arg, Unportable: !portable,
 	}
-	return f.Label()
+	return facility.Label()
 }

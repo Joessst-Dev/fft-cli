@@ -9,5 +9,5 @@ import "github.com/gofiber/fiber/v2"
 // It is a named middleware rather than nothing at all so a future token-enforcing
 // mode has one obvious place to live.
 func permissiveAuth() fiber.Handler {
-	return func(c *fiber.Ctx) error { return c.Next() }
+	return func(request *fiber.Ctx) error { return request.Next() }
 }

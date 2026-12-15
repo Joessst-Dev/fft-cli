@@ -85,23 +85,23 @@ func Decode(data []byte) (*Template, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 
-	var t Template
-	if err := dec.Decode(&t); err != nil {
+	var decoded Template
+	if err := dec.Decode(&decoded); err != nil {
 		return nil, fmt.Errorf("read the template: %w", err)
 	}
 
-	if t.SchemaVersion > Version {
+	if decoded.SchemaVersion > Version {
 		return nil, fmt.Errorf(
 			"the template is schema version %d and this fft understands %d: upgrade fft to read it",
-			t.SchemaVersion, Version)
+			decoded.SchemaVersion, Version)
 	}
-	if t.Body == nil {
+	if decoded.Body == nil {
 		return nil, fmt.Errorf("the template has no %q", "body")
 	}
-	if err := t.validateParams(); err != nil {
+	if err := decoded.validateParams(); err != nil {
 		return nil, fmt.Errorf("read the template: %w", &ParamError{Err: err})
 	}
-	return &t, nil
+	return &decoded, nil
 }
 
 // ParamError is a template file whose declared parameters [Decode] refuses. The
@@ -126,15 +126,15 @@ func (e *ParamError) Unwrap() error { return e.Err }
 // goes through them. Same rule, enforced again at the actual trust boundary.
 func (t *Template) validateParams() error {
 	body, _ := t.Body.(map[string]any)
-	for name, p := range t.Params {
+	for name, param := range t.Params {
 		if err := ValidateParamName(name); err != nil {
 			return err
 		}
-		if _, clash := body[name]; clash && name != p.Path {
+		if _, clash := body[name]; clash && name != param.Path {
 			return fmt.Errorf(
 				"parameter %q is already a top-level field of the body, so it cannot also point at %q "+
 					"without making --set %s= ambiguous",
-				name, p.Path, name)
+				name, param.Path, name)
 		}
 		// The contradiction --require already refuses at save time. [Missing]
 		// treats a defaulted parameter as satisfied, so a hand-written file
@@ -142,7 +142,7 @@ func (t *Template) validateParams() error {
 		// is sent, and the "required" the reader of that file is relying on never
 		// fires. The condition is [Missing]'s own, so what is refused here is
 		// exactly what would otherwise pass silently.
-		if p.Required && p.Default != nil {
+		if param.Required && param.Default != nil {
 			return fmt.Errorf(
 				"parameter %q is required and also carries a default, so nothing would ever ask for it: "+
 					"drop one of the two",
@@ -172,16 +172,16 @@ func ValidateParamName(name string) error {
 	if strings.HasPrefix(name, "-") {
 		return fmt.Errorf("parameter %q cannot start with a dash, which reads as a flag", name)
 	}
-	for _, r := range name {
-		switch r {
+	for _, char := range name {
+		switch char {
 		case '.', '\\':
 			return fmt.Errorf(
 				"parameter %q cannot contain %q, because that is what makes it a path and not a name",
-				name, string(r))
+				name, string(char))
 		case '=':
 			return fmt.Errorf(
 				"parameter %q cannot contain %q, because --set name=value ends the name at the first one",
-				name, string(r))
+				name, string(char))
 		}
 	}
 	return nil
@@ -190,8 +190,8 @@ func ValidateParamName(name string) error {
 // Encode renders a template for the disk: indented, key-sorted and newline
 // terminated, so that two saves of the same body produce the same file and a
 // project-local template diffs like the source it sits next to.
-func Encode(t *Template) ([]byte, error) {
-	data, err := json.MarshalIndent(t, "", "  ")
+func Encode(template *Template) ([]byte, error) {
+	data, err := json.MarshalIndent(template, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("write the template: %w", err)
 	}
@@ -206,8 +206,8 @@ func Encode(t *Template) ([]byte, error) {
 // arrives at the same digest as the command that read the file: Encode sorts the
 // keys and keeps every number's digits, so a template and its re-decoded copy
 // encode alike.
-func Digest(t *Template) (string, error) {
-	data, err := Encode(t)
+func Digest(template *Template) (string, error) {
+	data, err := Encode(template)
 	if err != nil {
 		return "", err
 	}
@@ -242,7 +242,7 @@ func (e *ChangedError) Hint() string {
 // Everything that can fail is resolved before the first write lands: a mistyped
 // path or a missing required parameter fails against an untouched body, so there
 // is never a half-applied render for a caller to wonder about.
-func Render(t *Template, sets []Set) ([]byte, error) {
+func Render(template *Template, sets []Set) ([]byte, error) {
 	type override struct {
 		path  Path
 		value any
@@ -250,16 +250,16 @@ func Render(t *Template, sets []Set) ([]byte, error) {
 
 	applied := make([]override, 0, len(sets))
 	given := make(map[string]bool, len(sets))
-	for _, s := range sets {
-		path, err := t.resolve(s.Key)
+	for _, assignment := range sets {
+		path, err := template.resolve(assignment.Key)
 		if err != nil {
 			return nil, err
 		}
-		applied = append(applied, override{path: path, value: s.Value})
+		applied = append(applied, override{path: path, value: assignment.Value})
 		given[path.String()] = true
 	}
 
-	missing, err := Missing(t, given)
+	missing, err := Missing(template, given)
 	if err != nil {
 		return nil, err
 	}
@@ -267,34 +267,34 @@ func Render(t *Template, sets []Set) ([]byte, error) {
 		return nil, &MissingParamsError{Names: missing}
 	}
 
-	body, err := clone(t.Body)
+	body, err := clone(template.Body)
 	if err != nil {
 		return nil, err
 	}
 
 	// Defaults first, and only where the user said nothing: a default is what the
 	// parameter is when nobody chose, so anything chosen wins.
-	for _, name := range sortedParams(t) {
-		p := t.Params[name]
-		if p.Default == nil {
+	for _, name := range sortedParams(template) {
+		param := template.Params[name]
+		if param.Default == nil {
 			continue
 		}
-		path, err := paramPath(name, p)
+		path, err := paramPath(name, param)
 		if err != nil {
 			return nil, err
 		}
 		if given[path.String()] {
 			continue
 		}
-		if body, err = Apply(body, path, p.Default); err != nil {
+		if body, err = Apply(body, path, param.Default); err != nil {
 			return nil, fmt.Errorf("apply the default for %q: %w", name, err)
 		}
 	}
 
 	// Then the overrides, in the order they were typed. The last --set for one
 	// path wins, which is what a caller assembling a command line in a loop means.
-	for _, o := range applied {
-		if body, err = Apply(body, o.path, o.value); err != nil {
+	for _, entry := range applied {
+		if body, err = Apply(body, entry.path, entry.value); err != nil {
 			return nil, err
 		}
 	}
@@ -313,16 +313,16 @@ func Render(t *Template, sets []Set) ([]byte, error) {
 // key of the body — both refused when the template is saved — so this lookup has
 // exactly one answer and needs no precedence rule at the point of use.
 func (t *Template) resolve(key string) (Path, error) {
-	if p, ok := t.Params[key]; ok {
-		return paramPath(key, p)
+	if param, ok := t.Params[key]; ok {
+		return paramPath(key, param)
 	}
 	return ParsePath(key)
 }
 
 // paramPath is the path parameter name writes to. A path that does not parse is a
 // fault in the template file, so the error names the parameter to look for there.
-func paramPath(name string, p Param) (Path, error) {
-	path, err := ParsePath(p.Path)
+func paramPath(name string, param Param) (Path, error) {
+	path, err := ParsePath(param.Path)
 	if err != nil {
 		return nil, fmt.Errorf("parameter %q declares an unusable path: %w", name, err)
 	}
@@ -338,14 +338,14 @@ func paramPath(name string, p Param) (Path, error) {
 // It reports all of them at once. Failing on the first turns filling in a
 // four-parameter template into four runs, each telling the user one more thing
 // they could already have been told.
-func Missing(t *Template, given map[string]bool) ([]string, error) {
+func Missing(template *Template, given map[string]bool) ([]string, error) {
 	var out []string
-	for _, name := range sortedParams(t) {
-		p := t.Params[name]
-		if !p.Required || p.Default != nil {
+	for _, name := range sortedParams(template) {
+		param := template.Params[name]
+		if !param.Required || param.Default != nil {
 			continue
 		}
-		path, err := paramPath(name, p)
+		path, err := paramPath(name, param)
 		if err != nil {
 			return nil, err
 		}
@@ -358,8 +358,8 @@ func Missing(t *Template, given map[string]bool) ([]string, error) {
 
 // sortedParams names the declared parameters in a stable order, so that two runs
 // of the same command produce the same output and the same error message.
-func sortedParams(t *Template) []string {
-	return slices.Sorted(maps.Keys(t.Params))
+func sortedParams(template *Template) []string {
+	return slices.Sorted(maps.Keys(template.Params))
 }
 
 // MissingParamsError is a template that cannot be rendered until the user says
@@ -383,18 +383,18 @@ func (e *MissingParamsError) Error() string {
 
 // Hint is the --set line that satisfies the error.
 func (e *MissingParamsError) Hint() string {
-	var b strings.Builder
-	b.WriteString("Add")
-	for _, n := range e.Names {
-		fmt.Fprintf(&b, " --set %s=<value>", n)
+	var hint strings.Builder
+	hint.WriteString("Add")
+	for _, name := range e.Names {
+		fmt.Fprintf(&hint, " --set %s=<value>", name)
 	}
-	return b.String() + "."
+	return hint.String() + "."
 }
 
 func quoteList(names []string) string {
 	quoted := make([]string, len(names))
-	for i, n := range names {
-		quoted[i] = fmt.Sprintf("%q", n)
+	for i, name := range names {
+		quoted[i] = fmt.Sprintf("%q", name)
 	}
 	switch len(quoted) {
 	case 1:
@@ -408,8 +408,8 @@ func quoteList(names []string) string {
 
 // clone deep-copies the body so that rendering twice from one loaded template
 // cannot have the first render's --set leak into the second.
-func clone(v any) (any, error) {
-	data, err := json.Marshal(v)
+func clone(value any) (any, error) {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return nil, fmt.Errorf("copy the body: %w", err)
 	}
