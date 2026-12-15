@@ -5722,6 +5722,7 @@ var operations = []Operation{
 		Tags:           []string{"Orders"},
 		Summary:        "Create promise order",
 		Description:    "Endpoint to create a promise order.",
+		Permissions:    []string{"ORDER_WRITE"},
 		HasBody:        true,
 		BodyRequired:   true,
 		SampleBody:     "{\n  \"consumer\": {\n    \"consumerId\": \"e4213a07-f563-46a3-b1ba-4dfeb6abe82a\",\n    \"email\": \"max@speedyboxales.com\",\n    \"facilityRef\": \"e4213a07-f563-46a3-b1ba-4dfeb6abe82a\"\n  },\n  \"orderDate\": \"2020-02-03T08:45:50.525Z\",\n  \"orderLineItems\": [\n    {\n      \"article\": {\n        \"imageUrl\": \"https://example.com/resource\",\n        \"tenantArticleId\": \"4711\",\n        \"title\": \"Cologne Water\"\n      },\n      \"measurementUnitKey\": \"liter\",\n      \"quantity\": 21,\n      \"secondaryMeasurementUnitKey\": \"liter\",\n      \"secondaryQuantity\": 21,\n      \"shopPrice\": 1200\n    }\n  ],\n  \"tenantOrderId\": \"R456728546\"\n}\n",

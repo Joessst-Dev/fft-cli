@@ -2712,6 +2712,7 @@ func (e InterFacilityConnectionPricingMeasurementUnit) Valid() bool {
 const (
 	ACTUALWEIGHT           InterFacilityConnectionPricingQuantity = "ACTUAL_WEIGHT"
 	LOADINGMETEREQUIVALENT InterFacilityConnectionPricingQuantity = "LOADING_METER_EQUIVALENT"
+	ORDERLINECOUNT         InterFacilityConnectionPricingQuantity = "ORDER_LINE_COUNT"
 	VOLUMETRICWEIGHT       InterFacilityConnectionPricingQuantity = "VOLUMETRIC_WEIGHT"
 )
 
@@ -2721,6 +2722,8 @@ func (e InterFacilityConnectionPricingQuantity) Valid() bool {
 	case ACTUALWEIGHT:
 		return true
 	case LOADINGMETEREQUIVALENT:
+		return true
+	case ORDERLINECOUNT:
 		return true
 	case VOLUMETRICWEIGHT:
 		return true
@@ -2734,6 +2737,7 @@ const (
 	InterFacilityConnectionPricingUnitCUBICMETER   InterFacilityConnectionPricingUnit = "CUBIC_METER"
 	InterFacilityConnectionPricingUnitGRAM         InterFacilityConnectionPricingUnit = "GRAM"
 	InterFacilityConnectionPricingUnitLOADINGMETER InterFacilityConnectionPricingUnit = "LOADING_METER"
+	InterFacilityConnectionPricingUnitORDERLINE    InterFacilityConnectionPricingUnit = "ORDER_LINE"
 )
 
 // Valid indicates whether the value is a known member of the InterFacilityConnectionPricingUnit enum.
@@ -2744,6 +2748,8 @@ func (e InterFacilityConnectionPricingUnit) Valid() bool {
 	case InterFacilityConnectionPricingUnitGRAM:
 		return true
 	case InterFacilityConnectionPricingUnitLOADINGMETER:
+		return true
+	case InterFacilityConnectionPricingUnitORDERLINE:
 		return true
 	default:
 		return false
@@ -17595,7 +17601,7 @@ type InterFacilityConnectionPricingBasis struct {
 	// PricingQuantities The quantities compared, each converted to pricingUnit; the highest one determines the chargeable amount.
 	PricingQuantities []InterFacilityConnectionPricingQuantity `json:"pricingQuantities"`
 
-	// PricingUnit The unit the pricing quantities are converted to and priced in. LOADING_METER is not supported yet, use GRAM with the LOADING_METER_EQUIVALENT quantity and ldmToWeightFactor instead.
+	// PricingUnit The unit the pricing quantities are converted to and priced in. LOADING_METER is not supported yet, use GRAM with the LOADING_METER_EQUIVALENT quantity and ldmToWeightFactor instead. ORDER_LINE prices the transfer per order line item and must be combined with ORDER_LINE_COUNT as the only pricing quantity; the conversion factors of pricingPerTransfer and weightBasis are not used then, and costCoefficient must not be set.
 	PricingUnit InterFacilityConnectionPricingUnit `json:"pricingUnit"`
 }
 
@@ -17627,10 +17633,10 @@ type InterFacilityConnectionPricingOverflowFactor struct {
 	Price InterFacilityConnectionsMoney `json:"price"`
 }
 
-// InterFacilityConnectionPricingQuantity A quantity of the transfer that can determine the chargeable amount.
+// InterFacilityConnectionPricingQuantity A quantity of the transfer that can determine the chargeable amount. ORDER_LINE_COUNT is the number of distinct order line items of the transfer, regardless of their quantity and of how they are packed. It is only valid with pricingUnit ORDER_LINE.
 type InterFacilityConnectionPricingQuantity string
 
-// InterFacilityConnectionPricingUnit The unit the pricing quantities are converted to and priced in. LOADING_METER is not supported yet, use GRAM with the LOADING_METER_EQUIVALENT quantity and ldmToWeightFactor instead.
+// InterFacilityConnectionPricingUnit The unit the pricing quantities are converted to and priced in. LOADING_METER is not supported yet, use GRAM with the LOADING_METER_EQUIVALENT quantity and ldmToWeightFactor instead. ORDER_LINE prices the transfer per order line item and must be combined with ORDER_LINE_COUNT as the only pricing quantity; the conversion factors of pricingPerTransfer and weightBasis are not used then, and costCoefficient must not be set.
 type InterFacilityConnectionPricingUnit string
 
 // InterFacilityConnectionSupplierTarget InterFacilityConnectionSupplierTarget
