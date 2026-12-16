@@ -119,10 +119,11 @@ func (n *Network) MeasureCoverage(config Config, query CoverageQuery) (CoverageT
 		return CoverageTable{}, badQuery("by %q: want address.country, address.postalCode or customAttributes.<key>", by)
 	}
 
-	sources, offline, err := n.coverageSources(query.From, roles)
+	selected, err := n.coverageSources(query.From, roles)
 	if err != nil {
 		return CoverageTable{}, err
 	}
+	sources := selected.online
 
 	all := n.InferProfiles(config)
 	profiles := expectationProfiles(Expectation{Profiles: query.Profiles}, all)
@@ -135,7 +136,7 @@ func (n *Network) MeasureCoverage(config Config, query CoverageQuery) (CoverageT
 	groups := n.groupsOf(targets, by)
 
 	table := CoverageTable{Roles: roles, By: by, Groups: groups, Profiles: profiles}
-	for _, i := range offline {
+	for _, i := range selected.offline {
 		table.Offline = append(table.Offline, n.Facility(i).Label())
 	}
 	slices.Sort(table.Offline)
@@ -332,30 +333,36 @@ func (n *Network) fillMissing(table *CoverageTable, groups []PeerGroup, sourceIn
 	}
 }
 
-// coverageSources are the online facilities the query names as sources, and the
-// selected ones that are offline.
-func (n *Network) coverageSources(end ConnectionEnd, roles Roles) (Bitset, []int, error) {
+// selectedSources are the facilities a query names as sources: the online ones,
+// and the selected ones that are offline.
+type selectedSources struct {
+	online  Bitset
+	offline []int
+}
+
+// coverageSources are the sources the query names.
+func (n *Network) coverageSources(end ConnectionEnd, roles Roles) (selectedSources, error) {
 	switch {
 	case end.Role != "" && end.namesSet():
-		return nil, nil, badQuery("name the sources by a role, or by facilities, type or where, not both")
+		return selectedSources{}, badQuery("name the sources by a role, or by facilities, type or where, not both")
 	case end.Role == "" && !end.namesSet():
-		return nil, nil, badQuery("name the sources: a role, or facilities, type or where")
+		return selectedSources{}, badQuery("name the sources: a role, or facilities, type or where")
 	case end.Role != "":
 		set, ok := roles.set(end.Role)
 		if !ok {
-			return nil, nil, undefinedCoverageRole(end.Role)
+			return selectedSources{}, undefinedCoverageRole(end.Role)
 		}
-		return set.Clone(), nil, nil
+		return selectedSources{online: set.Clone()}, nil
 	}
 
 	if end.Facilities != nil && len(end.Facilities) == 0 {
-		return nil, nil, badQuery("from: the facility list is empty")
+		return selectedSources{}, badQuery("from: the facility list is empty")
 	}
 	if end.Type != "" && end.Type != TypeManaged && end.Type != TypeSupplier {
-		return nil, nil, badQuery("from: type must be %s or %s, not %q", TypeManaged, TypeSupplier, end.Type)
+		return selectedSources{}, badQuery("from: type must be %s or %s, not %q", TypeManaged, TypeSupplier, end.Type)
 	}
 	if err := checkFields(end.Where, "from"); err != nil {
-		return nil, nil, err
+		return selectedSources{}, err
 	}
 
 	// An offline facility supplies nothing, so it is told apart from the sources
@@ -366,7 +373,7 @@ func (n *Network) coverageSources(end ConnectionEnd, roles Roles) (Bitset, []int
 	selected.AndNot(sources)
 	var offline []int
 	selected.Each(func(i int) { offline = append(offline, i) })
-	return sources, offline, nil
+	return selectedSources{online: sources, offline: offline}, nil
 }
 
 // checkFields refuses a where that names a facility field there is none of.

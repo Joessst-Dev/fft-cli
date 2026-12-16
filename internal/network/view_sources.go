@@ -194,10 +194,11 @@ func (n *Network) viewSources(config Config, roles Roles) []viewSource {
 		// Validate refuses a selector coverageSources cannot read, so only a
 		// config built in code gets an error here, and its expectation is
 		// reported by the check already.
-		set, _, err := n.coverageSources(from.end(), roles)
+		sources, err := n.coverageSources(from.end(), roles)
 		if err != nil {
 			continue
 		}
+		set := sources.online
 		key := setKey(set)
 		if existing, ok := bySet[key]; ok {
 			out[existing].label += ", " + exp.Name

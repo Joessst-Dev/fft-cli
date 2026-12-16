@@ -200,18 +200,18 @@ func Diff(base, other *Network, baseCfg, otherCfg Config, opts DiffOptions) (Sna
 	out.Facilities = sides.facilities(fields)
 	out.Connections, out.Skipped = sides.connections()
 
-	baseCfg, otherCfg, profiles, err := alignProfiles(base, other, baseCfg, otherCfg, baseCategories)
+	aligned, err := alignProfiles(base, other, baseCfg, otherCfg, baseCategories)
 	if err != nil {
 		return SnapshotDiff{}, err
 	}
-	reach, skipped, err := sides.reach(baseCfg, otherCfg, profiles, opts.From)
+	reach, err := sides.reach(aligned, opts.From)
 	if err != nil {
 		return SnapshotDiff{}, err
 	}
 	out.Reach = reach.rows
 	out.ReachOnlyBase, out.ReachOnlyOther = reach.onlyBase, reach.onlyOther
-	out.Profiles = profiles
-	out.Skipped = append(out.Skipped, skipped...)
+	out.Profiles = aligned.labels
+	out.Skipped = append(out.Skipped, reach.skipped...)
 	return out, nil
 }
 
@@ -681,37 +681,41 @@ func connectionDiff(viewed edgeView, change string) ConnectionDiff {
 func sharedValues(left, right edgeView) int {
 	count := 0
 	for index := range left.side.Context {
-		_, _, common := compareSorted(left.side.Context[index].Values, right.side.Context[index].Values)
-		count += common
+		count += compareSorted(left.side.Context[index].Values, right.side.Context[index].Values).shared
 	}
-	_, _, common := compareSorted(left.side.ExcludedFacilities, right.side.ExcludedFacilities)
-	count += common
-	_, _, common = compareSorted(left.side.ExcludedGroups, right.side.ExcludedGroups)
-	return count + common
+	count += compareSorted(left.side.ExcludedFacilities, right.side.ExcludedFacilities).shared
+	return count + compareSorted(left.side.ExcludedGroups, right.side.ExcludedGroups).shared
 }
 
-// compareSorted splits two sorted lists into what only left has, what only
-// right has, and how many they share.
-func compareSorted(left, right []string) (onlyLeft, onlyRight []string, shared int) {
-	onlyLeft, onlyRight = []string{}, []string{}
+// sortedComparison is two sorted lists split into what only left has, what
+// only right has, and how many they share.
+type sortedComparison struct {
+	onlyLeft  []string
+	onlyRight []string
+	shared    int
+}
+
+// compareSorted compares two sorted lists.
+func compareSorted(left, right []string) sortedComparison {
+	compared := sortedComparison{onlyLeft: []string{}, onlyRight: []string{}}
 	i, j := 0, 0
 	for i < len(left) && j < len(right) {
 		switch order := strings.Compare(left[i], right[j]); {
 		case order == 0:
-			shared++
+			compared.shared++
 			i++
 			j++
 		case order < 0:
-			onlyLeft = append(onlyLeft, left[i])
+			compared.onlyLeft = append(compared.onlyLeft, left[i])
 			i++
 		default:
-			onlyRight = append(onlyRight, right[j])
+			compared.onlyRight = append(compared.onlyRight, right[j])
 			j++
 		}
 	}
-	onlyLeft = append(onlyLeft, left[i:]...)
-	onlyRight = append(onlyRight, right[j:]...)
-	return onlyLeft, onlyRight, shared
+	compared.onlyLeft = append(compared.onlyLeft, left[i:]...)
+	compared.onlyRight = append(compared.onlyRight, right[j:]...)
+	return compared
 }
 
 // differences names what differs between two connections of one shape, and for
@@ -726,9 +730,9 @@ func differences(left, right ConnectionSide) ([]string, []SetDiff) {
 		if slices.Equal(leftValues, rightValues) {
 			return
 		}
-		onlyLeft, onlyRight, _ := compareSorted(leftValues, rightValues)
+		compared := compareSorted(leftValues, rightValues)
 		differs = append(differs, field)
-		sets = append(sets, SetDiff{Field: field, OnlyBase: onlyLeft, OnlyOther: onlyRight})
+		sets = append(sets, SetDiff{Field: field, OnlyBase: compared.onlyLeft, OnlyOther: compared.onlyRight})
 	}
 	for index := range left.Context {
 		set("context "+strings.TrimSpace(left.Context[index].Type+" "+left.Context[index].Operator), left.Context[index].Values, right.Context[index].Values)
@@ -736,6 +740,14 @@ func differences(left, right ConnectionSide) ([]string, []SetDiff) {
 	set("excludedFacilities", left.ExcludedFacilities, right.ExcludedFacilities)
 	set("excludedGroups", left.ExcludedGroups, right.ExcludedGroups)
 	return differs, sets
+}
+
+// alignedProfiles is both sides' configs, made to measure the same kinds of
+// order, and what each kind is called.
+type alignedProfiles struct {
+	base   Config
+	other  Config
+	labels []string
 }
 
 // alignProfiles makes both sides measure the same kinds of order, and says what
@@ -747,10 +759,10 @@ func differences(left, right ConnectionSide) ([]string, []SetDiff) {
 // its connections ask for and the orders it routed, and two tenants would
 // compare a test network's kinds of order with production's. So both measure the
 // union, as tag-only profiles, which mean the same on either tenant.
-func alignProfiles(base, other *Network, baseConfig, otherConfig Config, categories map[string]string) (Config, Config, []string, error) {
+func alignProfiles(base, other *Network, baseConfig, otherConfig Config, categories map[string]string) (alignedProfiles, error) {
 	if len(baseConfig.Declared) > 0 || len(otherConfig.Declared) > 0 {
 		if len(baseConfig.Declared) != len(otherConfig.Declared) {
-			return baseConfig, otherConfig, nil, badQuery("the two configs declare %d and %d order profiles; they must be the same file",
+			return alignedProfiles{}, badQuery("the two configs declare %d and %d order profiles; they must be the same file",
 				len(baseConfig.Declared), len(otherConfig.Declared))
 		}
 		labels := make([]string, len(baseConfig.Declared))
@@ -760,14 +772,14 @@ func alignProfiles(base, other *Network, baseConfig, otherConfig Config, categor
 			profile.Categories = portableList(categories, profile.Categories)
 			labels[i] = cmp.Or(profile.Alias, profile.String())
 		}
-		return baseConfig, otherConfig, labels, nil
+		return alignedProfiles{base: baseConfig, other: otherConfig, labels: labels}, nil
 	}
 
 	union := profileUnion{seen: map[string]bool{}}
 	union.add(base.InferProfiles(baseConfig))
 	union.add(other.InferProfiles(otherConfig))
 	baseConfig.Declared, otherConfig.Declared = union.profiles, union.profiles
-	return baseConfig, otherConfig, union.labels, nil
+	return alignedProfiles{base: baseConfig, other: otherConfig, labels: union.labels}, nil
 }
 
 // profileUnion is the inferred profiles of both sides, each once, as the
@@ -844,27 +856,29 @@ func (m measured) reached(row *CoverageRow) []string {
 	return out
 }
 
-// reachResult is the reach section: the rows that differ, and the sources only
-// one side measured.
+// reachResult is the reach section: the rows that differ, the sources only one
+// side measured, and what it skipped for a source a side did not read.
 type reachResult struct {
 	rows                []ReachDiff
 	onlyBase, onlyOther []string
+	skipped             []Skipped
 }
 
-func (d *differ) reach(baseConfig, otherConfig Config, profiles []string, from ConnectionEnd) (reachResult, []Skipped, error) {
+func (d *differ) reach(aligned alignedProfiles, from ConnectionEnd) (reachResult, error) {
 	if from.Role == "" && !from.namesSet() {
 		from.Role = string(KindHub)
 	}
+	baseConfig, otherConfig := aligned.base, aligned.other
 	by := cmp.Or(baseConfig.PeerBy, DefaultConfig().PeerBy)
 
 	// The sources are chosen on each side, then measured on both: a hub the other
 	// side does not have as one is a difference in reach, not a row to leave out.
 	labels := map[string]bool{}
 	if err := d.base.addSources(labels, from, baseConfig); err != nil {
-		return reachResult{}, nil, err
+		return reachResult{}, err
 	}
 	if err := d.other.addSources(labels, from, otherConfig); err != nil {
-		return reachResult{}, nil, err
+		return reachResult{}, err
 	}
 
 	unread := map[string][]Facility{}
@@ -880,11 +894,11 @@ func (d *differ) reach(baseConfig, otherConfig Config, profiles []string, from C
 
 	baseMeasured, err := d.measure(d.base, baseConfig, by, d.base.ownLabels(sources))
 	if err != nil {
-		return reachResult{}, nil, err
+		return reachResult{}, err
 	}
 	otherMeasured, err := d.measure(d.other, otherConfig, by, d.other.ownLabels(sources))
 	if err != nil {
-		return reachResult{}, nil, err
+		return reachResult{}, err
 	}
 
 	groups := map[string]bool{}
@@ -900,21 +914,22 @@ func (d *differ) reach(baseConfig, otherConfig Config, profiles []string, from C
 	out := []ReachDiff{}
 	for _, source := range sources {
 		for _, group := range slices.Sorted(mapKeys(groups)) {
-			out = appendReachDiffs(out, source, group, profiles, baseMeasured, otherMeasured)
+			out = appendReachDiffs(out, source, group, aligned.labels, baseMeasured, otherMeasured)
 		}
 	}
 	result.rows = out
-	return result, skipped, nil
+	result.skipped = skipped
+	return result, nil
 }
 
 // addSources adds to labels the labels of the side's sources from, by the
 // roles config infers.
 func (s *diffSide) addSources(labels map[string]bool, from ConnectionEnd, config Config) error {
-	set, _, err := s.n.coverageSources(from, s.n.InferRoles(config))
+	sources, err := s.n.coverageSources(from, s.n.InferRoles(config))
 	if err != nil {
 		return err
 	}
-	set.Each(func(i int) { labels[s.n.Facility(i).Label()] = true })
+	sources.online.Each(func(i int) { labels[s.n.Facility(i).Label()] = true })
 	return nil
 }
 
@@ -994,7 +1009,8 @@ func reachDiff(key reachKey, label string, baseMeasured, otherMeasured measured)
 	default:
 		diff.Change = DiffChanged
 	}
-	diff.OnlyBase, diff.OnlyOther, _ = compareSorted(baseReached, otherReached)
+	compared := compareSorted(baseReached, otherReached)
+	diff.OnlyBase, diff.OnlyOther = compared.onlyLeft, compared.onlyRight
 	if baseRow != nil && otherRow != nil && sameReach(baseRow, otherRow) && len(diff.OnlyBase) == 0 && len(diff.OnlyOther) == 0 {
 		return ReachDiff{}, false
 	}

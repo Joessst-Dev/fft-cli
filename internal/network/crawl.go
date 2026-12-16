@@ -176,14 +176,15 @@ func Crawl(ctx context.Context, apiClient *client.Client, options CrawlOptions) 
 		// somebody forgot.
 		fmt.Fprintf(options.Progress, "starting over: the journal of an earlier crawl is discarded (--resume would continue it)\n")
 	}
-	j, done, err := openJournal(options.Out+JournalSuffix, journalHeader{Source: options.Source, Scope: options.Scope}, snapshotBuilder, options.Resume)
+	opened, err := openJournal(options.Out+JournalSuffix, journalHeader{Source: options.Source, Scope: options.Scope}, snapshotBuilder, options.Resume)
 	if err != nil {
 		return nil, err
 	}
+	j := opened.journal
 	defer j.close()
 
-	session := &crawler{c: apiClient, o: options, b: snapshotBuilder, j: j, done: done, lastNote: start}
-	resumed := len(done)
+	session := &crawler{c: apiClient, o: options, b: snapshotBuilder, j: j, done: opened.done, lastNote: start}
+	resumed := len(opened.done)
 	if resumed > 0 {
 		session.notef("resuming: %d facilities' connections are already in the journal", resumed)
 	}
@@ -412,14 +413,14 @@ func (cr *crawler) keep(id string, raws []json.RawMessage, total int) error {
 	cr.mu.Lock()
 	defer cr.mu.Unlock()
 
-	edges, fresh, err := cr.b.edges(id, raws)
+	decoded, err := cr.b.edges(id, raws)
 	if err != nil {
 		return err
 	}
-	if err := cr.j.record(cr.b, id, edges, fresh); err != nil {
+	if err := cr.j.record(cr.b, id, decoded.edges, decoded.fresh); err != nil {
 		return err
 	}
-	cr.b.snap.Edges = append(cr.b.snap.Edges, edges...)
+	cr.b.snap.Edges = append(cr.b.snap.Edges, decoded.edges...)
 	cr.done[id] = true
 	cr.walked++
 

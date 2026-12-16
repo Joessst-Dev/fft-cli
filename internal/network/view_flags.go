@@ -58,10 +58,11 @@ func (n *Network) flags(config Config, report Report) flagIndex {
 		}
 		// The same sources the check judged the expectation by. One it could
 		// not read is reported by the check as it is, and flags nothing here.
-		sources, _, err := n.coverageSources(from.end(), report.Roles)
+		selected, err := n.coverageSources(from.end(), report.Roles)
 		if err != nil {
 			continue
 		}
+		sources := selected.online
 		matrix := "expect:" + exp.Name
 		switch _, custom := report.Roles.Custom[from.Role]; {
 		case from.Role != "" && custom:

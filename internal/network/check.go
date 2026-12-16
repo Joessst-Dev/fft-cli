@@ -177,8 +177,8 @@ func (n *Network) Check(config Config) Report {
 func (n *Network) checkCoverage(config Config, report *Report, run func(rule string) bool) {
 	kinds, skipped := n.scopeKinds(*report, []Kind{KindHub, KindSupplier}, run)
 	report.Skipped = append(report.Skipped, skipped...)
-	noSource, peer, coverage := n.coverage(config, *report, kinds)
-	report.Coverage = coverage
+	found := n.coverage(config, *report, kinds)
+	report.Coverage = found.coverage
 	if run(RuleNoSource) {
 		// A store is unreached only if no source reaches it, which nobody can
 		// say while some sources' connections are unread: the one that reaches
@@ -186,11 +186,11 @@ func (n *Network) checkCoverage(config Config, report *Report, run func(rule str
 		if unread := n.unreadOf(report.Roles.Hubs, report.Roles.Stores, report.Roles.Suppliers); !unread.Empty() {
 			report.Skipped = append(report.Skipped, Skipped{Rule: RuleNoSource, Reason: n.scopeReason(unread)})
 		} else {
-			report.Findings = append(report.Findings, noSource...)
+			report.Findings = append(report.Findings, found.noSource...)
 		}
 	}
 	if run(RulePeerCoverage) {
-		report.Findings = append(report.Findings, peer...)
+		report.Findings = append(report.Findings, found.peer...)
 	}
 }
 
@@ -298,13 +298,22 @@ type gap struct {
 	share       string
 }
 
+// coverageFindings is what [Network.coverage] finds: the findings of each of
+// the two reachability rules, and the worst coverage of each kind and peer
+// group.
+type coverageFindings struct {
+	noSource []Finding
+	peer     []Finding
+	coverage []Coverage
+}
+
 // coverage runs the two reachability rules: no-source (no online source
 // reaches a store at all) and peer-coverage (a store lacks a kind of source
 // nearly all of its peers have).
 //
 // kinds are the source kinds peer-coverage judges: those whose connections the
 // snapshot holds in full.
-func (n *Network) coverage(config Config, report Report, kinds []Kind) (noSource, peer []Finding, coverage []Coverage) {
+func (n *Network) coverage(config Config, report Report, kinds []Kind) coverageFindings {
 	groups := n.coverGroups(report.Roles)
 	tally := coverageTally{
 		none:    map[int]*gap{},
@@ -316,19 +325,20 @@ func (n *Network) coverage(config Config, report Report, kinds []Kind) (noSource
 	}
 
 	all := len(report.Profiles)
-	noSource = n.noSourceFindings(tally.none, all)
+	var found coverageFindings
+	found.noSource = n.noSourceFindings(tally.none, all)
 	for _, kind := range kinds {
-		peer = append(peer, n.peerFindings(kind, tally.lacking[kind], all)...)
+		found.peer = append(found.peer, n.peerFindings(kind, tally.lacking[kind], all)...)
 	}
 
 	for _, worstCoverage := range tally.worst {
-		coverage = append(coverage, *worstCoverage)
+		found.coverage = append(found.coverage, *worstCoverage)
 	}
-	slices.SortFunc(coverage, func(left, right Coverage) int {
+	slices.SortFunc(found.coverage, func(left, right Coverage) int {
 		return cmp.Or(strings.Compare(string(left.Kind), string(right.Kind)), cmp.Compare(right.Size, left.Size),
 			strings.Compare(left.Group, right.Group))
 	})
-	return noSource, peer, coverage
+	return found
 }
 
 // coverageTally is what [Network.coverage] collects across profiles: the
@@ -1373,15 +1383,15 @@ func (n *Network) namedSetFinding(judge *namedSetJudge, i int) (Finding, bool) {
 	off := n.labelsWithout(judge.offline, i)
 	set := n.labelsOf(others)
 
-	failing, missing, least := judge.shortfall(others, i)
-	if len(failing) == 0 {
+	short := judge.shortfall(others, i)
+	if len(short.failing) == 0 {
 		return Finding{}, false
 	}
 
-	names := n.labelsOf(sortedKeys(missing))
+	names := n.labelsOf(sortedKeys(short.missing))
 	facility := n.Facility(i)
-	evidence := map[string]any{"expectation": judge.exp.Name, "have": least, "want": judge.from.AtLeast,
-		"profiles": len(failing), "of": len(judge.profiles), "missing": capped(names)}
+	evidence := map[string]any{"expectation": judge.exp.Name, "have": short.least, "want": judge.from.AtLeast,
+		"profiles": len(short.failing), "of": len(judge.profiles), "missing": capped(names)}
 	// The set cannot supply atLeast however it is connected when it is too
 	// small, so naming the members that miss the target would leave the
 	// shortfall unexplained: say what is short, and which selected facilities
@@ -1401,7 +1411,7 @@ func (n *Network) namedSetFinding(judge *namedSetJudge, i int) (Finding, bool) {
 		Rule:       RuleExpect,
 		Subject:    facility.Label(),
 		Facilities: []string{facility.Label()},
-		Profiles:   failing,
+		Profiles:   short.failing,
 		Detail:     judge.detail(len(others), names, set, of, cause),
 		Evidence:   evidence,
 		Next: "Find the connection of each missing facility that should reach it and the context entry or " +
@@ -1409,30 +1419,37 @@ func (n *Network) namedSetFinding(judge *namedSetJudge, i int) (Finding, bool) {
 	}, true
 }
 
-// shortfall is, for the target at i and the members others, the profiles too
-// few of them reach it for, the members that miss it for one of those, and
-// the fewest that reach it for any. missing is the judge's scratch set, which
-// the next call clears: read it before asking about the next target.
-func (judge *namedSetJudge) shortfall(others []int, i int) (failing []string, missing map[int]bool, least int) {
-	missing = judge.missing
-	clear(missing)
-	least = -1
+// targetShortfall is how a named set falls short of one target: the profiles
+// too few members reach it for, the members that miss it for one of those, and
+// the fewest that reach it for any.
+type targetShortfall struct {
+	failing []string
+	// missing is the judge's scratch set, which the next shortfall clears:
+	// read it before asking about the next target.
+	missing map[int]bool
+	least   int
+}
+
+// shortfall is how the members others fall short of the target at i.
+func (judge *namedSetJudge) shortfall(others []int, i int) targetShortfall {
+	short := targetShortfall{missing: judge.missing, least: -1}
+	clear(short.missing)
 	for profileIndex, profileCount := range judge.profiles {
 		lacking := lackingMembers(judge.reach, others, profileIndex, i)
 		have := len(others) - len(lacking)
 		if have >= judge.from.AtLeast {
 			continue
 		}
-		failing = append(failing, profileCount.Profile.String())
+		short.failing = append(short.failing, profileCount.Profile.String())
 		for _, member := range lacking {
-			missing[member] = true
+			short.missing[member] = true
 		}
-		if least < 0 {
-			least = have
+		if short.least < 0 {
+			short.least = have
 		}
-		least = min(least, have)
+		short.least = min(short.least, have)
 	}
-	return failing, missing, least
+	return short
 }
 
 // detail is the sentence of a named-set finding: what is short when the set
@@ -1550,9 +1567,9 @@ func (n *Network) pinnedHubDrift(config Config, report Report, add func(subject,
 	// between the hubs and the stores.
 	n.withoutNotHubs(candidates, config.Hub)
 	// The file's minJump, when it sets one, is already in config.HubRatio.
-	inferred, cut, _, aside := n.inferHubs(candidates, config.HubRatio)
+	inferred := n.inferHubs(candidates, config.HubRatio)
 	setAside := map[int]HubSetAside{}
-	for _, hub := range aside {
+	for _, hub := range inferred.setAside {
 		setAside[hub.Index] = hub
 	}
 
@@ -1584,15 +1601,15 @@ func (n *Network) pinnedHubDrift(config Config, report Report, add func(subject,
 				map[string]any{"reach": hub.Reach, "connection": hub.Connection})
 			return
 		}
-		if !inferred.Has(i) && !n.unread.Has(i) {
+		if !inferred.hubs.Has(i) && !n.unread.Has(i) {
 			reach := n.reachOf(i)
 			add(n.Facility(i).Label(),
 				fmt.Sprintf("pinned as a hub, but its connections reach %s, which the heuristics would not call a hub", plural(reach, "facility")),
 				"If it stopped being a hub, take it out of roles.hub; its stores are then judged without it.",
-				map[string]any{"reach": reach, "heuristicCut": cut})
+				map[string]any{"reach": reach, "heuristicCut": inferred.cut})
 		}
 	})
-	inferred.Each(func(i int) {
+	inferred.hubs.Each(func(i int) {
 		if !report.Roles.Hubs.Has(i) {
 			reach := n.reachOf(i)
 			add(n.Facility(i).Label(),

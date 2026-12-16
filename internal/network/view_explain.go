@@ -23,11 +23,12 @@ type ViewExplained struct {
 // error, which wraps [ErrBadQuery]. Unlike a source, an offline facility counts:
 // connections that lead to one in vain are worth explaining too.
 func (n *Network) Selected(config Config, end ConnectionEnd) ([]int, error) {
-	online, offline, err := n.coverageSources(end, n.InferRoles(config))
+	sources, err := n.coverageSources(end, n.InferRoles(config))
 	if err != nil {
 		return nil, err
 	}
-	online.Each(func(i int) { offline = append(offline, i) })
-	slices.Sort(offline)
-	return offline, nil
+	selected := sources.offline
+	sources.online.Each(func(i int) { selected = append(selected, i) })
+	slices.Sort(selected)
+	return selected, nil
 }
