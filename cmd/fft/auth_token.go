@@ -67,13 +67,13 @@ func runAuthToken(cmd *cobra.Command, deps *Deps, raw, refresh bool) error {
 	var expiresAt time.Time
 
 	if refresh {
-		_, minted, err := renewToken(cmd, deps)
+		renewal, err := renewToken(cmd, deps)
 		if err != nil {
 			return err
 		}
-		token, expiresAt = minted.ID, minted.ExpiresAt
+		token, expiresAt = renewal.token.ID, renewal.token.ExpiresAt
 	} else {
-		_, source, err := deps.tokenSource()
+		session, err := deps.tokenSource()
 		if err != nil {
 			return err
 		}
@@ -81,7 +81,7 @@ func runAuthToken(cmd *cobra.Command, deps *Deps, raw, refresh bool) error {
 		ctx, cancel := deps.Context(cmd)
 		defer cancel()
 
-		token, err = source.Token(ctx)
+		token, err = session.source.Token(ctx)
 		if err != nil {
 			return err
 		}

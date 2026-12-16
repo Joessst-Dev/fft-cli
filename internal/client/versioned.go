@@ -7,15 +7,22 @@ import (
 	"net/http"
 )
 
-// GetFn reads the entity to be updated, and the version the server currently holds
-// for it.
+// Versioned is an entity as read ahead of a write, with the version the server
+// currently holds for it.
 //
-// The version comes back separately rather than being read off the entity, because
+// The version travels beside the entity rather than being read off it, because
 // T is a type parameter and Go cannot reach a field through one. The call site
 // knows the field — it is one line — and this way [UpdateVersioned] works for every
 // versioned entity in the API without an interface the generated models would have
 // to implement.
-type GetFn[T any] func(ctx context.Context) (entity T, version int, err error)
+type Versioned[T any] struct {
+	Entity  T
+	Version int
+}
+
+// GetFn reads the entity to be updated, and the version the server currently holds
+// for it.
+type GetFn[T any] func(ctx context.Context) (Versioned[T], error)
 
 // PutFn writes the entity back, carrying version in the *body*.
 //
@@ -64,17 +71,17 @@ func UpdateVersioned[T any](ctx context.Context, get GetFn[T], put PutFn[T], mut
 	// retried is a bool and not a counter for the same reason the 401 retry is: it
 	// makes a second pass structurally impossible rather than merely unlikely.
 	for retried := false; ; retried = true {
-		current, version, err := get(ctx)
+		current, err := get(ctx)
 		if err != nil {
 			return zero, err
 		}
 
-		entity, err := apply(current, mutate)
+		entity, err := apply(current.Entity, mutate)
 		if err != nil {
 			return zero, err
 		}
 
-		updated, err := put(ctx, entity, version)
+		updated, err := put(ctx, entity, current.Version)
 		if err == nil {
 			return updated, nil
 		}

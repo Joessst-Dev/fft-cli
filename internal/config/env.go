@@ -102,8 +102,15 @@ func HistoryFromEnv(lookup func(string) (string, bool)) (enabled, set bool) {
 	return affirmations[value], true
 }
 
-// FromEnv synthesizes an ephemeral project from the environment, reporting
-// whether one was found.
+// HeadlessProject is what [FromEnv] found in the environment.
+type HeadlessProject struct {
+	// Project is the zero value unless Found: an incomplete set synthesizes nothing.
+	Project Project
+	// Found reports whether the environment held a complete headless set.
+	Found bool
+}
+
+// FromEnv synthesizes an ephemeral project from the environment.
 //
 // This is how fft works in CI, and it is not a convenience. A GitHub Linux
 // runner has no Secret Service, so the OS keychain is simply unavailable there;
@@ -134,7 +141,7 @@ func HistoryFromEnv(lookup func(string) (string, bool)) (enabled, set bool) {
 // was never going to be headless.
 //
 // lookup may be nil, in which case os.LookupEnv is used.
-func FromEnv(lookup func(string) (string, bool)) (Project, bool, error) {
+func FromEnv(lookup func(string) (string, bool)) (HeadlessProject, error) {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
@@ -180,14 +187,14 @@ func FromEnv(lookup func(string) (string, bool)) (Project, bool, error) {
 	complete := project.BaseURL != "" && (tokenOnly ||
 		(hasPassword && project.FirebaseAPIKey != "" && project.Email != ""))
 	if !complete {
-		return Project{}, false, nil
+		return HeadlessProject{}, nil
 	}
 
 	normalized, err := NormalizeBaseURL(project.BaseURL)
 	if err != nil {
-		return Project{}, false, fmt.Errorf("%s: %w", EnvBaseURL, err)
+		return HeadlessProject{}, fmt.Errorf("%s: %w", EnvBaseURL, err)
 	}
 	project.BaseURL = normalized
 
-	return project, true, nil
+	return HeadlessProject{Project: project, Found: true}, nil
 }

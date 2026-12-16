@@ -46,12 +46,12 @@ func newAuthRefreshCmd(deps *Deps) *cobra.Command {
 }
 
 func runAuthRefresh(cmd *cobra.Command, deps *Deps) error {
-	project, token, err := renewToken(cmd, deps)
+	renewal, err := renewToken(cmd, deps)
 	if err != nil {
 		return err
 	}
 
-	view := newTokenView(project.Name, token, deps.Clock())
+	view := newTokenView(renewal.project.Name, renewal.token, deps.Clock())
 
 	return deps.Printer.Render(tokenRows(view), view)
 }
@@ -60,19 +60,19 @@ func runAuthRefresh(cmd *cobra.Command, deps *Deps) error {
 // the token source persists every mint, so the next fft process uses this token
 // rather than the one it replaced. It is shared by `fft auth refresh` and
 // `fft auth token --refresh`, which must not drift apart on what "refresh" means.
-func renewToken(cmd *cobra.Command, deps *Deps) (config.Project, auth.Token, error) {
-	project, source, err := deps.tokenSource()
+func renewToken(cmd *cobra.Command, deps *Deps) (tokenRenewal, error) {
+	session, err := deps.tokenSource()
 	if err != nil {
-		return config.Project{}, auth.Token{}, err
+		return tokenRenewal{}, err
 	}
 
-	renewer, ok := source.(auth.Renewer)
+	renewer, ok := session.source.(auth.Renewer)
 	if !ok {
 		// The only source that cannot renew is the static one: FFT_ID_TOKEN is a
 		// fixed string with no password and no refresh token behind it.
-		return config.Project{}, auth.Token{}, exitcode.UsageError{Err: fmt.Errorf(
+		return tokenRenewal{}, exitcode.UsageError{Err: fmt.Errorf(
 			"project %q authenticates with a fixed id token (%s), which cannot be refreshed",
-			project.Name, "FFT_ID_TOKEN")}
+			session.project.Name, "FFT_ID_TOKEN")}
 	}
 
 	ctx, cancel := deps.Context(cmd)
@@ -80,9 +80,15 @@ func renewToken(cmd *cobra.Command, deps *Deps) (config.Project, auth.Token, err
 
 	token, err := renewer.Renew(ctx)
 	if err != nil {
-		return config.Project{}, auth.Token{}, err
+		return tokenRenewal{}, err
 	}
-	return project, token, nil
+	return tokenRenewal{project: session.project, token: token}, nil
+}
+
+// tokenRenewal is a freshly minted id token and the project it was minted for.
+type tokenRenewal struct {
+	project config.Project
+	token   auth.Token
 }
 
 func newTokenView(project string, token auth.Token, now time.Time) tokenView {

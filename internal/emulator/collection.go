@@ -53,12 +53,12 @@ func inferCollections(operations []api.Operation) map[string]collectionMeta {
 	}
 
 	for _, operation := range operations {
-		collection, _, kind := classify(operation)
-		switch kind {
+		route := classify(operation)
+		switch route.kind {
 		case kindList:
-			set(collection, arrayKey(operation.SampleResponse, collection), true)
+			set(route.collection, arrayKey(operation.SampleResponse, route.collection), true)
 		case kindSearch:
-			set(collection, arrayKey(operation.SampleResponse, collection), false)
+			set(route.collection, arrayKey(operation.SampleResponse, route.collection), false)
 		}
 	}
 	return metas

@@ -193,23 +193,30 @@ func (h *handlers) resolve(collection, param string) (string, bool) {
 	if _, ok := h.store.Get(collection, param); ok {
 		return param, true
 	}
-	if field, value, ok := parseURN(param); ok {
-		return h.store.FindBy(collection, field, value)
+	if selector, ok := parseURN(param); ok {
+		return h.store.FindBy(collection, selector.field, selector.value)
 	}
 	return "", false
 }
 
-// parseURN pulls the selector field and value out of a urn:fft:<type>:<field>:<value>
-// path id. ok is false for anything that is not such a URN.
-func parseURN(urn string) (field, value string, ok bool) {
+// urnSelector is the <field>:<value> tail of a urn:fft:<type>:<field>:<value> id:
+// the field of the entity to match, and the value it must hold.
+type urnSelector struct {
+	field string
+	value string
+}
+
+// parseURN pulls the selector out of a urn:fft:<type>:<field>:<value> path id. ok
+// is false for anything that is not such a URN.
+func parseURN(urn string) (urnSelector, bool) {
 	if !strings.HasPrefix(strings.ToLower(urn), "urn:") {
-		return "", "", false
+		return urnSelector{}, false
 	}
 	parts := strings.Split(urn, ":")
 	if len(parts) < 5 {
-		return "", "", false
+		return urnSelector{}, false
 	}
-	return parts[3], strings.Join(parts[4:], ":"), true
+	return urnSelector{field: parts[3], value: strings.Join(parts[4:], ":")}, true
 }
 
 // stateless answers with the operation's synthesized response — the long tail the

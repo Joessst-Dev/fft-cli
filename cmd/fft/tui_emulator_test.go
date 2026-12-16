@@ -63,11 +63,12 @@ var _ = Describe("the environment a TUI run is given", func() {
 
 		// when
 		lookup := maskedEnv(config.EmulatorEnv("http://localhost:8080"))
-		project, ok, err := config.FromEnv(lookup)
+		headless, err := config.FromEnv(lookup)
 
 		// then
+		project := headless.Project
 		Expect(err).NotTo(HaveOccurred())
-		Expect(ok).To(BeTrue())
+		Expect(headless.Found).To(BeTrue())
 		Expect(project.BaseURL).To(Equal("http://localhost:8080"))
 		Expect(project.Email).To(Equal("dev@localhost"))
 		Expect(project.FirebaseAPIKey).To(Equal("emulator"))

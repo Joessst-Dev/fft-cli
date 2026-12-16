@@ -31,16 +31,22 @@ const ManifestName = "component.yaml"
 // wrong on a shared build box.
 const dirMode = 0o755
 
+// RootDir is where [Root] says components live, and whether they are looked for at
+// all.
+type RootDir struct {
+	// Path is absolute when Enabled, and empty otherwise.
+	Path string
+	// Enabled is false when [EnvRoot] is set to the empty string.
+	Enabled bool
+}
+
 // Root is where components live: $FFT_COMPONENT_DIR, else $XDG_DATA_HOME/fft/components,
 // else ~/.local/share/fft/components.
 //
 // Data, not config and not cache. A component is neither something the user edits
 // nor something fft can regenerate by asking again, which is what the other two
 // directories mean.
-//
-// The second return value reports whether components are enabled at all; it is
-// false when [EnvRoot] is set to the empty string.
-func Root(lookup func(string) (string, bool)) (string, bool, error) {
+func Root(lookup func(string) (string, bool)) (RootDir, error) {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
@@ -48,20 +54,20 @@ func Root(lookup func(string) (string, bool)) (string, bool, error) {
 	if value, ok := lookup(EnvRoot); ok {
 		value = strings.TrimSpace(value)
 		if value == "" {
-			return "", false, nil
+			return RootDir{}, nil
 		}
 		abs, err := filepath.Abs(value)
 		if err != nil {
-			return "", false, fmt.Errorf("resolve %s: %w", EnvRoot, err)
+			return RootDir{}, fmt.Errorf("resolve %s: %w", EnvRoot, err)
 		}
-		return abs, true, nil
+		return RootDir{Path: abs, Enabled: true}, nil
 	}
 
 	dir, err := xdg.Data().LookupPath(lookup, "components")
 	if err != nil {
-		return "", false, err
+		return RootDir{}, err
 	}
-	return dir, true, nil
+	return RootDir{Path: dir, Enabled: true}, nil
 }
 
 // Registry is the set of components this fft can see.

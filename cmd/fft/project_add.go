@@ -138,10 +138,11 @@ func runProjectAdd(cmd *cobra.Command, deps *Deps, flags *addFlags, name string)
 	// to read an answer from.
 	interactive := deps.Prompt.Interactive() && !flags.passwordStdin && !flags.apiKeyStdin
 
-	project, password, err := gatherProject(deps, flags, name, interactive)
+	gathered, err := gatherProject(deps, flags, name, interactive)
 	if err != nil {
 		return err
 	}
+	project, password := gathered.project, gathered.password
 
 	existing, exists := projectConfig.Find(project.Name)
 	if exists && !flags.force {
@@ -201,10 +202,10 @@ func runProjectAdd(cmd *cobra.Command, deps *Deps, flags *addFlags, name string)
 
 // gatherProject assembles the project from flags, falling back to prompts on a
 // terminal and to a precise "you are missing these flags" error without one.
-func gatherProject(deps *Deps, flags *addFlags, name string, interactive bool) (config.Project, string, error) {
+func gatherProject(deps *Deps, flags *addFlags, name string, interactive bool) (newProject, error) {
 	piped, err := readStdinSecrets(deps, flags)
 	if err != nil {
-		return config.Project{}, "", err
+		return newProject{}, err
 	}
 
 	apiKey := flags.apiKey
@@ -226,7 +227,7 @@ func gatherProject(deps *Deps, flags *addFlags, name string, interactive bool) (
 
 	if interactive {
 		if err := promptProject(deps.Prompt, &project); err != nil {
-			return config.Project{}, "", err
+			return newProject{}, err
 		}
 	}
 
@@ -235,7 +236,7 @@ func gatherProject(deps *Deps, flags *addFlags, name string, interactive bool) (
 	}
 
 	if err := requireFields(project, interactive); err != nil {
-		return config.Project{}, "", err
+		return newProject{}, err
 	}
 
 	// The name becomes part of every secret's storage key, which reserves the colon
@@ -243,21 +244,28 @@ func gatherProject(deps *Deps, flags *addFlags, name string, interactive bool) (
 	// round-trip, and a control character can be refused by a keychain. Reject both
 	// here, at the one door names enter through.
 	if err := secrets.ValidateProjectName(project.Name); err != nil {
-		return config.Project{}, "", exitcode.UsageError{Err: err}
+		return newProject{}, exitcode.UsageError{Err: err}
 	}
 
 	normalized, err := config.NormalizeBaseURL(project.BaseURL)
 	if err != nil {
-		return config.Project{}, "", exitcode.UsageError{Err: err}
+		return newProject{}, exitcode.UsageError{Err: err}
 	}
 	project.BaseURL = normalized
 
 	password, err := readPassword(deps, flags, piped.password, interactive)
 	if err != nil {
-		return config.Project{}, "", err
+		return newProject{}, err
 	}
 
-	return project, password, nil
+	return newProject{project: project, password: password}, nil
+}
+
+// newProject is a project about to be added, and the password it signs in with,
+// which is kept apart because it is stored in the keychain and not in the config.
+type newProject struct {
+	project  config.Project
+	password string
 }
 
 func promptProject(prompter *prompt.Prompter, project *config.Project) error {

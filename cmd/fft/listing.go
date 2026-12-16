@@ -122,10 +122,10 @@ func getListing(ctx context.Context, apiClient *client.Client, facility, tenantA
 
 // getListingDoc reads one listing and its version together, which is what a
 // read-then-write mutation starts with.
-func getListingDoc(ctx context.Context, apiClient *client.Client, facility, tenantArticleID string) (entityDoc, int, error) {
+func getListingDoc(ctx context.Context, apiClient *client.Client, facility, tenantArticleID string) (versionedDoc, error) {
 	raw, err := getListing(ctx, apiClient, facility, tenantArticleID)
 	if err != nil {
-		return nil, 0, err
+		return versionedDoc{}, err
 	}
 	return decodeVersioned(raw, "listing")
 }

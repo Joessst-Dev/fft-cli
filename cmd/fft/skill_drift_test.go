@@ -412,21 +412,21 @@ var _ = Describe("the skill's shell tokenizer", func() {
 var _ = Describe("the skill's frontmatter", func() {
 	It("is the one Claude Code will load", func() {
 		// when
-		meta, body, err := skill.Parse(skill.Document())
+		parsed, err := skill.Parse(skill.Document())
 
 		// then
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(meta.Name).To(Equal(skill.Name))
-		Expect(body).NotTo(BeEmpty())
+		Expect(parsed.Meta.Name).To(Equal(skill.Name))
+		Expect(parsed.Body).NotTo(BeEmpty())
 
 		// The description is the only thing an agent reads before it decides whether to
 		// open the skill at all. Empty, or over the limit, and the skill is one nobody
 		// ever loads — a failure that is completely silent at the point of use.
-		Expect(meta.Description).NotTo(BeEmpty())
-		Expect(len(meta.Description)).To(BeNumerically("<", 1024))
-		Expect(meta.Description).To(ContainSubstring("fulfillmenttools"))
-		Expect(meta.Description).NotTo(ContainSubstring("\n"))
+		Expect(parsed.Meta.Description).NotTo(BeEmpty())
+		Expect(len(parsed.Meta.Description)).To(BeNumerically("<", 1024))
+		Expect(parsed.Meta.Description).To(ContainSubstring("fulfillmenttools"))
+		Expect(parsed.Meta.Description).NotTo(ContainSubstring("\n"))
 	})
 })
 

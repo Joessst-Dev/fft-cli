@@ -176,21 +176,21 @@ func (l Log) Append(entry Entry) error {
 		return fmt.Errorf("make %s private: %w", dir, err)
 	}
 
-	file, info, err := l.open(os.O_APPEND | os.O_CREATE | os.O_WRONLY)
+	opened, err := l.open(os.O_APPEND | os.O_CREATE | os.O_WRONLY)
 	if err != nil {
 		return err
 	}
-	if err := tightenFile(file, info); err != nil {
-		return errors.Join(fmt.Errorf("make %s private: %w", l.Path, err), file.Close())
+	if err := tightenFile(opened.file, opened.info); err != nil {
+		return errors.Join(fmt.Errorf("make %s private: %w", l.Path, err), opened.file.Close())
 	}
-	written, writeErr := file.Write(line)
-	if err := errors.Join(writeErr, file.Close()); err != nil {
+	written, writeErr := opened.file.Write(line)
+	if err := errors.Join(writeErr, opened.file.Close()); err != nil {
 		return fmt.Errorf("append to %s: %w", l.Path, err)
 	}
 
 	// The size before the write plus the write is enough to decide on: compaction
 	// looks at the file again under its lock before it rewrites anything.
-	if info.Size()+int64(written) > l.maxBytes() {
+	if opened.info.Size()+int64(written) > l.maxBytes() {
 		if err := l.compact(); err != nil {
 			// The entry above is already durable; only the trailing compaction
 			// failed, and that must not read to a caller as "not recorded".
@@ -198,6 +198,14 @@ func (l Log) Append(entry Entry) error {
 		}
 	}
 	return nil
+}
+
+// fileLock is what [tryLock] came away with. Another process keeping the lock is
+// an ordinary outcome, not an error, so it is told apart by held rather than by err.
+type fileLock struct {
+	held bool
+	// release gives the lock up; it is set only when held.
+	release func()
 }
 
 // compact rewrites the file with its newest entries, about half of MaxBytes.
@@ -212,14 +220,14 @@ func (l Log) Append(entry Entry) error {
 // file being replaced and is lost with it. That is the price of never making an
 // append wait, and it is paid at most once per megabyte of history.
 func (l Log) compact() error {
-	unlock, locked, err := tryLock(l.Path+".lock", compactLockWait)
+	lock, err := tryLock(l.Path+".lock", compactLockWait)
 	if err != nil {
 		return fmt.Errorf("lock %s for compaction: %w", l.Path, err)
 	}
-	if !locked {
+	if !lock.held {
 		return nil
 	}
-	defer unlock()
+	defer lock.release()
 
 	data, err := l.read()
 	if err != nil {
@@ -309,39 +317,46 @@ func (l Log) Clear() (int, error) {
 	return len(entries), nil
 }
 
+// openedFile is the history file [Log.open] opened, with what it was at that
+// moment: the size an append or a read goes on is the one checked as regular.
+type openedFile struct {
+	file *os.File
+	info fs.FileInfo
+}
+
 // open opens the history file with flag, and refuses anything but a regular file
 // before a byte is read or written.
 //
 // The path is looked at first, without following a link, so that a FIFO or a
 // symlink is named for what it is rather than by the error its open gives; the
 // opened file is looked at again, in case the path changed in between.
-func (l Log) open(flag int) (*os.File, fs.FileInfo, error) {
+func (l Log) open(flag int) (openedFile, error) {
 	if info, err := os.Lstat(l.Path); err == nil && !info.Mode().IsRegular() {
-		return nil, nil, fmt.Errorf("%s: %w", l.Path, errNotRegular)
+		return openedFile{}, fmt.Errorf("%s: %w", l.Path, errNotRegular)
 	}
 	file, err := openFile(l.Path, flag|openFlags)
 	if err != nil {
-		return nil, nil, err
+		return openedFile{}, err
 	}
 	info, err := file.Stat()
 	if err == nil && !info.Mode().IsRegular() {
 		err = fmt.Errorf("%s: %w", l.Path, errNotRegular)
 	}
 	if err != nil {
-		return nil, nil, errors.Join(err, file.Close())
+		return openedFile{}, errors.Join(err, file.Close())
 	}
-	return file, info, nil
+	return openedFile{file: file, info: info}, nil
 }
 
 // read returns the file's contents, or, for a file over the read limit, its last
 // whole lines within the limit.
 func (l Log) read() ([]byte, error) {
-	file, info, err := l.open(os.O_RDONLY)
+	opened, err := l.open(os.O_RDONLY)
 	if err != nil {
 		return nil, err
 	}
-	data, err := readTail(file, info.Size(), readLimitFactor*l.maxBytes())
-	if err := errors.Join(err, file.Close()); err != nil {
+	data, err := readTail(opened.file, opened.info.Size(), readLimitFactor*l.maxBytes())
+	if err := errors.Join(err, opened.file.Close()); err != nil {
 		return nil, fmt.Errorf("read %s: %w", l.Path, err)
 	}
 	return data, nil

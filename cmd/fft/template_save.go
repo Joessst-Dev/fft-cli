@@ -151,19 +151,21 @@ func draftTemplate(deps *Deps, opts *templateSaveOptions, name string) (template
 		return templateDraft{}, err
 	}
 
-	raw, operationID, err := templateSource(deps, opts.file, opts.data, opts.from)
+	source, err := templateSource(deps, opts.file, opts.data, opts.from)
 	if err != nil {
 		return templateDraft{}, err
 	}
+	operationID := source.operationID
 
-	body, err := decodeDoc(raw, "the request body")
+	decoded, err := decodeDoc(source.body, "the request body")
 	if err != nil {
 		return templateDraft{}, err
 	}
-	body, envelope, err := unwrapShownTemplate(body)
+	unwrapped, err := unwrapShownTemplate(decoded)
 	if err != nil {
 		return templateDraft{}, err
 	}
+	body, envelope := unwrapped.body, unwrapped.envelope
 	if opts.description == "" {
 		opts.description = envelope.Description
 	}
@@ -311,28 +313,35 @@ func projectShadow(store *template.Store, name string, scope template.Scope) (st
 // --from is both a body and an operationId; --file and --data are a body alone,
 // and leave the operation unrecorded unless the user is saving something they
 // already know the shape of.
-func templateSource(deps *Deps, file, data, from string) ([]byte, string, error) {
+func templateSource(deps *Deps, file, data, from string) (templateInput, error) {
 	if from != "" {
 		operation, err := findOperation(from)
 		if err != nil {
-			return nil, "", err
+			return templateInput{}, err
 		}
 		if operation.SampleBody == "" {
-			return nil, "", exitcode.UsageError{Err: fmt.Errorf(
+			return templateInput{}, exitcode.UsageError{Err: fmt.Errorf(
 				"the spec has no example body for %s: save one with --file instead", operation.ID)}
 		}
-		return []byte(operation.SampleBody), operation.ID, nil
+		return templateInput{body: []byte(operation.SampleBody), operationID: operation.ID}, nil
 	}
 
 	raw, err := requestBody(deps, file, data)
 	if err != nil {
-		return nil, "", err
+		return templateInput{}, err
 	}
 	if len(raw) == 0 {
-		return nil, "", exitcode.UsageError{Err: fmt.Errorf(
+		return templateInput{}, exitcode.UsageError{Err: fmt.Errorf(
 			"a template needs a body: pass --file, --data or --from")}
 	}
-	return raw, "", nil
+	return templateInput{body: raw}, nil
+}
+
+// templateInput is the body a template is saved from, and the operation it
+// belongs to when the source says ("" when it does not).
+type templateInput struct {
+	body        []byte
+	operationID string
 }
 
 // templateOperation resolves --operation to the operationId it names, "" when the
@@ -365,11 +374,12 @@ func declaredParams(body entityDoc, params, required []string) (map[string]templ
 	// required and defaulted is a contradiction the user should not be able to
 	// express by accident.
 	add := func(flag, arg string, isRequired bool) error {
-		name, rest, err := pair(flag, arg)
+		assignment, err := pair(flag, arg)
 		if err != nil {
 			return err
 		}
-		path, def, hasDefault := strings.Cut(rest, "=")
+		name := assignment.name
+		path, def, hasDefault := strings.Cut(assignment.value, "=")
 		if err := validateParamName(name, path, body); err != nil {
 			return err
 		}
@@ -434,23 +444,23 @@ func declaredParams(body entityDoc, params, required []string) (map[string]templ
 //
 // The caller decides what to do with the returned envelope: an explicit flag
 // (--description, --param, --require) still wins over what was carried in.
-func unwrapShownTemplate(body entityDoc) (entityDoc, template.Template, error) {
+func unwrapShownTemplate(body entityDoc) (unwrappedTemplate, error) {
 	value, hasVersion := body["schemaVersion"]
 	rawInner, hasBody := body["body"]
 	if !hasVersion || !hasBody {
-		return body, template.Template{}, nil
+		return unwrappedTemplate{body: body}, nil
 	}
 
 	version, isNumber := value.(json.Number)
 	number, err := version.Int64()
 	if !isNumber || err != nil || number <= 0 || number > template.Version {
-		return nil, template.Template{}, exitcode.UsageError{Err: fmt.Errorf(
+		return unwrappedTemplate{}, exitcode.UsageError{Err: fmt.Errorf(
 			"the input is a template of schema version %v, as 'fft template show' prints it, "+
 				"and this fft reads versions 1 to %d: a newer fft may save it", value, template.Version)}
 	}
 	inner, ok := rawInner.(map[string]any)
 	if !ok {
-		return nil, template.Template{}, exitcode.UsageError{Err: errors.New(
+		return unwrappedTemplate{}, exitcode.UsageError{Err: errors.New(
 			"the input is a template as 'fft template show' prints it, and its body is not a JSON object: " +
 				"fft template save only saves an object body")}
 	}
@@ -465,7 +475,14 @@ func unwrapShownTemplate(body entityDoc) (entityDoc, template.Template, error) {
 		dec.UseNumber()
 		_ = dec.Decode(&envelope) // best effort: inner is authoritative for the body regardless
 	}
-	return inner, envelope, nil
+	return unwrappedTemplate{body: inner, envelope: envelope}, nil
+}
+
+// unwrappedTemplate is a body to save, and the template envelope it arrived in: the
+// zero Template when it arrived bare.
+type unwrappedTemplate struct {
+	body     entityDoc
+	envelope template.Template
 }
 
 // credentialLikePaths lists the dotted paths in body whose key looks like it

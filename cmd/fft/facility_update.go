@@ -83,7 +83,7 @@ func newFacilityUpdateCmd(deps *Deps) *cobra.Command {
 
 			ref := client.FacilityRef(args[0])
 
-			get := func(ctx context.Context) (entityDoc, int, error) {
+			get := func(ctx context.Context) (versionedDoc, error) {
 				return getFacilityDoc(ctx, apiClient, ref)
 			}
 

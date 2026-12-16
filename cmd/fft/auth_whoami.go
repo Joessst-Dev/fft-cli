@@ -50,12 +50,13 @@ func newAuthWhoamiCmd(deps *Deps) *cobra.Command {
 }
 
 func runAuthWhoami(cmd *cobra.Command, deps *Deps) error {
-	project, source, err := deps.tokenSource()
+	session, err := deps.tokenSource()
 	if err != nil {
 		return err
 	}
 
-	apiClient, err := deps.apiClient(project, source)
+	project := session.project
+	apiClient, err := deps.apiClient(project, session.source)
 	if err != nil {
 		return err
 	}

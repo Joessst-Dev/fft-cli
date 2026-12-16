@@ -172,17 +172,17 @@ var _ = Describe("classify", func() {
 
 		// when / then
 		for _, operation := range api.Operations() {
-			collection, _, kind := classify(operation)
+			route := classify(operation)
 
 			if name, ok := strings.CutPrefix(operation.Path, "/api/"); ok && singletons[name] {
-				Expect(kind).To(Equal(kindStateless), "%s must not be served from the store", operation.Path)
+				Expect(route.kind).To(Equal(kindStateless), "%s must not be served from the store", operation.Path)
 				routed[name] = true
 				continue
 			}
 
 			if operation.Path == "/api/facilities" && operation.Method == "GET" {
-				Expect(kind).To(Equal(kindList))
-				Expect(collection).To(Equal("facilities"))
+				Expect(route.kind).To(Equal(kindList))
+				Expect(route.collection).To(Equal("facilities"))
 			}
 		}
 		Expect(routed).To(HaveLen(len(singletons)), "a singleton the spec no longer addresses went unasserted")

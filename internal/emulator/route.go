@@ -47,6 +47,17 @@ var singletons = map[string]bool{
 	"process":           true, // one process, found by query parameter (orderRef, pickJobRef, …)
 }
 
+// route is how [classify] says an operation is served. collection and idParam are
+// set only for the stateful kinds that use them: idParam only for the item routes.
+type route struct {
+	collection string
+	idParam    string
+	kind       routeKind
+}
+
+// statelessRoute is the route of every operation the emulator keeps no state for.
+var statelessRoute = route{kind: kindStateless}
+
 // classify decides how the emulator serves an operation, and for the stateful kinds
 // the collection it reads or writes and the name of the id path parameter.
 //
@@ -55,27 +66,27 @@ var singletons = map[string]bool{
 // (/api/{coll}/{id}/sub, calculators, action endpoints) is answered from the canned
 // response — the whole surface stays addressable, only the plain collections are
 // remembered.
-func classify(operation api.Operation) (collection, idParam string, kind routeKind) {
+func classify(operation api.Operation) route {
 	const apiPrefix = "/api/"
 	if !strings.HasPrefix(operation.Path, apiPrefix) {
-		return "", "", kindStateless
+		return statelessRoute
 	}
 
 	// The segments after "/api/": ["facilities"], ["facilities", "{id}"], or
 	// ["facilities", "search"]. Anything deeper is nested and not stateful.
 	parts := pathSegments(strings.TrimPrefix(operation.Path, apiPrefix))
 	if len(parts) == 0 {
-		return "", "", kindStateless
+		return statelessRoute
 	}
 
 	segment := parts[0]
 	// A collection segment that is itself a parameter (/api/{something}) is not one
 	// this emulator can key state by.
 	if isParam(segment) {
-		return "", "", kindStateless
+		return statelessRoute
 	}
 	if singletons[segment] {
-		return "", "", kindStateless
+		return statelessRoute
 	}
 
 	switch len(parts) {
@@ -84,38 +95,38 @@ func classify(operation api.Operation) (collection, idParam string, kind routeKi
 	case 2: // /api/{coll}/{x}
 		return memberRoute(segment, parts[1], operation.Method)
 	}
-	return "", "", kindStateless
+	return statelessRoute
 }
 
 // collectionRoute classifies a method on /api/{coll}: the list and the create.
-func collectionRoute(segment, method string) (collection, idParam string, kind routeKind) {
+func collectionRoute(segment, method string) route {
 	switch method {
 	case "GET":
-		return segment, "", kindList
+		return route{collection: segment, kind: kindList}
 	case "POST":
-		return segment, "", kindCreate
+		return route{collection: segment, kind: kindCreate}
 	}
-	return "", "", kindStateless
+	return statelessRoute
 }
 
 // memberRoute classifies a method on /api/{coll}/{last}: the cursor search, or one of
 // the item routes when last is the id parameter.
-func memberRoute(segment, last, method string) (collection, idParam string, kind routeKind) {
+func memberRoute(segment, last, method string) route {
 	switch {
 	case last == "search" && method == "POST":
-		return segment, "", kindSearch
+		return route{collection: segment, kind: kindSearch}
 	case isParam(last):
 		id := paramName(last)
 		switch method {
 		case "GET":
-			return segment, id, kindGet
+			return route{collection: segment, idParam: id, kind: kindGet}
 		case "PUT", "PATCH":
-			return segment, id, kindUpdate
+			return route{collection: segment, idParam: id, kind: kindUpdate}
 		case "DELETE":
-			return segment, id, kindDelete
+			return route{collection: segment, idParam: id, kind: kindDelete}
 		}
 	}
-	return "", "", kindStateless
+	return statelessRoute
 }
 
 // pathSegments splits a path into its non-empty segments: "/api/facilities/{id}" →

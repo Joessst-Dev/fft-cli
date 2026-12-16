@@ -58,7 +58,7 @@ func runSkillShow(deps *Deps) error {
 		return err
 	}
 
-	meta, _, err := skill.Parse(doc)
+	parsed, err := skill.Parse(doc)
 	if err != nil {
 		// The embedded skill's own frontmatter, which a spec parses on every build. If
 		// this fails, the binary was built from a broken tree.
@@ -66,9 +66,9 @@ func runSkillShow(deps *Deps) error {
 	}
 
 	return deps.Printer.Render(output.Rows{}, skillDocView{
-		Name:        meta.Name,
-		Description: meta.Description,
-		Version:     meta.Version(),
+		Name:        parsed.Meta.Name,
+		Description: parsed.Meta.Description,
+		Version:     parsed.Meta.Version(),
 		Content:     doc,
 	})
 }

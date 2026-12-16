@@ -165,15 +165,15 @@ func pairs(flag string, args []string) (map[string]string, error) {
 	out := make(map[string]string, len(args))
 
 	for _, arg := range args {
-		name, value, err := pair(flag, arg)
+		assignment, err := pair(flag, arg)
 		if err != nil {
 			return nil, err
 		}
-		if _, dup := out[name]; dup {
+		if _, dup := out[assignment.name]; dup {
 			return nil, exitcode.UsageError{Err: fmt.Errorf(
-				"--%s %s is given twice", flag, name)}
+				"--%s %s is given twice", flag, assignment.name)}
 		}
-		out[name] = value
+		out[assignment.name] = assignment.value
 	}
 	return out, nil
 }
@@ -184,26 +184,32 @@ func multiPairs(flag string, args []string) (map[string][]string, error) {
 	out := make(map[string][]string, len(args))
 
 	for _, arg := range args {
-		name, value, err := pair(flag, arg)
+		assignment, err := pair(flag, arg)
 		if err != nil {
 			return nil, err
 		}
-		out[name] = append(out[name], value)
+		out[assignment.name] = append(out[assignment.name], assignment.value)
 	}
 	return out, nil
 }
 
+// nameValue is one name=value argument, split.
+type nameValue struct {
+	name  string
+	value string
+}
+
 // pair splits one name=value. The value may contain '=' — a filter on a base64 id
 // does — so only the first one separates.
-func pair(flag, arg string) (name, value string, err error) {
+func pair(flag, arg string) (nameValue, error) {
 	name, value, found := strings.Cut(arg, "=")
 
 	name = strings.TrimSpace(name)
 	if !found || name == "" {
-		return "", "", exitcode.UsageError{Err: fmt.Errorf(
+		return nameValue{}, exitcode.UsageError{Err: fmt.Errorf(
 			"--%s wants name=value, not %q", flag, arg)}
 	}
-	return name, value, nil
+	return nameValue{name: name, value: value}, nil
 }
 
 // requestBody reads the body from --file or --data, or returns nil when neither was

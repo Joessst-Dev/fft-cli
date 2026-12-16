@@ -433,7 +433,7 @@ func registerGeneratedPaging(cmd *cobra.Command, page *pageFlags, flags []*opFla
 // the API wrapped them in an envelope or not, since the envelope's key and total
 // describe one page and there is no single page here.
 func runGeneratedAll(cmd *cobra.Command, deps *Deps, operation api.Operation, request client.RawRequest, flags []*opFlag, page pageFlags) error {
-	sizeParam, sizeFlagName, err := generatedSizeParam(cmd, flags)
+	sizeFlag, err := generatedSizeParam(cmd, flags)
 	if err != nil {
 		return err
 	}
@@ -442,14 +442,14 @@ func runGeneratedAll(cmd *cobra.Command, deps *Deps, operation api.Operation, re
 	// maximum is a ceiling on that choice: --all's usual page of 100 would be a 400
 	// on an endpoint that stops at 25.
 	size := client.PageSize
-	if sizeParam.Max != 0 && sizeParam.Max < size {
-		size = sizeParam.Max
+	if sizeFlag.param.Max != 0 && sizeFlag.param.Max < size {
+		size = sizeFlag.param.Max
 	}
-	query, size, err := generatedAllQuery(request.Query, sizeFlagName, size)
+	walk, err := generatedAllQuery(request.Query, sizeFlag.name, size)
 	if err != nil {
 		return err
 	}
-	request.Query = query
+	request.Query = walk.query
 
 	apiClient, err := tenantClient(deps)
 	if err != nil {
@@ -460,45 +460,51 @@ func runGeneratedAll(cmd *cobra.Command, deps *Deps, operation api.Operation, re
 
 	list := client.RawListOp(apiClient, operationName(operation), operation.ItemsKey, request)
 
-	items, truncated, err := collectItems(ctx, apiClient, list, size, page.maxItems)
+	collected, err := collectItems(ctx, apiClient, list, walk.size, page.maxItems)
 	if err != nil {
 		return err
 	}
 
-	if truncated != nil {
-		deps.Printer.Warnf("%s. %s", truncated, truncated.Hint())
+	if collected.truncated != nil {
+		deps.Printer.Warnf("%s. %s", collected.truncated, collected.truncated.Hint())
 	}
-	if len(items) == 0 {
+	if len(collected.items) == 0 {
 		return deps.Printer.Empty("items")
 	}
 
-	doc, err := json.Marshal(items)
+	doc, err := json.Marshal(collected.items)
 	if err != nil {
 		return fmt.Errorf("encode the items: %w", err)
 	}
 	return deps.Printer.RenderDocument(doc)
 }
 
-// generatedSizeParam finds the size parameter of a paged list and refuses a
-// --startAfterId given with --all.
-func generatedSizeParam(cmd *cobra.Command, flags []*opFlag) (sizeParam api.Param, sizeFlagName string, err error) {
-	sizeFlagName = "size"
+// generatedSizeParam finds the flag that carries the size parameter of a paged
+// list, and refuses a --startAfterId given with --all. A list without one still
+// names the flag "size", for the messages that mention it.
+func generatedSizeParam(cmd *cobra.Command, flags []*opFlag) (opFlag, error) {
+	sizeFlag := opFlag{name: "size"}
 	for _, paramFlag := range flags {
 		if paramFlag.param.Name == "startAfterId" && cmd.Flags().Changed(paramFlag.name) {
-			return sizeParam, sizeFlagName, exitcode.UsageError{Err: fmt.Errorf(
+			return opFlag{}, exitcode.UsageError{Err: fmt.Errorf(
 				"--%s and --all cannot be combined: --all pages from the start", paramFlag.name)}
 		}
 		if paramFlag.param.Name == "size" {
-			sizeParam = paramFlag.param
-			sizeFlagName = paramFlag.name
+			sizeFlag = opFlag{param: paramFlag.param, name: paramFlag.name}
 		}
 	}
-	return sizeParam, sizeFlagName, nil
+	return sizeFlag, nil
+}
+
+// pageWalk is what --all sends on every page: the query and the page size.
+type pageWalk struct {
+	query []client.QueryParam
+	size  int
 }
 
 // generatedAllQuery is the query --all sends on every page: the request's own,
 // less the paging parameters the walk sets itself, and the page size it walks by.
-func generatedAllQuery(params []client.QueryParam, sizeFlagName string, size int) ([]client.QueryParam, int, error) {
+func generatedAllQuery(params []client.QueryParam, sizeFlagName string, size int) (pageWalk, error) {
 	query := params[:0:0]
 	for _, param := range params {
 		if param.Name == "startAfterId" {
@@ -510,11 +516,11 @@ func generatedAllQuery(params []client.QueryParam, sizeFlagName string, size int
 		}
 		requested, err := generatedAllSize(param, sizeFlagName)
 		if err != nil {
-			return nil, 0, err
+			return pageWalk{}, err
 		}
 		size = requested
 	}
-	return query, size, nil
+	return pageWalk{query: query, size: size}, nil
 }
 
 // generatedAllSize is the page size the user asked --all to walk by.
@@ -539,22 +545,26 @@ func generatedAllSize(param client.QueryParam, sizeFlagName string) (int, error)
 	return requested, nil
 }
 
-// collectItems walks list to the end, or to maxItems.
-func collectItems(ctx context.Context, apiClient *client.Client, list client.ListOp[json.RawMessage], size, maxItems int) ([]json.RawMessage, *client.TruncatedError, error) {
-	var (
-		items     []json.RawMessage
-		truncated *client.TruncatedError
-	)
+// collectedItems is what a walk gathered, and why it stopped short if it did.
+type collectedItems struct {
+	items     []json.RawMessage
+	truncated *client.TruncatedError
+}
+
+// collectItems walks list to the end, or to maxItems. Reaching maxItems is not an
+// error: what was gathered so far is the answer, and truncated says so.
+func collectItems(ctx context.Context, apiClient *client.Client, list client.ListOp[json.RawMessage], size, maxItems int) (collectedItems, error) {
+	var collected collectedItems
 	for item, err := range client.ListAll(ctx, apiClient, list, size, client.MaxItems(maxItems)) {
-		if errors.As(err, &truncated) {
+		if errors.As(err, &collected.truncated) {
 			break
 		}
 		if err != nil {
-			return nil, nil, err
+			return collectedItems{}, err
 		}
-		items = append(items, item)
+		collected.items = append(collected.items, item)
 	}
-	return items, truncated, nil
+	return collected, nil
 }
 
 // shortOf is the one-line description in the parent's command list. A deprecated

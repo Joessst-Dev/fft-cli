@@ -91,10 +91,10 @@ func getConnection(ctx context.Context, apiClient *client.Client, facility, id s
 
 // getConnectionDoc reads one connection and its version together, which is what the
 // read-then-write update starts with.
-func getConnectionDoc(ctx context.Context, apiClient *client.Client, facility, id string) (entityDoc, int, error) {
+func getConnectionDoc(ctx context.Context, apiClient *client.Client, facility, id string) (versionedDoc, error) {
 	raw, err := getConnection(ctx, apiClient, facility, id)
 	if err != nil {
-		return nil, 0, err
+		return versionedDoc{}, err
 	}
 	return decodeVersioned(raw, "connection")
 }

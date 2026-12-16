@@ -89,12 +89,12 @@ func newListingPatchCmd(deps *Deps) *cobra.Command {
 			// Only the version is wanted from the listing. The PATCH body carries the
 			// version and the actions, and nothing else — sending back the fields fft did
 			// not touch would turn a patch into a replace.
-			get := func(ctx context.Context) (entityDoc, int, error) {
-				_, currentVersion, err := getListingDoc(ctx, apiClient, ref, article)
+			get := func(ctx context.Context) (versionedDoc, error) {
+				current, err := getListingDoc(ctx, apiClient, ref, article)
 				if err != nil {
-					return nil, 0, err
+					return versionedDoc{}, err
 				}
-				return entityDoc{}, currentVersion, nil
+				return versionedDoc{Entity: entityDoc{}, Version: current.Version}, nil
 			}
 
 			// Re-applied to the *fresh* listing after a 409, which is the whole point of

@@ -24,9 +24,9 @@ var _ = Describe("the TUI's request history", func() {
 	// read reads the history the way the History screen does.
 	read := func(runner *cliRunner) ([]history.Entry, string) {
 		GinkgoHelper()
-		entries, off, err := runner.History().Read()
+		snapshot, err := runner.History().Read()
 		Expect(err).NotTo(HaveOccurred())
-		return entries, off
+		return snapshot.Entries, snapshot.Off
 	}
 
 	When("a configured project is used", func() {
@@ -92,7 +92,7 @@ var _ = Describe("the TUI's request history", func() {
 			Expect(os.MkdirAll(harness.deps.HistoryPath, 0o700)).To(Succeed())
 
 			// when
-			_, _, err := harness.newRunner().History().Read()
+			_, err := harness.newRunner().History().Read()
 
 			// then
 			Expect(err).To(MatchError(ContainSubstring(filepath.Base(harness.deps.HistoryPath))))

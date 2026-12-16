@@ -22,18 +22,18 @@ var _ = Describe("Key", func() {
 
 	It("round-trips through ParseKey", func() {
 		// when
-		project, kind, ok := secrets.ParseKey(secrets.Key("staging", secrets.KindIDToken))
+		parts, ok := secrets.ParseKey(secrets.Key("staging", secrets.KindIDToken))
 
 		// then
 		Expect(ok).To(BeTrue())
-		Expect(project).To(Equal("staging"))
-		Expect(kind).To(Equal(secrets.KindIDToken))
+		Expect(parts.Project).To(Equal("staging"))
+		Expect(parts.Kind).To(Equal(secrets.KindIDToken))
 	})
 
 	DescribeTable("rejecting a key it did not produce",
 		func(key string) {
 			// when
-			_, _, ok := secrets.ParseKey(key)
+			_, ok := secrets.ParseKey(key)
 
 			// then
 			Expect(ok).To(BeFalse())

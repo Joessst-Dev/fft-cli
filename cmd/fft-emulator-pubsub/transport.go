@@ -38,18 +38,18 @@ func (t *pubSubTransport) Hello() ([]string, string, error) {
 
 // Plan resolves a SubscriptionTargetGoogleCloudPubSub into the topic to publish to.
 func (t *pubSubTransport) Plan(target map[string]any) (string, error) {
-	projectID, topicID, err := topicOf(target)
+	topic, err := topicOf(target)
 	if err != nil {
 		return "", err
 	}
-	return projectID + "/" + topicID, nil
+	return topic.projectID + "/" + topic.topicID, nil
 }
 
 // Send publishes one event. The target is resolved again rather than captured at Plan
 // time: the protocol carries it on every frame, so the transport keeps no state
 // between them and has no handles to leak.
 func (t *pubSubTransport) Send(ctx context.Context, target map[string]any, event string, data []byte) error {
-	projectID, topicID, err := topicOf(target)
+	topic, err := topicOf(target)
 	if err != nil {
 		return err
 	}
@@ -57,16 +57,22 @@ func (t *pubSubTransport) Send(ctx context.Context, target map[string]any, event
 	// The event attribute lets a consumer filter without decoding data. It is an
 	// emulator convention: fulfillmenttools does not document the attributes its
 	// production delivery sets, so nothing here claims to reproduce them.
-	return t.publish(ctx, projectID, topicID, data, map[string]string{"event": event})
+	return t.publish(ctx, topic.projectID, topic.topicID, data, map[string]string{"event": event})
+}
+
+// topicRef is a Pub/Sub topic: a topic id means nothing outside its project.
+type topicRef struct {
+	projectID string
+	topicID   string
 }
 
 // topicOf reads the project and topic a target addresses.
-func topicOf(target map[string]any) (projectID, topicID string, err error) {
-	projectID, topicID = mapString(target, "projectId"), mapString(target, "topicId")
-	if projectID == "" || topicID == "" {
-		return "", "", errors.New("target names no projectId and topicId")
+func topicOf(target map[string]any) (topicRef, error) {
+	topic := topicRef{projectID: mapString(target, "projectId"), topicID: mapString(target, "topicId")}
+	if topic.projectID == "" || topic.topicID == "" {
+		return topicRef{}, errors.New("target names no projectId and topicId")
 	}
-	return projectID, topicID, nil
+	return topic, nil
 }
 
 // client returns the cached client for a project, building one on first use. One client

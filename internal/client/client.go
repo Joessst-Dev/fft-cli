@@ -305,8 +305,8 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	if sent, current, ok := e.Conflict(); ok {
-		return fmt.Sprintf("version conflict: you sent v%d, current is v%d", sent, current)
+	if conflict, ok := e.Conflict(); ok {
+		return fmt.Sprintf("version conflict: you sent v%d, current is v%d", conflict.Sent, conflict.Current)
 	}
 
 	if e.Intermediary() {
@@ -331,23 +331,29 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("the API returned HTTP %d: %s", e.Status, strings.Join(summaries, "; "))
 }
 
-// Conflict reports the two versions a 409 carries: the one the request sent and
-// the one the server holds. ok is false for anything else — including a 409 whose
+// Conflict reports the two versions a 409 carries. ok is false for anything else — including a 409 whose
 // envelope, for once, did not carry them.
 //
 // This is the gift the array envelope brings: the server tells us exactly how
 // stale we were, so the user is told too, instead of "409 Conflict".
-func (e *APIError) Conflict() (sent, current int64, ok bool) {
+func (e *APIError) Conflict() (VersionConflict, bool) {
 	if e.Status != http.StatusConflict {
-		return 0, 0, false
+		return VersionConflict{}, false
 	}
 
 	for _, inner := range e.Errors {
 		if inner.RequestVersion != nil && inner.Version != nil {
-			return *inner.RequestVersion, *inner.Version, true
+			return VersionConflict{Sent: *inner.RequestVersion, Current: *inner.Version}, true
 		}
 	}
-	return 0, 0, false
+	return VersionConflict{}, false
+}
+
+// VersionConflict is the pair of versions a 409 carries: the one the request
+// sent and the one the server holds.
+type VersionConflict struct {
+	Sent    int64
+	Current int64
 }
 
 // Intermediary reports an auth-class refusal (401, 403, 407) that did not come
@@ -390,8 +396,8 @@ func (e *APIError) ExitCode() int {
 
 // Hint names the command that would fix the failure, where there is one.
 func (e *APIError) Hint() string {
-	if _, current, ok := e.Conflict(); ok {
-		return fmt.Sprintf("Re-run the command to read the current version, or pass --if-version %d.", current)
+	if conflict, ok := e.Conflict(); ok {
+		return fmt.Sprintf("Re-run the command to read the current version, or pass --if-version %d.", conflict.Current)
 	}
 
 	if e.Intermediary() {

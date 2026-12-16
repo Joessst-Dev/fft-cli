@@ -248,14 +248,15 @@ func inspectSkill(loc skillLocation) skillInstall {
 	}
 	row.Dir = plan.Dir
 
-	meta, ok, err := skill.Installed(loc.root)
+	installed, err := skill.Installed(loc.root)
+	meta := installed.Meta
 	switch {
 	case errors.Is(err, skill.ErrMalformed):
 		// A SKILL.md fft cannot read a version out of is not one fft wrote.
 		row.Status = skillModified
 	case err != nil:
 		row.Status, row.Error = skillUnreadable, err.Error()
-	case !ok:
+	case !installed.Found:
 		row.Status = skillMissing
 	case !skill.Current(meta):
 		row.Version = meta.Version()

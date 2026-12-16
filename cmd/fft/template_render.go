@@ -171,16 +171,16 @@ func (s *setFlags) parse() ([]template.Set, error) {
 		if raw.asString {
 			flag = "set-string"
 		}
-		name, value, err := pair(flag, raw.arg)
+		assignment, err := pair(flag, raw.arg)
 		if err != nil {
 			return nil, err
 		}
 
-		var setValue any = value
+		var setValue any = assignment.value
 		if !raw.asString {
-			setValue = template.ParseValue(value)
+			setValue = template.ParseValue(assignment.value)
 		}
-		out = append(out, template.Set{Key: name, Value: setValue})
+		out = append(out, template.Set{Key: assignment.name, Value: setValue})
 	}
 	return out, nil
 }

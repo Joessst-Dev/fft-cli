@@ -95,13 +95,13 @@ var _ = Describe("the embedded skill", func() {
 
 	It("parses into a frontmatter and a body", func() {
 		// when
-		meta, body, err := skill.Parse(skill.Document())
+		parsed, err := skill.Parse(skill.Document())
 
 		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(meta.Name).To(Equal(skill.Name))
-		Expect(meta.Description).NotTo(BeEmpty())
-		Expect(body).To(ContainSubstring("fft"))
+		Expect(parsed.Meta.Name).To(Equal(skill.Name))
+		Expect(parsed.Meta.Description).NotTo(BeEmpty())
+		Expect(parsed.Body).To(ContainSubstring("fft"))
 	})
 
 	It("is stamped with the fft that built it", func() {
@@ -109,11 +109,11 @@ var _ = Describe("the embedded skill", func() {
 		asVersion("1.4.0")
 
 		// when
-		meta, _, err := skill.Parse(skill.Document())
+		parsed, err := skill.Parse(skill.Document())
 
 		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(meta.Version()).To(Equal("1.4.0"))
+		Expect(parsed.Meta.Version()).To(Equal("1.4.0"))
 	})
 
 	It("is stamped dev by a build that did not come from a release tag", func() {
@@ -121,11 +121,11 @@ var _ = Describe("the embedded skill", func() {
 		asVersion("dev")
 
 		// when
-		meta, _, err := skill.Parse(skill.Document())
+		parsed, err := skill.Parse(skill.Document())
 
 		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(meta.Version()).To(Equal("dev"))
+		Expect(parsed.Meta.Version()).To(Equal("dev"))
 	})
 
 	// The stamp is inserted as text, below whatever metadata the file already has.
@@ -137,17 +137,17 @@ var _ = Describe("the embedded skill", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		// when
-		meta, _, err := skill.Parse(string(raw))
+		parsed, err := skill.Parse(string(raw))
 
 		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(meta.Metadata).To(BeNil())
+		Expect(parsed.Meta.Metadata).To(BeNil())
 	})
 
 	DescribeTable("refuses a document that is not one",
 		func(document string) {
 			// when
-			_, _, err := skill.Parse(document)
+			_, err := skill.Parse(document)
 
 			// then
 			Expect(err).To(HaveOccurred())
@@ -302,25 +302,25 @@ var _ = Describe("installing the skill", func() {
 			Expect(statuses(done)).To(HaveKeyWithValue(skill.Doc, skill.StatusUpdated))
 			Expect(os.ReadFile(doc(root))).To(BeEquivalentTo(skill.Document()))
 
-			meta, ok, err := skill.Installed(root)
+			installed, err := skill.Installed(root)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(ok).To(BeTrue())
-			Expect(meta.Version()).To(Equal("1.4.0"))
+			Expect(installed.Found).To(BeTrue())
+			Expect(installed.Meta.Version()).To(Equal("1.4.0"))
 		})
 
 		It("is not current until it has been reinstalled", func() {
 			// given
-			before, _, err := skill.Installed(root)
+			before, err := skill.Installed(root)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(skill.Current(before)).To(BeFalse())
+			Expect(skill.Current(before.Meta)).To(BeFalse())
 
 			// when
 			install(root)
 
 			// then
-			after, _, err := skill.Installed(root)
+			after, err := skill.Installed(root)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(skill.Current(after)).To(BeTrue())
+			Expect(skill.Current(after.Meta)).To(BeTrue())
 		})
 
 		// The stamp is left out of the comparison, and nothing else is: an edit made
@@ -746,14 +746,14 @@ var _ = Describe("the version stamp", func() {
 	It("goes into the frontmatter, and reads back", func() {
 		// when
 		stamped := string(skill.Stamp([]byte(doc), "1.10.0"))
-		meta, body, err := skill.Parse(stamped)
+		parsed, err := skill.Parse(stamped)
 
 		// then
 		Expect(stamped).To(Equal("---\nname: fft\ndescription: Drive fft.\nmetadata:\n  version: \"1.10.0\"\n---\n\n# fft\n"))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(meta.Version()).To(Equal("1.10.0"), "a version YAML read as a number")
-		Expect(meta.Description).To(Equal("Drive fft."))
-		Expect(body).To(Equal("# fft\n"))
+		Expect(parsed.Meta.Version()).To(Equal("1.10.0"), "a version YAML read as a number")
+		Expect(parsed.Meta.Description).To(Equal("Drive fft."))
+		Expect(parsed.Body).To(Equal("# fft\n"))
 	})
 
 	It("comes out again, exactly", func() {
@@ -777,11 +777,11 @@ var _ = Describe("the version stamp", func() {
 
 	It("reads as no version in a skill from before stamping", func() {
 		// when
-		meta, _, err := skill.Parse(doc)
+		parsed, err := skill.Parse(doc)
 
 		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(meta.Version()).To(BeEmpty())
+		Expect(parsed.Meta.Version()).To(BeEmpty())
 	})
 
 	// unstamp decides what may be overwritten without asking, so anything it is

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"github.com/Joessst-Dev/fft-cli/internal/history"
 	"github.com/Joessst-Dev/fft-cli/internal/tui"
 )
 
@@ -24,7 +23,7 @@ func (r *cliRunner) History() tui.History {
 // time and rewritten by rename, so a read never sees half of a change; and a
 // history clear waiting on its question holds the config lock, which a read that
 // waited on it would hold up the screen for.
-func (h cliHistory) Read() ([]history.Entry, string, error) {
+func (h cliHistory) Read() (tui.HistorySnapshot, error) {
 	// A Deps of its own, as every run has: deciding whether history is off reads
 	// the config file, and keeps what it read on the Deps it was asked on.
 	//
@@ -33,11 +32,11 @@ func (h cliHistory) Read() ([]history.Entry, string, error) {
 	// environment's project — and the screen has to say that rather than report the
 	// configured project's setting.
 	deps := h.runner.deps.forRun(nil, h.runner.sessionRun())
-	off := deps.historyOff()
+	snapshot := tui.HistorySnapshot{Off: deps.historyOff()}
 	log, err := deps.historyLog()
 	if err != nil {
-		return nil, off, err
+		return snapshot, err
 	}
-	entries, err := log.Read()
-	return entries, off, err
+	snapshot.Entries, err = log.Read()
+	return snapshot, err
 }

@@ -22,10 +22,19 @@ import (
 // entry, as recorded, to count the operations it lists, and why nothing new is
 // being recorded, which the command only says in prose on stderr.
 type History interface {
-	// Read returns every recorded request, oldest first. off says why requests are
-	// not being recorded now, "" when they are; what was recorded before is
-	// returned either way. It is called from a goroutine of its own.
-	Read() (entries []history.Entry, off string, err error)
+	// Read returns what is recorded, and whether recording is on. Off is filled in
+	// even beside an error: why nothing is being recorded is still worth saying when
+	// what was recorded cannot be read. It is called from a goroutine of its own.
+	Read() (HistorySnapshot, error)
+}
+
+// HistorySnapshot is what a [History] read found.
+type HistorySnapshot struct {
+	// Entries is every recorded request, oldest first.
+	Entries []history.Entry
+	// Off says why requests are not being recorded now, "" when they are; what was
+	// recorded before is in Entries either way.
+	Off string
 }
 
 // historyReadMsg is what a read of the history found.
@@ -133,8 +142,8 @@ func (h *historyScreen) want() tea.Cmd {
 				message = historyReadMsg{err: fmt.Errorf("reading the history panicked: %v", recovered)}
 			}
 		}()
-		entries, off, err := source.Read()
-		return historyReadMsg{entries: entries, off: off, err: err}
+		snapshot, err := source.Read()
+		return historyReadMsg{entries: snapshot.Entries, off: snapshot.Off, err: err}
 	}
 }
 

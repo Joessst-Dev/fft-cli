@@ -147,12 +147,18 @@ func debugOption(debug io.Writer) []auth.Option {
 	return []auth.Option{auth.WithDebug(debug)}
 }
 
+// authSession is the active project and the TokenSource that signs in to it.
+type authSession struct {
+	project config.Project
+	source  auth.TokenSource
+}
+
 // tokenSource resolves the active project and its TokenSource together, which is
 // the first thing every authenticated command needs.
-func (d *Deps) tokenSource() (config.Project, auth.TokenSource, error) {
+func (d *Deps) tokenSource() (authSession, error) {
 	project, err := d.ActiveProject()
 	if err != nil {
-		return config.Project{}, nil, err
+		return authSession{}, err
 	}
 
 	build := func() (auth.TokenSource, error) {
@@ -168,7 +174,7 @@ func (d *Deps) tokenSource() (config.Project, auth.TokenSource, error) {
 		source, err = build()
 	}
 	if err != nil {
-		return config.Project{}, nil, err
+		return authSession{}, err
 	}
-	return project, source, nil
+	return authSession{project: project, source: source}, nil
 }
