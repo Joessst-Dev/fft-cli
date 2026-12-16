@@ -22594,6 +22594,8 @@ paths:
             Your user, although recognized, is not authorized to use this
             endpoint
       summary: Create promise order
+      x-fft-permissions:
+        - ORDER_WRITE
       tags:
         - Orders
   /api/purchaseorders:
@@ -31245,6 +31247,31 @@ components:
       type: object
       xml:
         name: AddLineItemToPackingTargetContainer
+    AddRecordableAttributesToProductAction:
+      properties:
+        name:
+          description: The name of the action
+          enum:
+            - ADD_RECORDABLE_ATTRIBUTES
+          type: string
+        recordableAttributes:
+          description: Recordable attributes to append to the product
+          items:
+            $ref: '#/components/schemas/RecordableAttributeForCreation'
+          maxItems: 50
+          minItems: 1
+          type: array
+        version:
+          description: Version number of this product
+          example: 1
+          type: number
+      required:
+        - name
+        - version
+        - recordableAttributes
+      title: AddRecordableAttributesToProductAction
+      type: object
+      description: AddRecordableAttributesToProductAction
     AddRefuseReasonParameter:
       additionalProperties: false
       properties:
@@ -41674,6 +41701,39 @@ components:
       title: FacilityCarrierConnectionForModification
       type: object
       description: FacilityCarrierConnectionForModification
+    FacilityConnectionCreatedWebHookEvent:
+      allOf:
+        - $ref: '#/components/schemas/WebHookEvent'
+      properties:
+        payload:
+          $ref: '#/components/schemas/InterFacilityConnection'
+      required:
+        - payload
+      type: object
+      title: FacilityConnectionCreatedWebHookEvent
+      description: FacilityConnectionCreatedWebHookEvent
+    FacilityConnectionDeletedWebHookEvent:
+      allOf:
+        - $ref: '#/components/schemas/WebHookEvent'
+      properties:
+        payload:
+          $ref: '#/components/schemas/InterFacilityConnection'
+      required:
+        - payload
+      type: object
+      title: FacilityConnectionDeletedWebHookEvent
+      description: FacilityConnectionDeletedWebHookEvent
+    FacilityConnectionUpdatedWebHookEvent:
+      allOf:
+        - $ref: '#/components/schemas/WebHookEvent'
+      properties:
+        payload:
+          $ref: '#/components/schemas/InterFacilityConnection'
+      required:
+        - payload
+      type: object
+      title: FacilityConnectionUpdatedWebHookEvent
+      description: FacilityConnectionUpdatedWebHookEvent
     FacilityContact:
       properties:
         customAttributes:
@@ -49291,11 +49351,16 @@ components:
       title: InterFacilityConnectionPricingOverflowFactor
       type: object
     InterFacilityConnectionPricingQuantity:
-      description: A quantity of the transfer that can determine the chargeable amount.
+      description: >-
+        A quantity of the transfer that can determine the chargeable amount.
+        ORDER_LINE_COUNT is the number of distinct order line items of the
+        transfer, regardless of their quantity and of how they are packed. It is
+        only valid with pricingUnit ORDER_LINE.
       enum:
         - ACTUAL_WEIGHT
         - VOLUMETRIC_WEIGHT
         - LOADING_METER_EQUIVALENT
+        - ORDER_LINE_COUNT
       title: InterFacilityConnectionPricingQuantity
       type: string
     InterFacilityConnectionPricingUnit:
@@ -49303,10 +49368,15 @@ components:
         The unit the pricing quantities are converted to and priced in.
         LOADING_METER is not supported yet, use GRAM with the
         LOADING_METER_EQUIVALENT quantity and ldmToWeightFactor instead.
+        ORDER_LINE prices the transfer per order line item and must be combined
+        with ORDER_LINE_COUNT as the only pricing quantity; the conversion
+        factors of pricingPerTransfer and weightBasis are not used then, and
+        costCoefficient must not be set.
       enum:
         - GRAM
         - CUBIC_METER
         - LOADING_METER
+        - ORDER_LINE
       title: InterFacilityConnectionPricingUnit
       type: string
     InterFacilityConnections:
@@ -72276,13 +72346,16 @@ components:
     PickRunUpdateRecordableAttributesActionParameter:
       additionalProperties: false
       description: >-
-        Action to record recordable attribute values on an IN_PROGRESS multi
-        order pick run. The values are written to the pick jobs right away.
-        Batch pick runs are rejected. Unique values are checked one pick job at
-        a time, so swapping values between two pick jobs in one call fails as
-        not unique. Clear one of the values in a separate call first. Canceling
-        the run restores the values from before the run the same way, so after
-        such a swap, clear the swapped values before canceling.
+        Action to record recordable attribute values on an IN_PROGRESS pick run.
+        The values are written to the pick jobs right away. In batch pick runs,
+        only lines that belong to one pick job can be recorded (lines with a
+        unique value such as a serial number, and lines with a measurement
+        unit); values on lines that combine several pick jobs are rejected.
+        Unique values are checked one pick job at a time, so swapping values
+        between two pick jobs in one call fails as not unique. Clear one of the
+        values in a separate call first. Canceling the run restores the values
+        from before the run the same way, so after such a swap, clear the
+        swapped values before canceling.
       properties:
         name:
           $ref: '#/components/schemas/PickRunUpdateRecordableAttributesActionEnum'
@@ -78280,6 +78353,34 @@ components:
       title: RemovePickJobFromPickRun
       xml:
         name: RemovePickJobFromPickRun
+    RemoveRecordableAttributesFromProductAction:
+      properties:
+        name:
+          description: The name of the action
+          enum:
+            - REMOVE_RECORDABLE_ATTRIBUTES
+          type: string
+        recordableAttributeIds:
+          description: Ids of the recordable attributes to remove from the product
+          example:
+            - 17ebfdfb-e1b4-4913-9962-3aef2b49f16f
+          items:
+            type: string
+          maxItems: 50
+          minItems: 1
+          type: array
+          uniqueItems: true
+        version:
+          description: Version number of this product
+          example: 1
+          type: number
+      required:
+        - name
+        - version
+        - recordableAttributeIds
+      title: RemoveRecordableAttributesFromProductAction
+      type: object
+      description: RemoveRecordableAttributesFromProductAction
     RemoveServiceDataAvailableLineItemsActionParameter:
       properties:
         name:
