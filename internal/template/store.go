@@ -250,13 +250,13 @@ func (s *Store) List() (Listing, error) {
 
 	seen := make(map[string]bool)
 	for _, scope := range []Scope{ScopeProject, ScopeUser} {
-		names, refused, err := s.scan(scope)
+		dir, err := s.scan(scope)
 		if err != nil {
 			return Listing{}, err
 		}
-		out.Problems = append(out.Problems, refused...)
+		out.Problems = append(out.Problems, dir.refused...)
 
-		for _, name := range names {
+		for _, name := range dir.names {
 			s.listOne(name, scope, &out, seen)
 		}
 	}
@@ -345,6 +345,14 @@ func (s *Store) Exists(name string, scope Scope) (bool, error) {
 	}
 }
 
+// scopeDir is what [Store.scan] found in one scope's directory.
+type scopeDir struct {
+	// names are the templates a command can address, sorted.
+	names []string
+	// refused are the template files whose name no command could address.
+	refused []Problem
+}
+
 // scan lists the template names in one scope, and the template files whose name
 // no command could address. A directory that is not there is an empty scope, not
 // a failure: neither one has to exist for fft to work.
@@ -352,44 +360,41 @@ func (s *Store) Exists(name string, scope Scope) (bool, error) {
 // A dot file is somebody else's and is passed over in silence. Any other file
 // with a refused name is reported: it looks like a template to whoever put it
 // there, and one that simply never appeared would leave them guessing.
-func (s *Store) scan(scope Scope) ([]string, []Problem, error) {
+func (s *Store) scan(scope Scope) (scopeDir, error) {
 	dir := s.Dir(scope)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil, nil
+			return scopeDir{}, nil
 		}
-		return nil, nil, fmt.Errorf("read %s: %w", dir, err)
+		return scopeDir{}, fmt.Errorf("read %s: %w", dir, err)
 	}
 
-	var (
-		names   []string
-		refused []Problem
-	)
+	var found scopeDir
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ext) || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
 		name := strings.TrimSuffix(entry.Name(), ext)
 		if err := ValidateName(name); err != nil {
-			refused = append(refused, Problem{Path: filepath.Join(dir, entry.Name()), Err: err})
+			found.refused = append(found.refused, Problem{Path: filepath.Join(dir, entry.Name()), Err: err})
 			continue
 		}
-		names = append(names, name)
+		found.names = append(found.names, name)
 	}
-	slices.Sort(names)
-	return names, refused, nil
+	slices.Sort(found.names)
+	return found, nil
 }
 
 // names is every template name the store can see, for a "did you mean".
 func (s *Store) names() []string {
 	var out []string
 	for _, scope := range []Scope{ScopeProject, ScopeUser} {
-		names, _, err := s.scan(scope)
+		dir, err := s.scan(scope)
 		if err != nil {
 			continue
 		}
-		out = append(out, names...)
+		out = append(out, dir.names...)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)

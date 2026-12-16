@@ -34,16 +34,16 @@ func registerRoutes(app *fiber.App, operations []api.Operation, endpoints *handl
 	var items []api.Operation
 
 	for _, operation := range operations {
-		collection, _, kind := classify(operation)
+		route := classify(operation)
 		path := fiberPath(operation.Path)
 
-		switch kind {
+		switch route.kind {
 		case kindList:
-			add(operation.Method, path, endpoints.list(collection))
+			add(operation.Method, path, endpoints.list(route.collection))
 		case kindCreate:
-			add(operation.Method, path, endpoints.create(collection))
+			add(operation.Method, path, endpoints.create(route.collection))
 		case kindSearch:
-			add(operation.Method, path, endpoints.search(collection))
+			add(operation.Method, path, endpoints.search(route.collection))
 		case kindGet, kindUpdate, kindDelete:
 			items = append(items, operation) // deferred to the second pass
 		default:
@@ -52,16 +52,16 @@ func registerRoutes(app *fiber.App, operations []api.Operation, endpoints *handl
 	}
 
 	for _, operation := range items {
-		collection, idParam, kind := classify(operation)
+		route := classify(operation)
 		path := fiberPath(operation.Path)
 
-		switch kind {
+		switch route.kind {
 		case kindGet:
-			add(operation.Method, path, endpoints.get(collection, idParam))
+			add(operation.Method, path, endpoints.get(route.collection, route.idParam))
 		case kindUpdate:
-			add(operation.Method, path, endpoints.update(collection, idParam, operation.Method == "PATCH"))
+			add(operation.Method, path, endpoints.update(route.collection, route.idParam, operation.Method == "PATCH"))
 		case kindDelete:
-			add(operation.Method, path, endpoints.remove(collection, idParam))
+			add(operation.Method, path, endpoints.remove(route.collection, route.idParam))
 		}
 	}
 }

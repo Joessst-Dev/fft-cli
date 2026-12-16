@@ -344,10 +344,10 @@ var _ = Describe("fft skill install", func() {
 func installedVersion(root string) string {
 	GinkgoHelper()
 
-	meta, ok, err := skill.Installed(root)
+	installed, err := skill.Installed(root)
 	Expect(err).NotTo(HaveOccurred())
-	Expect(ok).To(BeTrue(), "no skill is installed under %s", root)
-	return meta.Version()
+	Expect(installed.Found).To(BeTrue(), "no skill is installed under %s", root)
+	return installed.Meta.Version()
 }
 
 var _ = Describe("the skill's version", func() {

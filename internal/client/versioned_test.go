@@ -33,9 +33,9 @@ type server struct {
 	puts []warehouse
 }
 
-func (s *server) get(context.Context) (warehouse, int, error) {
+func (s *server) get(context.Context) (client.Versioned[warehouse], error) {
 	s.gets++
-	return s.entity, s.entity.Version, nil
+	return client.Versioned[warehouse]{Entity: s.entity, Version: s.entity.Version}, nil
 }
 
 func (s *server) put(_ context.Context, update warehouse, version int) (warehouse, error) {

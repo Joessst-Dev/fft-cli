@@ -183,11 +183,12 @@ func parseExtending(data []byte, path string, root *yaml.Node, extKey, ext *yaml
 	refuse := func(format string, args ...any) (*LoadedFile, error) {
 		return fail(append(problems, Problem{Line: extKey.Line, Path: keyExtends, Message: fmt.Sprintf(format, args...)})...)
 	}
-	base, resolved, refusal := resolveBase(path, child.Extends)
-	if refusal != "" {
+	baseFile, refusal := resolveBase(path, child.Extends)
+	if refusal != nil {
 		return refuse("%s", refusal)
 	}
-	baseData, err := readRegular(resolved)
+	base := baseFile.path
+	baseData, err := readRegular(baseFile.resolved)
 	if err != nil {
 		var cfgErr *ConfigError
 		if errors.As(err, &cfgErr) {
@@ -222,9 +223,16 @@ func parseExtending(data []byte, path string, root *yaml.Node, extKey, ext *yaml
 	return loaded, nil
 }
 
-// resolveBase is the base a file at path names in extends, both as written and
-// as the name leads, or why the base is refused.
-func resolveBase(path, extends string) (base, resolved, refusal string) {
+// basePaths is the base a file names in extends, both as written, joined to the
+// file's directory, and as the name leads.
+type basePaths struct {
+	path     string
+	resolved string
+}
+
+// resolveBase is the base a file at path names in extends, or why the base is
+// refused.
+func resolveBase(path, extends string) (basePaths, error) {
 	// Relative to the file, not to wherever fft runs: CI and a laptop run it from
 	// different directories, and the file must mean the same in both. The format
 	// defines the base as relative, so an absolute one is refused to keep a config
@@ -232,9 +240,9 @@ func resolveBase(path, extends string) (base, resolved, refusal string) {
 	// still names any readable .yaml file, which the check on the resolved file
 	// below is what bounds.
 	if filepath.IsAbs(extends) || filepath.VolumeName(extends) != "" {
-		return "", "", fmt.Sprintf("a base is relative to this file, and %s is not", extends)
+		return basePaths{}, fmt.Errorf("a base is relative to this file, and %s is not", extends)
 	}
-	base = filepath.Join(filepath.Dir(path), extends)
+	base := filepath.Join(filepath.Dir(path), extends)
 	// The file may come from anyone's clone, a pull request run in CI, and what
 	// it names is opened as the user running fft. A YAML error quotes a few
 	// characters of the value it failed on, and validate prints problems on
@@ -245,19 +253,19 @@ func resolveBase(path, extends string) (base, resolved, refusal string) {
 	// It does not confine the base to the config's directory: a base in a sibling
 	// directory is a use, and a .yaml file the user can read is one fft may.
 	if ext := filepath.Ext(base); ext != ".yaml" && ext != ".yml" {
-		return base, "", fmt.Sprintf("a base is a .yaml or .yml file, and %s is not", extends)
+		return basePaths{}, fmt.Errorf("a base is a .yaml or .yml file, and %s is not", extends)
 	}
 	resolved, err := filepath.EvalSymlinks(base)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return base, "", fmt.Sprintf("%s does not exist", base)
+		return basePaths{}, fmt.Errorf("%s does not exist", base)
 	case err != nil:
-		return base, "", err.Error()
+		return basePaths{}, err
 	}
 	if ext := filepath.Ext(resolved); ext != ".yaml" && ext != ".yml" {
-		return base, resolved, fmt.Sprintf("%s is a link to %s, which is not a .yaml or .yml file", extends, filepath.Base(resolved))
+		return basePaths{}, fmt.Errorf("%s is a link to %s, which is not a .yaml or .yml file", extends, filepath.Base(resolved))
 	}
-	return base, resolved, ""
+	return basePaths{path: base, resolved: resolved}, nil
 }
 
 // problemAt is a problem on the line of node, in file.

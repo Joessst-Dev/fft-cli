@@ -69,10 +69,10 @@ func getOrder(ctx context.Context, apiClient *client.Client, id string) ([]byte,
 
 // getOrderDoc reads one order and its version together, which is what every
 // read-then-write mutation and every versioned action starts with.
-func getOrderDoc(ctx context.Context, apiClient *client.Client, id string) (entityDoc, int, error) {
+func getOrderDoc(ctx context.Context, apiClient *client.Client, id string) (versionedDoc, error) {
 	raw, err := getOrder(ctx, apiClient, id)
 	if err != nil {
-		return nil, 0, err
+		return versionedDoc{}, err
 	}
 	return decodeVersioned(raw, "order")
 }
@@ -168,7 +168,7 @@ func runOrderAction(cmd *cobra.Command, deps *Deps, id, name string, extra entit
 	ctx, cancel := deps.Context(cmd)
 	defer cancel()
 
-	get := func(ctx context.Context) (entityDoc, int, error) {
+	get := func(ctx context.Context) (versionedDoc, error) {
 		return getOrderDoc(ctx, apiClient, id)
 	}
 

@@ -279,33 +279,33 @@ var _ = Describe("Root", func() {
 		want := GinkgoT().TempDir()
 
 		// when
-		dir, enabled, err := component.Root(lookup(map[string]string{component.EnvRoot: want}))
+		root, err := component.Root(lookup(map[string]string{component.EnvRoot: want}))
 
 		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(enabled).To(BeTrue())
-		Expect(dir).To(Equal(want))
+		Expect(root.Enabled).To(BeTrue())
+		Expect(root.Path).To(Equal(want))
 	})
 
 	// Set-but-empty is a different answer from unset, and it is the one `fft gen-docs`
 	// and the specs rely on: components off, deterministically.
 	It("reports components disabled when it is set to nothing", func() {
 		// when
-		_, enabled, err := component.Root(lookup(map[string]string{component.EnvRoot: ""}))
+		root, err := component.Root(lookup(map[string]string{component.EnvRoot: ""}))
 
 		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(enabled).To(BeFalse())
+		Expect(root.Enabled).To(BeFalse())
 	})
 
 	It("falls back to XDG_DATA_HOME", func() {
 		// when
-		dir, enabled, err := component.Root(lookup(map[string]string{"XDG_DATA_HOME": "/data"}))
+		root, err := component.Root(lookup(map[string]string{"XDG_DATA_HOME": "/data"}))
 
 		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(enabled).To(BeTrue())
-		Expect(dir).To(Equal(filepath.Join("/data", "fft", "components")))
+		Expect(root.Enabled).To(BeTrue())
+		Expect(root.Path).To(Equal(filepath.Join("/data", "fft", "components")))
 	})
 })
 

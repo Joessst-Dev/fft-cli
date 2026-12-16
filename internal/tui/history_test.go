@@ -25,7 +25,7 @@ type fakeHistory struct {
 	panics any
 }
 
-func (f *fakeHistory) Read() ([]history.Entry, string, error) {
+func (f *fakeHistory) Read() (HistorySnapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reads++
@@ -33,7 +33,7 @@ func (f *fakeHistory) Read() ([]history.Entry, string, error) {
 		f.panics = nil
 		panic(panicValue)
 	}
-	return append([]history.Entry(nil), f.entries...), f.off, f.err
+	return HistorySnapshot{Entries: append([]history.Entry(nil), f.entries...), Off: f.off}, f.err
 }
 
 func (f *fakeHistory) readCount() int {

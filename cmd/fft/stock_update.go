@@ -98,7 +98,7 @@ func newStockUpdateCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			get := func(ctx context.Context) (entityDoc, int, error) {
+			get := func(ctx context.Context) (versionedDoc, error) {
 				return getStockDoc(ctx, apiClient, id)
 			}
 

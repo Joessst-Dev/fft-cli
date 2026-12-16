@@ -58,10 +58,10 @@ func getCategory(ctx context.Context, apiClient *client.Client, id string) ([]by
 
 // getCategoryDoc reads one category and its version together — the read half of the
 // read-then-write update.
-func getCategoryDoc(ctx context.Context, apiClient *client.Client, id string) (entityDoc, int, error) {
+func getCategoryDoc(ctx context.Context, apiClient *client.Client, id string) (versionedDoc, error) {
 	raw, err := getCategory(ctx, apiClient, id)
 	if err != nil {
-		return nil, 0, err
+		return versionedDoc{}, err
 	}
 	return decodeVersioned(raw, "routing category")
 }

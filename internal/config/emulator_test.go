@@ -38,11 +38,12 @@ var _ = Describe("the emulator's environment", func() {
 		}
 
 		// when
-		project, ok, err := config.FromEnv(lookup)
+		headless, err := config.FromEnv(lookup)
 
 		// then
+		project := headless.Project
 		Expect(err).NotTo(HaveOccurred())
-		Expect(ok).To(BeTrue(), "the recipe is not a complete headless set")
+		Expect(headless.Found).To(BeTrue(), "the recipe is not a complete headless set")
 		Expect(project.Name).To(Equal(config.EphemeralName))
 		Expect(project.Ephemeral).To(BeTrue())
 		// Plain http survives NormalizeBaseURL only because the host is loopback; a

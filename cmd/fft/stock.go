@@ -73,10 +73,10 @@ func getStock(ctx context.Context, apiClient *client.Client, id string) ([]byte,
 
 // getStockDoc reads one stock and its version together, which is what a
 // read-then-write mutation starts with.
-func getStockDoc(ctx context.Context, apiClient *client.Client, id string) (entityDoc, int, error) {
+func getStockDoc(ctx context.Context, apiClient *client.Client, id string) (versionedDoc, error) {
 	raw, err := getStock(ctx, apiClient, id)
 	if err != nil {
-		return nil, 0, err
+		return versionedDoc{}, err
 	}
 	return decodeVersioned(raw, "stock")
 }

@@ -369,14 +369,14 @@ func (s *Snapshot) HasConnectionDetails() bool { return s.SchemaVersion >= 2 }
 
 // Load reads a snapshot [Save] wrote.
 func Load(path string) (*Snapshot, error) {
-	reader, done, err := openSnapshot(path)
+	file, err := openSnapshot(path)
 	if err != nil {
 		return nil, err
 	}
-	defer done()
+	defer file.close()
 
 	var snapshot Snapshot
-	if err := json.NewDecoder(io.LimitReader(reader, maxSnapshot)).Decode(&snapshot); err != nil {
+	if err := json.NewDecoder(io.LimitReader(file.reader, maxSnapshot)).Decode(&snapshot); err != nil {
 		return nil, corruptSnapshot(path, err)
 	}
 	if err := checkVersion(path, snapshot.SchemaVersion); err != nil {
@@ -408,13 +408,13 @@ func (h Header) ScopeName() string { return (&Snapshot{Scope: h.Scope}).ScopeNam
 // fields in declaration order.
 func ReadHeader(path string) (Header, error) {
 	var header Header
-	reader, done, err := openSnapshot(path)
+	file, err := openSnapshot(path)
 	if err != nil {
 		return header, err
 	}
-	defer done()
+	defer file.close()
 
-	dec := json.NewDecoder(io.LimitReader(reader, maxSnapshot))
+	dec := json.NewDecoder(io.LimitReader(file.reader, maxSnapshot))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return header, corruptSnapshot(path, errors.New("it is not a JSON object"))
 	}
@@ -445,22 +445,31 @@ func ReadHeader(path string) (Header, error) {
 	return header, nil
 }
 
-// openSnapshot opens path for reading through gzip; done closes it.
-func openSnapshot(path string) (io.Reader, func(), error) {
+// snapshotFile is a snapshot file open for reading: reader reads it through
+// gzip.
+type snapshotFile struct {
+	file   *os.File
+	reader io.Reader
+}
+
+func (s snapshotFile) close() { _ = s.file.Close() }
+
+// openSnapshot opens path for reading through gzip.
+func openSnapshot(path string) (snapshotFile, error) {
 	file, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, &SnapshotError{Path: path, Err: errors.New("there is no snapshot there"),
+		return snapshotFile{}, &SnapshotError{Path: path, Err: errors.New("there is no snapshot there"),
 			hint: "Take one first: fft network snapshot"}
 	}
 	if err != nil {
-		return nil, nil, &SnapshotError{Path: path, Err: err}
+		return snapshotFile{}, &SnapshotError{Path: path, Err: err}
 	}
 	reader, err := gzip.NewReader(file)
 	if err != nil {
 		_ = file.Close()
-		return nil, nil, corruptSnapshot(path, err)
+		return snapshotFile{}, corruptSnapshot(path, err)
 	}
-	return reader, func() { _ = file.Close() }, nil
+	return snapshotFile{file: file, reader: reader}, nil
 }
 
 func corruptSnapshot(path string, err error) error {
@@ -533,37 +542,44 @@ type interned struct {
 	values, schedules []int
 }
 
-// internSchedule returns the index of raw's schedule, and whether it is new.
-// An absent, null or empty value is no schedule at all: nil.
+// internedSchedule is where a schedule is in the snapshot's table: its index,
+// nil for no schedule at all, and whether interning it put it there.
+type internedSchedule struct {
+	index *int
+	isNew bool
+}
+
+// internSchedule interns raw's schedule. An absent, null or empty value is no
+// schedule at all.
 //
 // The key is the value re-encoded through a generic decode, which sorts object
 // keys, so two connections whose documents differ only in key order share one
 // entry. Array order is kept: it can be meaningful, and a table that merely
 // lists days in another order is not worth a normalisation that could be wrong.
-func (b *builder) internSchedule(raw json.RawMessage) (*int, bool, error) {
+func (b *builder) internSchedule(raw json.RawMessage) (internedSchedule, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return nil, false, nil
+		return internedSchedule{}, nil
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var value any
 	if err := dec.Decode(&value); err != nil {
-		return nil, false, err
+		return internedSchedule{}, err
 	}
 	if emptyValue(value) {
-		return nil, false, nil
+		return internedSchedule{}, nil
 	}
 	canon, err := json.Marshal(value)
 	if err != nil {
-		return nil, false, err
+		return internedSchedule{}, err
 	}
 	if i, ok := b.schedules[string(canon)]; ok {
-		return &i, false, nil
+		return internedSchedule{index: &i}, nil
 	}
 	i := len(b.snap.Schedules)
 	b.snap.Schedules = append(b.snap.Schedules, canon)
 	b.schedules[string(canon)] = i
-	return &i, true, nil
+	return internedSchedule{index: &i, isNew: true}, nil
 }
 
 // emptyValue reports whether a decoded JSON value says nothing: null, an empty
@@ -634,24 +650,29 @@ type rawConnection struct {
 	} `json:"fallbackCosts"`
 }
 
+// decodedEdges is one facility's connections as edges, and the value sets and
+// schedules that were new, in index order, which is what the journal needs to
+// write before it writes the edges.
+type decodedEdges struct {
+	edges []Edge
+	fresh interned
+}
+
 // edges decodes one facility's connections, interning their context values.
-// It returns the edges and the value sets and schedules that were new, in index
-// order, which is what the journal needs to write before it writes the edges.
-func (b *builder) edges(source string, raws []json.RawMessage) ([]Edge, interned, error) {
-	out := make([]Edge, 0, len(raws))
-	var fresh interned
+func (b *builder) edges(source string, raws []json.RawMessage) (decodedEdges, error) {
+	decoded := decodedEdges{edges: make([]Edge, 0, len(raws))}
 	for _, raw := range raws {
 		var connection rawConnection
 		if err := json.Unmarshal(raw, &connection); err != nil {
-			return nil, interned{}, fmt.Errorf("decode a connection of %s: %w", source, err)
+			return decodedEdges{}, fmt.Errorf("decode a connection of %s: %w", source, err)
 		}
-		edge, err := b.edge(source, &connection, &fresh)
+		edge, err := b.edge(source, &connection, &decoded.fresh)
 		if err != nil {
-			return nil, interned{}, err
+			return decodedEdges{}, err
 		}
-		out = append(out, edge)
+		decoded.edges = append(decoded.edges, edge)
 	}
-	return out, fresh, nil
+	return decoded, nil
 }
 
 // edge is one decoded connection of source, with what it interned for the first
@@ -681,14 +702,14 @@ func (b *builder) edge(source string, connection *rawConnection, fresh *interned
 		what string
 	}{{connection.CutoffTimes, &edge.Cutoffs, "cutoffTimes"}, {connection.NonDeliveryDays, &edge.NonDelivery, "nonDeliveryDays"},
 		{connection.Packaging, &edge.Packaging, "packagingUnitsByContexts"}} {
-		i, isNew, err := b.internSchedule(field.raw)
+		schedule, err := b.internSchedule(field.raw)
 		if err != nil {
 			return Edge{}, fmt.Errorf("decode the %s of connection %s: %w", field.what, connection.ID, err)
 		}
-		if isNew {
-			fresh.schedules = append(fresh.schedules, *i)
+		if schedule.isNew {
+			fresh.schedules = append(fresh.schedules, *schedule.index)
 		}
-		*field.dst = i
+		*field.dst = schedule.index
 	}
 	for _, fallback := range connection.FallbackCosts {
 		places := defaultDecimalPlaces

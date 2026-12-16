@@ -110,17 +110,24 @@ func isBidiControl(char rune) bool {
 	return (char >= 0x202a && char <= 0x202e) || (char >= 0x2066 && char <= 0x2069)
 }
 
-// ParseKey splits a key produced by [Key] back into its parts.
-func ParseKey(key string) (project, kind string, ok bool) {
+// KeyParts are the two halves [Key] joins.
+type KeyParts struct {
+	Project string
+	Kind    string
+}
+
+// ParseKey splits a key produced by [Key] back into its parts, reporting whether
+// key is one.
+func ParseKey(key string) (KeyParts, bool) {
 	rest, ok := strings.CutPrefix(key, "fft:")
 	if !ok {
-		return "", "", false
+		return KeyParts{}, false
 	}
-	project, kind, ok = strings.Cut(rest, ":")
+	project, kind, ok := strings.Cut(rest, ":")
 	if !ok || project == "" || kind == "" {
-		return "", "", false
+		return KeyParts{}, false
 	}
-	return project, kind, true
+	return KeyParts{Project: project, Kind: kind}, true
 }
 
 // DeleteAll removes every secret belonging to project. It keeps going after a

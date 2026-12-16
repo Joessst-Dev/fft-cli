@@ -102,7 +102,7 @@ func (d *Deps) historyOff() string {
 // fails before it acts on anything.
 func (d *Deps) actsOnEnvironment() bool {
 	if d.Ephemeral == nil {
-		if _, headless, err := config.FromEnv(d.env()); !headless && err == nil {
+		if headless, err := config.FromEnv(d.env()); !headless.Found && err == nil {
 			return false
 		}
 	}

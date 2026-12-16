@@ -224,15 +224,15 @@ func (p *projectsScreen) listKey(keyMessage tea.KeyPressMsg) tea.Cmd {
 func (p *projectsScreen) useEmulator() tea.Cmd {
 	// The pane owns the emulator's lifetime, and says what it did; the row only
 	// shows it where the user pressed the key.
-	notice, failed, cmd := p.emulator.use()
-	if failed != nil {
-		p.notice, p.refused, p.refusedEmulator, p.failure = "", false, false, failed
-		return cmd
+	used := p.emulator.use()
+	if used.failed != nil {
+		p.notice, p.refused, p.refusedEmulator, p.failure = "", false, false, used.failed
+		return used.cmd
 	}
-	if notice != "" {
-		p.succeed(notice)
+	if used.notice != "" {
+		p.succeed(used.notice)
 	}
-	return cmd
+	return used.cmd
 }
 
 // leaveEmulator points the session back at the project fft's own resolution picks.

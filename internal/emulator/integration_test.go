@@ -111,10 +111,9 @@ var _ = Describe("driving the real client against the emulator", func() {
 		var apiErr *client.APIError
 		Expect(errors.As(err, &apiErr)).To(BeTrue())
 
-		sent, current, ok := apiErr.Conflict()
+		conflict, ok := apiErr.Conflict()
 		Expect(ok).To(BeTrue(), "the 409 envelope must carry requestVersion and version")
-		Expect(sent).To(Equal(int64(99)))
-		Expect(current).To(Equal(int64(1)))
+		Expect(conflict).To(Equal(client.VersionConflict{Sent: 99, Current: 1}))
 	})
 
 	It("shapes an error as the JSON array the client decodes, not an object", func() {

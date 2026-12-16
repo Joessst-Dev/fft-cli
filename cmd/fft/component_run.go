@@ -53,12 +53,12 @@ func (d *Deps) openComponents() {
 		return
 	}
 
-	root, enabled, err := component.Root(d.env())
-	if err != nil || !enabled {
+	root, err := component.Root(d.env())
+	if err != nil || !root.Enabled {
 		d.Components = component.Open("")
 		return
 	}
-	d.Components = component.Open(root)
+	d.Components = component.Open(root.Path)
 }
 
 // flushComponentWarnings reports whatever registering the components had to say,
@@ -331,12 +331,13 @@ func (d *Deps) componentBaseEnv() []string {
 // something only fft opens. A component receives a credential that expires; it never
 // receives the one that mints more.
 func (d *Deps) componentSession(ctx context.Context) (*component.SessionInfo, error) {
-	project, source, err := d.tokenSource()
+	session, err := d.tokenSource()
 	if err != nil {
 		return nil, err
 	}
+	project := session.project
 
-	token, err := source.Token(ctx)
+	token, err := session.source.Token(ctx)
 	if err != nil {
 		return nil, err
 	}

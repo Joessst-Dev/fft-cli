@@ -24,9 +24,11 @@ linters:
 
   settings:
     # The go-conventions house rules: functions under 80 lines (so 79 at most),
-    # nesting at most two levels. The linters below only approximate the second:
-    # revive's max-control-nesting does not count range loops and nestif scores
-    # only if chains, so review holds the rule. Specs are exempt from funlen only,
+    # nesting at most two levels, at most two return values. The linters below
+    # only approximate the last two: revive's max-control-nesting does not count
+    # range loops and nestif scores only if chains, and function-result-limit
+    # checks declared functions but not function literals, so review holds the
+    # rules. Specs are exempt from funlen only,
     # and the exemption reaches little: an It inside var _ = Describe(...) is in
     # no function, so funlen never measures it, and what it frees is a named
     # spec helper or Test function that holds a long table of fixtures.
@@ -69,6 +71,8 @@ linters:
         - name: exported
         - name: increment-decrement
         - name: max-control-nesting
+          arguments: [2]
+        - name: function-result-limit
           arguments: [2]
         - name: indent-error-flow
         - name: package-comments
@@ -119,6 +123,16 @@ linters:
         linters:
           - revive
         text: (redefines-builtin-id|unused-parameter)
+
+      # --- Published interfaces ----------------------------------------------
+      # transportproto.Handler is the protocol a component author implements in
+      # their own module, and Hello's three results are part of it. Folding them
+      # into a struct would break every published component at compile time, so
+      # Hello keeps them, in the interface and in each implementation.
+      - linters:
+          - revive
+        text: function-result-limit
+        source: '\) Hello\(\) \('
 
       # --- gosec false positives, scoped to the files that earn them ----------
       # G101 flags the *names* of the environment variables, not their values:

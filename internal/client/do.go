@@ -125,11 +125,11 @@ func (c *Client) do(ctx context.Context, operation string, do Doer, readOnly boo
 	call := &attempts{policy: c.retry.withDefaults(), operation: operation, readOnly: readOnly}
 
 	for {
-		result, again, err := c.attempt(ctx, call, do)
+		result, err := c.attempt(ctx, call, do)
 		if err != nil {
 			return nil, err
 		}
-		if !again {
+		if result != nil {
 			return result, nil
 		}
 	}
@@ -150,36 +150,30 @@ type attempts struct {
 }
 
 // attempt sends the request once and turns the outcome into the call's result or
-// its error, or reports again: another attempt is due, and any wait before it is
-// already over.
-func (c *Client) attempt(ctx context.Context, call *attempts, do Doer) (*Result, bool, error) {
+// its error. A nil result with no error means another attempt is due, and any wait
+// before it is already over.
+func (c *Client) attempt(ctx context.Context, call *attempts, do Doer) (*Result, error) {
 	response, err := do(ctx)
 	call.sent++
 
 	if err != nil {
-		if err := call.afterFailure(ctx, err); err != nil {
-			return nil, false, err
-		}
-		return nil, true, nil
+		return nil, call.afterFailure(ctx, err)
 	}
 
 	result, err := read(response)
 	if err != nil {
-		return nil, false, fmt.Errorf("%s: %w", call.operation, err)
+		return nil, fmt.Errorf("%s: %w", call.operation, err)
 	}
 
 	again, err := c.retryAnswer(ctx, call, response, result)
-	if err != nil {
-		return nil, false, err
-	}
-	if again {
-		return nil, true, nil
+	if err != nil || again {
+		return nil, err
 	}
 
 	if err := Check(result.Status, result.Body); err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	return result, false, nil
+	return result, nil
 }
 
 // afterFailure handles a request that got no answer: nil once it has waited out the

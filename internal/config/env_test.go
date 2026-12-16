@@ -25,9 +25,9 @@ var _ = Describe("FromEnv", func() {
 	// concern exercised on its own below.
 	fromEnv := func() (config.Project, bool) {
 		GinkgoHelper()
-		project, ok, err := config.FromEnv(lookup)
+		headless, err := config.FromEnv(lookup)
 		Expect(err).NotTo(HaveOccurred())
-		return project, ok
+		return headless.Project, headless.Found
 	}
 
 	BeforeEach(func() {
@@ -114,7 +114,7 @@ var _ = Describe("FromEnv", func() {
 			env[config.EnvBaseURL] = "http://acme.api.fulfillmenttools.com"
 
 			// when
-			_, _, err := config.FromEnv(lookup)
+			_, err := config.FromEnv(lookup)
 
 			// then
 			Expect(err).To(HaveOccurred())
@@ -366,13 +366,13 @@ var _ = Describe("FromEnv", func() {
 			env[config.EnvBaseURL] = "http://acme.api.fulfillmenttools.com"
 
 			// when
-			project, ok, err := config.FromEnv(lookup)
+			headless, err := config.FromEnv(lookup)
 
 			// then
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(config.EnvBaseURL))
-			Expect(ok).To(BeFalse())
-			Expect(project).To(Equal(config.Project{}))
+			Expect(headless.Found).To(BeFalse())
+			Expect(headless.Project).To(Equal(config.Project{}))
 		})
 
 		It("still allows http to localhost, for a mock server", func() {
@@ -397,11 +397,11 @@ var _ = Describe("FromEnv", func() {
 			delete(env, config.EnvPassword)
 
 			// when
-			_, ok, err := config.FromEnv(lookup)
+			headless, err := config.FromEnv(lookup)
 
 			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect(ok).To(BeFalse())
+			Expect(headless.Found).To(BeFalse())
 		})
 	})
 })

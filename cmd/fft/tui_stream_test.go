@@ -13,9 +13,17 @@ import (
 	"github.com/Joessst-Dev/fft-cli/internal/tui"
 )
 
-// awaitStreamed reads r's events until run id is done, and returns what arrived on
-// each stream as chunks, with the result.
-func awaitStreamed(runner tui.Runner, id tui.RunID) (stdout, stderr string, result tui.Result) {
+// streamedRun is what arrived on each stream of a run as chunks, and the run's
+// result.
+type streamedRun struct {
+	stdout string
+	stderr string
+	result tui.Result
+}
+
+// awaitStreamed reads runner's events until run id is done, and returns what arrived
+// on each stream as chunks, with the result.
+func awaitStreamed(runner tui.Runner, id tui.RunID) streamedRun {
 	GinkgoHelper()
 	var out, errOut strings.Builder
 	for {
@@ -29,7 +37,7 @@ func awaitStreamed(runner tui.Runner, id tui.RunID) (stdout, stderr string, resu
 			continue
 		}
 		if event.State == tui.RunDone {
-			return out.String(), errOut.String(), event.Result
+			return streamedRun{stdout: out.String(), stderr: errOut.String(), result: event.Result}
 		}
 	}
 }
@@ -61,15 +69,15 @@ var _ = Describe("a streaming run in the TUI", func() {
 		// when
 		id := start(runner, tui.Invocation{Args: []string{"weather"}, Stream: true})
 
-		stdout, stderr, result := awaitStreamed(runner, id)
+		streamed := awaitStreamed(runner, id)
 
 		// then
-		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
+		Expect(streamed.result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", streamed.result.Stderr)
 
-		Expect(stdout).NotTo(BeEmpty())
-		Expect(stdout).To(Equal(string(result.Stdout)))
-		Expect(stderr).To(Equal(string(result.Stderr)))
-		Expect(stderr).To(ContainSubstring("fake component weather speaking"))
+		Expect(streamed.stdout).NotTo(BeEmpty())
+		Expect(streamed.stdout).To(Equal(string(streamed.result.Stdout)))
+		Expect(streamed.stderr).To(Equal(string(streamed.result.Stderr)))
+		Expect(streamed.stderr).To(ContainSubstring("fake component weather speaking"))
 	})
 
 	It("says nothing as it goes unless it was asked to", func() {
@@ -79,13 +87,13 @@ var _ = Describe("a streaming run in the TUI", func() {
 		// when
 		id := start(runner, tui.Invocation{Args: []string{"version"}})
 
-		stdout, stderr, result := awaitStreamed(runner, id)
+		streamed := awaitStreamed(runner, id)
 
 		// then
-		Expect(result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", result.Stderr)
-		Expect(stdout).To(BeEmpty())
-		Expect(stderr).To(BeEmpty())
-		Expect(result.Stdout).NotTo(BeEmpty(), "the result still has all of it")
+		Expect(streamed.result.ExitCode).To(Equal(exitcode.OK), "stderr: %s", streamed.result.Stderr)
+		Expect(streamed.stdout).To(BeEmpty())
+		Expect(streamed.stderr).To(BeEmpty())
+		Expect(streamed.result.Stdout).NotTo(BeEmpty(), "the result still has all of it")
 	})
 
 	It("refuses a component it would not be showing", func() {

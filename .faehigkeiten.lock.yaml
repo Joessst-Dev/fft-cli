@@ -82,17 +82,17 @@ skills:
     source: https://github.com/Joessst-Dev/starter-skill-bundles
     path: skills/go-conventions
     ref: main
-    commit: c3eacec0a591d6d8dc1867db0a9568951029b73b
+    commit: a830a802859bba12704b8691dffdf20f8146849d
     agents:
       - claude-code
     tracking: version
-    version: 0.2.0
-    hash: sha256:d0c343bd3fcf08ad165baa1ce5058bb80392f54d578144c25817539307d8d227
+    version: 0.3.0
+    hash: sha256:f199fa670f38a10962139152ad6491961a1f4ee9aa80b30416c74254f2c0c9ff
     bundles:
       - go-cli-starter
     license: MIT
     license_file: LICENSE
-    installed_at: 2026-12-14T20:39:48Z
+    installed_at: 2026-12-16T12:11:46Z
   - name: golang-cli
     source: https://github.com/samber/cc-skills-golang
     path: skills/golang-cli

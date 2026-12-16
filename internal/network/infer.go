@@ -143,7 +143,9 @@ func (n *Network) InferRoles(config Config) Roles {
 		// would still set where the cut falls, and the real hubs would be judged
 		// against a jump that only exists because of it.
 		n.withoutNotHubs(candidates, config.Hub)
-		roles.Hubs, roles.HubCut, roles.HubJump, roles.HubsSetAside = n.inferHubs(candidates, config.HubRatio)
+		inferred := n.inferHubs(candidates, config.HubRatio)
+		roles.Hubs, roles.HubCut, roles.HubJump = inferred.hubs, inferred.cut, inferred.jump
+		roles.HubsSetAside = inferred.setAside
 	}
 
 	stores := n.Select(cmp.Or(config.Store, &Selector{Type: TypeManaged}))
@@ -168,19 +170,29 @@ func (n *Network) InferRoles(config Config) Roles {
 	return roles
 }
 
+// hubTier is the facilities taken for hubs, the reach a facility needed to
+// count as one (cut), and the factor between it and the next facility down
+// (jump); cut and jump are zero when the network has no hub tier.
+type hubTier struct {
+	hubs Bitset
+	cut  int
+	jump float64
+}
+
 // relativeHubs picks, among candidates, the facilities whose reach stands
 // ratio times above the next one's.
-func (n *Network) relativeHubs(candidates Bitset, ratio float64) (Bitset, int, float64) {
-	hubs := n.empty()
+func (n *Network) relativeHubs(candidates Bitset, ratio float64) hubTier {
+	tier := hubTier{hubs: n.empty()}
 	ranks := n.reachRanks(candidates)
 	best, at := largestJump(ranks, ratio)
 	if at < 0 || best < ratio {
-		return hubs, 0, 0
+		return tier
 	}
 	for _, rank := range ranks[:at+1] {
-		hubs.Set(rank.index)
+		tier.hubs.Set(rank.index)
 	}
-	return hubs, ranks[at].reach, best
+	tier.cut, tier.jump = ranks[at].reach, best
+	return tier
 }
 
 // rankedFacility is a candidate and how many online facilities it reaches.
@@ -276,19 +288,26 @@ type HubSetAside struct {
 	Reason string
 }
 
+// inferredHubs is the hub tier inferHubs settles on, and the slow catch-alls
+// it set aside on the way.
+type inferredHubs struct {
+	hubTier
+	setAside []HubSetAside
+}
+
 // inferHubs is relativeHubs with the slow catch-alls taken out. A facility
 // set aside leaves the ranking, not only the result, for the reason a notHub
 // does: left in, it would still set where the cut falls. The ranking is then
 // taken again, until a pass sets nobody aside; each pass removes a candidate,
 // so it ends.
-func (n *Network) inferHubs(candidates Bitset, ratio float64) (Bitset, int, float64, []HubSetAside) {
+func (n *Network) inferHubs(candidates Bitset, ratio float64) inferredHubs {
 	candidates = candidates.Clone()
 	var aside []HubSetAside
 	for {
-		hubs, cut, jump := n.relativeHubs(candidates, ratio)
-		slow := n.slowCatchAlls(hubs, candidates)
+		tier := n.relativeHubs(candidates, ratio)
+		slow := n.slowCatchAlls(tier.hubs, candidates)
 		if len(slow) == 0 {
-			return hubs, cut, jump, aside
+			return inferredHubs{hubTier: tier, setAside: aside}
 		}
 		for _, setAside := range slow {
 			candidates.AndNot(single(n.Len(), setAside.Index))

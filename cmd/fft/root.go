@@ -816,14 +816,14 @@ func (d *Deps) openConfig() error {
 	// Headless mode is decided before anything reads the disk, because the whole
 	// point of it is that nothing does.
 	if d.Ephemeral == nil {
-		project, ok, err := config.FromEnv(d.lookupEnv)
+		headless, err := config.FromEnv(d.lookupEnv)
 		if err != nil {
 			// A headless set that names an unusable base URL (http to a real
 			// tenant, say) is a hard stop, not a quiet fall-back to the config file.
 			return config.NewError(err, "Fix "+config.EnvBaseURL+", or unset it to use a configured project.")
 		}
-		if ok {
-			d.Ephemeral = &project
+		if headless.Found {
+			d.Ephemeral = &headless.Project
 		}
 	}
 	return nil

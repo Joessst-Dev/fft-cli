@@ -193,19 +193,27 @@ func (e *emulatorPane) toggle() tea.Cmd {
 	return cmd
 }
 
+// emulatorUse is what [emulatorPane.use] did: what the user should be told about
+// it, and the work it started. failed is set, and notice is not shown, when the
+// emulator could not be started.
+type emulatorUse struct {
+	notice string
+	failed *failure
+	cmd    tea.Cmd
+}
+
 // use points the session at the emulator, starting it first if it is not running.
-// It reports what the user should be told about that, and the work it started.
-func (e *emulatorPane) use() (notice string, failed *failure, cmd tea.Cmd) {
+func (e *emulatorPane) use() emulatorUse {
 	if e.running() {
 		switch {
 		case e.s.usingEmulator():
-			return "This session is already using the emulator.", nil, nil
+			return emulatorUse{notice: "This session is already using the emulator."}
 		case e.state == emulatorRunning:
-			return "", nil, e.useNow()
+			return emulatorUse{cmd: e.useNow()}
 		}
 		// Still binding the port: the ready line points the session, as it would have.
 		e.arm()
-		return "The emulator is starting; this session will use it once it is listening.", nil, nil
+		return emulatorUse{notice: "The emulator is starting; this session will use it once it is listening."}
 	}
 
 	// Not running — and that includes an emulator the session is still pointed at,
@@ -217,7 +225,7 @@ func (e *emulatorPane) use() (notice string, failed *failure, cmd tea.Cmd) {
 	if !started {
 		// Nothing runs, so nothing will ever be ready. Why is the pane's to say — the
 		// component is not installed, or the runner refused the run.
-		return e.notice, e.failure, cmd
+		return emulatorUse{notice: e.notice, failed: e.failure, cmd: cmd}
 	}
 	e.arm()
 
@@ -230,9 +238,9 @@ func (e *emulatorPane) use() (notice string, failed *failure, cmd tea.Cmd) {
 		cmd = tea.Batch(e.components.want(), cmd)
 	}
 	if again {
-		return "Starting the emulator again; this session is pointed at it.", nil, cmd
+		return emulatorUse{notice: "Starting the emulator again; this session is pointed at it.", cmd: cmd}
 	}
-	return "Starting the emulator; this session will use it once it is listening.", nil, cmd
+	return emulatorUse{notice: "Starting the emulator; this session will use it once it is listening.", cmd: cmd}
 }
 
 // arm asks for the session to be pointed at this emulator once it reports the port

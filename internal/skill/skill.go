@@ -80,25 +80,32 @@ type Meta struct {
 // stamped its skills at all.
 func (m Meta) Version() string { return m.Metadata["version"] }
 
+// ParsedDoc is SKILL.md split in two by [Parse].
+type ParsedDoc struct {
+	Meta Meta
+	// Body is everything below the closing fence, without the blank line after it.
+	Body string
+}
+
 // Parse splits SKILL.md into its frontmatter and the body below it.
-func Parse(doc string) (Meta, string, error) {
+func Parse(doc string) (ParsedDoc, error) {
 	const fence = "---"
 
 	rest, ok := strings.CutPrefix(doc, openFence)
 	if !ok {
-		return Meta{}, "", fmt.Errorf("%s does not open with a %q frontmatter fence", Doc, fence)
+		return ParsedDoc{}, fmt.Errorf("%s does not open with a %q frontmatter fence", Doc, fence)
 	}
 
 	front, body, ok := strings.Cut(rest, closeFence)
 	if !ok {
-		return Meta{}, "", fmt.Errorf("%s has no closing %q frontmatter fence", Doc, fence)
+		return ParsedDoc{}, fmt.Errorf("%s has no closing %q frontmatter fence", Doc, fence)
 	}
 
 	var meta Meta
 	if err := yaml.Unmarshal([]byte(front), &meta); err != nil {
-		return Meta{}, "", fmt.Errorf("%s frontmatter: %w", Doc, err)
+		return ParsedDoc{}, fmt.Errorf("%s frontmatter: %w", Doc, err)
 	}
-	return meta, strings.TrimPrefix(body, "\n"), nil
+	return ParsedDoc{Meta: meta, Body: strings.TrimPrefix(body, "\n")}, nil
 }
 
 // Document is the whole of SKILL.md, frontmatter and version stamp included: what
@@ -207,30 +214,37 @@ func closing(doc []byte) int {
 // ErrMalformed reports an installed SKILL.md whose frontmatter does not parse.
 var ErrMalformed = errors.New("malformed skill document")
 
+// Installation is what [Installed] found under a root.
+type Installation struct {
+	Meta Meta
+	// Found is false when root holds no SKILL.md for this skill.
+	Found bool
+}
+
 // Installed reads the frontmatter of the skill installed under root — the
-// SKILL.md in root/fft — and reports false when there is none there.
+// SKILL.md in root/fft — and reports it not found when there is none there.
 //
 // A SKILL.md whose frontmatter does not parse is [ErrMalformed] rather than an
 // unversioned skill: fft never wrote one like that, so it is somebody's edit, and
 // calling it "from an older fft" would send them to an install that refuses to
 // touch it. Any other error is the file being unreadable, and is returned as the
 // filesystem gave it, path and all.
-func Installed(root string) (Meta, bool, error) {
+func Installed(root string) (Installation, error) {
 	path := filepath.Join(root, Name, Doc)
 
 	data, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return Meta{}, false, nil
+		return Installation{}, nil
 	case err != nil:
-		return Meta{}, false, err
+		return Installation{}, err
 	}
 
-	meta, _, err := Parse(string(data))
+	parsed, err := Parse(string(data))
 	if err != nil {
-		return Meta{}, true, fmt.Errorf("%s: %w: %w", path, ErrMalformed, err)
+		return Installation{Found: true}, fmt.Errorf("%s: %w: %w", path, ErrMalformed, err)
 	}
-	return meta, true, nil
+	return Installation{Meta: parsed.Meta, Found: true}, nil
 }
 
 // Current reports whether an installed skill describes the fft that is running.

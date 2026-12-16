@@ -80,7 +80,7 @@ func newConnectionUpdateCmd(deps *Deps) *cobra.Command {
 				id     = args[0]
 			)
 
-			get := func(ctx context.Context) (entityDoc, int, error) {
+			get := func(ctx context.Context) (versionedDoc, error) {
 				return getConnectionDoc(ctx, apiClient, source, id)
 			}
 

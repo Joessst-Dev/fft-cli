@@ -891,7 +891,7 @@ type failSetForProject struct {
 }
 
 func (s failSetForProject) Set(key, value string) error {
-	if project, _, ok := secrets.ParseKey(key); ok && project == s.project {
+	if parts, ok := secrets.ParseKey(key); ok && parts.Project == s.project {
 		return errors.New("keychain is locked")
 	}
 	return s.Store.Set(key, value)

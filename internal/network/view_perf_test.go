@@ -18,11 +18,10 @@ import (
 var midShape = largeShape{suppliers: 1500, hubs: 3, stores: 90, profiles: 12, patterns: 20}
 
 var _ = Describe("a large network's view", func() {
-	viewOf := func(dimensions largeShape) (*network.Network, network.Config, network.View) {
+	viewOf := func(dimensions largeShape) network.View {
 		GinkgoHelper()
 		captured, config := largeNetwork(dimensions)
-		graph := network.New(captured)
-		return graph, config, graph.View(config, network.ViewOptions{FFTVersion: "1.2.3"})
+		return network.New(captured).View(config, network.ViewOptions{FFTVersion: "1.2.3"})
 	}
 	digest := func(view network.View) [32]byte {
 		GinkgoHelper()
@@ -34,12 +33,12 @@ var _ = Describe("a large network's view", func() {
 	It("is the same bytes whether its work is spread over many goroutines or done by one", func() {
 		// given
 		DeferCleanup(network.SetWorkers(1))
-		_, _, serial := viewOf(midShape)
+		serial := viewOf(midShape)
 		restore := network.SetWorkers(max(4, runtime.GOMAXPROCS(0)))
 		DeferCleanup(restore)
 
 		// when
-		_, _, parallel := viewOf(midShape)
+		parallel := viewOf(midShape)
 
 		// then
 		Expect(serial.Neighbourhoods).NotTo(BeEmpty())
@@ -49,14 +48,14 @@ var _ = Describe("a large network's view", func() {
 	It("is the same bytes when the transit walks run in batches smaller than the transit times", func() {
 		// given
 		DeferCleanup(network.SetWorkers(1))
-		_, _, serial := viewOf(midShape)
+		serial := viewOf(midShape)
 		// Two at a time: the walks at the transit times need several batches,
 		// each folded before the next, so a batch boundary must not show.
 		restore := network.SetWorkers(2)
 		DeferCleanup(restore)
 
 		// when
-		_, _, batched := viewOf(midShape)
+		batched := viewOf(midShape)
 
 		// then
 		Expect(digest(batched)).To(Equal(digest(serial)))
@@ -64,10 +63,10 @@ var _ = Describe("a large network's view", func() {
 
 	It("is the same bytes every time", func() {
 		// given
-		_, _, first := viewOf(midShape)
+		first := viewOf(midShape)
 
 		// when
-		_, _, second := viewOf(midShape)
+		second := viewOf(midShape)
 
 		// then
 		Expect(digest(second)).To(Equal(digest(first)))

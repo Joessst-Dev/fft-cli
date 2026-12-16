@@ -34,11 +34,11 @@ func NewEnv(lookup func(string) (string, bool)) Store {
 func (envStore) Kind() string { return "env" }
 
 func (s envStore) Get(key string) (string, error) {
-	_, kind, ok := ParseKey(key)
+	parts, ok := ParseKey(key)
 	if !ok {
 		return "", ErrNotFound
 	}
-	name, ok := envVars[kind]
+	name, ok := envVars[parts.Kind]
 	if !ok {
 		return "", ErrNotFound
 	}

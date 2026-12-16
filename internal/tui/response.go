@@ -291,20 +291,20 @@ func (p *responseScreen) askSavePath(entry *runEntry) {
 
 // checkSave writes body to path, asking first if that replaces a file.
 func (p *responseScreen) checkSave(path string, body []byte) tea.Cmd {
-	target, exists, err := savePath(path)
+	target, err := savePath(path)
 	if err != nil {
 		p.fail("saving the response", err)
 		return nil
 	}
-	if !exists {
-		p.save(target, body)
+	if !target.exists {
+		p.save(target.path, body)
 		return nil
 	}
 	p.dialog = armed(&confirmDialog{
-		question: "Replace " + target + "?",
+		question: "Replace " + target.path + "?",
 		detail:   "The file exists. Its contents will be lost.",
 		onYes: func() tea.Cmd {
-			p.save(target, body)
+			p.save(target.path, body)
 			return nil
 		},
 	}, p.s.now, true)
@@ -321,45 +321,53 @@ func (p *responseScreen) save(target string, body []byte) {
 	p.say(fmt.Sprintf("Saved %d bytes to %s.", len(body), target))
 }
 
+// saveTarget is the file [savePath] resolved a response to be saved in.
+type saveTarget struct {
+	// path is absolute.
+	path string
+	// exists reports a plain file already there, which saving would replace.
+	exists bool
+}
+
 // savePath resolves where a response is saved, and whether a file is already
 // there. It refuses anything but a plain file in an existing directory: saving
 // never creates directories, and never writes through a link, into a device or
 // over a directory.
-func savePath(path string) (target string, exists bool, err error) {
+func savePath(path string) (saveTarget, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return "", false, errors.New("no file named")
+		return saveTarget{}, errors.New("no file named")
 	}
 	if rest, ok := strings.CutPrefix(path, "~"+string(filepath.Separator)); ok {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", false, fmt.Errorf("find your home directory: %w", err)
+			return saveTarget{}, fmt.Errorf("find your home directory: %w", err)
 		}
 		path = filepath.Join(home, rest)
 	}
-	target, err = filepath.Abs(path)
+	target, err := filepath.Abs(path)
 	if err != nil {
-		return "", false, fmt.Errorf("resolve %s: %w", path, err)
+		return saveTarget{}, fmt.Errorf("resolve %s: %w", path, err)
 	}
 
 	dir, err := os.Stat(filepath.Dir(target))
 	switch {
 	case err != nil:
-		return "", false, fmt.Errorf("%s: the directory must already exist: %w", target, err)
+		return saveTarget{}, fmt.Errorf("%s: the directory must already exist: %w", target, err)
 	case !dir.IsDir():
-		return "", false, fmt.Errorf("%s is not a directory", filepath.Dir(target))
+		return saveTarget{}, fmt.Errorf("%s is not a directory", filepath.Dir(target))
 	}
 
 	info, err := os.Lstat(target)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return target, false, nil
+		return saveTarget{path: target}, nil
 	case err != nil:
-		return "", false, fmt.Errorf("check %s: %w", target, err)
+		return saveTarget{}, fmt.Errorf("check %s: %w", target, err)
 	case !info.Mode().IsRegular():
-		return "", false, fmt.Errorf("%s is not a plain file (%s): choose another name", target, info.Mode().Type())
+		return saveTarget{}, fmt.Errorf("%s is not a plain file (%s): choose another name", target, info.Mode().Type())
 	default:
-		return target, true, nil
+		return saveTarget{path: target, exists: true}, nil
 	}
 }
 

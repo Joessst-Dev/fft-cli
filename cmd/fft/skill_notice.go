@@ -31,10 +31,10 @@ func (d *Deps) reportSkill(cmd *cobra.Command) {
 		if loc.err != nil {
 			continue
 		}
-		meta, ok, err := skill.Installed(loc.root)
-		if err != nil || !ok || skill.Current(meta) {
+		installed, err := skill.Installed(loc.root)
+		if err != nil || !installed.Found || skill.Current(installed.Meta) {
 			continue
 		}
-		d.Printer.Notef("%s", staleSkill(skillDir(loc.root), meta.Version(), loc.fix))
+		d.Printer.Notef("%s", staleSkill(skillDir(loc.root), installed.Meta.Version(), loc.fix))
 	}
 }

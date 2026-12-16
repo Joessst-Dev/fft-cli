@@ -396,8 +396,8 @@ func recordLocationRef(key string, value any, refs map[string]struct{}) {
 		return
 	}
 	refs[ref] = struct{}{}
-	if _, id, ok := parseURN(ref); ok {
-		refs[id] = struct{}{}
+	if selector, ok := parseURN(ref); ok {
+		refs[selector.value] = struct{}{}
 	}
 }
 

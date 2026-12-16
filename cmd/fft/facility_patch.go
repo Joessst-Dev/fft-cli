@@ -145,25 +145,25 @@ func runFacilityPatch(cmd *cobra.Command, deps *Deps, opts *facilityPatchOptions
 
 // facilityTypeReader is the read of a facility patch: the facility's type, which a
 // PATCH body has to name, and its version.
-func facilityTypeReader(apiClient *client.Client, ref, wantType string) func(context.Context) (entityDoc, int, error) {
-	return func(ctx context.Context) (entityDoc, int, error) {
-		current, currentVersion, err := getFacilityDoc(ctx, apiClient, ref)
+func facilityTypeReader(apiClient *client.Client, ref, wantType string) func(context.Context) (versionedDoc, error) {
+	return func(ctx context.Context) (versionedDoc, error) {
+		current, err := getFacilityDoc(ctx, apiClient, ref)
 		if err != nil {
-			return nil, 0, err
+			return versionedDoc{}, err
 		}
 
 		// A --type that disagrees with the facility is a mistake, not an
 		// instruction: the type is fixed at creation, so the user is either
 		// patching something other than what they think, or expecting a
 		// conversion the API does not offer. Either way, say so.
-		actual := docString(current, "type")
+		actual := docString(current.Entity, "type")
 		if wantType != "" && wantType != actual {
-			return nil, 0, exitcode.UsageError{Err: fmt.Errorf(
+			return versionedDoc{}, exitcode.UsageError{Err: fmt.Errorf(
 				"facility %s is a %s, not a %s — and a facility's type cannot be changed",
 				ref, actual, wantType)}
 		}
 
-		return entityDoc{"type": actual}, currentVersion, nil
+		return versionedDoc{Entity: entityDoc{"type": actual}, Version: current.Version}, nil
 	}
 }
 

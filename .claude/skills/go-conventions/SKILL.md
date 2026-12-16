@@ -1,7 +1,7 @@
 ---
 name: go-conventions
-description: 'House conventions for Go code: readable names, at most 2 nesting levels, functions under 80 lines, tests in given/when/then blocks, project defaults, the definition of done and which bundled skill to load for which topic. Use when writing, reviewing or refactoring Go code or tests, or starting a new Go project.'
-version: 0.2.0
+description: 'House conventions for Go code: readable names, at most 2 nesting levels, functions under 80 lines, at most 2 return values, tests in given/when/then blocks, project defaults, the definition of done and which bundled skill to load for which topic. Use when writing, reviewing or refactoring Go code or tests, or starting a new Go project.'
+version: 0.3.0
 ---
 
 # Go conventions
@@ -79,6 +79,24 @@ and do not put an `else` after a branch that returns.
 **80 lines is a refactoring signal.** A function that reaches 80 lines does too much. Split it into
 smaller functions, each doing one step. Do not grow an existing function past 80 lines; split it first.
 
+**At most 2 return values.** A function returns one value, or a value and an `error` or `ok`
+(`(Order, error)`, `(User, bool)`). When it would return a third value, the results belong together:
+return a struct named after what it holds, plus the `error` if there is one. `error` counts as one of
+the two, so `(Range, bool, error)` is out too.
+
+```go
+// bad: three results the caller has to keep in order
+func parseRange(input string) (int, int, error)
+
+// good: the results have a name
+type Range struct {
+    Start int
+    End   int
+}
+
+func parseRange(input string) (Range, error)
+```
+
 Ginkgo container closures (`Describe`, `Context`, `When`, `It`) are test structure, not control flow,
 and do not count as nesting. Control flow inside them follows the same rules.
 
@@ -143,6 +161,8 @@ linters:
     revive:
       rules:
         - name: max-control-nesting
+          arguments: [2]
+        - name: function-result-limit
           arguments: [2]
   exclusions:
     rules:

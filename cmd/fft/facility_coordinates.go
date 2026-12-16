@@ -150,12 +150,12 @@ func runFacilityAction(cmd *cobra.Command, deps *Deps, id string, body entityDoc
 
 	// Only the version is wanted from the facility; the action body replaces it
 	// entirely, so an empty document is the honest thing to carry forward.
-	get := func(ctx context.Context) (entityDoc, int, error) {
-		_, currentVersion, err := getFacilityDoc(ctx, apiClient, ref)
+	get := func(ctx context.Context) (versionedDoc, error) {
+		current, err := getFacilityDoc(ctx, apiClient, ref)
 		if err != nil {
-			return nil, 0, err
+			return versionedDoc{}, err
 		}
-		return entityDoc{}, currentVersion, nil
+		return versionedDoc{Entity: entityDoc{}, Version: current.Version}, nil
 	}
 
 	raw, err := putVersioned(ctx, apiClient, "run the action on facility "+ref, get, replaceWith(body), version.value(),

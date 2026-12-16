@@ -91,16 +91,16 @@ func (n *Network) edgeClasses(roles Roles, profiles []Profile) *classIndex {
 	contextIDs := map[string]int{}
 	for edgeIndex := range n.snap.Edges {
 		edge := &n.snap.Edges[edgeIndex]
-		contextKey, baseKey, classKey := edgeKeys(edge)
-		base, ok := bases[baseKey]
+		keys := keysOfEdge(edge)
+		base, ok := bases[keys.base]
 		if !ok {
-			base = index.addBase(edge, index.contextID(contextIDs, contextKey, edge.Context))
-			bases[baseKey] = base
+			base = index.addBase(edge, index.contextID(contextIDs, keys.context, edge.Context))
+			bases[keys.base] = base
 		}
-		class, ok := classes[classKey]
+		class, ok := classes[keys.class]
 		if !ok {
 			class = index.addClass(edge, base)
-			classes[classKey] = class
+			classes[keys.class] = class
 		}
 
 		source, ok := n.refs[edge.Source]
@@ -133,14 +133,21 @@ func (n *Network) edgeClasses(roles Roles, profiles []Profile) *classIndex {
 	return index
 }
 
-// edgeKeys are the keys edge's context, base and class are known by: what
+// edgeKeys are the keys an edge's context, base and class are known by: what
 // connections that share one have in common.
-func edgeKeys(edge *Edge) (contextKey, baseKey, classKey string) {
+type edgeKeys struct {
+	context string
+	base    string
+	class   string
+}
+
+// keysOfEdge is the keys edge is known by.
+func keysOfEdge(edge *Edge) edgeKeys {
 	var entries strings.Builder
 	for _, entry := range edge.Context {
 		entries.WriteString(entry.Type + " " + entry.Operator + " " + strconv.Itoa(entry.Values) + "\x00")
 	}
-	baseKey = edge.Target.Type + "\x00" + edge.Target.FacilityRef + "\x00" + entries.String()
+	baseKey := edge.Target.Type + "\x00" + edge.Target.FacilityRef + "\x00" + entries.String()
 	var class strings.Builder
 	class.WriteString(baseKey + "\x01")
 	for _, ref := range edge.Target.ExcludedFacilities {
@@ -150,7 +157,7 @@ func edgeKeys(edge *Edge) (contextKey, baseKey, classKey string) {
 	for _, group := range edge.Target.ExcludedGroups {
 		class.WriteString(group + "\x00")
 	}
-	return entries.String(), baseKey, class.String()
+	return edgeKeys{context: entries.String(), base: baseKey, class: class.String()}
 }
 
 // contextID is the index in ctxs of the context known by key, whose entries

@@ -117,11 +117,11 @@ func newRootCmd() *cobra.Command {
 // emulator with no broker transports, which is a perfectly ordinary way to run it —
 // not a reason to refuse to start.
 func openComponents() *component.Registry {
-	root, enabled, err := component.Root(os.LookupEnv)
-	if err != nil || !enabled {
+	root, err := component.Root(os.LookupEnv)
+	if err != nil || !root.Enabled {
 		return component.Open("")
 	}
-	return component.Open(root)
+	return component.Open(root.Path)
 }
 
 // printEmulatorRecipe prints the environment that points fft at the emulator. It uses

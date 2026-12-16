@@ -125,11 +125,12 @@ func newNetworkSnapshotCmd(deps *Deps) *cobra.Command {
 }
 
 func runNetworkSnapshot(cmd *cobra.Command, deps *Deps, options network.CrawlOptions) error {
-	project, source, err := deps.tokenSource()
+	session, err := deps.tokenSource()
 	if err != nil {
 		return err
 	}
-	apiClient, err := deps.apiClient(project, source)
+	project := session.project
+	apiClient, err := deps.apiClient(project, session.source)
 	if err != nil {
 		return err
 	}
@@ -140,7 +141,7 @@ func runNetworkSnapshot(cmd *cobra.Command, deps *Deps, options network.CrawlOpt
 			return err
 		}
 	}
-	if _, renewable := source.(auth.Renewer); !renewable {
+	if _, renewable := session.source.(auth.Renewer); !renewable {
 		deps.Printer.Warnf("this session's token cannot be renewed, and a crawl can outlast it. " +
 			"If it expires, the crawl stops; take a new token and run again with --resume.")
 	}

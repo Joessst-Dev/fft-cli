@@ -225,9 +225,17 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
+// transportSet is what an emulator with the fake transport installed starts with:
+// the transports it registered, why it left any out, and what they logged.
+type transportSet struct {
+	transports map[string]transport
+	reasons    map[string]string
+	log        *syncBuffer
+}
+
 var _ = Describe("a transport component", func() {
 	// newSet builds the transports an emulator with this fake installed would have.
-	newSet := func(mode string) (map[string]transport, map[string]string, *syncBuffer) {
+	newSet := func(mode string) transportSet {
 		log := &syncBuffer{}
 		transports, reasons := newTransports(Config{
 			Components:   installFakeTransport(),
@@ -236,12 +244,12 @@ var _ = Describe("a transport component", func() {
 		})
 		DeferCleanup(func() { _ = closeTransports(transports) })
 
-		return transports, reasons, log
+		return transportSet{transports: transports, reasons: reasons, log: log}
 	}
 
 	It("registers the target types it answers hello with", func() {
 		// when
-		transports, _, _ := newSet(fakeNormal)
+		transports := newSet(fakeNormal).transports
 
 		// then
 		Expect(transports).To(HaveKey(targetGoogleCloudPubSub))
@@ -250,7 +258,7 @@ var _ = Describe("a transport component", func() {
 
 	It("reports where it delivers, in the transport's own words", func() {
 		// given
-		transports, _, _ := newSet(fakeNormal)
+		transports := newSet(fakeNormal).transports
 		described, ok := transports[targetGoogleCloudPubSub].(describer)
 		Expect(ok).To(BeTrue())
 
@@ -265,18 +273,18 @@ var _ = Describe("a transport component", func() {
 
 	It("plans and sends across the process boundary", func() {
 		// given
-		transports, _, log := newSet(fakeNormal)
+		set := newSet(fakeNormal)
 		envelope := []byte(`{"event":"ORDER_CREATED","eventId":"abc"}`)
 
 		// when / then
 		// A sequence: the plan is checked before the send that uses it.
-		planned, err := transports[targetGoogleCloudPubSub].plan(map[string]any{"topicId": "orders"})
+		planned, err := set.transports[targetGoogleCloudPubSub].plan(map[string]any{"topicId": "orders"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(planned.label).To(Equal("spec/orders"))
 		Expect(planned.send(context.Background(), "ORDER_CREATED", envelope)).To(Succeed())
 		// The child echoed what it received to stderr, so this proves the envelope
 		// crossed intact rather than merely that the call returned nil.
-		Eventually(log.String).Should(ContainSubstring(`sent ORDER_CREATED {"event":"ORDER_CREATED","eventId":"abc"}`))
+		Eventually(set.log.String).Should(ContainSubstring(`sent ORDER_CREATED {"event":"ORDER_CREATED","eventId":"abc"}`))
 	})
 
 	It("skips a send whose deadline has already lapsed, without killing the transport", func() {
@@ -287,9 +295,9 @@ var _ = Describe("a transport component", func() {
 		// must not KILL the child either (round 1 — a slow unrelated target would take a
 		// healthy transport down with it). So a cancelled send returns the cancellation and
 		// leaves the transport able to deliver the next one.
-		transports, _, log := newSet(fakeNormal)
+		set := newSet(fakeNormal)
 
-		planned, err := transports[targetGoogleCloudPubSub].plan(map[string]any{"topicId": "orders"})
+		planned, err := set.transports[targetGoogleCloudPubSub].plan(map[string]any{"topicId": "orders"})
 		Expect(err).NotTo(HaveOccurred())
 
 		cancelled, cancel := context.WithCancel(context.Background())
@@ -300,16 +308,16 @@ var _ = Describe("a transport component", func() {
 		// lapsed deadline set off late has had its time to land.
 		Expect(planned.send(cancelled, "ORDER_CREATED", []byte(`{"marker":"cancelled"}`))).To(MatchError(context.Canceled))
 		// The round trip never happened — the child was never asked to send it.
-		Consistently(log.String, "200ms", "50ms").ShouldNot(ContainSubstring("cancelled"))
+		Consistently(set.log.String, "200ms", "50ms").ShouldNot(ContainSubstring("cancelled"))
 
 		// And the transport is alive, not killed by the lapsed deadline.
 		Expect(planned.send(context.Background(), "ORDER_CREATED", []byte(`{"marker":"live"}`))).To(Succeed())
-		Eventually(log.String).Should(ContainSubstring(`"marker":"live"`))
+		Eventually(set.log.String).Should(ContainSubstring(`"marker":"live"`))
 	})
 
 	It("reports a target the transport refuses as an ordinary error", func() {
 		// given
-		transports, _, _ := newSet(fakeNormal)
+		transports := newSet(fakeNormal).transports
 
 		// when
 		_, err := transports[targetGoogleCloudPubSub].plan(map[string]any{})
@@ -320,7 +328,7 @@ var _ = Describe("a transport component", func() {
 
 	It("reports a failed send as an error, leaving the transport usable", func() {
 		// given
-		transports, _, _ := newSet(fakeNormal)
+		transports := newSet(fakeNormal).transports
 		registered := transports[targetGoogleCloudPubSub]
 		planned, err := registered.plan(map[string]any{"topicId": "orders"})
 		Expect(err).NotTo(HaveOccurred())
@@ -337,7 +345,7 @@ var _ = Describe("a transport component", func() {
 
 	It("prefixes the transport's own log with its name", func() {
 		// when
-		_, _, log := newSet(fakeNoisy)
+		log := newSet(fakeNoisy).log
 
 		// then
 		Eventually(log.String).Should(ContainSubstring("spec-transport: starting up"))
@@ -379,14 +387,14 @@ var _ = Describe("a transport component", func() {
 		// start, because they have completely different fixes.
 		It("is left out, with a reason the notice can use, when it refuses at hello", func() {
 			// when
-			transports, reasons, log := newSet(fakeRefuseHello)
+			set := newSet(fakeRefuseHello)
 
 			// then
-			Expect(transports).NotTo(HaveKey(targetGoogleCloudPubSub))
-			Expect(transports).To(HaveKey(targetWebhook))
+			Expect(set.transports).NotTo(HaveKey(targetGoogleCloudPubSub))
+			Expect(set.transports).To(HaveKey(targetWebhook))
 
-			Expect(reasons[targetGoogleCloudPubSub]).To(ContainSubstring("installed but did not start"))
-			Expect(log.String()).To(ContainSubstring("no broker was configured"))
+			Expect(set.reasons[targetGoogleCloudPubSub]).To(ContainSubstring("installed but did not start"))
+			Expect(set.log.String()).To(ContainSubstring("no broker was configured"))
 		})
 
 		// The ordinary state of a broker target you are not using: the transport is
@@ -413,11 +421,11 @@ var _ = Describe("a transport component", func() {
 
 		It("is left out when it does not speak the protocol at all", func() {
 			// when
-			transports, reasons, _ := newSet(fakeGarbage)
+			set := newSet(fakeGarbage)
 
 			// then
-			Expect(transports).NotTo(HaveKey(targetGoogleCloudPubSub))
-			Expect(reasons[targetGoogleCloudPubSub]).To(ContainSubstring("installed but did not start"))
+			Expect(set.transports).NotTo(HaveKey(targetGoogleCloudPubSub))
+			Expect(set.reasons[targetGoogleCloudPubSub]).To(ContainSubstring("installed but did not start"))
 		})
 
 		// A child that reads and never answers would otherwise hold the emitter's whole
@@ -429,18 +437,18 @@ var _ = Describe("a transport component", func() {
 			DeferCleanup(func() { requestTimeout = previous })
 
 			// when
-			transports, reasons, log := newSet(fakeSilent)
+			set := newSet(fakeSilent)
 
 			// then
-			Expect(transports).NotTo(HaveKey(targetGoogleCloudPubSub))
-			Expect(reasons[targetGoogleCloudPubSub]).To(ContainSubstring("installed but did not start"))
-			Expect(log.String()).To(ContainSubstring("stopped speaking the protocol"))
+			Expect(set.transports).NotTo(HaveKey(targetGoogleCloudPubSub))
+			Expect(set.reasons[targetGoogleCloudPubSub]).To(ContainSubstring("installed but did not start"))
+			Expect(set.log.String()).To(ContainSubstring("stopped speaking the protocol"))
 		})
 	})
 
 	It("closes the child when the emulator shuts down", func() {
 		// given
-		transports, _, _ := newSet(fakeNormal)
+		transports := newSet(fakeNormal).transports
 		registered := transports[targetGoogleCloudPubSub]
 
 		// when / then
@@ -461,7 +469,7 @@ var _ = Describe("a transport component", func() {
 		GinkgoT().Setenv("SPEC_TRANSPORT_PROBE", "inherited")
 
 		// when
-		_, _, log := newSet(fakeNormal)
+		log := newSet(fakeNormal).log
 
 		// then
 		Eventually(log.String).Should(ContainSubstring("probe=inherited"))
@@ -474,7 +482,7 @@ var _ = Describe("a transport component", func() {
 		// check — if the emulator ever stops setting it. component.Environ strips the
 		// FFT_ namespace and the version is appended back after; this pins that it
 		// survives to the child with this build's version.
-		_, _, log := newSet(fakeNormal)
+		log := newSet(fakeNormal).log
 
 		// then
 		Eventually(log.String).Should(ContainSubstring(fmt.Sprintf("transport-api=%d", transportproto.Version)))

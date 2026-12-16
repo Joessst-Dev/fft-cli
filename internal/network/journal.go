@@ -57,63 +57,79 @@ type journalLine struct {
 	Schedule json.RawMessage `json:"schedule,omitempty"`
 }
 
+// openedJournal is a journal ready to append to, and the facilities whose
+// connections it already holds: none unless it was resumed.
+type openedJournal struct {
+	journal *journal
+	done    map[string]bool
+}
+
 // openJournal starts a fresh journal at path, or with resume replays the one
-// there into snapshotBuilder and returns the facilities it already holds.
+// there into snapshotBuilder.
 //
 // A journal from another tenant is refused rather than merged: two networks
 // stitched together would report every gap between them. So is one of another
 // scope, whose snapshot would say it read connections it did not, or the reverse.
-func openJournal(path string, header journalHeader, snapshotBuilder *builder, resume bool) (*journal, map[string]bool, error) {
+func openJournal(path string, header journalHeader, snapshotBuilder *builder, resume bool) (openedJournal, error) {
 	header.Journal = journalVersion
-	done := map[string]bool{}
 	if !resume {
-		return createJournal(path, header, done)
+		return freshJournal(path, header)
 	}
 
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return createJournal(path, header, done)
+		return freshJournal(path, header)
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("read the crawl journal: %w", err)
+		return openedJournal{}, fmt.Errorf("read the crawl journal: %w", err)
 	}
 
+	done := map[string]bool{}
 	good, err := replay(data, header, snapshotBuilder, done)
 	if err != nil {
-		return nil, nil, fmt.Errorf("resume from %s: %w", path, err)
+		return openedJournal{}, fmt.Errorf("resume from %s: %w", path, err)
 	}
 
 	file, err := os.OpenFile(path, os.O_WRONLY, 0o600)
 	if err != nil {
-		return nil, nil, fmt.Errorf("open the crawl journal: %w", err)
+		return openedJournal{}, fmt.Errorf("open the crawl journal: %w", err)
 	}
 	// A crawl killed mid-write leaves half a line. Cut it off, or the next line
 	// appended would be glued to it and the journal would be unreadable.
 	if err := file.Truncate(good); err != nil {
-		return nil, nil, errors.Join(fmt.Errorf("repair the crawl journal: %w", err), file.Close())
+		return openedJournal{}, errors.Join(fmt.Errorf("repair the crawl journal: %w", err), file.Close())
 	}
 	if _, err := file.Seek(good, io.SeekStart); err != nil {
-		return nil, nil, errors.Join(fmt.Errorf("repair the crawl journal: %w", err), file.Close())
+		return openedJournal{}, errors.Join(fmt.Errorf("repair the crawl journal: %w", err), file.Close())
 	}
-	return &journal{path: path, f: file, w: bufio.NewWriter(file)}, done, nil
+	return openedJournal{journal: &journal{path: path, f: file, w: bufio.NewWriter(file)}, done: done}, nil
 }
 
-func createJournal(path string, header journalHeader, done map[string]bool) (*journal, map[string]bool, error) {
+// freshJournal is a new journal at path, which holds no facility yet.
+func freshJournal(path string, header journalHeader) (openedJournal, error) {
+	created, err := createJournal(path, header)
+	if err != nil {
+		return openedJournal{}, err
+	}
+	return openedJournal{journal: created, done: map[string]bool{}}, nil
+}
+
+func createJournal(path string, header journalHeader) (*journal, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, nil, fmt.Errorf("create the snapshot directory: %w", err)
+		return nil, fmt.Errorf("create the snapshot directory: %w", err)
 	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
-		return nil, nil, fmt.Errorf("create the crawl journal: %w", err)
+		return nil, fmt.Errorf("create the crawl journal: %w", err)
 	}
 	j := &journal{path: path, f: file, w: bufio.NewWriter(file)}
 	if err := j.write(header); err != nil {
-		return nil, nil, errors.Join(err, j.close())
+		return nil, errors.Join(err, j.close())
 	}
 	if err := j.w.Flush(); err != nil {
-		return nil, nil, errors.Join(fmt.Errorf("write the crawl journal: %w", err), j.close())
+		return nil, errors.Join(fmt.Errorf("write the crawl journal: %w", err), j.close())
 	}
-	return j, done, nil
+	return j, nil
 }
 
 // replay feeds data's lines into snapshotBuilder and returns the length of the part that
@@ -165,8 +181,8 @@ func replayLine(parsed *journalLine, snapshotBuilder *builder, done map[string]b
 			return fmt.Errorf("value set %d is out of order", *parsed.Set)
 		}
 	case parsed.Sched != nil:
-		i, _, err := snapshotBuilder.internSchedule(parsed.Schedule)
-		if err != nil || i == nil || *i != *parsed.Sched {
+		schedule, err := snapshotBuilder.internSchedule(parsed.Schedule)
+		if err != nil || schedule.index == nil || *schedule.index != *parsed.Sched {
 			return fmt.Errorf("schedule %d is out of order", *parsed.Sched)
 		}
 	case parsed.Facility != "":

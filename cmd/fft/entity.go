@@ -65,19 +65,22 @@ func docVersion(doc entityDoc, what string) (int, error) {
 	return int(version), nil
 }
 
+// versionedDoc is an entity read ahead of a write, with the version to send back.
+type versionedDoc = client.Versioned[entityDoc]
+
 // decodeVersioned is an entity read ahead of a write. It fails when the version
 // is missing, because a write needs one to send back and there is no safe default.
-func decodeVersioned(raw []byte, noun string) (entityDoc, int, error) {
+func decodeVersioned(raw []byte, noun string) (versionedDoc, error) {
 	doc, err := decodeDoc(raw, "the "+noun)
 	if err != nil {
-		return nil, 0, err
+		return versionedDoc{}, err
 	}
 
 	version, err := docVersion(doc, noun)
 	if err != nil {
-		return nil, 0, err
+		return versionedDoc{}, err
 	}
-	return doc, version, nil
+	return versionedDoc{Entity: doc, Version: version}, nil
 }
 
 // readDoc reads a request body from a file (or stdin, for "-") as a document. A
@@ -105,11 +108,11 @@ func docString(doc entityDoc, key string) string {
 // tenantClient resolves the active project and builds an authenticated client
 // for it — the first three lines of every command that talks to the tenant.
 func tenantClient(deps *Deps) (*client.Client, error) {
-	project, source, err := deps.tokenSource()
+	session, err := deps.tokenSource()
 	if err != nil {
 		return nil, err
 	}
-	return deps.apiClient(project, source)
+	return deps.apiClient(session.project, session.source)
 }
 
 // sendDoc issues a request whose body is doc, and returns the API's answer

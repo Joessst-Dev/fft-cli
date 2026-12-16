@@ -216,12 +216,12 @@ func writeManifestFile(dir string, manifest component.Manifest) {
 func (c *cli) componentRoot() string {
 	GinkgoHelper()
 
-	root, enabled, err := component.Root(os.LookupEnv)
+	root, err := component.Root(os.LookupEnv)
 	Expect(err).NotTo(HaveOccurred())
-	Expect(enabled).To(BeTrue())
-	Expect(os.MkdirAll(root, 0o755)).To(Succeed())
+	Expect(root.Enabled).To(BeTrue())
+	Expect(os.MkdirAll(root.Path, 0o755)).To(Succeed())
 
-	return root
+	return root.Path
 }
 
 // fakeManifest is the manifest most specs start from: one command, no session, and

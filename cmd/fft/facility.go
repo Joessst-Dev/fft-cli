@@ -70,10 +70,10 @@ func getFacility(ctx context.Context, apiClient *client.Client, ref string) ([]b
 
 // getFacilityDoc reads one facility and its version together, which is what every
 // read-then-write mutation starts with.
-func getFacilityDoc(ctx context.Context, apiClient *client.Client, ref string) (entityDoc, int, error) {
+func getFacilityDoc(ctx context.Context, apiClient *client.Client, ref string) (versionedDoc, error) {
 	raw, err := getFacility(ctx, apiClient, ref)
 	if err != nil {
-		return nil, 0, err
+		return versionedDoc{}, err
 	}
 	return decodeVersioned(raw, "facility")
 }

@@ -85,7 +85,7 @@ var _ = Describe("a history path that holds a FIFO", func() {
 
 		// when
 		go func() {
-			_, _, err := harness.newRunner().History().Read()
+			_, err := harness.newRunner().History().Read()
 			done <- err
 		}()
 

@@ -13,18 +13,18 @@ import (
 	"github.com/Joessst-Dev/fft-cli/internal/atomicfile"
 )
 
-// tryLock takes an exclusive lock on path, trying until wait has passed. It
-// reports false, and no error, when another process kept the lock throughout.
-func tryLock(path string, wait time.Duration) (unlock func(), locked bool, err error) {
+// tryLock takes an exclusive lock on path, trying until wait has passed. The lock
+// is not held, and there is no error, when another process kept it throughout.
+func tryLock(path string, wait time.Duration) (fileLock, error) {
 	// Windows has no O_NOFOLLOW. Looking first narrows, but cannot close, the
 	// window in which a link planted at the path would have fft lock a file
 	// elsewhere.
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
-		return nil, false, fmt.Errorf("%s: %w", path, errNotRegular)
+		return fileLock{}, fmt.Errorf("%s: %w", path, errNotRegular)
 	}
 	lockFile, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, atomicfile.FileMode)
 	if err != nil {
-		return nil, false, err
+		return fileLock{}, err
 	}
 	handle := windows.Handle(lockFile.Fd())
 
@@ -33,14 +33,14 @@ func tryLock(path string, wait time.Duration) (unlock func(), locked bool, err e
 		overlapped := new(windows.Overlapped)
 		err := windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, overlapped)
 		if err == nil {
-			return func() {
+			return fileLock{held: true, release: func() {
 				// Closing the handle releases the lock whatever UnlockFileEx would say.
 				_ = windows.UnlockFileEx(handle, 0, 1, 0, overlapped)
 				_ = lockFile.Close()
-			}, true, nil
+			}}, nil
 		}
 		if !errors.Is(err, windows.ERROR_LOCK_VIOLATION) || time.Now().After(deadline) {
-			return nil, false, giveUpLock(err, lockFile)
+			return fileLock{}, giveUpLock(err, lockFile)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
