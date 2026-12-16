@@ -45,12 +45,12 @@ func Root(lookup func(string) (string, bool)) (string, bool, error) {
 		lookup = os.LookupEnv
 	}
 
-	if v, ok := lookup(EnvRoot); ok {
-		v = strings.TrimSpace(v)
-		if v == "" {
+	if value, ok := lookup(EnvRoot); ok {
+		value = strings.TrimSpace(value)
+		if value == "" {
 			return "", false, nil
 		}
-		abs, err := filepath.Abs(v)
+		abs, err := filepath.Abs(value)
 		if err != nil {
 			return "", false, fmt.Errorf("resolve %s: %w", EnvRoot, err)
 		}
@@ -104,88 +104,92 @@ type Problem struct {
 // like, and creating it just to find it empty would put a directory in the user's
 // home for a feature they have not used. A manifest that cannot be read is recorded
 // as a [Problem] and skipped; one bad component must not take the CLI down with it.
-func Open(root string, opts ...Option) *Registry {
-	r := &Registry{root: root, firstParty: firstParty}
-	for _, opt := range opts {
-		opt(r)
+func Open(root string, options ...Option) *Registry {
+	registry := &Registry{root: root, firstParty: firstParty}
+	for _, option := range options {
+		option(registry)
 	}
-	r.components = firstPartyComponents(r.firstParty, root)
+	registry.components = firstPartyComponents(registry.firstParty, root)
 
 	if root == "" {
-		return r
+		return registry
 	}
 
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			r.problems = append(r.problems, Problem{Dir: root, Err: err})
+			registry.problems = append(registry.problems, Problem{Dir: root, Err: err})
 		}
-		return r
+		return registry
 	}
 
-	known := make(map[string]bool, len(r.components))
-	for _, c := range r.components {
-		known[c.Name] = true
+	known := make(map[string]bool, len(registry.components))
+	for _, component := range registry.components {
+		known[component.Name] = true
 	}
 
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		dir := filepath.Join(root, entry.Name())
-
-		m, err := readManifest(dir)
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				// A directory with no manifest is not a broken component, it is not a
-				// component. Someone else's directory under a path they chose is theirs.
-				continue
-			}
-			r.problems = append(r.problems, Problem{Dir: dir, Err: err})
-			continue
-		}
-		if m.Name != entry.Name() {
-			r.problems = append(r.problems, Problem{Dir: dir, Err: fmt.Errorf(
-				"the manifest calls it %q but it is installed as %q", m.Name, entry.Name())})
-			continue
-		}
-
-		if known[m.Name] {
-			// A first-party component that is installed: the on-disk manifest supplies the
-			// physical facts (which version, which binary) and the compiled-in table keeps
-			// the command tree — see the firstParty table.
-			r.hydrate(m, dir)
-			continue
-		}
-		r.components = append(r.components, newComponent(m, dir, false))
+		registry.discover(filepath.Join(root, entry.Name()), entry.Name(), known)
 	}
 
-	slices.SortFunc(r.components, func(a, b Component) int { return cmp.Compare(a.Name, b.Name) })
-	return r
+	slices.SortFunc(registry.components, func(left, right Component) int { return cmp.Compare(left.Name, right.Name) })
+	return registry
+}
+
+// discover records the component installed in dir, under the name installedAs, or
+// the problem that keeps it from being one.
+func (r *Registry) discover(dir, installedAs string, known map[string]bool) {
+	manifest, err := readManifest(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			// A directory with no manifest is not a broken component, it is not a
+			// component. Someone else's directory under a path they chose is theirs.
+			return
+		}
+		r.problems = append(r.problems, Problem{Dir: dir, Err: err})
+		return
+	}
+	if manifest.Name != installedAs {
+		r.problems = append(r.problems, Problem{Dir: dir, Err: fmt.Errorf(
+			"the manifest calls it %q but it is installed as %q", manifest.Name, installedAs)})
+		return
+	}
+
+	if known[manifest.Name] {
+		// A first-party component that is installed: the on-disk manifest supplies the
+		// physical facts (which version, which binary) and the compiled-in table keeps
+		// the command tree — see the firstParty table.
+		r.hydrate(manifest, dir)
+		return
+	}
+	r.components = append(r.components, newComponent(manifest, dir, false))
 }
 
 // hydrate fills in an installed first-party component from what is on disk.
-func (r *Registry) hydrate(m Manifest, dir string) {
-	for i, c := range r.components {
-		if !c.FirstParty || c.Name != m.Name {
+func (r *Registry) hydrate(manifest Manifest, dir string) {
+	for i, component := range r.components {
+		if !component.FirstParty || component.Name != manifest.Name {
 			continue
 		}
-		r.components[i].Version = m.Version
-		r.components[i].Exec = m.Exec
+		r.components[i].Version = manifest.Version
+		r.components[i].Exec = manifest.Exec
 		r.components[i].Dir = dir
-		r.components[i].Installed = installed(dir, m.Exec)
+		r.components[i].Installed = installed(dir, manifest.Exec)
 		return
 	}
 }
 
 // newComponent resolves a manifest and its directory into a component, settling the
 // one question the manifest cannot answer: whether the binary is actually there.
-func newComponent(m Manifest, dir string, firstParty bool) Component {
+func newComponent(manifest Manifest, dir string, firstParty bool) Component {
 	return Component{
-		Manifest:   m,
+		Manifest:   manifest,
 		Dir:        dir,
 		FirstParty: firstParty,
-		Installed:  installed(dir, m.Exec),
+		Installed:  installed(dir, manifest.Exec),
 	}
 }
 
@@ -235,9 +239,9 @@ func (r *Registry) Lookup(name string) (Component, bool) {
 	if r == nil {
 		return Component{}, false
 	}
-	for _, c := range r.components {
-		if c.Name == name {
-			return c, true
+	for _, component := range r.components {
+		if component.Name == name {
+			return component, true
 		}
 	}
 	return Component{}, false
@@ -251,9 +255,9 @@ func (r *Registry) Transports() []Component {
 	}
 
 	var out []Component
-	for _, c := range r.components {
-		if c.Kind == KindTransport && c.Installed {
-			out = append(out, c)
+	for _, component := range r.components {
+		if component.Kind == KindTransport && component.Installed {
+			out = append(out, component)
 		}
 	}
 	return out

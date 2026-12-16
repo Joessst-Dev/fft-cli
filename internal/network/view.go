@@ -147,8 +147,8 @@ type Neighbourhood struct {
 	BySource map[string][][]int `json:"bySource,omitempty"`
 }
 
-// Bundles is the bundles for the kind of order View.Profiles[k].
-func (nb Neighbourhood) Bundles(k int) []Bundle { return nb.Sets[nb.Profiles[k]] }
+// Bundles is the bundles for the kind of order View.Profiles[profileIndex].
+func (nb Neighbourhood) Bundles(profileIndex int) []Bundle { return nb.Sets[nb.Profiles[profileIndex]] }
 
 // ViewCounts is the size of the network, and of each role in it.
 type ViewCounts struct {
@@ -316,23 +316,23 @@ type ViewFinding struct {
 	Baseline string `json:"baseline,omitempty"`
 }
 
-// viewFinding is f as the view carries it: its string-list evidence capped,
-// on a copy, so the check's own finding is left as the check made it.
-func viewFinding(f Finding) ViewFinding {
-	vf := ViewFinding{Finding: f}
-	for k, val := range f.Evidence {
-		ids, ok := val.([]string)
+// viewFinding is finding as the view carries it: its string-list evidence
+// capped, on a copy, so the check's own finding is left as the check made it.
+func viewFinding(finding Finding) ViewFinding {
+	out := ViewFinding{Finding: finding}
+	for key, value := range finding.Evidence {
+		ids, ok := value.([]string)
 		if !ok || len(ids) <= maxEvidence {
 			continue
 		}
-		if vf.Cut == nil {
-			vf.Evidence = maps.Clone(f.Evidence)
-			vf.Cut = map[string]int{}
+		if out.Cut == nil {
+			out.Evidence = maps.Clone(finding.Evidence)
+			out.Cut = map[string]int{}
 		}
-		vf.Evidence[k] = capped(ids)
-		vf.Cut[k] = len(ids) - maxEvidence
+		out.Evidence[key] = capped(ids)
+		out.Cut[key] = len(ids) - maxEvidence
 	}
-	return vf
+	return out
 }
 
 // ViewFacility describes one facility the view names.
@@ -382,213 +382,267 @@ type ViewOptions struct {
 }
 
 // View runs the check and works out everything a report draws.
-func (n *Network) View(cfg Config, opts ViewOptions) View {
-	r := n.Check(cfg)
-	s := n.snap
+func (n *Network) View(config Config, opts ViewOptions) View {
+	report := n.Check(config)
 
 	// The view works on several facilities and limits at once: see warmSets.
 	n.warmSets()
-	v := View{
-		Project:    s.Source.Project,
-		SnapshotAt: s.CreatedAt,
-		FFTVersion: opts.FFTVersion,
-		Scope:      s.Scope,
-
-		SnapshotFFTVersion: s.FFTVersion,
-		Unread:             s.Unread(),
-		Counts: ViewCounts{
-			Facilities:  len(s.Facilities),
-			Connections: len(s.Edges),
-			Hubs:        r.Roles.Hubs.Count(),
-			Stores:      r.Roles.Stores.Count(),
-			Suppliers:   r.Roles.Suppliers.Count(),
-		},
-		Decided: ViewDecided{
-			Hubs:     []string{},
-			HubCut:   r.Roles.HubCut,
-			HubJump:  r.Roles.HubJump,
-			PeerBy:   cmp.Or(cfg.PeerBy, DefaultConfig().PeerBy),
-			FromFile: cfg.FromFile,
-		},
-		Peers:          make([]ViewPeer, len(r.Peers)),
-		Profiles:       make([]ViewProfile, len(r.Profiles)),
-		Coverage:       []CoverageMatrix{},
-		Findings:       map[string]int{},
-		Suppressed:     len(r.Suppressed),
-		FindingList:    make([]ViewFinding, 0, len(r.Findings)),
-		Skipped:        r.Skipped,
-		Facilities:     map[string]ViewFacility{},
-		Neighbourhoods: map[string]Neighbourhood{},
-	}
-	if cfg.FromFile {
-		v.Decided.ConfigFile, v.Decided.ConfigBase = opts.ConfigFile, opts.ConfigBase
-	}
-	v.Decided.Expectations, v.Decided.Suppressions = len(cfg.Expect), len(cfg.Suppress)
-	for i := range s.Facilities {
-		if s.Facilities[i].Online() {
-			v.Counts.Online++
-		}
-	}
+	view := n.newView(config, opts, report)
 	name := func(i int) string {
-		f := n.Facility(i)
-		if _, ok := v.Facilities[f.Label()]; !ok {
-			arg, portable := shellquote.Quote(f.Label())
-			v.Facilities[f.Label()] = ViewFacility{
-				Name: f.Name, Type: f.Type, Status: f.Status, Country: f.Country,
+		facility := n.Facility(i)
+		if _, ok := view.Facilities[facility.Label()]; !ok {
+			arg, portable := shellquote.Quote(facility.Label())
+			view.Facilities[facility.Label()] = ViewFacility{
+				Name: facility.Name, Type: facility.Type, Status: facility.Status, Country: facility.Country,
 				ReachArg: arg, Unportable: !portable,
 			}
 		}
-		return f.Label()
+		return facility.Label()
 	}
-	r.Roles.Hubs.Each(func(i int) {
-		if len(v.Decided.Hubs) < MaxMissing {
-			v.Decided.Hubs = append(v.Decided.Hubs, name(i))
+	report.Roles.Hubs.Each(func(i int) {
+		if len(view.Decided.Hubs) < MaxMissing {
+			view.Decided.Hubs = append(view.Decided.Hubs, name(i))
 		}
 	})
-	for i, pg := range r.Peers {
-		v.Peers[i] = ViewPeer{Key: pg.Key, Size: pg.Size}
+	for i, peerGroup := range report.Peers {
+		view.Peers[i] = ViewPeer{Key: peerGroup.Key, Size: peerGroup.Size}
 	}
-	v.Decided.ProfilesFrom, v.Decided.RoutedOrders = ProfileOriginOf(cfg, r.Profiles)
+	view.Decided.ProfilesFrom, view.Decided.RoutedOrders = ProfileOriginOf(config, report.Profiles)
 	categories := n.viewCategories()
-	for i, pc := range r.Profiles {
-		tags := pc.Profile.Tags
+	viewProfiles(&view, report, categories)
+
+	for _, finding := range report.Findings {
+		view.Findings[finding.Rule]++
+	}
+	flags := n.flags(config, report)
+
+	kinds := n.drawnKinds(report)
+	view.LeftOut = leftOut(report, kinds)
+	reached := n.kindCoverage(&view, report, kinds, flags, name)
+
+	stores := n.peerStores(report.Peers)
+	for matrixIndex := range kinds {
+		view.Coverage[matrixIndex].Folds = foldByReach(reached[matrixIndex], stores)
+	}
+
+	members := n.sourceMatrices(&view, config, report, flags)
+	within := n.transitFilter(&view, config, report, reached, members)
+
+	profiles := make([]Profile, len(report.Profiles))
+	for i, profileCount := range report.Profiles {
+		profiles[i] = profileCount.Profile
+	}
+	classes := n.edgeClasses(report.Roles, profiles)
+	view.Index = n.viewIndex(report.Peers)
+	n.explain(&view, report, opts, classes)
+	n.explainMissed(&view, report, members, classes)
+	n.listFindings(&view, report, name)
+	view.Suppressions, view.ExpiredSuppressions = viewSuppressions(config.Suppress, report.SuppressedBy, opts.ExpiredSuppressions, categories)
+	addNamedCategories(&view, categories)
+	n.viewExpectations(&view, config, report)
+	n.viewBaseline(&view, config, report, opts, n.describer(name))
+
+	// The findings come sorted by rule, so each facility's rules do too.
+	for _, finding := range report.Findings {
+		facility, ok := view.Facilities[finding.Subject]
+		if !ok || slices.Contains(facility.Rules, finding.Rule) {
+			continue
+		}
+		facility.Rules = append(facility.Rules, finding.Rule)
+		view.Facilities[finding.Subject] = facility
+	}
+	foldColumns(&view)
+	foldWithin(&view, within)
+	return view
+}
+
+// newView is the view's header: what the snapshot and the check decided,
+// before any matrix is drawn.
+func (n *Network) newView(config Config, opts ViewOptions, report Report) View {
+	snapshot := n.snap
+	view := View{
+		Project:    snapshot.Source.Project,
+		SnapshotAt: snapshot.CreatedAt,
+		FFTVersion: opts.FFTVersion,
+		Scope:      snapshot.Scope,
+
+		SnapshotFFTVersion: snapshot.FFTVersion,
+		Unread:             snapshot.Unread(),
+		Counts: ViewCounts{
+			Facilities:  len(snapshot.Facilities),
+			Connections: len(snapshot.Edges),
+			Hubs:        report.Roles.Hubs.Count(),
+			Stores:      report.Roles.Stores.Count(),
+			Suppliers:   report.Roles.Suppliers.Count(),
+		},
+		Decided: ViewDecided{
+			Hubs:     []string{},
+			HubCut:   report.Roles.HubCut,
+			HubJump:  report.Roles.HubJump,
+			PeerBy:   cmp.Or(config.PeerBy, DefaultConfig().PeerBy),
+			FromFile: config.FromFile,
+		},
+		Peers:          make([]ViewPeer, len(report.Peers)),
+		Profiles:       make([]ViewProfile, len(report.Profiles)),
+		Coverage:       []CoverageMatrix{},
+		Findings:       map[string]int{},
+		Suppressed:     len(report.Suppressed),
+		FindingList:    make([]ViewFinding, 0, len(report.Findings)),
+		Skipped:        report.Skipped,
+		Facilities:     map[string]ViewFacility{},
+		Neighbourhoods: map[string]Neighbourhood{},
+	}
+	if config.FromFile {
+		view.Decided.ConfigFile, view.Decided.ConfigBase = opts.ConfigFile, opts.ConfigBase
+	}
+	view.Decided.Expectations, view.Decided.Suppressions = len(config.Expect), len(config.Suppress)
+	for i := range snapshot.Facilities {
+		if snapshot.Facilities[i].Online() {
+			view.Counts.Online++
+		}
+	}
+	return view
+}
+
+// viewProfiles fills the view's profile list, one per profile the check ran.
+func viewProfiles(view *View, report Report, categories viewCategories) {
+	for i, profileCount := range report.Profiles {
+		tags := profileCount.Profile.Tags
 		if tags == nil {
 			tags = []TagValue{}
 		}
-		flags, portable := reachFlags(pc.Profile)
-		v.Profiles[i] = ViewProfile{
-			Name: pc.Profile.String(), Alias: pc.Profile.Alias, Tags: tags, Categories: pc.Profile.Categories, Recipient: pc.Profile.Recipient,
-			Orders: pc.Orders, ReachFlags: flags, Unportable: !portable,
+		flags, portable := reachFlags(profileCount.Profile)
+		view.Profiles[i] = ViewProfile{
+			Name: profileCount.Profile.String(), Alias: profileCount.Profile.Alias, Tags: tags, Categories: profileCount.Profile.Categories, Recipient: profileCount.Profile.Recipient,
+			Orders: profileCount.Orders, ReachFlags: flags, Unportable: !portable,
 		}
-		v.Profiles[i].Written, v.Profiles[i].CategoryRefs = categories.written(pc.Profile)
+		view.Profiles[i].Written, view.Profiles[i].CategoryRefs = categories.written(profileCount.Profile)
 	}
+}
 
-	for _, f := range r.Findings {
-		v.Findings[f.Rule]++
-	}
-	flags := n.flags(cfg, r)
-
-	// A column is drawn only where the snapshot holds every connection it is
-	// about: on a scoped snapshot a supplier column would show the suppliers'
-	// unread connections as stores nobody reaches. The skipped rules say why.
+// drawnKinds is the kind columns the view draws.
+//
+// A column is drawn only where the snapshot holds every connection it is
+// about: on a scoped snapshot a supplier column would show the suppliers'
+// unread connections as stores nobody reaches. The skipped rules say why.
+func (n *Network) drawnKinds(report Report) []Kind {
 	kinds := []Kind{}
-	if !r.Roles.Hubs.Empty() && n.unreadIn(r.Roles.Hubs) == 0 {
+	if !report.Roles.Hubs.Empty() && n.unreadIn(report.Roles.Hubs) == 0 {
 		kinds = append(kinds, KindHub)
 	}
-	if !r.Roles.Suppliers.Empty() && n.unreadIn(r.Roles.Suppliers) == 0 {
+	if !report.Roles.Suppliers.Empty() && n.unreadIn(report.Roles.Suppliers) == 0 {
 		kinds = append(kinds, KindSupplier)
 	}
-	if n.unreadIn(r.Roles.Hubs, r.Roles.Stores, r.Roles.Suppliers) == 0 {
+	if n.unreadIn(report.Roles.Hubs, report.Roles.Stores, report.Roles.Suppliers) == 0 {
 		kinds = append(kinds, KindAny)
 	}
-	v.LeftOut = leftOut(r, kinds)
-	for _, k := range kinds {
-		m := CoverageMatrix{Kind: k, Source: "kind:" + string(k), Label: kindLabels[k], Group: SourceGroupKinds,
-			Cells: make([][]Cell, len(r.Peers))}
-		for i := range m.Cells {
-			m.Cells[i] = make([]Cell, len(r.Profiles))
+	return kinds
+}
+
+// kindCoverage appends a coverage matrix per kind and fills its cells.
+//
+// It returns reached[k][p], what kind k reaches for profile p, kept to fold
+// the columns by the stores they miss, not by the names a cell can hold.
+func (n *Network) kindCoverage(view *View, report Report, kinds []Kind, flags flagIndex, name func(int) string) [][]Bitset {
+	for _, kind := range kinds {
+		matrix := CoverageMatrix{Kind: kind, Source: "kind:" + string(kind), Label: kindLabels[kind], Group: SourceGroupKinds,
+			Cells: make([][]Cell, len(report.Peers))}
+		for i := range matrix.Cells {
+			matrix.Cells[i] = make([]Cell, len(report.Profiles))
 		}
-		v.Coverage = append(v.Coverage, m)
+		view.Coverage = append(view.Coverage, matrix)
 	}
-	anySource := r.Roles.Hubs.Clone()
-	anySource.Or(r.Roles.Stores)
-	anySource.Or(r.Roles.Suppliers)
-	kindSources := map[Kind]Bitset{KindHub: r.Roles.Hubs, KindSupplier: r.Roles.Suppliers, KindAny: anySource}
+	anySource := report.Roles.Hubs.Clone()
+	anySource.Or(report.Roles.Stores)
+	anySource.Or(report.Roles.Suppliers)
+	kindSources := map[Kind]Bitset{KindHub: report.Roles.Hubs, KindSupplier: report.Roles.Suppliers, KindAny: anySource}
 	hits := make([][]bool, len(kinds))
-	for ki, k := range kinds {
-		hits[ki] = flags.hits(kindSources[k], "kind:"+string(k))
+	for matrixIndex, kind := range kinds {
+		hits[matrixIndex] = flags.hits(kindSources[kind], "kind:"+string(kind))
 	}
 
-	// reached[k][p] is what kind k reaches for profile p, kept to fold the
-	// columns by the stores they miss, not by the names a cell can hold.
 	reached := make([][]Bitset, len(kinds))
-	for ki := range reached {
-		reached[ki] = make([]Bitset, len(r.Profiles))
+	for matrixIndex := range reached {
+		reached[matrixIndex] = make([]Bitset, len(report.Profiles))
 	}
-	groups := n.coverGroups(r.Roles)
-	for pi, pc := range r.Profiles {
-		pr := n.reachFor(groups, pc.Profile)
-		profile := pc.Profile.String()
-		for ki, k := range kinds {
-			reach, conditional := pr.any(), pr.conditional
-			if k != KindAny {
-				reach, conditional = pr.reach[k], pr.conditionalBy[k]
-			}
-			reached[ki][pi] = reach
-			for gi, pg := range r.Peers {
-				c := &v.Coverage[ki].Cells[gi][pi]
-				missing := pg.members.Clone()
-				missing.AndNot(reach)
-				c.Have = pg.Size - missing.Count()
-				missing.Each(func(i int) {
-					if conditional.Has(i) {
-						c.Conditional++
-					}
-					flags.count(c, hits[ki], n.Facility(i).Label(), profile)
-					if len(c.Missing) < MaxMissing {
-						c.Missing = append(c.Missing, name(i))
-					} else {
-						c.More++
-					}
-				})
-			}
+	groups := n.coverGroups(report.Roles)
+	for profileIndex, profileCount := range report.Profiles {
+		resolved := n.reachFor(groups, profileCount.Profile)
+		column := kindColumn{profileIndex: profileIndex, profile: profileCount.Profile.String()}
+		for matrixIndex, kind := range kinds {
+			column.reach, column.conditional = resolved.ofKind(kind)
+			reached[matrixIndex][profileIndex] = column.reach
+			n.fillKindColumn(view.Coverage[matrixIndex].Cells, report.Peers, column, hits[matrixIndex], flags, name)
 		}
 	}
+	return reached
+}
 
-	stores := n.peerStores(r.Peers)
-	for ki := range kinds {
-		v.Coverage[ki].Folds = foldByReach(reached[ki], stores)
+// kindColumn is one profile's column of a kind matrix: the profile, and what
+// the kind reaches for it outright and only for some orders.
+type kindColumn struct {
+	profileIndex       int
+	profile            string
+	reach, conditional Bitset
+}
+
+// ofKind is what sources of kind reach, and reach only for some items or
+// recipients; KindAny is every kind at once.
+func (pr profileReach) ofKind(kind Kind) (reach, conditional Bitset) {
+	reach, conditional = pr.any(), pr.conditional
+	if kind != KindAny {
+		reach, conditional = pr.reach[kind], pr.conditionalBy[kind]
 	}
+	return reach, conditional
+}
 
-	members := n.sourceMatrices(&v, cfg, r, flags)
-	within := n.transitFilter(&v, cfg, r, reached, members)
-
-	profiles := make([]Profile, len(r.Profiles))
-	for i, pc := range r.Profiles {
-		profiles[i] = pc.Profile
-	}
-	classes := n.edgeClasses(r.Roles, profiles)
-	v.Index = n.viewIndex(r.Peers)
-	n.explain(&v, r, opts, classes)
-	n.explainMissed(&v, r, members, classes)
-	n.listFindings(&v, r, name)
-	v.Suppressions, v.ExpiredSuppressions = viewSuppressions(cfg.Suppress, r.SuppressedBy, opts.ExpiredSuppressions, categories)
-	for id, c := range categories {
-		if c.Ref != id || c.Name != "" {
-			if v.Categories == nil {
-				v.Categories = map[string]ViewCategory{}
+// fillKindColumn fills column's cell of every peer group in a kind matrix's
+// cells, hit being the matrix's flagged findings.
+func (n *Network) fillKindColumn(cells [][]Cell, peers []PeerGroup, column kindColumn, hit []bool, flags flagIndex, name func(int) string) {
+	for groupIndex, peerGroup := range peers {
+		cell := &cells[groupIndex][column.profileIndex]
+		missing := peerGroup.members.Clone()
+		missing.AndNot(column.reach)
+		cell.Have = peerGroup.Size - missing.Count()
+		missing.Each(func(i int) {
+			if column.conditional.Has(i) {
+				cell.Conditional++
 			}
-			v.Categories[id] = c
-		}
+			flags.count(cell, hit, n.Facility(i).Label(), column.profile)
+			if len(cell.Missing) < MaxMissing {
+				cell.Missing = append(cell.Missing, name(i))
+			} else {
+				cell.More++
+			}
+		})
 	}
-	n.viewExpectations(&v, cfg, r)
-	n.viewBaseline(&v, cfg, r, opts, n.describer(name))
+}
 
-	// The findings come sorted by rule, so each facility's rules do too.
-	for _, f := range r.Findings {
-		vf, ok := v.Facilities[f.Subject]
-		if !ok || slices.Contains(vf.Rules, f.Rule) {
+// addNamedCategories carries into the view the categories the page cannot
+// draw from their id alone: those referred to otherwise, or named.
+func addNamedCategories(view *View, categories viewCategories) {
+	for id, category := range categories {
+		if category.Ref == id && category.Name == "" {
 			continue
 		}
-		vf.Rules = append(vf.Rules, f.Rule)
-		v.Facilities[f.Subject] = vf
+		if view.Categories == nil {
+			view.Categories = map[string]ViewCategory{}
+		}
+		view.Categories[id] = category
 	}
-	foldColumns(&v)
-	foldWithin(&v, within)
-	return v
 }
 
 // leftOut is the coverage columns the network has sources for that are not
 // in drawn: the ones a scope left without every source's connections. A
 // network with no supplier never had a supplier column, and loses nothing.
-func leftOut(r Report, drawn []Kind) []Kind {
+func leftOut(report Report, drawn []Kind) []Kind {
 	var out []Kind
-	for _, k := range []Kind{KindHub, KindSupplier, KindAny} {
-		if (k == KindHub && r.Roles.Hubs.Empty()) || (k == KindSupplier && r.Roles.Suppliers.Empty()) {
+	for _, kind := range []Kind{KindHub, KindSupplier, KindAny} {
+		if (kind == KindHub && report.Roles.Hubs.Empty()) || (kind == KindSupplier && report.Roles.Suppliers.Empty()) {
 			continue
 		}
-		if !slices.Contains(drawn, k) {
-			out = append(out, k)
+		if !slices.Contains(drawn, kind) {
+			out = append(out, kind)
 		}
 	}
 	return out
@@ -597,12 +651,12 @@ func leftOut(r Report, drawn []Kind) []Kind {
 // listFindings carries every finding into the view, and describes each facility
 // one names, so the page can put a name next to every id whether or not the
 // facility is a store a cell lists or one the neighbourhood cap kept.
-func (n *Network) listFindings(v *View, r Report, name func(int) string) {
+func (n *Network) listFindings(view *View, report Report, name func(int) string) {
 	describe := n.describer(name)
-	for _, f := range r.Findings {
-		v.FindingList = append(v.FindingList, viewFinding(f))
-		describe(f.Subject)
-		for _, label := range f.Facilities {
+	for _, finding := range report.Findings {
+		view.FindingList = append(view.FindingList, viewFinding(finding))
+		describe(finding.Subject)
+		for _, label := range finding.Facilities {
 			describe(label)
 		}
 	}
@@ -624,24 +678,24 @@ func (n *Network) describer(name func(int) string) func(string) {
 // it: --tag for each tag, --category for each category, --recipient-country for
 // the recipient. Each is quoted, with a leading space apiece so the string
 // appends to a command line.
-func reachFlags(p Profile) (flags string, portable bool) {
-	var b strings.Builder
+func reachFlags(profile Profile) (flags string, portable bool) {
+	var text strings.Builder
 	portable = true
 	add := func(flag, value string) {
 		arg, ok := shellquote.Quote(value)
-		b.WriteString(" --" + flag + " " + arg)
+		text.WriteString(" --" + flag + " " + arg)
 		portable = portable && ok
 	}
-	for _, t := range p.Tags {
-		add("tag", t.ID+"="+t.Value)
+	for _, tag := range profile.Tags {
+		add("tag", tag.ID+"="+tag.Value)
 	}
-	for _, c := range p.Categories {
-		add("category", c)
+	for _, category := range profile.Categories {
+		add("category", category)
 	}
-	if p.Recipient != nil {
-		add("recipient-country", p.Recipient.Country)
+	if profile.Recipient != nil {
+		add("recipient-country", profile.Recipient.Country)
 	}
-	return b.String(), portable
+	return text.String(), portable
 }
 
 // facilityRules are the rules whose subject is a facility a reader will want
@@ -650,76 +704,98 @@ var facilityRules = []string{RuleNoSource, RulePeerCoverage, RuleExpect, RuleOff
 
 // explain fills the view's neighbourhoods: the facilities asked for, then the
 // findings' subjects, then the stores the coverage cells name, up to the cap.
-func (n *Network) explain(v *View, r Report, opts ViewOptions, classes *classIndex) {
+func (n *Network) explain(view *View, report Report, opts ViewOptions, classes *classIndex) {
 	limit := opts.MaxFacilities
 	if limit <= 0 {
 		limit = DefaultMaxFacilities
 	}
-	seen := map[int]bool{}
-	var chosen []int
-	choose := func(i int, reason *int) {
-		if seen[i] {
-			return
-		}
-		seen[i] = true
-		if len(chosen) < limit {
-			chosen = append(chosen, i)
-			*reason++
-		} else {
-			v.Omitted++
-		}
-	}
+	chooser := &facilityChooser{seen: map[int]bool{}, limit: limit, omitted: &view.Omitted}
 	for _, i := range opts.Facilities {
-		choose(i, &v.Explained.Asked)
+		chooser.choose(i, &view.Explained.Asked)
 	}
-	for _, f := range r.Findings {
-		if !slices.Contains(facilityRules, f.Rule) {
+	for _, finding := range report.Findings {
+		if !slices.Contains(facilityRules, finding.Rule) {
 			continue
 		}
-		if i, ok := n.Locate(f.Subject); ok {
-			choose(i, &v.Explained.Findings)
+		if i, ok := n.Locate(finding.Subject); ok {
+			chooser.choose(i, &view.Explained.Findings)
 		}
 	}
-	for _, m := range v.Coverage {
-		for _, row := range m.Cells {
-			for _, c := range row {
-				for _, label := range c.Missing {
-					if i, ok := n.Locate(label); ok {
-						choose(i, &v.Explained.Cells)
-					}
-				}
-			}
-		}
+	for _, matrix := range view.Coverage {
+		n.chooseCells(chooser, matrix.Cells, &view.Explained.Cells)
 	}
+	chosen := chooser.chosen
 
 	// Each facility's bundles are its own work, and the view is put together from
 	// them in the order the facilities were chosen.
 	explained := make([]Neighbourhood, len(chosen))
-	forEach(len(chosen), func(c int) {
-		i := chosen[c]
-		role, _ := r.Roles.kind(i)
-		nb := Neighbourhood{Role: role, Sets: [][]Bundle{}, Profiles: make([]int, len(r.Profiles))}
-		fb := classes.forFacility(i)
-		for k := range r.Profiles {
-			bundles := fb.bundlesTo(k)
-			set := slices.IndexFunc(nb.Sets, func(b []Bundle) bool { return reflect.DeepEqual(b, bundles) })
+	forEach(len(chosen), func(position int) {
+		i := chosen[position]
+		role, _ := report.Roles.kind(i)
+		neighbourhood := Neighbourhood{Role: role, Sets: [][]Bundle{}, Profiles: make([]int, len(report.Profiles))}
+		perFacility := classes.forFacility(i)
+		for profileIndex := range report.Profiles {
+			bundles := perFacility.bundlesTo(profileIndex)
+			set := slices.IndexFunc(neighbourhood.Sets, func(candidate []Bundle) bool { return reflect.DeepEqual(candidate, bundles) })
 			if set < 0 {
-				set = len(nb.Sets)
-				nb.Sets = append(nb.Sets, bundles)
+				set = len(neighbourhood.Sets)
+				neighbourhood.Sets = append(neighbourhood.Sets, bundles)
 			}
-			nb.Profiles[k] = set
+			neighbourhood.Profiles[profileIndex] = set
 		}
-		explained[c] = nb
+		explained[position] = neighbourhood
 	})
-	for c, i := range chosen {
-		f := n.Facility(i)
-		v.Neighbourhoods[f.Label()] = explained[c]
-		if _, ok := v.Facilities[f.Label()]; !ok {
-			arg, portable := shellquote.Quote(f.Label())
-			v.Facilities[f.Label()] = ViewFacility{
-				Name: f.Name, Type: f.Type, Status: f.Status, Country: f.Country,
+	for position, i := range chosen {
+		facility := n.Facility(i)
+		view.Neighbourhoods[facility.Label()] = explained[position]
+		if _, ok := view.Facilities[facility.Label()]; !ok {
+			arg, portable := shellquote.Quote(facility.Label())
+			view.Facilities[facility.Label()] = ViewFacility{
+				Name: facility.Name, Type: facility.Type, Status: facility.Status, Country: facility.Country,
 				ReachArg: arg, Unportable: !portable,
 			}
+		}
+	}
+}
+
+// facilityChooser picks the facilities explain draws, each once and up to
+// limit, counting the ones past it in omitted.
+type facilityChooser struct {
+	seen    map[int]bool
+	chosen  []int
+	limit   int
+	omitted *int
+}
+
+// choose counts i towards reason, the first time it is chosen and while there
+// is room.
+func (chooser *facilityChooser) choose(i int, reason *int) {
+	if chooser.seen[i] {
+		return
+	}
+	chooser.seen[i] = true
+	if len(chooser.chosen) < chooser.limit {
+		chooser.chosen = append(chooser.chosen, i)
+		*reason++
+	} else {
+		*chooser.omitted++
+	}
+}
+
+// chooseCells chooses every store a matrix's cells name as missing.
+func (n *Network) chooseCells(chooser *facilityChooser, cells [][]Cell, reason *int) {
+	for _, row := range cells {
+		for _, cell := range row {
+			n.chooseLocated(chooser, cell.Missing, reason)
+		}
+	}
+}
+
+// chooseLocated chooses each of labels the network can locate.
+func (n *Network) chooseLocated(chooser *facilityChooser, labels []string, reason *int) {
+	for _, label := range labels {
+		if i, ok := n.Locate(label); ok {
+			chooser.choose(i, reason)
 		}
 	}
 }
@@ -752,26 +828,26 @@ type ViewSuppression struct {
 func viewSuppressions(inForce []Suppression, by []int, expired []Suppression, categories viewCategories) (live, gone []ViewSuppression) {
 	if len(inForce) > 0 {
 		live = make([]ViewSuppression, len(inForce))
-		for i, s := range inForce {
-			live[i] = viewSuppression(s, categories)
+		for i, suppression := range inForce {
+			live[i] = viewSuppression(suppression, categories)
 		}
 		for _, i := range by {
 			live[i].Count++
 		}
 	}
-	for _, s := range expired {
-		gone = append(gone, viewSuppression(s, categories))
+	for _, suppression := range expired {
+		gone = append(gone, viewSuppression(suppression, categories))
 	}
 	return live, gone
 }
 
-func viewSuppression(s Suppression, categories viewCategories) ViewSuppression {
-	v := ViewSuppression{Rule: s.Rule, Reason: s.Reason}
-	v.Matches, v.Categories = s.written(categories)
-	if !s.Until.IsZero() {
-		v.Until = s.Until.Format(time.DateOnly)
+func viewSuppression(suppression Suppression, categories viewCategories) ViewSuppression {
+	out := ViewSuppression{Rule: suppression.Rule, Reason: suppression.Reason}
+	out.Matches, out.Categories = suppression.written(categories)
+	if !suppression.Until.IsZero() {
+		out.Until = suppression.Until.Format(time.DateOnly)
 	}
-	return v
+	return out
 }
 
 // written is what the suppression accepts, in words, from its own fields:
@@ -808,15 +884,8 @@ func (m ConnectionMatch) written(categories viewCategories) (string, []ViewCateg
 	}
 	var refs []ViewCategory
 	if m.Categories != nil {
-		spelled := make([]string, len(m.Categories))
-		refs = make([]ViewCategory, len(m.Categories))
-		for i, id := range m.Categories {
-			c, ok := categories[id]
-			if !ok {
-				c = ViewCategory{ID: id, Ref: id}
-			}
-			refs[i], spelled[i] = c, c.Ref
-		}
+		var spelled []string
+		refs, spelled = categories.spell(m.Categories)
 		parts = append(parts, "in categories "+strings.Join(spelled, ", "))
 	}
 	return strings.Join(parts, " "), refs
@@ -844,8 +913,8 @@ func (e ConnectionEnd) String() string {
 // same config gives the same words.
 func whereString(where map[string]string) string {
 	pairs := make([]string, 0, len(where))
-	for _, k := range sortedStrings(where) {
-		pairs = append(pairs, k+"="+where[k])
+	for _, key := range sortedStrings(where) {
+		pairs = append(pairs, key+"="+where[key])
 	}
 	return strings.Join(pairs, ", ")
 }

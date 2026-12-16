@@ -95,11 +95,11 @@ func entityTable(rows func(output.Style, []json.RawMessage) (output.Rows, error)
 // sourcingTable builds the options table of a sourcing run, best option first,
 // exactly as [renderSourcing] orders it.
 func sourcingTable(style output.Style, stdout []byte) (output.Rows, error) {
-	var res sourcingResponse
-	if err := json.Unmarshal(stdout, &res); err != nil {
+	var result sourcingResponse
+	if err := json.Unmarshal(stdout, &result); err != nil {
 		return output.Rows{}, fmt.Errorf("decode the sourcing options: %w", err)
 	}
-	return sourcingRows(style, rankedOptions(res.Result.Options))
+	return sourcingRows(style, rankedOptions(result.Result.Options))
 }
 
 // renderTable renders stdout as path's table, uncoloured: the UI styles its own

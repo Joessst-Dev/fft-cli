@@ -37,88 +37,109 @@ func crossDockExpectation(profiles string) string {
 
 // shape is what a matcher says, without the record of which form it was
 // written in, so that it can be compared with a literal.
-func shape(m network.ProfileMatcher) network.ProfileMatcher {
-	return network.ProfileMatcher{Tags: m.Tags, Categories: m.Categories, Recipient: m.Recipient}
+func shape(matcher network.ProfileMatcher) network.ProfileMatcher {
+	return network.ProfileMatcher{Tags: matcher.Tags, Categories: matcher.Categories, Recipient: matcher.Recipient}
 }
 
 // matcherOf parses a file whose one expectation has these profile entries and
 // returns the first matcher.
 func matcherOf(profiles string) network.ProfileMatcher {
 	GinkgoHelper()
-	lf, err := parse(oneDay("    profiles:\n" + profiles))
+	loaded, err := parse(oneDay("    profiles:\n" + profiles))
 	Expect(err).NotTo(HaveOccurred())
-	return lf.Expect[0].Profiles[0]
+	return loaded.Expect[0].Profiles[0]
 }
 
 var _ = Describe("a profile matcher that names categories and the recipient", func() {
 	Describe("the check", func() {
 		It("judges only the profile carrying the category", func() {
+			// given
 			text := crossDockExpectation("    profiles:\n      - {tags: {orderType: restock}, categories: [CROSSDOCK]}\n")
 
-			r := checkWith(crossDockLane(), text)
+			// when
+			report := checkWith(crossDockLane(), text)
 
+			// then
 			// The lane serves cross-dock items, so the store is reached for them.
-			Expect(subjects(r, network.RuleExpect)).To(BeEmpty())
+			Expect(subjects(report, network.RuleExpect)).To(BeEmpty())
 		})
 
 		It("reports the other profile when the expectation is scoped to it", func() {
+			// given
 			text := crossDockExpectation("    profiles:\n      - {tags: {orderType: restock}, categories: [ORDINARY]}\n")
 
-			f := finding(checkWith(crossDockLane(), text), network.RuleExpect, "STO-01")
+			// when
+			issue := finding(checkWith(crossDockLane(), text), network.RuleExpect, "STO-01")
 
-			Expect(f.Profiles).To(Equal([]string{"orderType=restock category=ORDINARY"}))
-			Expect(f.Evidence).To(HaveKeyWithValue("of", 1))
+			// then
+			Expect(issue.Profiles).To(Equal([]string{"orderType=restock category=ORDINARY"}))
+			Expect(issue.Evidence).To(HaveKeyWithValue("of", 1))
 		})
 
 		It("still selects both profiles by the plain form, which names the tags only", func() {
+			// given
 			text := crossDockExpectation("    profiles:\n      - {orderType: restock}\n")
 
-			f := finding(checkWith(crossDockLane(), text), network.RuleExpect, "STO-01")
+			// when
+			issue := finding(checkWith(crossDockLane(), text), network.RuleExpect, "STO-01")
 
-			Expect(f.Profiles).To(Equal([]string{"orderType=restock category=ORDINARY"}))
-			Expect(f.Evidence).To(HaveKeyWithValue("of", 2))
+			// then
+			Expect(issue.Profiles).To(Equal([]string{"orderType=restock category=ORDINARY"}))
+			Expect(issue.Evidence).To(HaveKeyWithValue("of", 2))
 		})
 
 		It("selects by category alone, written with an empty tags", func() {
+			// given
 			text := crossDockExpectation("    profiles:\n      - {tags: {}, categories: [ORDINARY]}\n")
 
-			f := finding(checkWith(crossDockLane(), text), network.RuleExpect, "STO-01")
+			// when
+			issue := finding(checkWith(crossDockLane(), text), network.RuleExpect, "STO-01")
 
-			Expect(f.Evidence).To(HaveKeyWithValue("of", 1))
+			// then
+			Expect(issue.Evidence).To(HaveKeyWithValue("of", 1))
 		})
 
 		It("selects by the recipient's country", func() {
+			// given
 			text := "version: 1\nprofiles:\n  from: declared\n  declared:\n" +
 				"    - {tags: {orderType: restock}, recipient: {country: DE}}\n" +
 				"    - {tags: {orderType: restock}, recipient: {country: AT}}\n" +
 				"expect:\n  - name: at-only\n    for: {role: store}\n" +
 				"    profiles: [{tags: {orderType: restock}, recipient: {country: AT}}]\n" +
 				"    reachableFrom: {facilities: [XD-01], atLeast: 1}\n"
-			w := newWorld().hub("XD-01").stores("STO", "DE", 1).
+			fixture := newWorld().hub("XD-01").stores("STO", "DE", 1).
 				edge("lane", "XD-01", to(id("STO-01")), in(network.ContextTargetCountry, "DE"))
 
-			f := finding(checkWith(w, text), network.RuleExpect, "STO-01")
+			// when
+			issue := finding(checkWith(fixture, text), network.RuleExpect, "STO-01")
 
-			Expect(f.Profiles).To(Equal([]string{"orderType=restock recipient.country=AT"}))
-			Expect(f.Evidence).To(HaveKeyWithValue("of", 1))
+			// then
+			Expect(issue.Profiles).To(Equal([]string{"orderType=restock recipient.country=AT"}))
+			Expect(issue.Evidence).To(HaveKeyWithValue("of", 1))
 		})
 	})
 
 	Describe("which profiles match", func() {
 		both := declaring([]string{crossdock, ordinary}, "DE", "restock")
 		matcher := func(categories []string, country string, tags ...string) network.ProfileMatcher {
-			m := network.ProfileMatcher{Tags: map[string]network.OneOrMany{}, Categories: categories}
+			built := network.ProfileMatcher{Tags: map[string]network.OneOrMany{}, Categories: categories}
 			if len(tags) > 0 {
-				m.Tags["orderType"] = tags
+				built.Tags["orderType"] = tags
 			}
 			if country != "" {
-				m.Recipient = &network.Recipient{Country: country}
+				built.Recipient = &network.Recipient{Country: country}
 			}
-			return m
+			return built
 		}
 
 		DescribeTable("a matcher",
-			func(m network.ProfileMatcher, p network.Profile, want bool) { Expect(m.Matches(p)).To(Equal(want)) },
+			func(profileMatcher network.ProfileMatcher, orderProfile network.Profile, want bool) {
+				// when
+				matches := profileMatcher.Matches(orderProfile)
+
+				// then
+				Expect(matches).To(Equal(want))
+			},
 			Entry("carrying the category", matcher([]string{crossdock}, "", "restock"), both, true),
 			Entry("carrying every listed category", matcher([]string{crossdock, ordinary}, ""), both, true),
 			Entry("failing when one listed category is missing", matcher([]string{crossdock, "OTHER"}, ""), both, false),
@@ -136,15 +157,19 @@ var _ = Describe("a profile matcher that names categories and the recipient", fu
 
 	Describe("the file format", func() {
 		It("reads the plain form as tags only, as before", func() {
-			m := matcherOf("      - {orderType: [restock, transfer]}\n")
+			// when
+			matcher := matcherOf("      - {orderType: [restock, transfer]}\n")
 
-			Expect(shape(m)).To(Equal(network.ProfileMatcher{Tags: map[string]network.OneOrMany{"orderType": {"restock", "transfer"}}}))
+			// then
+			Expect(shape(matcher)).To(Equal(network.ProfileMatcher{Tags: map[string]network.OneOrMany{"orderType": {"restock", "transfer"}}}))
 		})
 
 		It("reads the structured form", func() {
-			m := matcherOf("      - tags: {orderType: [restock, transfer]}\n        categories: [CROSSDOCK]\n        recipient: {country: DE}\n")
+			// when
+			matcher := matcherOf("      - tags: {orderType: [restock, transfer]}\n        categories: [CROSSDOCK]\n        recipient: {country: DE}\n")
 
-			Expect(shape(m)).To(Equal(network.ProfileMatcher{
+			// then
+			Expect(shape(matcher)).To(Equal(network.ProfileMatcher{
 				Tags:       map[string]network.OneOrMany{"orderType": {"restock", "transfer"}},
 				Categories: []string{crossdock},
 				Recipient:  &network.Recipient{Country: "DE"},
@@ -155,7 +180,11 @@ var _ = Describe("a profile matcher that names categories and the recipient", fu
 		// before the structured form existed, and must stay one.
 		DescribeTable("never reinterprets an entry the plain form could read",
 			func(entry string, want network.ProfileMatcher) {
-				Expect(shape(matcherOf("      - " + entry + "\n"))).To(Equal(want))
+				// when
+				matcher := matcherOf("      - " + entry + "\n")
+
+				// then
+				Expect(shape(matcher)).To(Equal(want))
 			},
 			Entry("a tag named categories with a list",
 				"{categories: [A, B]}",
@@ -172,32 +201,41 @@ var _ = Describe("a profile matcher that names categories and the recipient", fu
 		)
 
 		It("reads anchors and aliases in a structured matcher", func() {
+			// given
 			text := oneDay("    profiles:\n" +
 				"      - tags: &tags {orderType: restock}\n        categories: &cats [CROSSDOCK]\n        recipient: &to {country: DE}\n" +
 				"      - tags: *tags\n        categories: *cats\n        recipient: *to\n")
-			lf, err := parse(text)
-			Expect(err).NotTo(HaveOccurred())
-
 			want := network.ProfileMatcher{
 				Tags:       map[string]network.OneOrMany{"orderType": {"restock"}},
 				Categories: []string{crossdock},
 				Recipient:  &network.Recipient{Country: "DE"},
 			}
-			Expect(lf.Expect[0].Profiles).To(HaveLen(2))
-			Expect(shape(lf.Expect[0].Profiles[0])).To(Equal(want))
-			Expect(shape(lf.Expect[0].Profiles[1])).To(Equal(want))
+
+			// when
+			loaded, err := parse(text)
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(loaded.Expect[0].Profiles).To(HaveLen(2))
+			Expect(shape(loaded.Expect[0].Profiles[0])).To(Equal(want))
+			Expect(shape(loaded.Expect[0].Profiles[1])).To(Equal(want))
 		})
 
 		It("reads a whole matcher that is an alias", func() {
+			// given
 			text := oneDay("    profiles:\n      - &m {tags: {orderType: restock}, categories: [CROSSDOCK]}\n      - *m\n")
-			lf, err := parse(text)
-			Expect(err).NotTo(HaveOccurred())
 
-			Expect(lf.Expect[0].Profiles[1]).To(Equal(lf.Expect[0].Profiles[0]))
-			Expect(lf.Expect[0].Profiles[1].Categories).To(Equal([]string{crossdock}))
+			// when
+			loaded, err := parse(text)
+
+			// then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(loaded.Expect[0].Profiles[1]).To(Equal(loaded.Expect[0].Profiles[0]))
+			Expect(loaded.Expect[0].Profiles[1].Categories).To(Equal([]string{crossdock}))
 		})
 
 		It("refuses an unknown recipient key, also behind an alias", func() {
+			// when / then
 			for _, recipient := range []string{"{contry: DE}", "*r"} {
 				text := oneDay("    profiles:\n      - tags: {orderType: restock}\n        recipient: " + recipient + "\n")
 				if recipient == "*r" {
@@ -213,8 +251,10 @@ var _ = Describe("a profile matcher that names categories and the recipient", fu
 
 		DescribeTable("explains an entry that mixes the two forms",
 			func(entry, message string) {
+				// when
 				err := parseErr(oneDay("    profiles:\n      - " + entry + "\n"))
 
+				// then
 				Expect(err).To(HaveOccurred())
 				Expect(problems(err)).To(ConsistOf(HaveField("Message", ContainSubstring(message))))
 				Expect(problems(err)[0].Line).To(Equal(9))
@@ -226,8 +266,10 @@ var _ = Describe("a profile matcher that names categories and the recipient", fu
 
 		DescribeTable("writes each form back as it was written, as YAML and as JSON",
 			func(entry, wantYAML, wantJSON string) {
+				// given
 				profiles := []network.ProfileMatcher{matcherOf("      - " + entry + "\n")}
 
+				// when / then
 				asYAML, err := yaml.Marshal(profiles)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(string(asYAML)).To(Equal(wantYAML))
@@ -261,8 +303,10 @@ var _ = Describe("a profile matcher that names categories and the recipient", fu
 	Describe("validating", func() {
 		DescribeTable("rejects what says nothing it could mean",
 			func(entry, path, message string) {
+				// when
 				err := parseErr(oneDay("    profiles:\n      - " + entry + "\n"))
 
+				// then
 				Expect(err).To(HaveOccurred())
 				Expect(problems(err)).To(ConsistOf(network.Problem{Line: 9, Path: path, Message: message}))
 			},
@@ -281,7 +325,8 @@ var _ = Describe("a profile matcher that names categories and the recipient", fu
 		)
 
 		It("accepts what the JSON Schema accepts, and refuses what it refuses", func() {
-			for _, ok := range []string{
+			// when / then
+			for _, accepted := range []string{
 				"      - {orderType: restock}\n",
 				"      - {categories: [A, B]}\n",
 				"      - {tags: {orderType: [restock, transfer]}, categories: [CROSSDOCK]}\n",
@@ -289,7 +334,7 @@ var _ = Describe("a profile matcher that names categories and the recipient", fu
 				"      - {recipient: {country: DE}}\n",
 				"      - {tags: {orderType: restock}, categories: [A], recipient: {country: DE}}\n",
 			} {
-				Expect(schemaValidates(oneDay("    profiles:\n"+ok))).To(Succeed(), ok)
+				Expect(schemaValidates(oneDay("    profiles:\n"+accepted))).To(Succeed(), accepted)
 			}
 			for _, bad := range []string{
 				"      - {tags: {}}\n",
@@ -309,50 +354,65 @@ var _ = Describe("a profile matcher that names categories and the recipient", fu
 	Describe("against a snapshot", func() {
 		unmatched := func(profiles string) []network.Problem {
 			GinkgoHelper()
-			lf, err := parse(crossDockExpectation("    profiles:\n" + profiles))
+			loaded, err := parse(crossDockExpectation("    profiles:\n" + profiles))
 			Expect(err).NotTo(HaveOccurred())
-			return lf.Unmatched(network.New(&crossDockLane().s))
+			return loaded.Unmatched(network.New(&crossDockLane().s))
 		}
 
 		It("says nothing about an entry whose category a declared profile carries", func() {
-			Expect(unmatched("      - {tags: {orderType: restock}, categories: [CROSSDOCK]}\n")).To(BeEmpty())
+			// when
+			got := unmatched("      - {tags: {orderType: restock}, categories: [CROSSDOCK]}\n")
+
+			// then
+			Expect(got).To(BeEmpty())
 		})
 
 		It("names a category no declared profile carries", func() {
+			// when
 			got := unmatched("      - {tags: {orderType: restock}, categories: [CROSSDOK]}\n")
 
+			// then
 			Expect(got).To(ConsistOf(network.Problem{Line: 14, Path: "expect[0].profiles[0]",
 				Message: "matches none of the snapshot's profiles (no profile has category CROSSDOK), so this expectation never runs"}))
 		})
 
 		It("keeps the entry that matches out of it when another entry is dead", func() {
+			// when
 			got := unmatched("      - {tags: {orderType: restock}, categories: [CROSSDOCK]}\n      - {tags: {orderType: restock}, categories: [GONE]}\n")
 
+			// then
 			Expect(got).To(ConsistOf(network.Problem{Line: 15, Path: "expect[0].profiles[1]",
 				Message: "matches none of the snapshot's profiles (no profile has category GONE)"}))
 		})
 
 		It("names a recipient country no declared profile has", func() {
+			// when
 			got := unmatched("      - {tags: {orderType: restock}, recipient: {country: FR}}\n")
 
+			// then
 			Expect(got).To(ConsistOf(HaveField("Message",
 				"matches none of the snapshot's profiles (no profile has recipient country FR), so this expectation never runs")))
 		})
 
 		It("keeps the plain message for a tag value no profile has", func() {
+			// when
 			got := unmatched("      - {orderType: transfer}\n")
 
+			// then
 			Expect(got).To(ConsistOf(HaveField("Message",
 				"matches none of the snapshot's profiles, so this expectation never runs")))
 		})
 
 		It("says where categories come from when the profiles are not declared", func() {
+			// given
 			text := oneDay("    profiles:\n      - {tags: {orderType: restock}, categories: [CROSSDOCK]}\n")
-			lf, err := parse(text)
+			loaded, err := parse(text)
 			Expect(err).NotTo(HaveOccurred())
 
-			got := lf.Unmatched(network.New(&scopedWorld().s))
+			// when
+			got := loaded.Unmatched(network.New(&scopedWorld().s))
 
+			// then
 			Expect(got).To(ConsistOf(HaveField("Message", ContainSubstring(
 				"(no profile has category CROSSDOCK; categories and the recipient come only from profiles.declared)"))))
 		})

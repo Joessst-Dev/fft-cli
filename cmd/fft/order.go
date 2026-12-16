@@ -57,20 +57,20 @@ func newOrderCmd(deps *Deps) *cobra.Command {
 
 // getOrder reads one order, as the API wrote it. The id is the order's platform
 // id — unlike a facility, an order has no URN shorthand to wrap.
-func getOrder(ctx context.Context, c *client.Client, id string) ([]byte, error) {
-	res, err := c.Do(ctx, fmt.Sprintf("get order %s", id), func(ctx context.Context) (*http.Response, error) {
-		return c.API().GetOrder(ctx, id)
+func getOrder(ctx context.Context, apiClient *client.Client, id string) ([]byte, error) {
+	result, err := apiClient.Do(ctx, fmt.Sprintf("get order %s", id), func(ctx context.Context) (*http.Response, error) {
+		return apiClient.API().GetOrder(ctx, id)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return res.Body, nil
+	return result.Body, nil
 }
 
 // getOrderDoc reads one order and its version together, which is what every
 // read-then-write mutation and every versioned action starts with.
-func getOrderDoc(ctx context.Context, c *client.Client, id string) (entityDoc, int, error) {
-	raw, err := getOrder(ctx, c, id)
+func getOrderDoc(ctx context.Context, apiClient *client.Client, id string) (entityDoc, int, error) {
+	raw, err := getOrder(ctx, apiClient, id)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -123,14 +123,14 @@ var orderHeaders = []string{"ID", "TENANT ID", "STATUS", "ORDER DATE", "LINES", 
 // orderRows builds the order table. An order fft cannot parse is a bug worth
 // reporting, not a row worth skipping, so a decode failure is a hard error.
 func orderRows(style output.Style, items []json.RawMessage) (output.Rows, error) {
-	return viewRows(items, "order", orderHeaders, func(v orderView) []string {
+	return viewRows(items, "order", orderHeaders, func(view orderView) []string {
 		return []string{
-			field(style, v.ID),
-			field(style, v.TenantOrderID),
-			orderStatusCell(style, v.Status),
-			field(style, v.OrderDate),
-			fmt.Sprintf("%d", len(v.OrderLineItems)),
-			fmt.Sprintf("%d", v.Version),
+			field(style, view.ID),
+			field(style, view.TenantOrderID),
+			orderStatusCell(style, view.Status),
+			field(style, view.OrderDate),
+			fmt.Sprintf("%d", len(view.OrderLineItems)),
+			fmt.Sprintf("%d", view.Version),
 		}
 	})
 }
@@ -160,7 +160,7 @@ func orderStatusCell(style output.Style, status string) string {
 // {name, ...extra}, and the read only supplies the version stamped onto it. With
 // --if-version the read is skipped and the named version is used directly.
 func runOrderAction(cmd *cobra.Command, deps *Deps, id, name string, extra entityDoc, version *int, notice string) error {
-	c, err := tenantClient(deps)
+	apiClient, err := tenantClient(deps)
 	if err != nil {
 		return err
 	}
@@ -169,16 +169,16 @@ func runOrderAction(cmd *cobra.Command, deps *Deps, id, name string, extra entit
 	defer cancel()
 
 	get := func(ctx context.Context) (entityDoc, int, error) {
-		return getOrderDoc(ctx, c, id)
+		return getOrderDoc(ctx, apiClient, id)
 	}
 
 	body := entityDoc{"name": name}
 	maps.Copy(body, extra)
 
-	raw, err := putVersioned(ctx, c, fmt.Sprintf("%s order %s", strings.ToLower(name), id), get,
+	raw, err := putVersioned(ctx, apiClient, fmt.Sprintf("%s order %s", strings.ToLower(name), id), get,
 		replaceWith(body), version,
 		func(ctx context.Context, body io.Reader) (*http.Response, error) {
-			return c.API().OrderActionWithBody(ctx, id, contentTypeJSON, body)
+			return apiClient.API().OrderActionWithBody(ctx, id, contentTypeJSON, body)
 		})
 	if err != nil {
 		return err

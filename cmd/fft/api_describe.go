@@ -32,7 +32,7 @@ func newAPIDescribeCmd(deps *Deps) *cobra.Command {
 		ValidArgsFunction: completeOperationID,
 
 		RunE: func(cmd *cobra.Command, args []string) error {
-			op, err := findOperation(args[0])
+			operation, err := findOperation(args[0])
 			if err != nil {
 				return err
 			}
@@ -40,10 +40,10 @@ func newAPIDescribeCmd(deps *Deps) *cobra.Command {
 			if deps.Printer.Format() != output.Table {
 				// -o json is the machine's answer, so it is the whole record: every
 				// parameter, the explode flag included, and the sample body as a string.
-				return deps.Printer.Render(output.Rows{}, view(cmd.Root(), op))
+				return deps.Printer.Render(output.Rows{}, view(cmd.Root(), operation))
 			}
 
-			writeOperation(cmd.OutOrStdout(), cmd.Root(), op, deps.Printer.Style())
+			writeOperation(cmd.OutOrStdout(), cmd.Root(), operation, deps.Printer.Style())
 			return nil
 		},
 	}

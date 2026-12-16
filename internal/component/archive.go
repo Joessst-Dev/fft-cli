@@ -53,20 +53,20 @@ func openRoot(dir string) (*os.Root, error) {
 }
 
 func unpackTarGz(archive []byte, root *os.Root) error {
-	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	gzipReader, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
 		return fmt.Errorf("read the archive: %w", err)
 	}
-	defer func() { _ = gz.Close() }()
+	defer func() { _ = gzipReader.Close() }()
 
-	tr := tar.NewReader(gz)
+	tarReader := tar.NewReader(gzipReader)
 	budget := &writeBudget{}
 	for files := 0; ; files++ {
 		if files > maxFiles {
 			return fmt.Errorf("the archive holds more than %d files", maxFiles)
 		}
 
-		header, err := tr.Next()
+		header, err := tarReader.Next()
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -82,66 +82,73 @@ func unpackTarGz(archive []byte, root *os.Root) error {
 			continue
 		}
 
-		name, err := localPath(header.Name)
-		if err != nil {
+		if err := unpackTarEntry(root, header, tarReader, budget); err != nil {
 			return err
-		}
-
-		switch header.Typeflag {
-		case tar.TypeDir:
-			if err := mkdirAll(root, name); err != nil {
-				return err
-			}
-		case tar.TypeReg:
-			if err := writeFile(root, name, tr, modeFor(header.FileInfo().Mode()), budget); err != nil {
-				return err
-			}
-		default:
-			// Symlinks especially: a link is a second way to name a file, and every
-			// argument localPath makes about paths would have to be made again about where
-			// the link points. A component has no need of one.
-			return fmt.Errorf("the archive contains %q, which is not a regular file or a directory", header.Name)
 		}
 	}
 }
 
+// unpackTarEntry writes one tar entry into root, which must be a directory or a
+// regular file.
+func unpackTarEntry(root *os.Root, header *tar.Header, contents io.Reader, budget *writeBudget) error {
+	name, err := localPath(header.Name)
+	if err != nil {
+		return err
+	}
+
+	switch header.Typeflag {
+	case tar.TypeDir:
+		return mkdirAll(root, name)
+	case tar.TypeReg:
+		return writeFile(root, name, contents, modeFor(header.FileInfo().Mode()), budget)
+	default:
+		// Symlinks especially: a link is a second way to name a file, and every
+		// argument localPath makes about paths would have to be made again about where
+		// the link points. A component has no need of one.
+		return fmt.Errorf("the archive contains %q, which is not a regular file or a directory", header.Name)
+	}
+}
+
 func unpackZip(archive []byte, root *os.Root) error {
-	zr, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	zipReader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
 	if err != nil {
 		return fmt.Errorf("read the archive: %w", err)
 	}
-	if len(zr.File) > maxFiles {
+	if len(zipReader.File) > maxFiles {
 		return fmt.Errorf("the archive holds more than %d files", maxFiles)
 	}
 
 	budget := &writeBudget{}
-	for _, entry := range zr.File {
-		name, err := localPath(entry.Name)
-		if err != nil {
-			return err
-		}
-
-		if entry.FileInfo().IsDir() {
-			if err := mkdirAll(root, name); err != nil {
-				return err
-			}
-			continue
-		}
-		if !entry.FileInfo().Mode().IsRegular() {
-			return fmt.Errorf("the archive contains %q, which is not a regular file or a directory", entry.Name)
-		}
-
-		rc, err := entry.Open()
-		if err != nil {
-			return fmt.Errorf("read %s from the archive: %w", entry.Name, err)
-		}
-		err = writeFile(root, name, rc, modeFor(entry.FileInfo().Mode()), budget)
-		_ = rc.Close()
-		if err != nil {
+	for _, entry := range zipReader.File {
+		if err := unpackZipEntry(root, entry, budget); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// unpackZipEntry writes one zip entry into root, which must be a directory or a
+// regular file.
+func unpackZipEntry(root *os.Root, entry *zip.File, budget *writeBudget) error {
+	name, err := localPath(entry.Name)
+	if err != nil {
+		return err
+	}
+
+	if entry.FileInfo().IsDir() {
+		return mkdirAll(root, name)
+	}
+	if !entry.FileInfo().Mode().IsRegular() {
+		return fmt.Errorf("the archive contains %q, which is not a regular file or a directory", entry.Name)
+	}
+
+	contents, err := entry.Open()
+	if err != nil {
+		return fmt.Errorf("read %s from the archive: %w", entry.Name, err)
+	}
+	err = writeFile(root, name, contents, modeFor(entry.FileInfo().Mode()), budget)
+	_ = contents.Close()
+	return err
 }
 
 // modeFor normalises an archive entry's mode to one of two: executable or not.
@@ -169,8 +176,8 @@ type writeBudget struct{ written int64 }
 // its manifest, and far below a disk-filling bomb.
 const maxTotal = 512 << 20
 
-func (b *writeBudget) add(n int64) error {
-	b.written += n
+func (b *writeBudget) add(size int64) error {
+	b.written += size
 	if b.written > maxTotal {
 		return fmt.Errorf("the archive unpacks to more than %d bytes", maxTotal)
 	}
@@ -188,19 +195,19 @@ func mkdirAll(root *os.Root, name string) error {
 // writeFile creates one file of an unpacked archive, capped per file and against the
 // archive's running total, so that a small archive cannot decompress into a large
 // disk.
-func writeFile(root *os.Root, name string, r io.Reader, mode fs.FileMode, budget *writeBudget) error {
+func writeFile(root *os.Root, name string, contents io.Reader, mode fs.FileMode, budget *writeBudget) error {
 	if err := mkdirAll(root, filepath.Dir(name)); err != nil {
 		return err
 	}
 
 	target := filepath.Join(root.Name(), name)
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return fmt.Errorf("create %s: %w", target, err)
 	}
-	defer func() { _ = f.Close() }()
+	defer func() { _ = file.Close() }()
 
-	written, err := io.Copy(f, io.LimitReader(r, maxFile+1))
+	written, err := io.Copy(file, io.LimitReader(contents, maxFile+1))
 	if err != nil {
 		return fmt.Errorf("write %s: %w", target, err)
 	}
@@ -210,7 +217,7 @@ func writeFile(root *os.Root, name string, r io.Reader, mode fs.FileMode, budget
 	if err := budget.add(written); err != nil {
 		return fmt.Errorf("write %s: %w", target, err)
 	}
-	return f.Close()
+	return file.Close()
 }
 
 // copyTree copies a local component directory into the staging directory, which is
@@ -219,16 +226,16 @@ func writeFile(root *os.Root, name string, r io.Reader, mode fs.FileMode, budget
 // It is a copy rather than a symlink on purpose: a component that lives wherever it
 // was built is a component that changes, or vanishes, without fft knowing. An
 // installed one is a snapshot.
-func copyTree(src, dst string) error {
-	info, err := os.Stat(src)
+func copyTree(sourceDir, stagingDir string) error {
+	info, err := os.Stat(sourceDir)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", src, err)
+		return fmt.Errorf("read %s: %w", sourceDir, err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("%s is not a directory: --path takes an unpacked component", src)
+		return fmt.Errorf("%s is not a directory: --path takes an unpacked component", sourceDir)
 	}
 
-	root, err := openRoot(dst)
+	root, err := openRoot(stagingDir)
 	if err != nil {
 		return err
 	}
@@ -236,61 +243,66 @@ func copyTree(src, dst string) error {
 
 	files := 0
 	budget := &writeBudget{}
-	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+	return filepath.WalkDir(sourceDir, func(path string, dirEntry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		if rel == "." {
-			return nil
-		}
-
-		name, err := localPath(filepath.ToSlash(rel))
-		if err != nil {
-			return err
-		}
-
-		if d.IsDir() {
-			return mkdirAll(root, name)
-		}
-		if files++; files > maxFiles {
-			return fmt.Errorf("%s holds more than %d files", src, maxFiles)
-		}
-
-		entry, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if !entry.Mode().IsRegular() {
-			return fmt.Errorf("%s is not a regular file", p)
-		}
-
-		f, err := os.Open(p)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = f.Close() }()
-
-		return writeFile(root, name, f, modeFor(entry.Mode()), budget)
+		return copyEntry(root, sourceDir, path, dirEntry, &files, budget)
 	})
+}
+
+// copyEntry copies one entry of the tree copyTree walks into root, counting each
+// file against maxFiles.
+func copyEntry(root *os.Root, sourceDir, path string, dirEntry fs.DirEntry, files *int, budget *writeBudget) error {
+	relative, err := filepath.Rel(sourceDir, path)
+	if err != nil {
+		return err
+	}
+	if relative == "." {
+		return nil
+	}
+
+	name, err := localPath(filepath.ToSlash(relative))
+	if err != nil {
+		return err
+	}
+
+	if dirEntry.IsDir() {
+		return mkdirAll(root, name)
+	}
+	if *files++; *files > maxFiles {
+		return fmt.Errorf("%s holds more than %d files", sourceDir, maxFiles)
+	}
+
+	fileInfo, err := dirEntry.Info()
+	if err != nil {
+		return err
+	}
+	if !fileInfo.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", path)
+	}
+
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+
+	return writeFile(root, name, file, modeFor(fileInfo.Mode()), budget)
 }
 
 // marshalManifest renders a manifest back to YAML, which is what Commit writes so
 // that the installed copy records where it came from.
-func marshalManifest(m Manifest) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
+func marshalManifest(manifest Manifest) ([]byte, error) {
+	var buffer bytes.Buffer
+	encoder := yaml.NewEncoder(&buffer)
+	encoder.SetIndent(2)
 
-	if err := enc.Encode(m); err != nil {
+	if err := encoder.Encode(manifest); err != nil {
 		return nil, fmt.Errorf("render %s: %w", ManifestName, err)
 	}
-	if err := enc.Close(); err != nil {
+	if err := encoder.Close(); err != nil {
 		return nil, fmt.Errorf("render %s: %w", ManifestName, err)
 	}
-	return buf.Bytes(), nil
+	return buffer.Bytes(), nil
 }

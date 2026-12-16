@@ -59,20 +59,20 @@ func NewStore(metas map[string]collectionMeta) *Store {
 // meta returns the collection's metadata, falling back to the segment name as the
 // items-key when the spec gave nothing to infer from.
 func (s *Store) meta(name string) collectionMeta {
-	if m, ok := s.metas[name]; ok {
-		return m
+	if meta, ok := s.metas[name]; ok {
+		return meta
 	}
 	return collectionMeta{name: name, itemsKey: name, idField: defaultIDField}
 }
 
 // collection returns the collection, creating it lazily on first use.
 func (s *Store) collection(name string) *collectionData {
-	c, ok := s.cols[name]
+	collection, ok := s.cols[name]
 	if !ok {
-		c = &collectionData{byID: map[string]entityDoc{}}
-		s.cols[name] = c
+		collection = &collectionData{byID: map[string]entityDoc{}}
+		s.cols[name] = collection
 	}
-	return c
+	return collection
 }
 
 // maxEntitiesPerCollection bounds how many entities one collection holds. The
@@ -99,18 +99,18 @@ func (s *Store) Create(name string, doc entityDoc) (map[string]any, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	c := s.collection(name)
+	collection := s.collection(name)
 
 	// Create only ever adds — the id loop below picks a free id rather than
 	// overwriting — so a full collection cannot accept another entity.
-	if len(c.order) >= maxEntitiesPerCollection {
+	if len(collection.order) >= maxEntitiesPerCollection {
 		return nil, false
 	}
 
 	id := idOf(doc)
-	for id == "" || c.byID[id] != nil {
-		c.nextID++
-		id = synthID(c.nextID)
+	for id == "" || collection.byID[id] != nil {
+		collection.nextID++
+		id = synthID(collection.nextID)
 	}
 
 	version, ok := versionOf(doc)
@@ -122,8 +122,8 @@ func (s *Store) Create(name string, doc entityDoc) (map[string]any, bool) {
 	stored[defaultIDField] = id
 	stored["version"] = version
 
-	c.byID[id] = stored
-	c.order = append(c.order, id)
+	collection.byID[id] = stored
+	collection.order = append(collection.order, id)
 	return cloneDoc(stored), true
 }
 
@@ -135,12 +135,12 @@ func (s *Store) FindBy(name, field, value string) (string, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	c, ok := s.cols[name]
+	collection, ok := s.cols[name]
 	if !ok {
 		return "", false
 	}
-	for _, id := range c.order {
-		if v, ok := c.byID[id][field].(string); ok && v == value {
+	for _, id := range collection.order {
+		if held, ok := collection.byID[id][field].(string); ok && held == value {
 			return id, true
 		}
 	}
@@ -152,11 +152,11 @@ func (s *Store) Get(name, id string) (map[string]any, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	c, ok := s.cols[name]
+	collection, ok := s.cols[name]
 	if !ok {
 		return nil, false
 	}
-	doc, ok := c.byID[id]
+	doc, ok := collection.byID[id]
 	if !ok {
 		return nil, false
 	}
@@ -171,15 +171,15 @@ func (s *Store) List(name string) []map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	c, ok := s.cols[name]
+	collection, ok := s.cols[name]
 	if !ok {
 		return nil
 	}
-	out := make([]entityDoc, 0, len(c.order))
-	for _, id := range c.order {
-		out = append(out, cloneDoc(c.byID[id]))
+	docs := make([]entityDoc, 0, len(collection.order))
+	for _, id := range collection.order {
+		docs = append(docs, cloneDoc(collection.byID[id]))
 	}
-	return out
+	return docs
 }
 
 // Update replaces (PUT) or merges (PATCH) an entity and bumps its version.
@@ -192,12 +192,12 @@ func (s *Store) Update(name, id string, doc entityDoc, patch bool) (map[string]a
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	c, ok := s.cols[name]
-	if !ok || c.byID[id] == nil {
+	collection, ok := s.cols[name]
+	if !ok || collection.byID[id] == nil {
 		return nil, &notFoundError{collection: name, id: id}
 	}
 
-	existing := c.byID[id]
+	existing := collection.byID[id]
 	current, _ := versionOf(existing)
 
 	if want, ok := versionOf(doc); ok && want != current {
@@ -214,7 +214,7 @@ func (s *Store) Update(name, id string, doc entityDoc, patch bool) (map[string]a
 	result[defaultIDField] = id
 	result["version"] = current + 1
 
-	c.byID[id] = result
+	collection.byID[id] = result
 	return cloneDoc(result), nil
 }
 
@@ -223,45 +223,45 @@ func (s *Store) Delete(name, id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	c, ok := s.cols[name]
-	if !ok || c.byID[id] == nil {
+	collection, ok := s.cols[name]
+	if !ok || collection.byID[id] == nil {
 		return false
 	}
 
-	delete(c.byID, id)
-	if i := slices.Index(c.order, id); i >= 0 {
-		c.order = slices.Delete(c.order, i, i+1)
+	delete(collection.byID, id)
+	if i := slices.Index(collection.order, id); i >= 0 {
+		collection.order = slices.Delete(collection.order, i, i+1)
 	}
 	return true
 }
 
 // idOf reads an entity's id, "" when it has none or it is not a string.
-func idOf(d entityDoc) string {
-	s, _ := d[defaultIDField].(string)
-	return s
+func idOf(doc entityDoc) string {
+	id, _ := doc[defaultIDField].(string)
+	return id
 }
 
 // synthID mints an id shaped like the platform's UUIDs, so it passes through
 // client.FacilityRef unwrapped and `fft <noun> get <id>` addresses it directly. The
 // counter is folded into the hex so a generated id is still legible in a log.
-func synthID(n int) string {
-	return fmt.Sprintf("%08x-0000-4000-8000-%012x", n, n)
+func synthID(number int) string {
+	return fmt.Sprintf("%08x-0000-4000-8000-%012x", number, number)
 }
 
 // versionOf reads an entity's version across the several numeric shapes a decoded
 // JSON document can hold it in (json.Number under UseNumber, float64 otherwise).
-func versionOf(d entityDoc) (int, bool) {
-	switch v := d["version"].(type) {
+func versionOf(doc entityDoc) (int, bool) {
+	switch version := doc["version"].(type) {
 	case json.Number:
-		if i, err := v.Int64(); err == nil {
-			return int(i), true
+		if number, err := version.Int64(); err == nil {
+			return int(number), true
 		}
 	case float64:
-		return int(v), true
+		return int(version), true
 	case int:
-		return v, true
+		return version, true
 	case int64:
-		return int(v), true
+		return int(version), true
 	}
 	return 0, false
 }
@@ -269,16 +269,16 @@ func versionOf(d entityDoc) (int, bool) {
 // cloneDoc returns a deep copy so a caller cannot mutate what the store holds. The
 // JSON round trip decodes with UseNumber, matching decodeDoc elsewhere in fft, so a
 // 64-bit id or version is not rounded through a float.
-func cloneDoc(d entityDoc) entityDoc {
-	b, err := json.Marshal(d)
+func cloneDoc(doc entityDoc) entityDoc {
+	encoded, err := json.Marshal(doc)
 	if err != nil {
 		return entityDoc{}
 	}
-	var out entityDoc
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	if err := dec.Decode(&out); err != nil {
+	var clone entityDoc
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	if err := decoder.Decode(&clone); err != nil {
 		return entityDoc{}
 	}
-	return out
+	return clone
 }

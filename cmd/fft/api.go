@@ -62,13 +62,13 @@ func newAPICmd(deps *Deps) *cobra.Command {
 				return cmd.Help()
 			}
 
-			op, err := findOperation(args[0])
+			operation, err := findOperation(args[0])
 			if err != nil {
 				return err
 			}
 
 			if example {
-				return printExample(cmd, op)
+				return printExample(cmd, operation)
 			}
 
 			// `fft api` is the one command whose operation is an argument rather than
@@ -76,50 +76,35 @@ func newAPICmd(deps *Deps) *cobra.Command {
 			// Here, before the body is read: `fft api addPickJob --file -` against a
 			// read-only project should refuse, not sit blocking on a stdin whose
 			// contents it was never going to send.
-			if err := deps.guardOperation(cmd, op); err != nil {
+			if err := deps.guardOperation(cmd, operation); err != nil {
 				return err
 			}
 
-			path, err := pairs("param", params)
+			in, err := apiInput(deps, params, query, headers, file, data)
 			if err != nil {
 				return err
 			}
-			header, err := pairs("header", headers)
-			if err != nil {
-				return err
-			}
-			values, err := multiPairs("query", query)
-			if err != nil {
-				return err
-			}
-
-			body, err := requestBody(deps, file, data)
-			if err != nil {
-				return err
-			}
-
-			in := opInput{Path: path, Query: values, Header: header, Body: body}
 
 			// The request is built — and every check in it run — before the client is
 			// constructed, so a usage error costs no sign-in and sends no request.
-			req, err := buildRequest(op, in, deps.Printer.Warnf)
+			request, err := buildRequest(operation, in, deps.Printer.Warnf)
 			if err != nil {
 				return err
 			}
-			return runOperation(cmd, deps, op, req)
+			return runOperation(cmd, deps, operation, request)
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringArrayVar(&params, "param", nil, "Path parameter, as name=value (repeatable)")
-	f.StringArrayVar(&query, "query", nil, "Query parameter, as name=value (repeatable; name=a,b for a list)")
-	f.StringArrayVar(&headers, "header", nil, "Request header, as name=value (repeatable)")
+	flags := cmd.Flags()
+	flags.StringArrayVar(&params, "param", nil, "Path parameter, as name=value (repeatable)")
+	flags.StringArrayVar(&query, "query", nil, "Query parameter, as name=value (repeatable; name=a,b for a list)")
+	flags.StringArrayVar(&headers, "header", nil, "Request header, as name=value (repeatable)")
 	for _, name := range []string{"param", "query", "header"} {
 		annotateFlag(cmd, name, flagAnnotationPairs, []string{"true"})
 	}
-	f.StringVar(&file, "file", "", "JSON file holding the request body ('-' for stdin)")
-	f.StringVar(&data, "data", "", "Request body: inline JSON, @file, or '-' for stdin")
-	f.BoolVar(&example, "example", false, "Print a sample request body and exit")
+	flags.StringVar(&file, "file", "", "JSON file holding the request body ('-' for stdin)")
+	flags.StringVar(&data, "data", "", "Request body: inline JSON, @file, or '-' for stdin")
+	flags.BoolVar(&example, "example", false, "Print a sample request body and exit")
 
 	cmd.MarkFlagsMutuallyExclusive("file", "data")
 	cmd.MarkFlagsMutuallyExclusive("file", "example")
@@ -129,15 +114,39 @@ func newAPICmd(deps *Deps) *cobra.Command {
 	return cmd
 }
 
+// apiInput assembles the request input from the --param, --query and --header
+// pairs and the body flags.
+func apiInput(deps *Deps, params, query, headers []string, file, data string) (opInput, error) {
+	path, err := pairs("param", params)
+	if err != nil {
+		return opInput{}, err
+	}
+	header, err := pairs("header", headers)
+	if err != nil {
+		return opInput{}, err
+	}
+	values, err := multiPairs("query", query)
+	if err != nil {
+		return opInput{}, err
+	}
+
+	body, err := requestBody(deps, file, data)
+	if err != nil {
+		return opInput{}, err
+	}
+
+	return opInput{Path: path, Query: values, Header: header, Body: body}, nil
+}
+
 // findOperation resolves an operationId, or says what the user probably meant.
 //
 // A typo is exit 2, not a 404: the operation does not exist in the spec, so nothing
 // was ever going to be sent. The suggestion is the point — there are 576 ids and
 // nobody remembers whether it is getPickJob or getPickjob.
 func findOperation(id string) (api.Operation, error) {
-	op, ok := api.LookupOperation(strings.TrimSpace(id))
+	operation, ok := api.LookupOperation(strings.TrimSpace(id))
 	if ok {
-		return op, nil
+		return operation, nil
 	}
 
 	err := fmt.Errorf("there is no operation %q", id)
@@ -233,9 +242,9 @@ func completeOperationID(_ *cobra.Command, args []string, prefix string) ([]stri
 	}
 
 	var out []string
-	for _, op := range api.Operations() {
-		if strings.HasPrefix(strings.ToLower(op.ID), strings.ToLower(prefix)) {
-			out = append(out, op.ID+"\t"+op.Summary)
+	for _, operation := range api.Operations() {
+		if strings.HasPrefix(strings.ToLower(operation.ID), strings.ToLower(prefix)) {
+			out = append(out, operation.ID+"\t"+operation.Summary)
 		}
 	}
 	return out, cobra.ShellCompDirectiveNoFileComp

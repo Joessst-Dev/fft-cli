@@ -35,103 +35,131 @@ func supplierTenant(w http.ResponseWriter, r *http.Request, body []byte) {
 // managedOnlySnapshot is gappySnapshot as --scope managed reads it: SUP-01 is in it,
 // its connection is not.
 func managedOnlySnapshot() *network.Snapshot {
-	s := gappySnapshot()
-	s.Scope = network.ScopeManaged
-	s.Edges = []network.Edge{s.Edges[0], s.Edges[2]}
-	return s
+	snapshot := gappySnapshot()
+	snapshot.Scope = network.ScopeManaged
+	snapshot.Edges = []network.Edge{snapshot.Edges[0], snapshot.Edges[2]}
+	return snapshot
 }
 
 var _ = Describe("a snapshot of scope managed", func() {
 	var (
-		c    *cli
-		path string
+		harness *cli
+		path    string
 	)
 
 	BeforeEach(func() {
-		c = newCLI()
+		harness = newCLI()
 		path = filepath.Join(GinkgoT().TempDir(), "s.snapshot.json.gz")
 	})
 
 	Describe("fft network snapshot --scope managed", func() {
 		It("never asks for a supplier's connections, and records its scope", func() {
-			api := c.fakeTenant(supplierTenant)
+			// given
+			api := harness.fakeTenant(supplierTenant)
 
-			Expect(c.run("network", "snapshot", "--scope", "managed", "--out", path)).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "snapshot", "--scope", "managed", "--out", path)
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			for _, call := range api.recorded() {
 				Expect(call.Path).NotTo(Equal("/api/facilities/sup-uuid/connections"))
 			}
-			s, err := network.Load(path)
+			loaded, err := network.Load(path)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(s.Scope).To(Equal(network.ScopeManaged))
-			Expect(s.Facilities).To(HaveLen(2), "the supplier is still read as a facility")
-			Expect(c.errOut()).To(ContainSubstring("--scope managed and holds no connections of 1 supplier"))
+			Expect(loaded.Scope).To(Equal(network.ScopeManaged))
+			Expect(loaded.Facilities).To(HaveLen(2), "the supplier is still read as a facility")
+			Expect(harness.errOut()).To(ContainSubstring("--scope managed and holds no connections of 1 supplier"))
 		})
 
 		It("says the scope in the summary under -o json", func() {
-			c.fakeTenant(supplierTenant)
+			// given
+			harness.fakeTenant(supplierTenant)
 
-			Expect(c.run("network", "snapshot", "--scope", "managed", "--out", path, "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "snapshot", "--scope", "managed", "--out", path, "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			var sum snapshotSummary
-			Expect(json.Unmarshal([]byte(c.out()), &sum)).To(Succeed())
+			Expect(json.Unmarshal([]byte(harness.out()), &sum)).To(Succeed())
 			Expect(sum.Scope).To(Equal(network.ScopeManaged))
 		})
 
 		It("reads the supplier's connections without it, and says all", func() {
-			api := c.fakeTenant(supplierTenant)
+			// given
+			api := harness.fakeTenant(supplierTenant)
 
-			Expect(c.run("network", "snapshot", "--out", path, "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "snapshot", "--out", path, "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
 			Expect(api.recorded()).To(ContainElement(HaveField("Path", "/api/facilities/sup-uuid/connections")))
 			var sum snapshotSummary
-			Expect(json.Unmarshal([]byte(c.out()), &sum)).To(Succeed())
+			Expect(json.Unmarshal([]byte(harness.out()), &sum)).To(Succeed())
 			Expect(sum.Scope).To(Equal(network.ScopeAll))
-			Expect(c.errOut()).NotTo(ContainSubstring("--scope"))
+			Expect(harness.errOut()).NotTo(ContainSubstring("--scope"))
 		})
 
 		It("refuses a scope it does not know before sending anything", func() {
-			api := c.fakeTenant(supplierTenant)
+			// given
+			api := harness.fakeTenant(supplierTenant)
 
-			Expect(c.run("network", "snapshot", "--scope", "suppliers", "--out", path)).To(Equal(exitcode.Usage))
+			// when
+			exit := harness.run("network", "snapshot", "--scope", "suppliers", "--out", path)
 
+			// then
+			Expect(exit).To(Equal(exitcode.Usage))
 			Expect(api.recorded()).To(BeEmpty())
-			Expect(c.errOut()).To(ContainSubstring("--scope must be one of all, managed"))
+			Expect(harness.errOut()).To(ContainSubstring("--scope must be one of all, managed"))
 		})
 	})
 
 	Describe("fft network status", func() {
 		It("says the snapshot's scope, without sending a request", func() {
-			api := c.fakeTenant(networkTenant)
+			// given
+			api := harness.fakeTenant(networkTenant)
 			Expect(network.Save(path, managedOnlySnapshot())).To(Succeed())
 
-			Expect(c.run("network", "status", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "status", "--snapshot", path, "-o", "json")
 
-			var st networkStatus
-			Expect(json.Unmarshal([]byte(c.out()), &st)).To(Succeed())
-			Expect(st.Snapshot.Info).NotTo(BeNil())
-			Expect(st.Snapshot.Info.Scope).To(Equal(network.ScopeManaged))
-			Expect(st.Snapshot.Info.SchemaVersion).To(Equal(network.SchemaVersion))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			var status networkStatus
+			Expect(json.Unmarshal([]byte(harness.out()), &status)).To(Succeed())
+			Expect(status.Snapshot.Info).NotTo(BeNil())
+			Expect(status.Snapshot.Info.Scope).To(Equal(network.ScopeManaged))
+			Expect(status.Snapshot.Info.SchemaVersion).To(Equal(network.SchemaVersion))
 			Expect(api.recorded()).To(BeEmpty())
 		})
 
 		It("says a complete snapshot's scope is all, in the table", func() {
+			// given
 			Expect(network.Save(path, gappySnapshot())).To(Succeed())
 
-			Expect(c.run("network", "status", "--snapshot", path)).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "status", "--snapshot", path)
 
-			Expect(c.out()).To(MatchRegexp(`snapshot\s+\S+\s+.*, scope all`))
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			Expect(harness.out()).To(MatchRegexp(`snapshot\s+\S+\s+.*, scope all`))
 		})
 
 		It("still reports a snapshot it cannot read, and why", func() {
+			// given
 			Expect(os.WriteFile(path, []byte("not gzip"), 0o600)).To(Succeed())
 
-			Expect(c.run("network", "status", "--snapshot", path, "-o", "json")).To(Equal(exitcode.OK))
+			// when
+			exit := harness.run("network", "status", "--snapshot", path, "-o", "json")
 
-			var st networkStatus
-			Expect(json.Unmarshal([]byte(c.out()), &st)).To(Succeed())
-			Expect(st.Snapshot.Exists).To(BeTrue())
-			Expect(st.Snapshot.Info.Unreadable).NotTo(BeEmpty())
+			// then
+			Expect(exit).To(Equal(exitcode.OK))
+			var status networkStatus
+			Expect(json.Unmarshal([]byte(harness.out()), &status)).To(Succeed())
+			Expect(status.Snapshot.Exists).To(BeTrue())
+			Expect(status.Snapshot.Info.Unreadable).NotTo(BeEmpty())
 		})
 	})
 
@@ -139,24 +167,30 @@ var _ = Describe("a snapshot of scope managed", func() {
 		BeforeEach(func() { Expect(network.Save(path, managedOnlySnapshot())).To(Succeed()) })
 
 		It("names what it skipped and what it checked only in part on stderr", func() {
-			Expect(c.run("network", "check", "--snapshot", path)).To(Equal(exitcode.ProblemsFound))
+			// when
+			exit := harness.run("network", "check", "--snapshot", path)
 
-			Expect(c.errOut()).To(ContainSubstring("Skipped peer-coverage (supplier), no-source, connection-no-cutoff (supplier), " +
+			// then
+			Expect(exit).To(Equal(exitcode.ProblemsFound))
+			Expect(harness.errOut()).To(ContainSubstring("Skipped peer-coverage (supplier), no-source, connection-no-cutoff (supplier), " +
 				"connection-cost-outlier (supplier): " +
 				"the snapshot has --scope managed, and did not read the connections of 1 supplier."))
-			Expect(c.errOut()).To(MatchRegexp(`Checked dangling-ref, offline-ref, duplicate-edge, .* only on the ` +
+			Expect(harness.errOut()).To(MatchRegexp(`Checked dangling-ref, offline-ref, duplicate-edge, .* only on the ` +
 				`connections the snapshot holds: the snapshot has --scope managed, and did not read the connections of 1 supplier`))
-			Expect(c.errOut()).To(ContainSubstring("scope managed): 14 facilities"))
+			Expect(harness.errOut()).To(ContainSubstring("scope managed): 14 facilities"))
 		})
 
 		It("still reports what it could judge, and keeps stdout to the findings", func() {
-			Expect(c.run("network", "check", "--snapshot", path, "-o", "json")).To(Equal(exitcode.ProblemsFound))
+			// when
+			exit := harness.run("network", "check", "--snapshot", path, "-o", "json")
 
+			// then
+			Expect(exit).To(Equal(exitcode.ProblemsFound))
 			var findings []network.Finding
-			Expect(json.Unmarshal([]byte(c.out()), &findings)).To(Succeed())
+			Expect(json.Unmarshal([]byte(harness.out()), &findings)).To(Succeed())
 			rules := map[string]bool{}
-			for _, f := range findings {
-				rules[f.Rule] = true
+			for _, finding := range findings {
+				rules[finding.Rule] = true
 			}
 			Expect(rules).To(HaveKey(network.RuleOfflineRef), "a hub's connection to an offline facility was read")
 			Expect(rules).NotTo(HaveKey(network.RuleNoSource))
@@ -164,11 +198,15 @@ var _ = Describe("a snapshot of scope managed", func() {
 	})
 
 	It("warns fft network reach that a supplier's route is not in it", func() {
+		// given
 		Expect(network.Save(path, managedOnlySnapshot())).To(Succeed())
 
-		Expect(c.run("network", "reach", "--snapshot", path, "--to", "BER-11")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("network", "reach", "--snapshot", path, "--to", "BER-11")
 
-		Expect(c.errOut()).To(ContainSubstring("--scope managed and holds no connections of 1 supplier"))
-		Expect(strings.TrimSpace(c.out())).NotTo(BeEmpty())
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring("--scope managed and holds no connections of 1 supplier"))
+		Expect(strings.TrimSpace(harness.out())).NotTo(BeEmpty())
 	})
 })

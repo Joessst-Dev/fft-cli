@@ -16,9 +16,9 @@ func TestSpecgen(t *testing.T) {
 func find(ops []operation, id string) operation {
 	GinkgoHelper()
 
-	for _, op := range ops {
-		if op.ID == id {
-			return op
+	for _, candidate := range ops {
+		if candidate.ID == id {
+			return candidate
 		}
 	}
 	Fail("the mini spec has no operation " + id)
@@ -26,14 +26,14 @@ func find(ops []operation, id string) operation {
 }
 
 // paramOf returns an operation's parameter by name and location.
-func paramOf(op operation, in, name string) param {
+func paramOf(owner operation, in, name string) param {
 	GinkgoHelper()
 
-	for _, p := range op.Params {
-		if p.In == in && p.Name == name {
-			return p
+	for _, parameter := range owner.Params {
+		if parameter.In == in && parameter.Name == name {
+			return parameter
 		}
 	}
-	Fail("operation " + op.ID + " has no " + in + " parameter " + name)
+	Fail("operation " + owner.ID + " has no " + in + " parameter " + name)
 	return param{}
 }

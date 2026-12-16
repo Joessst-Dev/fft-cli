@@ -180,7 +180,7 @@ var (
 
 // Find returns the project with the given name.
 func (c *Config) Find(name string) (Project, bool) {
-	i := slices.IndexFunc(c.Projects, func(p Project) bool { return p.Name == name })
+	i := slices.IndexFunc(c.Projects, func(project Project) bool { return project.Name == name })
 	if i < 0 {
 		return Project{}, false
 	}
@@ -188,20 +188,20 @@ func (c *Config) Find(name string) (Project, bool) {
 }
 
 // Upsert adds the project, replacing any existing one with the same name.
-func (c *Config) Upsert(p Project) {
-	i := slices.IndexFunc(c.Projects, func(q Project) bool { return q.Name == p.Name })
+func (c *Config) Upsert(project Project) {
+	i := slices.IndexFunc(c.Projects, func(existing Project) bool { return existing.Name == project.Name })
 	if i < 0 {
-		c.Projects = append(c.Projects, p)
+		c.Projects = append(c.Projects, project)
 		return
 	}
-	c.Projects[i] = p
+	c.Projects[i] = project
 }
 
 // Remove deletes the named project and, if it was the active one, clears the
 // active selection. It reports whether the project existed.
 func (c *Config) Remove(name string) bool {
 	before := len(c.Projects)
-	c.Projects = slices.DeleteFunc(c.Projects, func(p Project) bool { return p.Name == name })
+	c.Projects = slices.DeleteFunc(c.Projects, func(project Project) bool { return project.Name == name })
 	if len(c.Projects) == before {
 		return false
 	}
@@ -228,14 +228,14 @@ func (c *Config) Resolve(name string) (Project, error) {
 		}
 	}
 
-	p, ok := c.Find(name)
+	project, ok := c.Find(name)
 	if !ok {
 		return Project{}, &Error{
 			Err:  fmt.Errorf("%w: %q", ErrProjectNotFound, name),
 			hint: c.notFoundHint(),
 		}
 	}
-	return p, nil
+	return project, nil
 }
 
 func (c *Config) notFoundHint() string {
@@ -244,8 +244,8 @@ func (c *Config) notFoundHint() string {
 	}
 
 	names := make([]string, 0, len(c.Projects))
-	for _, p := range c.Projects {
-		names = append(names, p.Name)
+	for _, project := range c.Projects {
+		names = append(names, project.Name)
 	}
 	return "Configured projects: " + strings.Join(names, ", ") + ". Run 'fft project list' to see them."
 }
@@ -299,30 +299,30 @@ func (s *Store) Load() (*Config, error) {
 		}
 	}
 
-	cfg := New()
-	if err := yaml.Unmarshal(data, cfg); err != nil {
+	config := New()
+	if err := yaml.Unmarshal(data, config); err != nil {
 		return nil, &Error{
 			Err:  fmt.Errorf("parse %s: %w", s.path, err),
 			hint: "Fix the YAML by hand, or delete the file and re-run 'fft project add'.",
 		}
 	}
 
-	if cfg.Version > Version {
+	if config.Version > Version {
 		return nil, &Error{
-			Err:  fmt.Errorf("%s was written by a newer fft (config version %d, this build understands %d)", s.path, cfg.Version, Version),
+			Err:  fmt.Errorf("%s was written by a newer fft (config version %d, this build understands %d)", s.path, config.Version, Version),
 			hint: "Upgrade fft.",
 		}
 	}
-	return cfg, nil
+	return config, nil
 }
 
 // Save writes the config atomically, mode 0600.
-func (s *Store) Save(cfg *Config) error {
-	if cfg.Version == 0 {
-		cfg.Version = Version
+func (s *Store) Save(config *Config) error {
+	if config.Version == 0 {
+		config.Version = Version
 	}
 
-	data, err := yaml.Marshal(cfg)
+	data, err := yaml.Marshal(config)
 	if err != nil {
 		return fmt.Errorf("encode the config: %w", err)
 	}

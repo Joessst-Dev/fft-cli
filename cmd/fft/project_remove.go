@@ -53,12 +53,12 @@ func runProjectRemove(deps *Deps, name string) error {
 		return err
 	}
 
-	cfg, err := deps.LoadConfig()
+	projectConfig, err := deps.LoadConfig()
 	if err != nil {
 		return err
 	}
 
-	project, err := cfg.Resolve(name)
+	project, err := projectConfig.Resolve(name)
 	if err != nil {
 		return err
 	}
@@ -116,8 +116,8 @@ func runProjectRemove(deps *Deps, name string) error {
 			location, reason, project.Name)
 	}
 
-	cfg.Remove(project.Name)
-	if err := deps.SaveConfig(cfg); err != nil {
+	projectConfig.Remove(project.Name)
+	if err := deps.SaveConfig(projectConfig); err != nil {
 		return err
 	}
 
@@ -128,7 +128,7 @@ func runProjectRemove(deps *Deps, name string) error {
 	} else {
 		deps.Printer.Notef("Removed project %q.", project.Name)
 	}
-	if cfg.ActiveProject == "" && len(cfg.Projects) > 0 {
+	if projectConfig.ActiveProject == "" && len(projectConfig.Projects) > 0 {
 		deps.Printer.Notef("There is no active project now. Run 'fft project use <name>' to pick one.")
 	}
 	return nil

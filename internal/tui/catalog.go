@@ -22,9 +22,9 @@ func operationsByID(cat Catalog) map[string]Operation {
 	if cat == nil {
 		return ops
 	}
-	for _, g := range cat.Groups() {
-		for _, op := range g.Operations {
-			ops[op.ID] = op
+	for _, group := range cat.Groups() {
+		for _, operation := range group.Operations {
+			ops[operation.ID] = operation
 		}
 	}
 	return ops

@@ -177,13 +177,13 @@ func Diff(base, other *Network, baseCfg, otherCfg Config, opts DiffOptions) (Sna
 	if fields == nil {
 		fields = DefaultDiffFields
 	}
-	for _, f := range fields {
-		if !ValidDiffField(f) {
-			return SnapshotDiff{}, badQuery("--fields %q: want status, type, name, address.country, address.postalCode or customAttributes.<key>", f)
+	for _, field := range fields {
+		if !ValidDiffField(field) {
+			return SnapshotDiff{}, badQuery("--fields %q: want status, type, name, address.country, address.postalCode or customAttributes.<key>", field)
 		}
 	}
 
-	d := &differ{base: newDiffSide("base", base), other: newDiffSide("other", other)}
+	sides := &differ{base: newDiffSide("base", base), other: newDiffSide("other", other)}
 	out := SnapshotDiff{
 		Base:        diffSideOf(base.snap),
 		Other:       diffSideOf(other.snap),
@@ -191,20 +191,20 @@ func Diff(base, other *Network, baseCfg, otherCfg Config, opts DiffOptions) (Sna
 		Connections: []SourceDiff{},
 		Reach:       []ReachDiff{},
 	}
-	out.Warnings = append(out.Warnings, d.base.duplicates...)
-	out.Warnings = append(out.Warnings, d.other.duplicates...)
+	out.Warnings = append(out.Warnings, sides.base.duplicates...)
+	out.Warnings = append(out.Warnings, sides.other.duplicates...)
 	// alignCategories may replace the maps; a profile's label wants the real ones.
-	baseCategories := d.base.categories
-	out.Warnings = append(out.Warnings, d.alignCategories()...)
+	baseCategories := sides.base.categories
+	out.Warnings = append(out.Warnings, sides.alignCategories()...)
 
-	out.Facilities = d.facilities(fields)
-	out.Connections, out.Skipped = d.connections()
+	out.Facilities = sides.facilities(fields)
+	out.Connections, out.Skipped = sides.connections()
 
 	baseCfg, otherCfg, profiles, err := alignProfiles(base, other, baseCfg, otherCfg, baseCategories)
 	if err != nil {
 		return SnapshotDiff{}, err
 	}
-	reach, skipped, err := d.reach(baseCfg, otherCfg, profiles, opts.From)
+	reach, skipped, err := sides.reach(baseCfg, otherCfg, profiles, opts.From)
 	if err != nil {
 		return SnapshotDiff{}, err
 	}
@@ -215,8 +215,8 @@ func Diff(base, other *Network, baseCfg, otherCfg Config, opts DiffOptions) (Sna
 	return out, nil
 }
 
-func diffSideOf(s *Snapshot) DiffSide {
-	return DiffSide{Project: s.Source.Project, SnapshotAt: s.CreatedAt, Scope: s.Scope}
+func diffSideOf(snapshot *Snapshot) DiffSide {
+	return DiffSide{Project: snapshot.Source.Project, SnapshotAt: snapshot.CreatedAt, Scope: snapshot.Scope}
 }
 
 // diffSide is a network with the maps that turn its platform ids into tenant ids.
@@ -231,54 +231,55 @@ type diffSide struct {
 	categories map[string]string
 }
 
-func newDiffSide(name string, n *Network) *diffSide {
-	s := &diffSide{name: name, n: n, byLabel: make(map[string]int, n.Len()),
+func newDiffSide(name string, network *Network) *diffSide {
+	side := &diffSide{name: name, n: network, byLabel: make(map[string]int, network.Len()),
 		groups: map[string]string{}, categories: map[string]string{}}
-	for i := range n.snap.Facilities {
-		label := n.Facility(i).Label()
-		if _, dup := s.byLabel[label]; dup {
-			s.duplicates = append(s.duplicates, fmt.Sprintf(
+	for i := range network.snap.Facilities {
+		label := network.Facility(i).Label()
+		if _, dup := side.byLabel[label]; dup {
+			side.duplicates = append(side.duplicates, fmt.Sprintf(
 				"two facilities of the %s snapshot are called %s; only the first is compared", name, label))
 			continue
 		}
-		s.byLabel[label] = i
+		side.byLabel[label] = i
 	}
-	for _, g := range n.snap.Groups {
-		label := cmp.Or(g.TenantID, g.ID)
-		s.groups[g.ID] = label
-		if g.TenantID != "" {
-			s.groups[g.TenantID] = label
+	for _, group := range network.snap.Groups {
+		label := cmp.Or(group.TenantID, group.ID)
+		side.groups[group.ID] = label
+		if group.TenantID != "" {
+			side.groups[group.TenantID] = label
 		}
 	}
-	if n.snap.ItemCategoriesRead {
-		for _, c := range n.snap.ItemCategories {
-			if c.TenantID != "" {
-				s.categories[c.ID] = TenantCategoryPrefix + c.TenantID
-			}
+	if !network.snap.ItemCategoriesRead {
+		return side
+	}
+	for _, category := range network.snap.ItemCategories {
+		if category.TenantID != "" {
+			side.categories[category.ID] = TenantCategoryPrefix + category.TenantID
 		}
 	}
-	return s
+	return side
 }
 
 // labels are the facilities' labels, sorted.
 func (s *diffSide) labels() []string {
 	out := make([]string, 0, len(s.byLabel))
-	for l := range s.byLabel {
-		out = append(out, l)
+	for label := range s.byLabel {
+		out = append(out, label)
 	}
 	slices.Sort(out)
 	return out
 }
 
 func (s *diffSide) facilityField(i int, key string) string {
-	f := s.n.Facility(i)
+	facility := s.n.Facility(i)
 	switch key {
 	case "status":
-		return f.Status
+		return facility.Status
 	case "type":
-		return f.Type
+		return facility.Type
 	case "name":
-		return f.Name
+		return facility.Name
 	}
 	return s.n.field(i, key)
 }
@@ -296,20 +297,20 @@ func (s *diffSide) portable(entryType, value string) string {
 	return value
 }
 
-func portableList(m map[string]string, values []string) []string {
+func portableList(mapping map[string]string, values []string) []string {
 	if len(values) == 0 {
 		return values
 	}
 	out := make([]string, len(values))
-	for i, v := range values {
-		out[i] = mapOr(m, v)
+	for i, value := range values {
+		out[i] = mapOr(mapping, value)
 	}
 	return out
 }
 
-func mapOr(m map[string]string, key string) string {
-	if v, ok := m[key]; ok {
-		return v
+func mapOr(mapping map[string]string, key string) string {
+	if value, ok := mapping[key]; ok {
+		return value
 	}
 	return key
 }
@@ -334,9 +335,9 @@ func (d *differ) alignCategories() []string {
 		return nil
 	}
 	var names []string
-	for _, s := range []*diffSide{d.base, d.other} {
-		if !s.n.snap.ItemCategoriesRead {
-			names = append(names, s.name)
+	for _, side := range []*diffSide{d.base, d.other} {
+		if !side.n.snap.ItemCategoriesRead {
+			names = append(names, side.name)
 		}
 	}
 	subject := "the " + names[0] + " snapshot has"
@@ -350,11 +351,18 @@ func (d *differ) alignCategories() []string {
 
 // usesCategory reports whether any connection of the side carries a CATEGORY entry.
 func (s *diffSide) usesCategory() bool {
-	for _, e := range s.n.snap.Edges {
-		for _, c := range e.Context {
-			if c.Type == ContextCategory {
-				return true
-			}
+	for _, edge := range s.n.snap.Edges {
+		if hasCategoryEntry(edge.Context) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasCategoryEntry(entries []ContextEntry) bool {
+	for _, entry := range entries {
+		if entry.Type == ContextCategory {
+			return true
 		}
 	}
 	return false
@@ -368,28 +376,40 @@ func (d *differ) facilities(fields []string) []FacilityDiff {
 			continue
 		}
 		seen[label] = true
-		bi, inBase := d.base.byLabel[label]
-		oi, inOther := d.other.byLabel[label]
-		switch {
-		case !inOther:
-			out = append(out, FacilityDiff{Facility: label, Change: DiffOnlyBase})
-		case !inBase:
-			out = append(out, FacilityDiff{Facility: label, Change: DiffOnlyOther})
-		default:
-			var changed []FieldDiff
-			for _, f := range fields {
-				b, o := d.base.facilityField(bi, f), d.other.facilityField(oi, f)
-				if b != o {
-					changed = append(changed, FieldDiff{Field: f, Base: b, Other: o})
-				}
-			}
-			if len(changed) > 0 {
-				out = append(out, FacilityDiff{Facility: label, Change: DiffChanged, Fields: changed})
-			}
+		if diff, differs := d.facilityDiff(label, fields); differs {
+			out = append(out, diff)
 		}
 	}
-	slices.SortFunc(out, func(a, b FacilityDiff) int { return strings.Compare(a.Facility, b.Facility) })
+	slices.SortFunc(out, func(left, right FacilityDiff) int { return strings.Compare(left.Facility, right.Facility) })
 	return out
+}
+
+// facilityDiff compares the facility label on both sides by fields, and
+// reports whether it differs.
+func (d *differ) facilityDiff(label string, fields []string) (FacilityDiff, bool) {
+	baseIndex, inBase := d.base.byLabel[label]
+	otherIndex, inOther := d.other.byLabel[label]
+	switch {
+	case !inOther:
+		return FacilityDiff{Facility: label, Change: DiffOnlyBase}, true
+	case !inBase:
+		return FacilityDiff{Facility: label, Change: DiffOnlyOther}, true
+	}
+	changed := d.changedFields(baseIndex, otherIndex, fields)
+	return FacilityDiff{Facility: label, Change: DiffChanged, Fields: changed}, len(changed) > 0
+}
+
+// changedFields is each of fields whose value differs between the base's
+// facility at baseIndex and the other's at otherIndex.
+func (d *differ) changedFields(baseIndex, otherIndex int, fields []string) []FieldDiff {
+	var changed []FieldDiff
+	for _, field := range fields {
+		baseValue, otherValue := d.base.facilityField(baseIndex, field), d.other.facilityField(otherIndex, field)
+		if baseValue != otherValue {
+			changed = append(changed, FieldDiff{Field: field, Base: baseValue, Other: otherValue})
+		}
+	}
+	return changed
 }
 
 // edgeView is a connection with its references in tenant ids and its lists
@@ -403,36 +423,36 @@ type edgeView struct {
 	target  string
 }
 
-func (s *diffSide) view(e *Edge) edgeView {
-	v := edgeView{targetT: e.Target.Type, target: "*"}
-	if e.Target.FacilityRef != "" {
-		v.target = s.n.label(e.Target.FacilityRef)
+func (s *diffSide) view(edge *Edge) edgeView {
+	viewed := edgeView{targetT: edge.Target.Type, target: "*"}
+	if edge.Target.FacilityRef != "" {
+		viewed.target = s.n.label(edge.Target.FacilityRef)
 	}
-	v.side = ConnectionSide{ID: e.ID, Transit: e.Transit, Context: []PortableEntry{},
-		ExcludedFacilities: s.portableSet(ContextFacility, e.Target.ExcludedFacilities),
-		ExcludedGroups:     s.portableSet(ContextFacilityGroup, e.Target.ExcludedGroups)}
-	for _, c := range e.Context {
-		v.side.Context = append(v.side.Context, PortableEntry{Type: c.Type, Operator: c.Operator,
-			Values: s.portableSet(c.Type, s.n.Values(c))})
+	viewed.side = ConnectionSide{ID: edge.ID, Transit: edge.Transit, Context: []PortableEntry{},
+		ExcludedFacilities: s.portableSet(ContextFacility, edge.Target.ExcludedFacilities),
+		ExcludedGroups:     s.portableSet(ContextFacilityGroup, edge.Target.ExcludedGroups)}
+	for _, entry := range edge.Context {
+		viewed.side.Context = append(viewed.side.Context, PortableEntry{Type: entry.Type, Operator: entry.Operator,
+			Values: s.portableSet(entry.Type, s.n.Values(entry))})
 	}
 	// Entries of one type and operator align by their values, not by the order the
 	// API listed them in, which is not part of what a connection means.
-	slices.SortFunc(v.side.Context, func(a, b PortableEntry) int {
-		return cmp.Or(strings.Compare(a.Type, b.Type), strings.Compare(a.Operator, b.Operator),
-			slices.Compare(a.Values, b.Values))
+	slices.SortFunc(viewed.side.Context, func(left, right PortableEntry) int {
+		return cmp.Or(strings.Compare(left.Type, right.Type), strings.Compare(left.Operator, right.Operator),
+			slices.Compare(left.Values, right.Values))
 	})
-	for _, c := range v.side.Context {
-		v.shape = append(v.shape, strings.TrimSpace(c.Type+" "+c.Operator))
+	for _, entry := range viewed.side.Context {
+		viewed.shape = append(viewed.shape, strings.TrimSpace(entry.Type+" "+entry.Operator))
 	}
-	v.key = strings.Join([]string{v.targetT, v.target, strings.Join(v.shape, "\x01")}, "\x00")
-	b, _ := json.Marshal(struct {
+	viewed.key = strings.Join([]string{viewed.targetT, viewed.target, strings.Join(viewed.shape, "\x01")}, "\x00")
+	encoded, _ := json.Marshal(struct {
 		T *Transit
 		C []PortableEntry
 		F []string
 		G []string
-	}{v.side.Transit, v.side.Context, v.side.ExcludedFacilities, v.side.ExcludedGroups})
-	v.finger = string(b)
-	return v
+	}{viewed.side.Transit, viewed.side.Context, viewed.side.ExcludedFacilities, viewed.side.ExcludedGroups})
+	viewed.finger = string(encoded)
+	return viewed
 }
 
 // portableSet is values in tenant ids, sorted and without repeats.
@@ -441,8 +461,8 @@ func (s *diffSide) portableSet(entryType string, values []string) []string {
 		return nil
 	}
 	out := make([]string, len(values))
-	for i, v := range values {
-		out[i] = s.portable(entryType, v)
+	for i, value := range values {
+		out[i] = s.portable(entryType, value)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
@@ -452,9 +472,9 @@ func (s *diffSide) portableSet(entryType string, values []string) []string {
 // connections the snapshot read.
 func (s *diffSide) edgesByLabel() map[string][]edgeView {
 	out := map[string][]edgeView{}
-	for k := range s.n.snap.Edges {
-		e := &s.n.snap.Edges[k]
-		i, ok := s.n.refs[e.Source]
+	for edgeIndex := range s.n.snap.Edges {
+		edge := &s.n.snap.Edges[edgeIndex]
+		i, ok := s.n.refs[edge.Source]
 		if !ok {
 			continue
 		}
@@ -462,7 +482,7 @@ func (s *diffSide) edgesByLabel() map[string][]edgeView {
 		if s.byLabel[label] != i {
 			continue
 		}
-		out[label] = append(out[label], s.view(e))
+		out[label] = append(out[label], s.view(edge))
 	}
 	return out
 }
@@ -479,7 +499,6 @@ type keyed struct {
 
 func (d *differ) connections() ([]SourceDiff, []Skipped) {
 	out := []SourceDiff{}
-	var skipped []Skipped
 
 	// A source only one side has is the facility section's finding. A source whose
 	// connections one side did not read has no connections there, which says
@@ -487,68 +506,86 @@ func (d *differ) connections() ([]SourceDiff, []Skipped) {
 	var shared []string
 	unread := map[string][]Facility{"base": nil, "other": nil}
 	for _, label := range d.base.labels() {
-		oi, ok := d.other.byLabel[label]
+		otherIndex, ok := d.other.byLabel[label]
 		if !ok {
 			continue
 		}
-		bi := d.base.byLabel[label]
-		bad := false
-		for _, s := range []struct {
-			side *diffSide
-			i    int
-		}{{d.base, bi}, {d.other, oi}} {
-			if s.side.n.unread.Has(s.i) {
-				unread[s.side.name] = append(unread[s.side.name], *s.side.n.Facility(s.i))
-				bad = true
-			}
-		}
-		if !bad {
+		baseIndex := d.base.byLabel[label]
+		baseUnread := d.base.noteUnread(unread, baseIndex)
+		otherUnread := d.other.noteUnread(unread, otherIndex)
+		if !baseUnread && !otherUnread {
 			shared = append(shared, label)
 		}
 	}
-	for _, side := range []*diffSide{d.base, d.other} {
-		if fs := unread[side.name]; len(fs) > 0 {
-			skipped = append(skipped, Skipped{Rule: "connections", Reason: fmt.Sprintf(
-				"the %s snapshot has --scope %s, and did not read the connections of %s",
-				side.name, side.n.snap.ScopeName(), describeFacilities(fs))})
-		}
-	}
+	skipped := d.unreadSkips("connections", unread)
 
 	baseEdges, otherEdges := d.base.edgesByLabel(), d.other.edgesByLabel()
 	for _, label := range shared {
-		buckets := map[string]*bucket{}
-		add := func(views []edgeView, isBase bool) {
-			for _, v := range views {
-				b := buckets[v.key]
-				if b == nil {
-					b = &bucket{}
-					buckets[v.key] = b
-				}
-				if isBase {
-					b.base = append(b.base, v)
-				} else {
-					b.other = append(b.other, v)
-				}
-			}
-		}
-		add(baseEdges[label], true)
-		add(otherEdges[label], false)
-
-		var found []keyed
-		for _, b := range buckets {
-			found = append(found, pairBucket(b)...)
-		}
-		slices.SortFunc(found, func(a, b keyed) int { return strings.Compare(a.key, b.key) })
-		sd := SourceDiff{Source: label, Base: len(baseEdges[label]), Other: len(otherEdges[label]),
-			Connections: []ConnectionDiff{}}
-		for _, f := range found {
-			sd.Connections = append(sd.Connections, f.cd)
-		}
-		if sd.Base != sd.Other || len(sd.Connections) > 0 {
-			out = append(out, sd)
+		if diff, changed := sourceDiff(label, baseEdges[label], otherEdges[label]); changed {
+			out = append(out, diff)
 		}
 	}
 	return out, skipped
+}
+
+// noteUnread reports whether the side did not read the connections of its
+// facility at i, and lists the facility in unread under the side's name if so.
+func (s *diffSide) noteUnread(unread map[string][]Facility, i int) bool {
+	if !s.n.unread.Has(i) {
+		return false
+	}
+	unread[s.name] = append(unread[s.name], *s.n.Facility(i))
+	return true
+}
+
+// unreadSkips says, side by side, which facilities' connections rule could
+// not compare because the side did not read them.
+func (d *differ) unreadSkips(rule string, unread map[string][]Facility) []Skipped {
+	var skipped []Skipped
+	for _, side := range []*diffSide{d.base, d.other} {
+		if facilities := unread[side.name]; len(facilities) > 0 {
+			skipped = append(skipped, Skipped{Rule: rule, Reason: fmt.Sprintf(
+				"the %s snapshot has --scope %s, and did not read the connections of %s",
+				side.name, side.n.snap.ScopeName(), describeFacilities(facilities))})
+		}
+	}
+	return skipped
+}
+
+// sourceDiff compares the connections of the source label on both sides, and
+// reports whether they differ.
+func sourceDiff(label string, baseViews, otherViews []edgeView) (SourceDiff, bool) {
+	buckets := map[string]*bucket{}
+	addToBuckets(buckets, baseViews, true)
+	addToBuckets(buckets, otherViews, false)
+
+	var found []keyed
+	for _, shape := range buckets {
+		found = append(found, pairBucket(shape)...)
+	}
+	slices.SortFunc(found, func(left, right keyed) int { return strings.Compare(left.key, right.key) })
+	diff := SourceDiff{Source: label, Base: len(baseViews), Other: len(otherViews),
+		Connections: []ConnectionDiff{}}
+	for _, keyedDiff := range found {
+		diff.Connections = append(diff.Connections, keyedDiff.cd)
+	}
+	return diff, diff.Base != diff.Other || len(diff.Connections) > 0
+}
+
+// addToBuckets files views by their shape, as the base's or the other's.
+func addToBuckets(buckets map[string]*bucket, views []edgeView, isBase bool) {
+	for _, viewed := range views {
+		shape := buckets[viewed.key]
+		if shape == nil {
+			shape = &bucket{}
+			buckets[viewed.key] = shape
+		}
+		if isBase {
+			shape.base = append(shape.base, viewed)
+		} else {
+			shape.other = append(shape.other, viewed)
+		}
+	}
 }
 
 // pairBucket decides which connection of one side is which of the other's.
@@ -556,133 +593,148 @@ func (d *differ) connections() ([]SourceDiff, []Skipped) {
 // pairs that share the most values go first: a FACILITY list of 40 facilities
 // that lost two is that connection changed, not one connection gone and another
 // new. What cannot be paired is only on one side.
-func pairBucket(b *bucket) []keyed {
+func pairBucket(shape *bucket) []keyed {
 	var out []keyed
-	baseLeft := make([]bool, len(b.base))
-	otherLeft := make([]bool, len(b.other))
+	baseLeft := make([]bool, len(shape.base))
+	otherLeft := make([]bool, len(shape.other))
 	for i := range baseLeft {
 		baseLeft[i] = true
 	}
 	for j := range otherLeft {
 		otherLeft[j] = true
 	}
-	for i, bv := range b.base {
-		for j, ov := range b.other {
-			if otherLeft[j] && baseLeft[i] && bv.finger == ov.finger {
-				baseLeft[i], otherLeft[j] = false, false
-			}
-		}
+	for i, baseView := range shape.base {
+		matchIdentical(baseView.finger, i, shape.other, baseLeft, otherLeft)
 	}
 
-	type pair struct{ i, j, score int }
-	var pairs []pair
-	for i, bv := range b.base {
-		if !baseLeft[i] {
-			continue
-		}
-		for j, ov := range b.other {
-			if otherLeft[j] {
-				pairs = append(pairs, pair{i, j, sharedValues(bv, ov)})
-			}
-		}
-	}
-	slices.SortFunc(pairs, func(x, y pair) int {
-		return cmp.Or(cmp.Compare(y.score, x.score),
-			strings.Compare(b.base[x.i].finger, b.base[y.i].finger),
-			strings.Compare(b.other[x.j].finger, b.other[y.j].finger),
-			cmp.Compare(x.i, y.i), cmp.Compare(x.j, y.j))
-	})
-	for _, p := range pairs {
-		if !baseLeft[p.i] || !otherLeft[p.j] {
-			continue
-		}
-		baseLeft[p.i], otherLeft[p.j] = false, false
-		bv, ov := b.base[p.i], b.other[p.j]
-		cd := connectionDiff(bv, DiffChanged)
-		cd.Base, cd.Other = &bv.side, &ov.side
-		cd.Differs, cd.Sets = differences(bv.side, ov.side)
-		out = append(out, keyed{bv.key + "\x02" + DiffChanged + "\x02" + bv.finger + "\x02" + ov.finger, cd})
-	}
-	for i, bv := range b.base {
+	var pairs []candidatePair
+	for i, baseView := range shape.base {
 		if baseLeft[i] {
-			cd := connectionDiff(bv, DiffOnlyBase)
-			cd.Base = &bv.side
-			out = append(out, keyed{bv.key + "\x02" + DiffOnlyBase + "\x02" + bv.finger, cd})
+			pairs = appendCandidates(pairs, i, baseView, shape.other, otherLeft)
 		}
 	}
-	for j, ov := range b.other {
+	slices.SortFunc(pairs, func(left, right candidatePair) int {
+		return cmp.Or(cmp.Compare(right.score, left.score),
+			strings.Compare(shape.base[left.i].finger, shape.base[right.i].finger),
+			strings.Compare(shape.other[left.j].finger, shape.other[right.j].finger),
+			cmp.Compare(left.i, right.i), cmp.Compare(left.j, right.j))
+	})
+	for _, candidate := range pairs {
+		if !baseLeft[candidate.i] || !otherLeft[candidate.j] {
+			continue
+		}
+		baseLeft[candidate.i], otherLeft[candidate.j] = false, false
+		baseView, otherView := shape.base[candidate.i], shape.other[candidate.j]
+		change := connectionDiff(baseView, DiffChanged)
+		change.Base, change.Other = &baseView.side, &otherView.side
+		change.Differs, change.Sets = differences(baseView.side, otherView.side)
+		out = append(out, keyed{baseView.key + "\x02" + DiffChanged + "\x02" + baseView.finger + "\x02" + otherView.finger, change})
+	}
+	for i, baseView := range shape.base {
+		if baseLeft[i] {
+			change := connectionDiff(baseView, DiffOnlyBase)
+			change.Base = &baseView.side
+			out = append(out, keyed{baseView.key + "\x02" + DiffOnlyBase + "\x02" + baseView.finger, change})
+		}
+	}
+	for j, otherView := range shape.other {
 		if otherLeft[j] {
-			cd := connectionDiff(ov, DiffOnlyOther)
-			cd.Other = &ov.side
-			out = append(out, keyed{ov.key + "\x02" + DiffOnlyOther + "\x02" + ov.finger, cd})
+			change := connectionDiff(otherView, DiffOnlyOther)
+			change.Other = &otherView.side
+			out = append(out, keyed{otherView.key + "\x02" + DiffOnlyOther + "\x02" + otherView.finger, change})
 		}
 	}
 	return out
 }
 
-func connectionDiff(v edgeView, change string) ConnectionDiff {
-	return ConnectionDiff{TargetType: v.targetT, Target: v.target, Context: append([]string{}, v.shape...), Change: change}
+// matchIdentical pairs the base's connection i, whose fingerprint is finger,
+// with the others' it is identical to, while both are left unpaired.
+func matchIdentical(finger string, i int, others []edgeView, baseLeft, otherLeft []bool) {
+	for j, otherView := range others {
+		if otherLeft[j] && baseLeft[i] && finger == otherView.finger {
+			baseLeft[i], otherLeft[j] = false, false
+		}
+	}
+}
+
+// candidatePair is the base's connection i and the other's j, and how many
+// values they share.
+type candidatePair struct{ i, j, score int }
+
+// appendCandidates appends to pairs the base's connection i, baseView, paired
+// with each of others still left unpaired.
+func appendCandidates(pairs []candidatePair, i int, baseView edgeView, others []edgeView, otherLeft []bool) []candidatePair {
+	for j, otherView := range others {
+		if otherLeft[j] {
+			pairs = append(pairs, candidatePair{i, j, sharedValues(baseView, otherView)})
+		}
+	}
+	return pairs
+}
+
+func connectionDiff(viewed edgeView, change string) ConnectionDiff {
+	return ConnectionDiff{TargetType: viewed.targetT, Target: viewed.target, Context: append([]string{}, viewed.shape...), Change: change}
 }
 
 // sharedValues is how many values two connections of one shape list in common,
 // over their entries and exclusions: how alike they are.
-func sharedValues(a, b edgeView) int {
-	n := 0
-	for k := range a.side.Context {
-		_, _, s := compareSorted(a.side.Context[k].Values, b.side.Context[k].Values)
-		n += s
+func sharedValues(left, right edgeView) int {
+	count := 0
+	for index := range left.side.Context {
+		_, _, common := compareSorted(left.side.Context[index].Values, right.side.Context[index].Values)
+		count += common
 	}
-	_, _, s := compareSorted(a.side.ExcludedFacilities, b.side.ExcludedFacilities)
-	n += s
-	_, _, s = compareSorted(a.side.ExcludedGroups, b.side.ExcludedGroups)
-	return n + s
+	_, _, common := compareSorted(left.side.ExcludedFacilities, right.side.ExcludedFacilities)
+	count += common
+	_, _, common = compareSorted(left.side.ExcludedGroups, right.side.ExcludedGroups)
+	return count + common
 }
 
-// compareSorted splits two sorted lists into what only a has, what only b has,
-// and how many they share.
-func compareSorted(a, b []string) (onlyA, onlyB []string, shared int) {
-	onlyA, onlyB = []string{}, []string{}
+// compareSorted splits two sorted lists into what only left has, what only
+// right has, and how many they share.
+func compareSorted(left, right []string) (onlyLeft, onlyRight []string, shared int) {
+	onlyLeft, onlyRight = []string{}, []string{}
 	i, j := 0, 0
-	for i < len(a) && j < len(b) {
-		switch c := strings.Compare(a[i], b[j]); {
-		case c == 0:
+	for i < len(left) && j < len(right) {
+		switch order := strings.Compare(left[i], right[j]); {
+		case order == 0:
 			shared++
 			i++
 			j++
-		case c < 0:
-			onlyA = append(onlyA, a[i])
+		case order < 0:
+			onlyLeft = append(onlyLeft, left[i])
 			i++
 		default:
-			onlyB = append(onlyB, b[j])
+			onlyRight = append(onlyRight, right[j])
 			j++
 		}
 	}
-	onlyA = append(onlyA, a[i:]...)
-	onlyB = append(onlyB, b[j:]...)
-	return onlyA, onlyB, shared
+	onlyLeft = append(onlyLeft, left[i:]...)
+	onlyRight = append(onlyRight, right[j:]...)
+	return onlyLeft, onlyRight, shared
 }
 
 // differences names what differs between two connections of one shape, and for
 // each list the values only one side has. A shape's entries align by index.
-func differences(a, b ConnectionSide) ([]string, []SetDiff) {
+func differences(left, right ConnectionSide) ([]string, []SetDiff) {
 	var differs []string
 	var sets []SetDiff
-	if (a.Transit == nil) != (b.Transit == nil) || (a.Transit != nil && *a.Transit != *b.Transit) {
+	if (left.Transit == nil) != (right.Transit == nil) || (left.Transit != nil && *left.Transit != *right.Transit) {
 		differs = append(differs, "transit")
 	}
-	set := func(field string, x, y []string) {
-		if slices.Equal(x, y) {
+	set := func(field string, leftValues, rightValues []string) {
+		if slices.Equal(leftValues, rightValues) {
 			return
 		}
-		onlyX, onlyY, _ := compareSorted(x, y)
+		onlyLeft, onlyRight, _ := compareSorted(leftValues, rightValues)
 		differs = append(differs, field)
-		sets = append(sets, SetDiff{Field: field, OnlyBase: onlyX, OnlyOther: onlyY})
+		sets = append(sets, SetDiff{Field: field, OnlyBase: onlyLeft, OnlyOther: onlyRight})
 	}
-	for k := range a.Context {
-		set("context "+strings.TrimSpace(a.Context[k].Type+" "+a.Context[k].Operator), a.Context[k].Values, b.Context[k].Values)
+	for index := range left.Context {
+		set("context "+strings.TrimSpace(left.Context[index].Type+" "+left.Context[index].Operator), left.Context[index].Values, right.Context[index].Values)
 	}
-	set("excludedFacilities", a.ExcludedFacilities, b.ExcludedFacilities)
-	set("excludedGroups", a.ExcludedGroups, b.ExcludedGroups)
+	set("excludedFacilities", left.ExcludedFacilities, right.ExcludedFacilities)
+	set("excludedGroups", left.ExcludedGroups, right.ExcludedGroups)
 	return differs, sets
 }
 
@@ -695,39 +747,45 @@ func differences(a, b ConnectionSide) ([]string, []SetDiff) {
 // its connections ask for and the orders it routed, and two tenants would
 // compare a test network's kinds of order with production's. So both measure the
 // union, as tag-only profiles, which mean the same on either tenant.
-func alignProfiles(base, other *Network, bc, oc Config, categories map[string]string) (Config, Config, []string, error) {
-	if len(bc.Declared) > 0 || len(oc.Declared) > 0 {
-		if len(bc.Declared) != len(oc.Declared) {
-			return bc, oc, nil, badQuery("the two configs declare %d and %d order profiles; they must be the same file",
-				len(bc.Declared), len(oc.Declared))
+func alignProfiles(base, other *Network, baseConfig, otherConfig Config, categories map[string]string) (Config, Config, []string, error) {
+	if len(baseConfig.Declared) > 0 || len(otherConfig.Declared) > 0 {
+		if len(baseConfig.Declared) != len(otherConfig.Declared) {
+			return baseConfig, otherConfig, nil, badQuery("the two configs declare %d and %d order profiles; they must be the same file",
+				len(baseConfig.Declared), len(otherConfig.Declared))
 		}
-		labels := make([]string, len(bc.Declared))
-		for i, p := range bc.Declared {
+		labels := make([]string, len(baseConfig.Declared))
+		for i, profile := range baseConfig.Declared {
 			// The config's categories were resolved to the base snapshot's platform ids,
 			// which name nothing on the other tenant.
-			p.Categories = portableList(categories, p.Categories)
-			labels[i] = cmp.Or(p.Alias, p.String())
+			profile.Categories = portableList(categories, profile.Categories)
+			labels[i] = cmp.Or(profile.Alias, profile.String())
 		}
-		return bc, oc, labels, nil
+		return baseConfig, otherConfig, labels, nil
 	}
 
-	var union []Profile
-	var labels []string
-	seen := map[string]bool{}
-	for _, n := range []struct {
-		n   *Network
-		cfg Config
-	}{{base, bc}, {other, oc}} {
-		for _, pc := range n.n.InferProfiles(n.cfg) {
-			if key := pc.Profile.String(); !seen[key] {
-				seen[key] = true
-				union = append(union, NewProfile(pc.Profile.Tags))
-				labels = append(labels, key)
-			}
+	union := profileUnion{seen: map[string]bool{}}
+	union.add(base.InferProfiles(baseConfig))
+	union.add(other.InferProfiles(otherConfig))
+	baseConfig.Declared, otherConfig.Declared = union.profiles, union.profiles
+	return baseConfig, otherConfig, union.labels, nil
+}
+
+// profileUnion is the inferred profiles of both sides, each once, as the
+// tag-only profiles alignProfiles measures, with their labels.
+type profileUnion struct {
+	seen     map[string]bool
+	profiles []Profile
+	labels   []string
+}
+
+func (union *profileUnion) add(inferred []ProfileCount) {
+	for _, profileCount := range inferred {
+		if key := profileCount.Profile.String(); !union.seen[key] {
+			union.seen[key] = true
+			union.profiles = append(union.profiles, NewProfile(profileCount.Profile.Tags))
+			union.labels = append(union.labels, key)
 		}
 	}
-	bc.Declared, oc.Declared = union, union
-	return bc, oc, labels, nil
 }
 
 type reachKey struct {
@@ -741,46 +799,46 @@ type measured struct {
 	members map[string][]string
 }
 
-func (d *differ) measure(side *diffSide, cfg Config, by string, labels []string) (measured, error) {
-	m := measured{rows: map[reachKey]*CoverageRow{}, members: map[string][]string{}}
+func (d *differ) measure(side *diffSide, config Config, by string, labels []string) (measured, error) {
+	result := measured{rows: map[reachKey]*CoverageRow{}, members: map[string][]string{}}
 	if len(labels) == 0 {
-		return m, nil
+		return result, nil
 	}
-	table, err := side.n.MeasureCoverage(cfg, CoverageQuery{
+	table, err := side.n.MeasureCoverage(config, CoverageQuery{
 		From: ConnectionEnd{Facilities: labels}, For: ExpectFor{Role: string(KindStore)}, By: by, Missing: true})
 	if err != nil {
-		return m, err
+		return result, err
 	}
 	profile := map[string]int{}
-	for i, pc := range table.Profiles {
-		if _, ok := profile[pc.Profile.String()]; !ok {
-			profile[pc.Profile.String()] = i
+	for i, profileCount := range table.Profiles {
+		if _, ok := profile[profileCount.Profile.String()]; !ok {
+			profile[profileCount.Profile.String()] = i
 		}
 	}
-	for _, g := range table.Groups {
+	for _, group := range table.Groups {
 		var members []string
-		g.members.Each(func(i int) { members = append(members, side.n.Facility(i).Label()) })
+		group.members.Each(func(i int) { members = append(members, side.n.Facility(i).Label()) })
 		slices.Sort(members)
-		m.members[g.Key] = members
+		result.members[group.Key] = members
 	}
-	for k := range table.Rows {
-		r := table.Rows[k]
-		m.rows[reachKey{r.Source, r.Group, profile[r.Profile]}] = &r
+	for rowIndex := range table.Rows {
+		row := table.Rows[rowIndex]
+		result.rows[reachKey{row.Source, row.Group, profile[row.Profile]}] = &row
 	}
-	return m, nil
+	return result, nil
 }
 
 // reached is the stores a row's source reaches: the group, less the source
 // itself, which coverage leaves out of the count, and less what it misses.
-func (m measured) reached(r *CoverageRow) []string {
-	missing := make(map[string]bool, len(r.Missing))
-	for _, l := range r.Missing {
-		missing[l] = true
+func (m measured) reached(row *CoverageRow) []string {
+	missing := make(map[string]bool, len(row.Missing))
+	for _, label := range row.Missing {
+		missing[label] = true
 	}
 	out := []string{}
-	for _, l := range m.members[r.Group] {
-		if l != r.Source && !missing[l] {
-			out = append(out, l)
+	for _, label := range m.members[row.Group] {
+		if label != row.Source && !missing[label] {
+			out = append(out, label)
 		}
 	}
 	return out
@@ -793,153 +851,179 @@ type reachResult struct {
 	onlyBase, onlyOther []string
 }
 
-func (d *differ) reach(bc, oc Config, profiles []string, from ConnectionEnd) (reachResult, []Skipped, error) {
+func (d *differ) reach(baseConfig, otherConfig Config, profiles []string, from ConnectionEnd) (reachResult, []Skipped, error) {
 	if from.Role == "" && !from.namesSet() {
 		from.Role = string(KindHub)
 	}
-	by := cmp.Or(bc.PeerBy, DefaultConfig().PeerBy)
+	by := cmp.Or(baseConfig.PeerBy, DefaultConfig().PeerBy)
 
 	// The sources are chosen on each side, then measured on both: a hub the other
 	// side does not have as one is a difference in reach, not a row to leave out.
 	labels := map[string]bool{}
-	for _, s := range []struct {
-		side *diffSide
-		cfg  Config
-	}{{d.base, bc}, {d.other, oc}} {
-		set, _, err := s.side.n.coverageSources(from, s.side.n.InferRoles(s.cfg))
-		if err != nil {
-			return reachResult{}, nil, err
-		}
-		set.Each(func(i int) { labels[s.side.n.Facility(i).Label()] = true })
+	if err := d.base.addSources(labels, from, baseConfig); err != nil {
+		return reachResult{}, nil, err
+	}
+	if err := d.other.addSources(labels, from, otherConfig); err != nil {
+		return reachResult{}, nil, err
 	}
 
-	var skipped []Skipped
 	unread := map[string][]Facility{}
 	var sources []string
 	for _, label := range slices.Sorted(mapKeys(labels)) {
-		bad := false
-		for _, side := range []*diffSide{d.base, d.other} {
-			if i, ok := side.byLabel[label]; ok && side.n.unread.Has(i) {
-				unread[side.name] = append(unread[side.name], *side.n.Facility(i))
-				bad = true
-			}
-		}
-		if !bad {
+		baseUnread := d.base.noteUnreadLabel(unread, label)
+		otherUnread := d.other.noteUnreadLabel(unread, label)
+		if !baseUnread && !otherUnread {
 			sources = append(sources, label)
 		}
 	}
-	for _, side := range []*diffSide{d.base, d.other} {
-		if fs := unread[side.name]; len(fs) > 0 {
-			skipped = append(skipped, Skipped{Rule: "reach", Reason: fmt.Sprintf(
-				"the %s snapshot has --scope %s, and did not read the connections of %s",
-				side.name, side.n.snap.ScopeName(), describeFacilities(fs))})
-		}
-	}
+	skipped := d.unreadSkips("reach", unread)
 
-	present := func(side *diffSide) []string {
-		var out []string
-		for _, l := range sources {
-			if _, ok := side.byLabel[l]; ok {
-				out = append(out, l)
-			}
-		}
-		return out
-	}
-	bm, err := d.measure(d.base, bc, by, present(d.base))
+	baseMeasured, err := d.measure(d.base, baseConfig, by, d.base.ownLabels(sources))
 	if err != nil {
 		return reachResult{}, nil, err
 	}
-	om, err := d.measure(d.other, oc, by, present(d.other))
+	otherMeasured, err := d.measure(d.other, otherConfig, by, d.other.ownLabels(sources))
 	if err != nil {
 		return reachResult{}, nil, err
 	}
 
 	groups := map[string]bool{}
-	for _, m := range []measured{bm, om} {
-		for g := range m.members {
-			groups[g] = true
+	for _, sideMeasured := range []measured{baseMeasured, otherMeasured} {
+		for group := range sideMeasured.members {
+			groups[group] = true
 		}
 	}
 	// A source is measured on one side only when it has no row at all on the other;
 	// a group one side has no stores in leaves the source measured on both.
-	has := func(m measured) map[string]bool {
-		out := map[string]bool{}
-		for k := range m.rows {
-			out[k.source] = true
-		}
-		return out
-	}
-	bHas, oHas := has(bm), has(om)
-	res := reachResult{}
-	for _, src := range sources {
-		switch {
-		case bHas[src] && !oHas[src]:
-			res.onlyBase = append(res.onlyBase, src)
-		case oHas[src] && !bHas[src]:
-			res.onlyOther = append(res.onlyOther, src)
-		}
-	}
+	result := onlyMeasured(sources, baseMeasured.sources(), otherMeasured.sources())
 
 	out := []ReachDiff{}
-	for _, src := range sources {
-		for _, g := range slices.Sorted(mapKeys(groups)) {
-			for p, label := range profiles {
-				k := reachKey{src, g, p}
-				b, o := bm.rows[k], om.rows[k]
-				if b == nil && o == nil {
-					continue
-				}
-				rd := ReachDiff{Source: src, Group: g, Profile: label, OnlyBase: []string{}, OnlyOther: []string{}}
-				var bs, os []string
-				if b != nil {
-					bs = bm.reached(b)
-				}
-				if o != nil {
-					os = om.reached(o)
-				}
-				switch {
-				case o == nil:
-					rd.Change = DiffOnlyBase
-				case b == nil:
-					rd.Change = DiffOnlyOther
-				default:
-					rd.Change = DiffChanged
-				}
-				rd.OnlyBase, rd.OnlyOther, _ = compareSorted(bs, os)
-				if b != nil && o != nil && sameReach(b, o) && len(rd.OnlyBase) == 0 && len(rd.OnlyOther) == 0 {
-					continue
-				}
-				// The store lists are the diff's own; carrying them in the rows too
-				// would print every store of every group on both sides.
-				if b != nil {
-					c := *b
-					c.Missing = nil
-					rd.Base = &c
-				}
-				if o != nil {
-					c := *o
-					c.Missing = nil
-					rd.Other = &c
-				}
-				out = append(out, rd)
-			}
+	for _, source := range sources {
+		for _, group := range slices.Sorted(mapKeys(groups)) {
+			out = appendReachDiffs(out, source, group, profiles, baseMeasured, otherMeasured)
 		}
 	}
-	res.rows = out
-	return res, skipped, nil
+	result.rows = out
+	return result, skipped, nil
 }
 
-func sameReach(a, b *CoverageRow) bool {
-	if (a.Transit == nil) != (b.Transit == nil) || (a.Transit != nil && *a.Transit != *b.Transit) {
+// addSources adds to labels the labels of the side's sources from, by the
+// roles config infers.
+func (s *diffSide) addSources(labels map[string]bool, from ConnectionEnd, config Config) error {
+	set, _, err := s.n.coverageSources(from, s.n.InferRoles(config))
+	if err != nil {
+		return err
+	}
+	set.Each(func(i int) { labels[s.n.Facility(i).Label()] = true })
+	return nil
+}
+
+// noteUnreadLabel is noteUnread for the facility label, which a side that
+// lacks it did read nothing of.
+func (s *diffSide) noteUnreadLabel(unread map[string][]Facility, label string) bool {
+	i, ok := s.byLabel[label]
+	return ok && s.noteUnread(unread, i)
+}
+
+// ownLabels is the labels the side has.
+func (s *diffSide) ownLabels(labels []string) []string {
+	var out []string
+	for _, label := range labels {
+		if _, ok := s.byLabel[label]; ok {
+			out = append(out, label)
+		}
+	}
+	return out
+}
+
+// onlyMeasured is the reach section with the sources of sources that only
+// one side measured, by whether each has a row there.
+func onlyMeasured(sources []string, baseHas, otherHas map[string]bool) reachResult {
+	result := reachResult{}
+	for _, source := range sources {
+		switch {
+		case baseHas[source] && !otherHas[source]:
+			result.onlyBase = append(result.onlyBase, source)
+		case otherHas[source] && !baseHas[source]:
+			result.onlyOther = append(result.onlyOther, source)
+		}
+	}
+	return result
+}
+
+// sources is every source the side has a row of.
+func (m measured) sources() map[string]bool {
+	out := map[string]bool{}
+	for key := range m.rows {
+		out[key.source] = true
+	}
+	return out
+}
+
+// appendReachDiffs appends to out the rows of source and group that differ,
+// one per profile.
+func appendReachDiffs(out []ReachDiff, source, group string, profiles []string, baseMeasured, otherMeasured measured) []ReachDiff {
+	for profileIndex, label := range profiles {
+		if diff, differs := reachDiff(reachKey{source, group, profileIndex}, label, baseMeasured, otherMeasured); differs {
+			out = append(out, diff)
+		}
+	}
+	return out
+}
+
+// reachDiff compares the row of key on both sides, label naming its profile,
+// and reports whether it differs.
+func reachDiff(key reachKey, label string, baseMeasured, otherMeasured measured) (ReachDiff, bool) {
+	baseRow, otherRow := baseMeasured.rows[key], otherMeasured.rows[key]
+	if baseRow == nil && otherRow == nil {
+		return ReachDiff{}, false
+	}
+	diff := ReachDiff{Source: key.source, Group: key.group, Profile: label, OnlyBase: []string{}, OnlyOther: []string{}}
+	var baseReached, otherReached []string
+	if baseRow != nil {
+		baseReached = baseMeasured.reached(baseRow)
+	}
+	if otherRow != nil {
+		otherReached = otherMeasured.reached(otherRow)
+	}
+	switch {
+	case otherRow == nil:
+		diff.Change = DiffOnlyBase
+	case baseRow == nil:
+		diff.Change = DiffOnlyOther
+	default:
+		diff.Change = DiffChanged
+	}
+	diff.OnlyBase, diff.OnlyOther, _ = compareSorted(baseReached, otherReached)
+	if baseRow != nil && otherRow != nil && sameReach(baseRow, otherRow) && len(diff.OnlyBase) == 0 && len(diff.OnlyOther) == 0 {
+		return ReachDiff{}, false
+	}
+	// The store lists are the diff's own; carrying them in the rows too
+	// would print every store of every group on both sides.
+	if baseRow != nil {
+		copied := *baseRow
+		copied.Missing = nil
+		diff.Base = &copied
+	}
+	if otherRow != nil {
+		copied := *otherRow
+		copied.Missing = nil
+		diff.Other = &copied
+	}
+	return diff, true
+}
+
+func sameReach(left, right *CoverageRow) bool {
+	if (left.Transit == nil) != (right.Transit == nil) || (left.Transit != nil && *left.Transit != *right.Transit) {
 		return false
 	}
-	return a.Reached == b.Reached && a.Size == b.Size && a.Untimed == b.Untimed
+	return left.Reached == right.Reached && left.Size == right.Size && left.Untimed == right.Untimed
 }
 
-func mapKeys[V any](m map[string]V) func(yield func(string) bool) {
+func mapKeys[V any](mapping map[string]V) func(yield func(string) bool) {
 	return func(yield func(string) bool) {
-		for k := range m {
-			if !yield(k) {
+		for key := range mapping {
+			if !yield(key) {
 				return
 			}
 		}

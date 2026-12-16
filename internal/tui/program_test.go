@@ -41,13 +41,13 @@ func (r *scriptedRunner) Start(inv Invocation) (RunID, error) {
 	line := strings.Join(inv.Args, " ")
 	r.log = append(r.log, line)
 
-	res := r.answer(inv.Args)
+	result := r.answer(inv.Args)
 	held := r.hold[line]
 	go func() {
 		r.events <- RunEvent{ID: id, State: RunQueued, Invocation: inv, At: time.Now()}
 		r.events <- RunEvent{ID: id, State: RunRunning, Invocation: inv, At: time.Now()}
 		if !held {
-			r.events <- RunEvent{ID: id, State: RunDone, Invocation: inv, At: time.Now(), Result: res}
+			r.events <- RunEvent{ID: id, State: RunDone, Invocation: inv, At: time.Now(), Result: result}
 		}
 	}()
 	return id, nil
@@ -63,22 +63,22 @@ func (r *scriptedRunner) answer(args []string) Result {
 		]`))
 	case "auth status":
 		project := r.active
-		if n := len(r.selected); n > 0 && r.selected[n-1] != "" {
-			project = r.selected[n-1]
+		if count := len(r.selected); count > 0 && r.selected[count-1] != "" {
+			project = r.selected[count-1]
 		}
 		return ok(`{"project":"` + project + `","store":"keyring","signIn":"password","token":"valid","expiresAt":"2026-07-12T13:00:00Z"}`)
 	case "project use":
 		r.active = args[2]
 	case "picking get-pick-job":
-		res := ok(`{"id":"pj-1","status":"OPEN"}`)
-		res.Status = 200
-		return res
+		result := ok(`{"id":"pj-1","status":"OPEN"}`)
+		result.Status = 200
+		return result
 	}
 	return ok(`{}`)
 }
 
-func boolJSON(b bool) string {
-	if b {
+func boolJSON(value bool) string {
+	if value {
 		return "true"
 	}
 	return "false"
@@ -117,10 +117,10 @@ type syncBuffer struct {
 	buf bytes.Buffer
 }
 
-func (b *syncBuffer) Write(p []byte) (int, error) {
+func (b *syncBuffer) Write(data []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.buf.Write(p)
+	return b.buf.Write(data)
 }
 
 func (b *syncBuffer) String() string {
@@ -142,12 +142,12 @@ type snapshotRequest chan snapshot
 // model may be read while the program runs.
 type probed struct{ *app }
 
-func (p probed) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if req, isReq := msg.(snapshotRequest); isReq {
-		req <- snapshot{view: ansi.Strip(p.app.View().Content), inFlight: p.s.runs.inFlight()}
+func (p probed) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	if request, isReq := message.(snapshotRequest); isReq {
+		request <- snapshot{view: ansi.Strip(p.app.View().Content), inFlight: p.s.runs.inFlight()}
 		return p, nil
 	}
-	_, cmd := p.app.Update(msg)
+	_, cmd := p.app.Update(message)
 	return p, cmd
 }
 
@@ -157,20 +157,20 @@ func (p probed) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // it.
 var _ = Describe("the UI as a running program", func() {
 	var (
-		r     *scriptedRunner
-		out   *syncBuffer
-		p     *tea.Program
-		ended chan tea.Model
+		runner  *scriptedRunner
+		out     *syncBuffer
+		program *tea.Program
+		ended   chan tea.Model
 	)
 
 	BeforeEach(func() {
-		r = newScriptedRunner()
+		runner = newScriptedRunner()
 		out = &syncBuffer{}
 	})
 
 	run := func() {
 		now := time.Date(2026, 7, 12, 12, 0, 0, 0, time.UTC)
-		p = tea.NewProgram(probed{newApp(Options{Runner: r, Catalog: fakeCatalog{}, Now: func() time.Time { return now }})},
+		program = tea.NewProgram(probed{newApp(Options{Runner: runner, Catalog: fakeCatalog{}, Now: func() time.Time { return now }})},
 			tea.WithContext(context.Background()),
 			tea.WithInput(nil),
 			tea.WithOutput(out),
@@ -180,32 +180,32 @@ var _ = Describe("the UI as a running program", func() {
 		ended = make(chan tea.Model, 1)
 		go func() {
 			defer GinkgoRecover()
-			m, err := p.Run()
+			model, err := program.Run()
 			// Killed is how cleanup ends a program a failed spec left running.
 			if !errors.Is(err, tea.ErrProgramKilled) {
 				Expect(err).NotTo(HaveOccurred())
 			}
-			ended <- m
+			ended <- model
 		}()
 		DeferCleanup(func() {
-			p.Kill()
+			program.Kill()
 			Eventually(ended).Should(Receive())
 		})
 	}
 
 	finalView := func() string {
 		GinkgoHelper()
-		var m tea.Model
-		Eventually(ended).WithTimeout(5 * time.Second).Should(Receive(&m))
-		ended <- m
-		return ansi.Strip(m.View().Content)
+		var model tea.Model
+		Eventually(ended).WithTimeout(5 * time.Second).Should(Receive(&model))
+		ended <- model
+		return ansi.Strip(model.View().Content)
 	}
 
 	current := func() snapshot {
-		req := make(snapshotRequest, 1)
-		p.Send(req)
+		request := make(snapshotRequest, 1)
+		program.Send(request)
 		select {
-		case snap := <-req:
+		case snap := <-request:
 			return snap
 		case <-time.After(time.Second):
 			return snapshot{inFlight: -1}
@@ -222,23 +222,24 @@ var _ = Describe("the UI as a running program", func() {
 	}
 
 	It("switches project: the switch, then a sign-in on its own, then the new state", func() {
+		// when / then
 		run()
-		Eventually(r.commandLines).Should(Equal([]string{"project list", "auth status"}))
+		Eventually(runner.commandLines).Should(Equal([]string{"project list", "auth status"}))
 		Eventually(out.String).Should(ContainSubstring("\x1b[?1049h"), "the UI is not on the alternate screen")
 		loaded()
 
-		p.Send(keyPress("down"))
-		p.Send(keyPress("enter"))
+		program.Send(keyPress("down"))
+		program.Send(keyPress("enter"))
 
-		Eventually(r.projects).Should(Equal([]string{"prod"}))
-		Eventually(r.commandLines).Should(HaveLen(6))
-		lines := r.commandLines()
+		Eventually(runner.projects).Should(Equal([]string{"prod"}))
+		Eventually(runner.commandLines).Should(HaveLen(6))
+		lines := runner.commandLines()
 		Expect(lines[2]).To(Equal("project use prod"))
 		Expect(lines[3:5]).To(ConsistOf("project list", "auth whoami"))
 		Expect(lines[5]).To(Equal("auth status"))
 		Eventually(inFlight).Should(BeZero())
 
-		p.Send(keyPress("q"))
+		program.Send(keyPress("q"))
 		final := finalView()
 		Expect(final).To(ContainSubstring("Now using prod."))
 		Expect(final).To(ContainSubstring("fft · prod · RO · token 1h00m left"))
@@ -246,48 +247,54 @@ var _ = Describe("the UI as a running program", func() {
 	})
 
 	It("finds an operation, sends it, and shows what came back", func() {
+		// given
 		run()
 		loaded()
 
-		p.Send(keyPress("2"))
-		p.Send(keyPress("/"))
-		for _, r := range "getPick" {
-			p.Send(tea.KeyPressMsg{Code: r, Text: string(r)})
+		program.Send(keyPress("2"))
+
+		// when / then
+		program.Send(keyPress("/"))
+		for _, char := range "getPick" {
+			program.Send(tea.KeyPressMsg{Code: char, Text: string(char)})
 		}
 		// The search answers in the background; enter applies it once it has.
 		Eventually(view).Should(ContainSubstring("1 operation"))
-		p.Send(keyPress("enter"))
-		p.Send(keyPress("enter"))
+		program.Send(keyPress("enter"))
+		program.Send(keyPress("enter"))
 		Eventually(view).Should(ContainSubstring("--pick-job-id (required)"))
 
-		p.Send(keyPress("enter"))
-		for _, r := range "pj-1" {
-			p.Send(tea.KeyPressMsg{Code: r, Text: string(r)})
+		program.Send(keyPress("enter"))
+		for _, char := range "pj-1" {
+			program.Send(tea.KeyPressMsg{Code: char, Text: string(char)})
 		}
-		p.Send(keyPress("enter"))
-		p.Send(keyPress("s"))
+		program.Send(keyPress("enter"))
+		program.Send(keyPress("s"))
 
-		Eventually(r.commandLines).Should(ContainElement("picking get-pick-job --pick-job-id pj-1"))
+		Eventually(runner.commandLines).Should(ContainElement("picking get-pick-job --pick-job-id pj-1"))
 		Eventually(view).Should(ContainSubstring(`"status": "OPEN"`))
 		Expect(view()).To(ContainSubstring("exit 0 (success) · HTTP 200"))
 		Expect(view()).To(ContainSubstring("[4 Response]"))
 	})
 
 	It("asks before quitting while a command runs, and quits on yes", func() {
-		r.hold["project use prod"] = true
+		// given
+		runner.hold["project use prod"] = true
 		run()
 		loaded()
 
-		p.Send(keyPress("down"))
-		p.Send(keyPress("enter"))
-		Eventually(r.commandLines).Should(HaveLen(3))
+		program.Send(keyPress("down"))
+
+		// when / then
+		program.Send(keyPress("enter"))
+		Eventually(runner.commandLines).Should(HaveLen(3))
 
 		Eventually(inFlight).Should(Equal(1))
-		p.Send(keyPress("q"))
+		program.Send(keyPress("q"))
 		Eventually(view).Should(ContainSubstring("1 command is still running"))
 		Expect(ended).NotTo(Receive(), "quit without asking")
 
-		p.Send(keyPress("y"))
+		program.Send(keyPress("y"))
 		Expect(finalView()).To(ContainSubstring("1 command is still running"))
 	})
 })

@@ -111,9 +111,9 @@ func newSkillStatusCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.BoolVar(&local, "local", false, "Look only in ./.claude/skills")
-	f.StringVar(&dir, "dir", "", "Look only in this directory (the skill is DIR/fft)")
+	flags := cmd.Flags()
+	flags.BoolVar(&local, "local", false, "Look only in ./.claude/skills")
+	flags.StringVar(&dir, "dir", "", "Look only in this directory (the skill is DIR/fft)")
 
 	cmd.MarkFlagsMutuallyExclusive("local", "dir")
 	if err := cmd.MarkFlagDirname("dir"); err != nil {
@@ -207,19 +207,19 @@ func base(root string) string {
 
 // sameDir reports two paths that name one directory: spelled alike, or — through
 // a symlink, or a filesystem that ignores case — the same file once followed.
-func sameDir(a, b string) bool {
-	if filepath.Clean(a) == filepath.Clean(b) {
+func sameDir(left, right string) bool {
+	if filepath.Clean(left) == filepath.Clean(right) {
 		return true
 	}
-	ai, err := os.Stat(a)
+	leftInfo, err := os.Stat(left)
 	if err != nil {
 		return false
 	}
-	bi, err := os.Stat(b)
+	rightInfo, err := os.Stat(right)
 	if err != nil {
 		return false
 	}
-	return os.SameFile(ai, bi)
+	return os.SameFile(leftInfo, rightInfo)
 }
 
 // inspectSkill decides one location's state. It never fails: what goes wrong
@@ -275,8 +275,8 @@ func inspectSkill(loc skillLocation) skillInstall {
 // here on a build that compares no versions — [skill.Current] has already ruled
 // on everything else.
 func untouched(plan skill.Plan) bool {
-	for _, c := range plan.Files {
-		switch c.Status {
+	for _, change := range plan.Files {
+		switch change.Status {
 		case skill.StatusUnchanged, skill.StatusOutdated, skill.StatusObsolete:
 		default:
 			return false
@@ -313,12 +313,12 @@ func pastePathFor(path string, windows bool) string {
 	if !windows {
 		return tui.ShellQuote(path)
 	}
-	plain := !strings.ContainsFunc(path, func(r rune) bool {
+	plain := !strings.ContainsFunc(path, func(char rune) bool {
 		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case char >= 'a' && char <= 'z', char >= 'A' && char <= 'Z', char >= '0' && char <= '9':
 			return false
 		default:
-			return !strings.ContainsRune(`-_.:\/`, r)
+			return !strings.ContainsRune(`-_.:\/`, char)
 		}
 	})
 	if plain {
@@ -382,11 +382,11 @@ func skillStatusRows(deps *Deps, view skillStatusView) output.Rows {
 	}
 }
 
-func cellOrDash(s string) string {
-	if s == "" {
+func cellOrDash(text string) string {
+	if text == "" {
 		return "-"
 	}
-	return s
+	return text
 }
 
 func skillStateCell(style output.Style, state skillState) string {

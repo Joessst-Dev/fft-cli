@@ -73,7 +73,7 @@ func newFacilityUpdateCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -84,15 +84,15 @@ func newFacilityUpdateCmd(deps *Deps) *cobra.Command {
 			ref := client.FacilityRef(args[0])
 
 			get := func(ctx context.Context) (entityDoc, int, error) {
-				return getFacilityDoc(ctx, c, ref)
+				return getFacilityDoc(ctx, apiClient, ref)
 			}
 
 			// The mutation is a replacement: whatever was read, the file wins. That is
 			// what makes this a PUT — and it is why, with --if-version, the file has to
 			// be the *whole* facility: there is no read for it to be merged into.
-			raw, err := putVersioned(ctx, c, "update facility "+ref, get, replaceWith(body), version.value(),
+			raw, err := putVersioned(ctx, apiClient, "update facility "+ref, get, replaceWith(body), version.value(),
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().ReplaceFacilityWithBody(ctx, ref, contentTypeJSON, body)
+					return apiClient.API().ReplaceFacilityWithBody(ctx, ref, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err

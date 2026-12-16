@@ -24,9 +24,9 @@ type versionFlag struct {
 	fs *pflag.FlagSet
 }
 
-func (v *versionFlag) register(fs *pflag.FlagSet) {
-	v.fs = fs
-	fs.IntVar(&v.n, "if-version", 0,
+func (v *versionFlag) register(flags *pflag.FlagSet) {
+	v.fs = flags
+	flags.IntVar(&v.n, "if-version", 0,
 		"Send this version instead of reading the current one (fails with 409 if it is stale)")
 }
 

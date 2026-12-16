@@ -56,61 +56,61 @@ func newRoutingStrategyTreeCmd(deps *Deps) *cobra.Command {
 		},
 
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			raw, err := strategyForTree(ctx, c, args)
+			raw, err := strategyForTree(ctx, apiClient, args)
 			if err != nil {
 				return err
 			}
-			s, err := network.ParseStrategy(raw)
+			strategy, err := network.ParseStrategy(raw)
 			if err != nil {
 				return err
 			}
 
 			var marks map[string]string
 			if order != "" {
-				if marks, err = evaluatedPath(ctx, c, order); err != nil {
+				if marks, err = evaluatedPath(ctx, apiClient, order); err != nil {
 					return err
 				}
-				if !touches(s, marks) {
+				if !touches(strategy, marks) {
 					deps.Printer.Warnf("the order's decision log names no node or condition of this strategy; "+
 						"it was routed with another one (fft routing decision-logs --order %s)", order)
 				}
 			}
 
-			t := buildTree(s, marks, all)
+			tree := buildTree(strategy, marks, all)
 			if deps.Printer.Format() == output.Table {
-				drawTree(deps.Printer.Out(), deps.Printer.Style(), s, t)
+				drawTree(deps.Printer.Out(), deps.Printer.Style(), strategy, tree)
 				return nil
 			}
-			return deps.Printer.Render(output.Rows{}, t)
+			return deps.Printer.Render(output.Rows{}, tree)
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&order, "order", "", "Mark the branch the router took for this order (its platform id)")
-	f.BoolVar(&all, "all", false, "Unfold inactive branches")
+	flags := cmd.Flags()
+	flags.StringVar(&order, "order", "", "Mark the branch the router took for this order (its platform id)")
+	flags.BoolVar(&all, "all", false, "Unfold inactive branches")
 	return cmd
 }
 
 // strategyForTree reads the strategy named, or the one in use.
-func strategyForTree(ctx context.Context, c *client.Client, args []string) (json.RawMessage, error) {
+func strategyForTree(ctx context.Context, apiClient *client.Client, args []string) (json.RawMessage, error) {
 	if len(args) == 1 {
-		return getStrategy(ctx, c, args[0])
+		return getStrategy(ctx, apiClient, args[0])
 	}
-	for raw, err := range client.ListAll(ctx, c, client.RoutingStrategies(), client.PageSize) {
+	for raw, err := range client.ListAll(ctx, apiClient, client.RoutingStrategies(), client.PageSize) {
 		if err != nil {
 			return nil, err
 		}
-		var v struct {
+		var status struct {
 			InUse bool `json:"inUse"`
 		}
-		if json.Unmarshal(raw, &v) == nil && v.InUse {
+		if json.Unmarshal(raw, &status) == nil && status.InUse {
 			return raw, nil
 		}
 	}
@@ -120,8 +120,8 @@ func strategyForTree(ctx context.Context, c *client.Client, args []string) (json
 
 // evaluatedPath reads the order's most recent decision log and returns what
 // it evaluated, by ref: CONDITION_TRUE, CONDITION_FALSE or NODE_ACTIVE.
-func evaluatedPath(ctx context.Context, c *client.Client, order string) (map[string]string, error) {
-	page, err := client.List(ctx, c, client.RoutingDecisionLogs(client.RoutingDecisionLogsFilter{OrderRef: order}), "", client.MaxSize)
+func evaluatedPath(ctx context.Context, apiClient *client.Client, order string) (map[string]string, error) {
+	page, err := client.List(ctx, apiClient, client.RoutingDecisionLogs(client.RoutingDecisionLogsFilter{OrderRef: order}), "", client.MaxSize)
 	if err != nil {
 		return nil, err
 	}
@@ -136,42 +136,42 @@ func evaluatedPath(ctx context.Context, c *client.Client, order string) (map[str
 	}
 	var latest *log
 	for _, raw := range page.Items {
-		var l log
-		if json.Unmarshal(raw, &l) != nil || len(l.Evaluation.Path) == 0 {
+		var entry log
+		if json.Unmarshal(raw, &entry) != nil || len(entry.Evaluation.Path) == 0 {
 			continue
 		}
-		if latest == nil || l.Created > latest.Created {
-			latest = &l
+		if latest == nil || entry.Created > latest.Created {
+			latest = &entry
 		}
 	}
 	if latest == nil {
 		return nil, noDecisionLogError{order: order}
 	}
 	marks := make(map[string]string, len(latest.Evaluation.Path))
-	for _, e := range latest.Evaluation.Path {
-		marks[e.Ref] = e.Result
+	for _, step := range latest.Evaluation.Path {
+		marks[step.Ref] = step.Result
 	}
 	return marks, nil
 }
 
-func touches(s *network.Strategy, marks map[string]string) bool {
+func touches(strategy *network.Strategy, marks map[string]string) bool {
 	found := false
-	var visit func(n *network.StrategyNode)
-	visit = func(n *network.StrategyNode) {
-		if _, ok := marks[n.ID]; ok {
+	var visit func(node *network.StrategyNode)
+	visit = func(node *network.StrategyNode) {
+		if _, ok := marks[node.ID]; ok {
 			found = true
 		}
-		for _, c := range n.Conditions {
-			if _, ok := marks[c.ID]; ok {
+		for _, condition := range node.Conditions {
+			if _, ok := marks[condition.ID]; ok {
 				found = true
 			}
-			if c.Next != nil {
-				visit(c.Next)
+			if condition.Next != nil {
+				visit(condition.Next)
 			}
 		}
 	}
-	if s.Root != nil {
-		visit(s.Root)
+	if strategy.Root != nil {
+		visit(strategy.Root)
 	}
 	return found
 }
@@ -199,8 +199,8 @@ type treeCondition struct {
 	Next      *treeNode `json:"node,omitempty"`
 }
 
-func buildTree(s *network.Strategy, marks map[string]string, all bool) *treeNode {
-	if s.Root == nil {
+func buildTree(strategy *network.Strategy, marks map[string]string, all bool) *treeNode {
+	if strategy.Root == nil {
 		return nil
 	}
 	active := func(items []network.ConfigItem) []string {
@@ -212,35 +212,35 @@ func buildTree(s *network.Strategy, marks map[string]string, all bool) *treeNode
 		}
 		return out
 	}
-	var build func(n *network.StrategyNode) *treeNode
-	build = func(n *network.StrategyNode) *treeNode {
-		t := &treeNode{ID: n.ID, Name: n.Name, Active: n.Active, Evaluated: marks[n.ID],
-			Fences: active(n.Config.Fences), Ratings: active(n.Config.Ratings),
-			PriorityRatings: active(n.Config.PriorityRatings)}
-		if f := n.Config.Fallback; f != nil && f.Active {
-			t.Fallback = f.Facilities
+	var build func(node *network.StrategyNode) *treeNode
+	build = func(node *network.StrategyNode) *treeNode {
+		tree := &treeNode{ID: node.ID, Name: node.Name, Active: node.Active, Evaluated: marks[node.ID],
+			Fences: active(node.Config.Fences), Ratings: active(node.Config.Ratings),
+			PriorityRatings: active(node.Config.PriorityRatings)}
+		if fallback := node.Config.Fallback; fallback != nil && fallback.Active {
+			tree.Fallback = fallback.Facilities
 		}
-		for _, c := range n.Conditions {
-			tc := treeCondition{ID: c.ID, Name: c.Name, Active: c.Active, Rule: ruleText(c.Rule), Evaluated: marks[c.ID]}
-			dormant := !c.Active || (c.Next != nil && !c.Next.Active)
+		for _, strategyCondition := range node.Conditions {
+			condition := treeCondition{ID: strategyCondition.ID, Name: strategyCondition.Name, Active: strategyCondition.Active, Rule: ruleText(strategyCondition.Rule), Evaluated: marks[strategyCondition.ID]}
+			dormant := !strategyCondition.Active || (strategyCondition.Next != nil && !strategyCondition.Next.Active)
 			switch {
-			case c.Next == nil:
-			case dormant && !all && marks[c.ID] == "":
-				tc.Folded = c.Next.Count()
+			case strategyCondition.Next == nil:
+			case dormant && !all && marks[strategyCondition.ID] == "":
+				condition.Folded = strategyCondition.Next.Count()
 			default:
-				tc.Next = build(c.Next)
+				condition.Next = build(strategyCondition.Next)
 			}
-			t.Conditions = append(t.Conditions, tc)
+			tree.Conditions = append(tree.Conditions, condition)
 		}
-		return t
+		return tree
 	}
-	return build(s.Root)
+	return build(strategy.Root)
 }
 
 // ruleText renders a condition's rule as one line: each predicate as path,
 // operator and value, joined by the rule's connector.
 func ruleText(raw json.RawMessage) string {
-	var r struct {
+	var rule struct {
 		Connector  string `json:"predicateConnector"`
 		Predicates []struct {
 			Path     string `json:"propertyPath"`
@@ -248,78 +248,78 @@ func ruleText(raw json.RawMessage) string {
 			Expected any    `json:"expectedValue"`
 		} `json:"predicates"`
 	}
-	if len(raw) == 0 || json.Unmarshal(raw, &r) != nil || len(r.Predicates) == 0 {
+	if len(raw) == 0 || json.Unmarshal(raw, &rule) != nil || len(rule.Predicates) == 0 {
 		return ""
 	}
-	parts := make([]string, len(r.Predicates))
-	for i, p := range r.Predicates {
-		parts[i] = strings.TrimSpace(fmt.Sprintf("%s %s %v", p.Path, p.Operator, cmp.Or(fmt.Sprint(p.Expected), "")))
-		if p.Expected == nil {
-			parts[i] = strings.TrimSpace(p.Path + " " + p.Operator)
+	parts := make([]string, len(rule.Predicates))
+	for i, predicate := range rule.Predicates {
+		parts[i] = strings.TrimSpace(fmt.Sprintf("%s %s %v", predicate.Path, predicate.Operator, cmp.Or(fmt.Sprint(predicate.Expected), "")))
+		if predicate.Expected == nil {
+			parts[i] = strings.TrimSpace(predicate.Path + " " + predicate.Operator)
 		}
 	}
-	return strings.Join(parts, " "+cmp.Or(r.Connector, "AND")+" ")
+	return strings.Join(parts, " "+cmp.Or(rule.Connector, "AND")+" ")
 }
 
-func drawTree(w io.Writer, style output.Style, s *network.Strategy, t *treeNode) {
+func drawTree(out io.Writer, style output.Style, strategy *network.Strategy, node *treeNode) {
 	state := "not in use"
-	if s.InUse {
+	if strategy.InUse {
 		state = "in use"
 	}
-	fmt.Fprintf(w, "%s (%s, revision %d)\n", s.Name, state, s.Revision)
-	if t == nil {
-		fmt.Fprintln(w, "  (no root node)")
+	fmt.Fprintf(out, "%s (%s, revision %d)\n", strategy.Name, state, strategy.Revision)
+	if node == nil {
+		fmt.Fprintln(out, "  (no root node)")
 		return
 	}
-	fmt.Fprintln(w, nodeLine(style, t))
-	drawConditions(w, style, t.Conditions, "")
+	fmt.Fprintln(out, nodeLine(style, node))
+	drawConditions(out, style, node.Conditions, "")
 }
 
-func drawConditions(w io.Writer, style output.Style, conds []treeCondition, indent string) {
-	for i, c := range conds {
+func drawConditions(out io.Writer, style output.Style, conds []treeCondition, indent string) {
+	for i, condition := range conds {
 		branch, next := "├─ ", "│  "
 		if i == len(conds)-1 {
 			branch, next = "└─ ", "   "
 		}
-		line := indent + branch + mark(c.Evaluated) + "when " + c.Name
-		if c.Rule != "" {
-			line += style.Faint("  (" + shorten(c.Rule, 90) + ")")
+		line := indent + branch + mark(condition.Evaluated) + "when " + condition.Name
+		if condition.Rule != "" {
+			line += style.Faint("  (" + shorten(condition.Rule, 90) + ")")
 		}
 		switch {
-		case c.Folded > 0 && !c.Active:
-			line += style.Faint("  inactive; " + countOf(c.Folded, "node") + " folded")
-		case c.Folded > 0:
-			line += style.Faint("  its node is inactive; " + countOf(c.Folded, "node") + " folded")
-		case !c.Active:
+		case condition.Folded > 0 && !condition.Active:
+			line += style.Faint("  inactive; " + countOf(condition.Folded, "node") + " folded")
+		case condition.Folded > 0:
+			line += style.Faint("  its node is inactive; " + countOf(condition.Folded, "node") + " folded")
+		case !condition.Active:
 			line += style.Faint("  inactive")
 		}
-		fmt.Fprintln(w, line)
-		if c.Next != nil {
-			fmt.Fprintln(w, indent+next+"└─ "+nodeLine(style, c.Next))
-			drawConditions(w, style, c.Next.Conditions, indent+next+"   ")
+		fmt.Fprintln(out, line)
+		if condition.Next != nil {
+			fmt.Fprintln(out, indent+next+"└─ "+nodeLine(style, condition.Next))
+			drawConditions(out, style, condition.Next.Conditions, indent+next+"   ")
 		}
 	}
 }
 
-func nodeLine(style output.Style, t *treeNode) string {
-	line := mark(t.Evaluated) + t.Name
+func nodeLine(style output.Style, node *treeNode) string {
+	line := mark(node.Evaluated) + node.Name
 	var parts []string
-	if len(t.Fences) > 0 {
-		parts = append(parts, countOf(len(t.Fences), "fence"))
+	if len(node.Fences) > 0 {
+		parts = append(parts, countOf(len(node.Fences), "fence"))
 	}
-	if len(t.Ratings) > 0 {
-		parts = append(parts, countOf(len(t.Ratings), "rating"))
+	if len(node.Ratings) > 0 {
+		parts = append(parts, countOf(len(node.Ratings), "rating"))
 	}
-	if len(t.PriorityRatings) > 0 {
-		parts = append(parts, countOf(len(t.PriorityRatings), "priority rating"))
+	if len(node.PriorityRatings) > 0 {
+		parts = append(parts, countOf(len(node.PriorityRatings), "priority rating"))
 	}
-	if len(t.Fallback) > 0 {
-		parts = append(parts, "fallback "+strings.Join(t.Fallback, ", "))
+	if len(node.Fallback) > 0 {
+		parts = append(parts, "fallback "+strings.Join(node.Fallback, ", "))
 	}
 	if len(parts) > 0 {
 		line += style.Faint("  [" + strings.Join(parts, ", ") + "]")
 	}
-	if !t.Active {
+	if !node.Active {
 		line += style.Faint("  inactive")
 	}
 	return line
@@ -335,12 +335,12 @@ func mark(evaluated string) string {
 	return ""
 }
 
-func shorten(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
+func shorten(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
 	}
-	return string(r[:n-1]) + "…"
+	return string(runes[:limit-1]) + "…"
 }
 
 // noDecisionLogError is an order with nothing to mark: no decision log, or none

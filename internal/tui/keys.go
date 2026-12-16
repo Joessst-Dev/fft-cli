@@ -24,8 +24,8 @@ type globalKeys struct {
 func newGlobalKeys() globalKeys {
 	screens := make([]key.Binding, len(screenNames))
 	for i := range screenNames {
-		n := string(rune('1' + i))
-		screens[i] = key.NewBinding(key.WithKeys(n))
+		digit := string(rune('1' + i))
+		screens[i] = key.NewBinding(key.WithKeys(digit))
 	}
 	return globalKeys{
 		screens:  screens,
@@ -104,30 +104,37 @@ type helpKeys struct {
 // hintSeparator goes between two keys on a hint line.
 const hintSeparator = " • "
 
-// hintView draws h on as many lines as its keys need at width columns: the local
+// hintView draws help on as many lines as its keys need at width columns: the local
 // keys from a line of their own, the global ones from the next. Nothing is cut
 // short with an ellipsis, so the last global key — the legend's — is always shown,
 // and it is drawn in the key's colour throughout, to be found first. A width of 0
 // is one nobody knows, and gives each part a single line.
-func hintView(st styles, width int, h helpKeys) string {
-	hs := st.hint
+func hintView(theme styles, width int, help helpKeys) string {
+	hint := theme.hint
 	var lines []string
-	for part, bindings := range [][]key.Binding{h.local, h.global} {
-		items := make([]string, 0, len(bindings))
-		for i, b := range bindings {
-			help := b.Help()
-			if !b.Enabled() || help.Key == "" {
-				continue
-			}
-			desc := hs.desc
-			if part == 1 && i == len(bindings)-1 {
-				desc = hs.key.Bold(false)
-			}
-			items = append(items, hs.key.Render(help.Key)+" "+desc.Render(help.Desc))
-		}
-		lines = append(lines, pack(items, hs.sep.Render(hintSeparator), width)...)
+	for part, bindings := range [][]key.Binding{help.local, help.global} {
+		items := hintItems(hint, bindings, part == 1)
+		lines = append(lines, pack(items, hint.sep.Render(hintSeparator), width)...)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// hintItems is each enabled binding drawn as its key and what it does. The last
+// of the global ones is the legend's.
+func hintItems(hint hintStyles, bindings []key.Binding, global bool) []string {
+	items := make([]string, 0, len(bindings))
+	for i, binding := range bindings {
+		help := binding.Help()
+		if !binding.Enabled() || help.Key == "" {
+			continue
+		}
+		desc := hint.desc
+		if global && i == len(bindings)-1 {
+			desc = hint.key.Bold(false)
+		}
+		items = append(items, hint.key.Render(help.Key)+" "+desc.Render(help.Desc))
+	}
+	return items
 }
 
 // pack joins items with sep into lines no wider than width, starting a new line
@@ -137,11 +144,11 @@ func pack(items []string, sep string, width int) []string {
 	var line strings.Builder
 	used := 0
 	for _, item := range items {
-		w := ansi.StringWidth(item)
-		if used > 0 && (width <= 0 || used+ansi.StringWidth(sep)+w <= width) {
+		itemWidth := ansi.StringWidth(item)
+		if used > 0 && (width <= 0 || used+ansi.StringWidth(sep)+itemWidth <= width) {
 			line.WriteString(sep)
 			line.WriteString(item)
-			used += ansi.StringWidth(sep) + w
+			used += ansi.StringWidth(sep) + itemWidth
 			continue
 		}
 		if used > 0 {
@@ -149,9 +156,9 @@ func pack(items []string, sep string, width int) []string {
 			line.Reset()
 		}
 		line.WriteString(clip(item, width))
-		used = w
+		used = itemWidth
 		if width > 0 {
-			used = min(w, width)
+			used = min(itemWidth, width)
 		}
 	}
 	if used > 0 {

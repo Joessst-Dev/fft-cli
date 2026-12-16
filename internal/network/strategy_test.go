@@ -52,47 +52,49 @@ const strategyJSON = `{
 }`
 
 func strategyWorld(strategies ...string) *world {
-	w := germany()
-	for _, s := range strategies {
-		w.s.Strategies = append(w.s.Strategies, json.RawMessage(s))
+	fixture := germany()
+	for _, strategyText := range strategies {
+		fixture.s.Strategies = append(fixture.s.Strategies, json.RawMessage(strategyText))
 	}
-	w.s.Categories = []network.Category{{ID: "cat-1"}}
-	w.s.CategoriesRead = true
-	w.s.CreatedAt = time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
-	return w
+	fixture.s.Categories = []network.Category{{ID: "cat-1"}}
+	fixture.s.CategoriesRead = true
+	fixture.s.CreatedAt = time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
+	return fixture
 }
 
 var _ = Describe("a routing strategy", func() {
 	It("reads the linked list of conditions as ordered children", func() {
-		s, err := network.ParseStrategy(json.RawMessage(strategyJSON))
+		// when
+		strategy, err := network.ParseStrategy(json.RawMessage(strategyJSON))
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(s.Name).To(Equal("Default"))
-		Expect(s.InUse).To(BeTrue())
-		names := []string{}
-		for _, c := range s.Root.Conditions {
-			names = append(names, c.Name)
-		}
-		Expect(names).To(Equal([]string{"Express", "Bulky", "Same day"}))
-		Expect(s.Root.Conditions[0].Next.Conditions[0].Next.Name).To(Equal("Weekend node"))
-		Expect(s.Root.Count()).To(Equal(6))
+		Expect(strategy.Name).To(Equal("Default"))
+		Expect(strategy.InUse).To(BeTrue())
+		Expect(strategySpecConditionNames(strategy)).To(Equal([]string{"Express", "Bulky", "Same day"}))
+		Expect(strategy.Root.Conditions[0].Next.Conditions[0].Next.Name).To(Equal("Weekend node"))
+		Expect(strategy.Root.Count()).To(Equal(6))
 	})
 
 	It("merges config along a path: a child's item replaces its parent's with the same key", func() {
-		s, err := network.ParseStrategy(json.RawMessage(strategyJSON))
+		// given
+		strategy, err := network.ParseStrategy(json.RawMessage(strategyJSON))
 		Expect(err).NotTo(HaveOccurred())
 
-		merged := network.Merge([]*network.StrategyNode{s.Root, s.Root.Conditions[0].Next})
+		// when
+		merged := network.Merge([]*network.StrategyNode{strategy.Root, strategy.Root.Conditions[0].Next})
 
+		// then
 		Expect(merged.Fences).To(HaveLen(1), "inherited from the root")
 		Expect(merged.Ratings).To(HaveLen(2))
-		for _, r := range merged.Ratings {
-			Expect(r.Active).To(BeFalse(), r.Label())
+		for _, rating := range merged.Ratings {
+			Expect(rating.Active).To(BeFalse(), rating.Label())
 		}
 		Expect(merged.Fallback.Facilities).To(ConsistOf("urn:fft:facility:tenantFacilityId:HUB-01"))
 	})
 
 	It("refuses a document nested deeper than any real strategy", func() {
+		// given
 		doc := `{"id":"deep","rootNode":`
 		for range 300 {
 			doc += `{"id":"n","nextCondition":{"id":"c","nextNode":`
@@ -103,26 +105,30 @@ var _ = Describe("a routing strategy", func() {
 		}
 		doc += `}`
 
+		// when
 		_, err := network.ParseStrategy(json.RawMessage(doc))
 
+		// then
 		Expect(err).To(MatchError(ContainSubstring("levels deep")))
 	})
 })
 
 var _ = Describe("the strategy rules", func() {
-	check := func(w *world, rule string) network.Report {
-		cfg := network.DefaultConfig()
-		cfg.Rules = []string{rule}
-		return network.New(&w.s).Check(cfg)
+	check := func(fixture *world, rule string) network.Report {
+		config := network.DefaultConfig()
+		config.Rules = []string{rule}
+		return network.New(&fixture.s).Check(config)
 	}
 
 	DescribeTable("report what makes part of the strategy in use dead or wrong",
 		func(rule string, want []string, detail string) {
-			r := check(strategyWorld(strategyJSON), rule)
+			// when
+			report := check(strategyWorld(strategyJSON), rule)
 
-			Expect(subjects(r, rule)).To(Equal(want))
+			// then
+			Expect(subjects(report, rule)).To(Equal(want))
 			if detail != "" {
-				Expect(r.Findings[0].Detail).To(Equal(detail))
+				Expect(report.Findings[0].Detail).To(Equal(detail))
 			}
 		},
 		Entry("a categoryRef that names no category", network.RuleStrategyCategory,
@@ -139,44 +145,57 @@ var _ = Describe("the strategy rules", func() {
 	)
 
 	It("does not take a number compared next to a JSONPath filter for a facility id", func() {
-		r := check(strategyWorld(strategyJSON), network.RuleToolkitHardcodeID)
+		// when
+		report := check(strategyWorld(strategyJSON), network.RuleToolkitHardcodeID)
 
-		Expect(subjects(r, network.RuleToolkitHardcodeID)).NotTo(ContainElement("3"))
+		// then
+		Expect(subjects(report, network.RuleToolkitHardcodeID)).NotTo(ContainElement("3"))
 	})
 
 	It("reports a fallback facility that is offline", func() {
-		w := strategyWorld(strategyJSON)
-		w.s.Facilities[0].Status = "OFFLINE"
+		// given
+		fixture := strategyWorld(strategyJSON)
+		fixture.s.Facilities[0].Status = "OFFLINE"
 
-		r := check(w, network.RuleStrategyFallback)
+		// when
+		report := check(fixture, network.RuleStrategyFallback)
 
-		Expect(r.Findings).To(HaveLen(1))
-		Expect(r.Findings[0].Detail).To(Equal("the fallback facility HUB-01 is offline"))
+		// then
+		Expect(report.Findings).To(HaveLen(1))
+		Expect(report.Findings[0].Detail).To(Equal("the fallback facility HUB-01 is offline"))
 	})
 
 	It("does not judge categories in a snapshot taken before fft read them", func() {
-		w := strategyWorld(strategyJSON)
-		w.s.CategoriesRead = false
+		// given
+		fixture := strategyWorld(strategyJSON)
+		fixture.s.CategoriesRead = false
 
-		Expect(check(w, network.RuleStrategyCategory).Findings).To(BeEmpty())
+		// when
+		report := check(fixture, network.RuleStrategyCategory)
+
+		// then
+		Expect(report.Findings).To(BeEmpty())
 	})
 
 	DescribeTable("strategy-in-use reports anything but exactly one live strategy",
 		func(live int, detail string) {
+			// given
 			var docs []string
 			for i := range 2 {
 				docs = append(docs, `{"id":"s`+string(rune('a'+i))+`","name":"S`+string(rune('A'+i))+
 					`","inUse":`+map[bool]string{true: "true", false: "false"}[i < live]+`,"rootNode":{"id":"r","name":"R"}}`)
 			}
 
-			r := check(strategyWorld(docs...), network.RuleStrategyInUse)
+			// when
+			report := check(strategyWorld(docs...), network.RuleStrategyInUse)
 
+			// then
 			if detail == "" {
-				Expect(r.Findings).To(BeEmpty())
+				Expect(report.Findings).To(BeEmpty())
 				return
 			}
-			Expect(r.Findings).To(HaveLen(1))
-			Expect(r.Findings[0].Detail).To(Equal(detail))
+			Expect(report.Findings).To(HaveLen(1))
+			Expect(report.Findings[0].Detail).To(Equal(detail))
 		},
 		Entry("none", 0, "no routing strategy is in use"),
 		Entry("one", 1, ""),
@@ -186,17 +205,20 @@ var _ = Describe("the strategy rules", func() {
 	// fixture that left it out once hid that NONRECURRING was read as recurring.
 	DescribeTable("strategy-expired judges a frame that ended in the past by its recurrence",
 		func(recurrence string, reported bool) {
+			// given
 			doc := `{"id":"s1","name":"S","inUse":true,"rootNode":{"id":"r","name":"R",
 				"nextCondition":{"id":"c","name":"C","activationTimeFrames":[{"activeFrom":"2020-01-01T00:00:00Z",
 				"activeUntil":"2020-02-01T00:00:00Z","recurrence":"` + recurrence + `"}],
 				"nextNode":{"id":"n","name":"N"}}}}`
 
-			r := check(strategyWorld(doc), network.RuleStrategyExpired)
+			// when
+			report := check(strategyWorld(doc), network.RuleStrategyExpired)
 
+			// then
 			if reported {
-				Expect(subjects(r, network.RuleStrategyExpired)).To(Equal([]string{"S › C"}))
+				Expect(subjects(report, network.RuleStrategyExpired)).To(Equal([]string{"S › C"}))
 			} else {
-				Expect(r.Findings).To(BeEmpty())
+				Expect(report.Findings).To(BeEmpty())
 			}
 		},
 		Entry("a one-off frame has ended", "NONRECURRING", true),
@@ -213,17 +235,31 @@ var _ = Describe("the strategy rules", func() {
 			"nextCondition":{"id":"c","name":"C","active":false,"nextNode":{"id":"n","name":"N"}}}}`
 
 		It("does not report that no routing strategy is in use", func() {
-			r := check(strategyWorld(unreadable, draft), network.RuleStrategyInUse)
+			// when
+			report := check(strategyWorld(unreadable, draft), network.RuleStrategyInUse)
 
-			Expect(r.Findings).To(BeEmpty())
+			// then
+			Expect(report.Findings).To(BeEmpty())
 		})
 
 		It("does not judge the drafts in its place, and says it could not read the live one", func() {
-			r := check(strategyWorld(unreadable, draft), network.RuleStrategyInactive)
+			// when
+			report := check(strategyWorld(unreadable, draft), network.RuleStrategyInactive)
 
-			Expect(r.Findings).To(HaveLen(1))
-			Expect(r.Findings[0].Subject).To(Equal("Live"))
-			Expect(r.Findings[0].Detail).To(ContainSubstring("cannot read this routing strategy's tree"))
+			// then
+			Expect(report.Findings).To(HaveLen(1))
+			Expect(report.Findings[0].Subject).To(Equal("Live"))
+			Expect(report.Findings[0].Detail).To(ContainSubstring("cannot read this routing strategy's tree"))
 		})
 	})
 })
+
+// strategySpecConditionNames is the names of the conditions under a
+// strategy's root, in order.
+func strategySpecConditionNames(strategy *network.Strategy) []string {
+	names := []string{}
+	for _, condition := range strategy.Root.Conditions {
+		names = append(names, condition.Name)
+	}
+	return names
+}

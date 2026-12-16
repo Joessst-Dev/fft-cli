@@ -51,7 +51,7 @@ func runPing(cmd *cobra.Command, deps *Deps) error {
 
 	// No token source: /api/status needs no credential, and a ping that fails
 	// because the *password* is wrong would be a diagnostic that misdiagnoses.
-	c, err := deps.apiClient(project, nil)
+	apiClient, err := deps.apiClient(project, nil)
 	if err != nil {
 		return err
 	}
@@ -63,18 +63,18 @@ func runPing(cmd *cobra.Command, deps *Deps) error {
 
 	// Through Do, like every other call: a ping that gave up on the first dropped
 	// connection would report a broken tenant that is merely a flaky café network.
-	res, err := client.Fetch[api.Status](ctx, c,
+	result, err := client.Fetch[api.Status](ctx, apiClient,
 		fmt.Sprintf("reach %s", project.BaseURL),
 		func(ctx context.Context) (*http.Response, error) {
-			return c.API().Status(ctx)
+			return apiClient.API().Status(ctx)
 		})
 	if err != nil {
 		return err
 	}
 
 	status := "OK"
-	if res.Status != "" {
-		status = string(res.Status)
+	if result.Status != "" {
+		status = string(result.Status)
 	}
 
 	view := pingView{
@@ -88,9 +88,9 @@ func runPing(cmd *cobra.Command, deps *Deps) error {
 
 var pingHeaders = []string{"BASE URL", "STATUS", "LATENCY"}
 
-func pingRows(v pingView) output.Rows {
+func pingRows(view pingView) output.Rows {
 	return output.Rows{
 		Headers: pingHeaders,
-		Rows:    [][]string{{v.BaseURL, v.Status, v.Latency}},
+		Rows:    [][]string{{view.BaseURL, view.Status, view.Latency}},
 	}
 }

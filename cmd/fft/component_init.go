@@ -49,11 +49,11 @@ func newComponentInitCmd(deps *Deps) *cobra.Command {
 		Long:  componentInitLong,
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			s, err := scaffoldFromFlags(cmd, args[0], kind, lang, session)
+			scaffold, err := scaffoldFromFlags(cmd, args[0], kind, lang, session)
 			if err != nil {
 				return err
 			}
-			return runComponentInit(deps, s, dir)
+			return runComponentInit(deps, scaffold, dir)
 		},
 	}
 
@@ -76,14 +76,14 @@ func newComponentInitCmd(deps *Deps) *cobra.Command {
 // refusing the combinations that contradict themselves in the terms the user typed —
 // before the manifest round-trip catches whatever slips through.
 func scaffoldFromFlags(cmd *cobra.Command, name, kind, lang, session string) (component.Scaffold, error) {
-	k := component.Kind(kind)
-	if k != component.KindCommand && k != component.KindTransport {
+	scaffoldKind := component.Kind(kind)
+	if scaffoldKind != component.KindCommand && scaffoldKind != component.KindTransport {
 		return component.Scaffold{}, exitcode.UsageError{Err: fmt.Errorf(
 			"unknown --kind %q: want %s or %s", kind, component.KindCommand, component.KindTransport)}
 	}
 
 	if lang == "" {
-		lang = component.DefaultLang(k)
+		lang = component.DefaultLang(scaffoldKind)
 	}
 	switch lang {
 	case component.LangShell, component.LangGo, component.LangPython, component.LangNode:
@@ -93,9 +93,9 @@ func scaffoldFromFlags(cmd *cobra.Command, name, kind, lang, session string) (co
 			lang, component.LangShell, component.LangGo, component.LangPython, component.LangNode)}
 	}
 
-	s := component.Scaffold{Name: name, Kind: k, Lang: lang}
+	scaffold := component.Scaffold{Name: name, Kind: scaffoldKind, Lang: lang}
 
-	if k == component.KindTransport {
+	if scaffoldKind == component.KindTransport {
 		// A transport declares no commands, so it has no session to receive. Ignoring the
 		// flag silently would let 'init x --kind transport --session write' read as though
 		// it did something; refusing it says which of the two the user has to drop.
@@ -110,7 +110,7 @@ func scaffoldFromFlags(cmd *cobra.Command, name, kind, lang, session string) (co
 				"unknown --session %q: want %s, %s or %s",
 				session, component.SessionNone, component.SessionRead, component.SessionWrite)}
 		}
-		s.Session = sess
+		scaffold.Session = sess
 	}
 
 	// Pin fft in a Go transport's go.mod only from a released fft: a dev build's version
@@ -120,16 +120,16 @@ func scaffoldFromFlags(cmd *cobra.Command, name, kind, lang, session string) (co
 	// GoReleaser stamps buildinfo.Version from the tag without its leading "v", but a Go
 	// module version requires one — an unprefixed `require ... 1.4.2` is rejected outright.
 	// So put the "v" back, the same normalisation internal/update does for the same reason.
-	if s.Kind == component.KindTransport && s.Lang == component.LangGo && buildinfo.IsRelease() {
-		s.FFTRequire = "v" + strings.TrimPrefix(buildinfo.Version, "v")
+	if scaffold.Kind == component.KindTransport && scaffold.Lang == component.LangGo && buildinfo.IsRelease() {
+		scaffold.FFTRequire = "v" + strings.TrimPrefix(buildinfo.Version, "v")
 	}
 
-	return s, nil
+	return scaffold, nil
 }
 
 // runComponentInit renders the scaffold and writes it, refusing to overwrite work.
-func runComponentInit(deps *Deps, s component.Scaffold, dir string) error {
-	files, err := s.Build()
+func runComponentInit(deps *Deps, scaffold component.Scaffold, dir string) error {
+	files, err := scaffold.Build()
 	if err != nil {
 		// The only way Build fails here is a name the manifest rules reject; flags were
 		// checked above. That is the user's to fix, so it is a usage error.
@@ -143,7 +143,7 @@ func runComponentInit(deps *Deps, s component.Scaffold, dir string) error {
 		return exitcode.UsageError{Err: fmt.Errorf("--dir %s is not an existing directory", dir)}
 	}
 
-	target := filepath.Join(dir, s.Name)
+	target := filepath.Join(dir, scaffold.Name)
 	absent, err := ensureTargetWritable(target)
 	if err != nil {
 		return err
@@ -161,7 +161,7 @@ func runComponentInit(deps *Deps, s component.Scaffold, dir string) error {
 		return err
 	}
 
-	reportInit(deps, s, target, files)
+	reportInit(deps, scaffold, target, files)
 	return nil
 }
 
@@ -170,12 +170,12 @@ func runComponentInit(deps *Deps, s component.Scaffold, dir string) error {
 // masks bits off, never on, so a bin/ script written 0o755 keeps its owner-exec bit
 // under any realistic umask, which is all install and the author need.
 func writeFiles(target string, files []component.File) error {
-	for _, f := range files {
-		full := filepath.Join(target, filepath.FromSlash(f.Name))
+	for _, file := range files {
+		full := filepath.Join(target, filepath.FromSlash(file.Name))
 		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
 			return fmt.Errorf("create %s: %w", filepath.Dir(full), err)
 		}
-		if err := os.WriteFile(full, f.Data, f.Mode); err != nil {
+		if err := os.WriteFile(full, file.Data, file.Mode); err != nil {
 			return fmt.Errorf("write %s: %w", full, err)
 		}
 	}
@@ -184,27 +184,27 @@ func writeFiles(target string, files []component.File) error {
 
 // reportInit says what was written and what to do next — all on stderr, because init
 // emits no data and a sentence in the pipe is what the output contract prevents.
-func reportInit(deps *Deps, s component.Scaffold, target string, files []component.File) {
+func reportInit(deps *Deps, scaffold component.Scaffold, target string, files []component.File) {
 	notef := deps.Printer.Notef
 
-	notef("Scaffolded the %s component %s into %s:", s.Kind, s.Name, target)
-	for _, f := range files {
-		notef("  %s", f.Name)
+	notef("Scaffolded the %s component %s into %s:", scaffold.Kind, scaffold.Name, target)
+	for _, file := range files {
+		notef("  %s", file.Name)
 	}
 	notef("")
 
-	if s.Lang == component.LangGo {
+	if scaffold.Lang == component.LangGo {
 		notef("Build it, then install it:")
-		notef("  cd %s && go mod tidy && go build -o bin/fft-%s .", target, s.Name)
+		notef("  cd %s && go mod tidy && go build -o bin/fft-%s .", target, scaffold.Name)
 		notef("  fft component install --path %s", target)
 	} else {
 		notef("Install it:")
 		notef("  fft component install --path %s", target)
 	}
 
-	if s.Kind == component.KindCommand {
+	if scaffold.Kind == component.KindCommand {
 		notef("")
-		notef("Then 'fft %s' runs it.", s.Name)
+		notef("Then 'fft %s' runs it.", scaffold.Name)
 	}
 }
 

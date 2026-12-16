@@ -13,10 +13,16 @@ import (
 )
 
 var _ = Describe("allowedURL", func() {
-	i := &Installer{api: "https://api.github.com"}
+	installer := &Installer{api: "https://api.github.com"}
 
 	DescribeTable("accepts a GitHub host over https",
-		func(u string) { Expect(i.allowedURL(u)).To(Succeed()) },
+		func(address string) {
+			// when
+			err := installer.allowedURL(address)
+
+			// then
+			Expect(err).To(Succeed())
+		},
 		Entry("the API host", "https://api.github.com/repos/o/r/releases/latest"),
 		Entry("a release download", "https://github.com/o/r/releases/download/v1/asset.tar.gz"),
 		Entry("codeload", "https://codeload.github.com/o/r/tar.gz/v1"),
@@ -25,7 +31,13 @@ var _ = Describe("allowedURL", func() {
 	)
 
 	DescribeTable("refuses anything else",
-		func(u string) { Expect(i.allowedURL(u)).NotTo(Succeed()) },
+		func(address string) {
+			// when
+			err := installer.allowedURL(address)
+
+			// then
+			Expect(err).NotTo(Succeed())
+		},
 		Entry("http to a GitHub host", "http://github.com/o/r/asset.tar.gz"),
 		Entry("a non-GitHub host", "https://evil.example/asset.tar.gz"),
 		Entry("a suffix spoof", "https://githubusercontent.com.evil.com/x"),
@@ -37,15 +49,23 @@ var _ = Describe("allowedURL", func() {
 	)
 
 	It("allows the WithAPI endpoint on its own scheme and host, and nothing else", func() {
+		// given
 		// A spec's loopback httptest server serves both the release JSON and the
 		// assets over http; the allowlist must let that host through without pinning
 		// it to GitHub — but only that host.
 		loop := &Installer{api: "http://127.0.0.1:54321"}
-		Expect(loop.allowedURL("http://127.0.0.1:54321/assets/weather.tar.gz")).To(Succeed())
-		Expect(loop.allowedURL("http://127.0.0.1:9999/assets/x")).NotTo(Succeed())
+
+		// when
+		own := loop.allowedURL("http://127.0.0.1:54321/assets/weather.tar.gz")
+		other := loop.allowedURL("http://127.0.0.1:9999/assets/x")
+
+		// then
+		Expect(own).To(Succeed())
+		Expect(other).NotTo(Succeed())
 	})
 
 	It("refuses a followed redirect off the allowed host", func() {
+		// given
 		// The redirect target is a *second* loopback server — resolvable, so a DNS
 		// failure cannot masquerade as the refusal — that is not the configured
 		// endpoint, so allowedURL denies it. Reverting CheckRedirect would let the
@@ -56,39 +76,52 @@ var _ = Describe("allowedURL", func() {
 		}))
 		DeferCleanup(blocked.Close)
 
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, blocked.URL+"/payload", http.StatusFound)
 		}))
-		DeferCleanup(srv.Close)
+		DeferCleanup(server.Close)
 
-		inst := NewInstaller(GinkgoT().TempDir(), WithAPI(srv.URL))
-		_, err := inst.get(context.Background(), srv.URL+"/asset", maxArchive, "")
+		redirected := NewInstaller(GinkgoT().TempDir(), WithAPI(server.URL))
+
+		// when
+		_, err := redirected.get(context.Background(), server.URL+"/asset", maxArchive, "")
+
+		// then
 		Expect(err).To(HaveOccurred())
 		Expect(reached.Load()).To(BeZero(), "the redirect target must never be reached")
 	})
 
 	It("stops a redirect loop after 10 hops, even among allowed hosts", func() {
+		// given
 		// A server that always redirects to itself: allowedURL passes each hop (the
 		// same configured host), so only the restored len(via) >= 10 cap can stop it.
 		// A custom CheckRedirect replaces that stdlib default, so it must re-add it.
-		var srv *httptest.Server
-		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, srv.URL+"/again", http.StatusFound)
+		var server *httptest.Server
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, server.URL+"/again", http.StatusFound)
 		}))
-		DeferCleanup(srv.Close)
+		DeferCleanup(server.Close)
 
-		inst := NewInstaller(GinkgoT().TempDir(), WithAPI(srv.URL))
-		_, err := inst.get(context.Background(), srv.URL+"/asset", maxArchive, "")
+		looping := NewInstaller(GinkgoT().TempDir(), WithAPI(server.URL))
+
+		// when
+		_, err := looping.get(context.Background(), server.URL+"/asset", maxArchive, "")
+
+		// then
 		Expect(err).To(MatchError(ContainSubstring("stopped after 10 redirects")))
 	})
 })
 
 var _ = Describe("isRegularFile", func() {
 	It("accepts a real file but refuses a symlink standing in for the executable", func() {
+		// given
 		dir := GinkgoT().TempDir()
-
 		real := filepath.Join(dir, "real")
 		Expect(os.WriteFile(real, []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+
+		// when / then
+		// The real file is checked before the link is tried, so a host that cannot
+		// make symlinks still proves the half it can.
 		Expect(isRegularFile(real)).To(BeTrue())
 
 		link := filepath.Join(dir, "link")

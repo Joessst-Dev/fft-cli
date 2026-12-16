@@ -83,11 +83,11 @@ func (c *cachingTokenSource) Token(ctx context.Context) (string, error) {
 		return c.token.ID, nil
 	}
 
-	tok, err := c.renew(ctx)
+	token, err := c.renew(ctx)
 	if err != nil {
 		return "", err
 	}
-	return tok.ID, nil
+	return token.ID, nil
 }
 
 // Renew implements [Renewer]: it mints a new token even though the cached one is
@@ -112,16 +112,16 @@ func (c *cachingTokenSource) ensureLoaded() {
 
 // renew mints and caches a token. The caller holds the mutex.
 func (c *cachingTokenSource) renew(ctx context.Context) (Token, error) {
-	tok, err := c.mint(ctx, c.token)
+	token, err := c.mint(ctx, c.token)
 	if err != nil {
 		return Token{}, err
 	}
 
-	c.token = tok
-	if err := saveToken(c.store, c.project, tok); err != nil {
+	c.token = token
+	if err := saveToken(c.store, c.project, token); err != nil {
 		return Token{}, err
 	}
-	return tok, nil
+	return token, nil
 }
 
 // FirebaseTokenSource authenticates one project against Google Identity Platform,
@@ -139,13 +139,13 @@ type FirebaseTokenSource struct {
 var _ TokenSource = (*FirebaseTokenSource)(nil)
 var _ Renewer = (*FirebaseTokenSource)(nil)
 
-// NewFirebaseTokenSource returns the TokenSource for project p. The password is
+// NewFirebaseTokenSource returns a TokenSource for the given project. The password is
 // read from store at the moment it is needed, rather than held in this struct for
 // the lifetime of the process.
-func NewFirebaseTokenSource(client *Client, p config.Project, store secrets.Store, now func() time.Time) *FirebaseTokenSource {
-	s := &FirebaseTokenSource{client: client, email: p.Email}
-	s.cachingTokenSource = newCachingTokenSource(s.mint, store, p.Name, now)
-	return s
+func NewFirebaseTokenSource(client *Client, project config.Project, store secrets.Store, now func() time.Time) *FirebaseTokenSource {
+	source := &FirebaseTokenSource{client: client, email: project.Email}
+	source.cachingTokenSource = newCachingTokenSource(source.mint, store, project.Name, now)
+	return source
 }
 
 // mint renews prev's token, and signs in from scratch if that is not possible.
@@ -158,13 +158,10 @@ func (s *FirebaseTokenSource) mint(ctx context.Context, prev Token) (Token, erro
 	var refreshErr error
 
 	if prev.Refresh != "" {
-		tok, err := s.client.Refresh(ctx, prev.Refresh)
+		token, err := s.client.Refresh(ctx, prev.Refresh)
 		switch {
 		case err == nil:
-			if tok.Email == "" {
-				tok.Email = s.email
-			}
-			return tok, nil
+			return s.withEmail(token), nil
 		case !Refused(err):
 			return Token{}, err
 		}
@@ -182,10 +179,10 @@ func (s *FirebaseTokenSource) mint(ctx context.Context, prev Token) (Token, erro
 		}
 	}
 
-	tok, err := s.client.SignIn(ctx, s.email, password)
+	token, err := s.client.SignIn(ctx, s.email, password)
 	switch {
 	case err == nil:
-		return tok, nil
+		return token, nil
 	case Refused(err):
 		// Both credentials are gone: the refresh token is dead and the password no
 		// longer works. Nothing fft can do unattended will fix that.
@@ -195,15 +192,24 @@ func (s *FirebaseTokenSource) mint(ctx context.Context, prev Token) (Token, erro
 	}
 }
 
+// withEmail fills in the project's email when a refreshed token does not carry
+// one.
+func (s *FirebaseTokenSource) withEmail(token Token) Token {
+	if token.Email == "" {
+		token.Email = s.email
+	}
+	return token
+}
+
 func (s *FirebaseTokenSource) password() (string, error) {
-	pw, err := s.store.Get(secrets.Key(s.project, secrets.KindPassword))
+	password, err := s.store.Get(secrets.Key(s.project, secrets.KindPassword))
 	if errors.Is(err, secrets.ErrNotFound) {
 		return "", nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("read the stored password for %q: %w", s.project, err)
 	}
-	return pw, nil
+	return password, nil
 }
 
 // expiryLayout is how a token's expiry is stored. RFC 3339 rather than a unix
@@ -217,21 +223,21 @@ const expiryLayout = time.RFC3339
 // than into a failure.
 func loadToken(store secrets.Store, project string) Token {
 	get := func(kind string) string {
-		v, err := store.Get(secrets.Key(project, kind))
+		value, err := store.Get(secrets.Key(project, kind))
 		if err != nil {
 			return ""
 		}
-		return v
+		return value
 	}
 
-	tok := Token{
+	token := Token{
 		ID:      get(secrets.KindIDToken),
 		Refresh: get(secrets.KindRefreshToken),
 	}
-	if exp, err := time.Parse(expiryLayout, get(secrets.KindIDTokenExp)); err == nil {
-		tok.ExpiresAt = exp
+	if expiresAt, err := time.Parse(expiryLayout, get(secrets.KindIDTokenExp)); err == nil {
+		token.ExpiresAt = expiresAt
 	}
-	return tok
+	return token
 }
 
 // saveToken persists a freshly minted token.
@@ -239,23 +245,23 @@ func loadToken(store secrets.Store, project string) Token {
 // A read-only store is not an error: in CI the credentials come from the
 // environment and there is nowhere durable to put a token. The job signs in once
 // per process, which is the correct behaviour and not a failure to report.
-func saveToken(store secrets.Store, project string, tok Token) error {
+func saveToken(store secrets.Store, project string, token Token) error {
 	// Written in a fixed order, and the expiry last: a partial failure part-way
 	// through must not leave a fresh expiry vouching for a stale id token. Ranging a
 	// map here would make which pairing survives a crash a matter of hash order.
 	entries := []struct{ kind, value string }{
-		{secrets.KindRefreshToken, tok.Refresh},
-		{secrets.KindIDToken, tok.ID},
-		{secrets.KindIDTokenExp, tok.ExpiresAt.UTC().Format(expiryLayout)},
+		{secrets.KindRefreshToken, token.Refresh},
+		{secrets.KindIDToken, token.ID},
+		{secrets.KindIDTokenExp, token.ExpiresAt.UTC().Format(expiryLayout)},
 	}
 
-	for _, e := range entries {
-		err := store.Set(secrets.Key(project, e.kind), e.value)
+	for _, entry := range entries {
+		err := store.Set(secrets.Key(project, entry.kind), entry.value)
 		if errors.Is(err, secrets.ErrReadOnly) {
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("cache the %s for %q: %w", e.kind, project, err)
+			return fmt.Errorf("cache the %s for %q: %w", entry.kind, project, err)
 		}
 	}
 	return nil

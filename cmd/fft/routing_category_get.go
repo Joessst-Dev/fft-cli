@@ -20,7 +20,7 @@ func newRoutingCategoryGetCmd(deps *Deps) *cobra.Command {
 		Annotations: map[string]string{annotationOperationID: "getRoutingStrategyNodeConfigCategory"},
 
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -28,7 +28,7 @@ func newRoutingCategoryGetCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			raw, err := getCategory(ctx, c, args[0])
+			raw, err := getCategory(ctx, apiClient, args[0])
 			if err != nil {
 				return err
 			}

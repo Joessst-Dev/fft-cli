@@ -30,7 +30,7 @@ func newRoutingStrategyEvaluateNodeCmd(deps *Deps) *cobra.Command {
 		Annotations: map[string]string{annotationOperationID: "evaluateRoutingStrategyNode"},
 
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -39,14 +39,14 @@ func newRoutingStrategyEvaluateNodeCmd(deps *Deps) *cobra.Command {
 			defer cancel()
 
 			strategyID, nodeID := args[0], args[1]
-			res, err := c.Do(ctx, fmt.Sprintf("evaluate node %s of routing strategy %s", nodeID, strategyID),
+			result, err := apiClient.Do(ctx, fmt.Sprintf("evaluate node %s of routing strategy %s", nodeID, strategyID),
 				func(ctx context.Context) (*http.Response, error) {
-					return c.API().EvaluateRoutingStrategyNode(ctx, strategyID, nodeID)
+					return apiClient.API().EvaluateRoutingStrategyNode(ctx, strategyID, nodeID)
 				})
 			if err != nil {
 				return err
 			}
-			return renderEvaluation(deps, res.Body)
+			return renderEvaluation(deps, result.Body)
 		},
 	}
 }

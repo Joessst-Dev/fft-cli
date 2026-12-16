@@ -120,7 +120,7 @@ func newSourcingSimulateCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -128,9 +128,9 @@ func newSourcingSimulateCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			raw, err := sendEntity(ctx, c, "simulate the sourcing", doc,
+			raw, err := sendEntity(ctx, apiClient, "simulate the sourcing", doc,
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().CreateSourcingOptionsRequestWithBody(ctx, contentTypeJSON, body)
+					return apiClient.API().CreateSourcingOptionsRequestWithBody(ctx, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err
@@ -138,23 +138,23 @@ func newSourcingSimulateCmd(deps *Deps) *cobra.Command {
 
 			// The run's id, on stderr, because it is how the answer is read back and it is
 			// not part of the data anybody is piping into jq.
-			var res sourcingResponse
-			if err := json.Unmarshal(raw, &res); err == nil && res.ID != "" {
-				deps.Printer.Notef("Sourcing run %s. Read it again with 'fft sourcing get %s'.", res.ID, res.ID)
+			var result sourcingResponse
+			if err := json.Unmarshal(raw, &result); err == nil && result.ID != "" {
+				deps.Printer.Notef("Sourcing run %s. Read it again with 'fft sourcing get %s'.", result.ID, result.ID)
 			}
 
 			return renderSourcing(deps, raw)
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&file, "file", "", "JSON file holding the order ('-' for stdin)")
-	f.BoolVar(&example, "example", false, "Print a sample order and exit")
-	f.IntVar(&results, "results", defaultResults,
+	flags := cmd.Flags()
+	flags.StringVar(&file, "file", "", "JSON file holding the order ('-' for stdin)")
+	flags.BoolVar(&example, "example", false, "Print a sample order and exit")
+	flags.IntVar(&results, "results", defaultResults,
 		fmt.Sprintf("How many alternative options to ask for, 1–%d", maxResults))
-	f.Float64Var(&investment, "investment", 0,
+	flags.Float64Var(&investment, "investment", 0,
 		"How hard the router should look, above 0 and up to 1. Higher is better and slower")
-	f.BoolVar(&attributes, "listing-attributes", false,
+	flags.BoolVar(&attributes, "listing-attributes", false,
 		"Include each listing's custom attributes in the answer (for debugging)")
 
 	cmd.MarkFlagsMutuallyExclusive("file", "example")

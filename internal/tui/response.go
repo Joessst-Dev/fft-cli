@@ -101,11 +101,11 @@ type viewKey struct {
 	width   int
 }
 
-func newResponseScreen(s *session, st styles, cat Catalog, nav navigator) *responseScreen {
-	vp := viewport.New()
-	vp.KeyMap.Left = key.NewBinding(key.WithKeys("h"))
-	vp.KeyMap.Right = key.NewBinding(key.WithKeys("l"))
-	return &responseScreen{s: s, st: st, cat: cat, nav: nav, keys: newResponseKeys(), vp: vp}
+func newResponseScreen(shared *session, theme styles, cat Catalog, nav navigator) *responseScreen {
+	view := viewport.New()
+	view.KeyMap.Left = key.NewBinding(key.WithKeys("h"))
+	view.KeyMap.Right = key.NewBinding(key.WithKeys("l"))
+	return &responseScreen{s: shared, st: theme, cat: cat, nav: nav, keys: newResponseKeys(), vp: view}
 }
 
 // show puts run id on display.
@@ -132,7 +132,7 @@ func (p *responseScreen) focused() bool { return p.dialog != nil }
 // tabs are the views this response has. A table is there only for a curated
 // command that prints one.
 func (p *responseScreen) tabs() []responseTab {
-	if req := p.request(); req != nil && req.op.Command.Table && p.cat != nil {
+	if sent := p.request(); sent != nil && sent.op.Command.Table && p.cat != nil {
 		return []responseTab{tabJSON, tabTable, tabStderr}
 	}
 	return []responseTab{tabJSON, tabStderr}
@@ -149,12 +149,12 @@ func (p *responseScreen) current() responseTab {
 
 // observe takes a run event, and says what a cancel did once the run it was
 // pressed on has ended.
-func (p *responseScreen) observe(ev RunEvent) {
-	if ev.ID != p.id || ev.State != RunDone || !p.cancelled {
+func (p *responseScreen) observe(event RunEvent) {
+	if event.ID != p.id || event.State != RunDone || !p.cancelled {
 		return
 	}
 	p.cancelled = false
-	p.say(cancelOutcome(ev.Result))
+	p.say(cancelOutcome(event.Result))
 }
 
 func (p *responseScreen) moveTab(by int) {
@@ -164,13 +164,13 @@ func (p *responseScreen) moveTab(by int) {
 	p.vp.GotoTop()
 }
 
-func (p *responseScreen) update(msg tea.Msg) tea.Cmd {
+func (p *responseScreen) update(message tea.Msg) tea.Cmd {
 	if p.dialog != nil {
-		return updateDialog(&p.dialog, msg)
+		return updateDialog(&p.dialog, message)
 	}
-	keyMsg, isKey := msg.(tea.KeyPressMsg)
-	e := p.entry()
-	if !isKey || e == nil {
+	keyMsg, isKey := message.(tea.KeyPressMsg)
+	entry := p.entry()
+	if !isKey || entry == nil {
 		return nil
 	}
 
@@ -180,15 +180,15 @@ func (p *responseScreen) update(msg tea.Msg) tea.Cmd {
 	case key.Matches(keyMsg, p.keys.prevTab):
 		p.moveTab(-1)
 	case key.Matches(keyMsg, p.keys.cancel):
-		if e.state != RunDone {
-			p.s.runner.Cancel(e.id)
+		if entry.state != RunDone {
+			p.s.runner.Cancel(entry.id)
 			p.cancelled = true
 			p.say("Cancelling…")
 		}
 	case key.Matches(keyMsg, p.keys.rerun):
-		return p.rerun(e)
+		return p.rerun(entry)
 	case key.Matches(keyMsg, p.keys.save):
-		p.askSavePath(e)
+		p.askSavePath(entry)
 	case key.Matches(keyMsg, p.keys.back):
 		return p.nav.openRequestScreen()
 	default:
@@ -210,29 +210,29 @@ func (p *responseScreen) fail(what string, err error) {
 
 // rerun sends the request again, to the project it went to the first time, and
 // asks again first if it is a write.
-func (p *responseScreen) rerun(e *runEntry) tea.Cmd {
-	req := p.request()
+func (p *responseScreen) rerun(entry *runEntry) tea.Cmd {
+	sent := p.request()
 	switch {
-	case req == nil:
+	case sent == nil:
 		p.say("Only a request sent from the Request screen can be sent again from here.")
 		return nil
-	case e.state != RunDone:
+	case entry.state != RunDone:
 		p.say("It is still running.")
 		return nil
 	}
 
-	again := &sentRequest{op: req.op, inv: req.inv, project: req.project, from: req.from}
-	again.inv.Stdin = bytes.Clone(req.inv.Stdin)
+	again := &sentRequest{op: sent.op, inv: sent.inv, project: sent.project, from: sent.from}
+	again.inv.Stdin = bytes.Clone(sent.inv.Stdin)
 	// The project the run acted on, when fft's own resolution chose it: the active
 	// project may have moved since.
-	if e.result.Project != "" {
-		again.project = e.result.Project
+	if entry.result.Project != "" {
+		again.project = entry.result.Project
 	}
 	again.inv.Project = again.project
-	a := action{inv: again.inv, display: p.s.displayFor(again.inv.Args, again.project)}
+	act := action{inv: again.inv, display: p.s.displayFor(again.inv.Args, again.project)}
 
-	send := func() tea.Cmd { return p.s.sendRequest(p.nav, a, again) }
-	if !asksFirst(req.op) {
+	send := func() tea.Cmd { return p.s.sendRequest(p.nav, act, again) }
+	if !asksFirst(sent.op) {
 		return send()
 	}
 	project := again.project
@@ -240,10 +240,10 @@ func (p *responseScreen) rerun(e *runEntry) tea.Cmd {
 		project = "the active project"
 	}
 	p.dialog = armed(&confirmDialog{
-		question: fmt.Sprintf("Send %s to %s again?", cmp.Or(req.op.Summary, req.op.ID), project),
-		notes:    p.s.lackingNotes(req.op, again.project),
-		detail:   writeDetail(req.op, false),
-		command:  a.display,
+		question: fmt.Sprintf("Send %s to %s again?", cmp.Or(sent.op.Summary, sent.op.ID), project),
+		notes:    p.s.lackingNotes(sent.op, again.project),
+		detail:   writeDetail(sent.op, false),
+		command:  act.display,
 		onYes:    send,
 		preview:  previewOf(again.inv.Stdin, again.from),
 	}, p.s.now, true)
@@ -259,18 +259,18 @@ func previewOf(body []byte, from string) *bodyPreview {
 }
 
 // askSavePath asks where to save the response body.
-func (p *responseScreen) askSavePath(e *runEntry) {
+func (p *responseScreen) askSavePath(entry *runEntry) {
 	switch {
-	case e.state != RunDone:
+	case entry.state != RunDone:
 		p.say("It is still running.")
 		return
-	case e.dropped:
+	case entry.dropped:
 		p.say("This response is no longer held in memory: send the request again to save it.")
 		return
-	case len(e.result.Stdout) == 0:
+	case len(entry.result.Stdout) == 0:
 		p.say("There is no response body to save.")
 		return
-	case e.result.StdoutTruncated:
+	case entry.result.StdoutTruncated:
 		// A cut-off document saved to a file is one that looks complete to whoever
 		// opens it next.
 		p.say("The response was too large to keep whole, so it cannot be saved from here. " +
@@ -279,13 +279,13 @@ func (p *responseScreen) askSavePath(e *runEntry) {
 	}
 
 	ext := ".json"
-	if !json.Valid(e.result.Stdout) {
+	if !json.Valid(entry.result.Stdout) {
 		ext = ".out"
 	}
-	body := e.result.Stdout
+	body := entry.result.Stdout
 	p.dialog = newInputDialog(p.st, "Save the response body to:",
 		"Written with mode 0600. A relative path is relative to where fft was started.",
-		fmt.Sprintf("response-%d%s", e.id, ext),
+		fmt.Sprintf("response-%d%s", entry.id, ext),
 		func(path string) tea.Cmd { return p.checkSave(path, body) })
 }
 
@@ -364,124 +364,124 @@ func savePath(path string) (target string, exists bool, err error) {
 }
 
 func (p *responseScreen) bindings() []key.Binding {
-	k := p.keys
-	e := p.entry()
+	keys := p.keys
+	entry := p.entry()
 	switch {
 	case p.dialog != nil:
 		return p.dialog.bindings()
-	case e == nil:
+	case entry == nil:
 		return nil
-	case e.state != RunDone:
-		return []key.Binding{k.cancel, k.back}
+	case entry.state != RunDone:
+		return []key.Binding{keys.cancel, keys.back}
 	}
-	keys := []key.Binding{k.nextTab, k.scroll}
+	bindings := []key.Binding{keys.nextTab, keys.scroll}
 	if p.request() != nil {
-		keys = append(keys, k.rerun)
+		bindings = append(bindings, keys.rerun)
 	}
-	return append(keys, k.save, k.back)
+	return append(bindings, keys.save, keys.back)
 }
 
 func (p *responseScreen) legend() []legendSection {
-	k := p.keys
+	keys := p.keys
 	return []legendSection{{entries: []legendEntry{
-		{of: k.nextTab, desc: "switch between JSON, Table and Stderr"},
-		{of: k.scroll, keys: "↑/↓, j/k", desc: "scroll"},
+		{of: keys.nextTab, desc: "switch between JSON, Table and Stderr"},
+		{of: keys.scroll, keys: "↑/↓, j/k", desc: "scroll"},
 		{keys: "h/l", desc: "scroll sideways"},
 		{keys: "pgup/pgdn, b/f", desc: "scroll a page (space scrolls a page down too)"},
 		{keys: "u/d", desc: "scroll half a page (so do ctrl+u/ctrl+d)"},
-		{of: k.rerun, desc: "send the same request again"},
-		{of: k.save, desc: "save the response body to a file"},
-		{of: k.cancel, desc: "cancel the request while it runs"},
-		{of: k.back, desc: "back to Request"},
+		{of: keys.rerun, desc: "send the same request again"},
+		{of: keys.save, desc: "save the response body to a file"},
+		{of: keys.cancel, desc: "cancel the request while it runs"},
+		{of: keys.back, desc: "back to Request"},
 	}}}
 }
 
 func (p *responseScreen) equivalent() shellCommand {
-	switch e := p.entry(); {
+	switch entry := p.entry(); {
 	case p.dialog != nil:
 		return p.dialog.equivalent()
-	case e == nil:
+	case entry == nil:
 		return shellCommand{}
 	default:
-		return e.display
+		return entry.display
 	}
 }
 
 func (p *responseScreen) view(width, height int) string {
-	st := p.st
-	e := p.entry()
+	theme := p.st
+	entry := p.entry()
 	switch {
-	case e == nil && p.id != 0:
-		return st.title.Render("Response") + "\n\nThat run is no longer kept: the session remembers its newest runs only."
-	case e == nil:
-		return st.title.Render("Response") + "\n\nNothing has been sent yet. Send a request from the Request screen (3)."
+	case entry == nil && p.id != 0:
+		return theme.title.Render("Response") + "\n\nThat run is no longer kept: the session remembers its newest runs only."
+	case entry == nil:
+		return theme.title.Render("Response") + "\n\nNothing has been sent yet. Send a request from the Request screen (3)."
 	}
-	lines := []string{p.header(e), st.dim.Render(clip("$ "+output.SanitizeCell(e.display.String()), width))}
+	lines := []string{p.header(entry), theme.dim.Render(clip("$ "+output.SanitizeCell(entry.display.String()), width))}
 	if p.dialog != nil {
-		return strings.Join(append(lines, "", p.dialog.view(st, width, height-len(lines)-1)), "\n")
+		return strings.Join(append(lines, "", p.dialog.view(theme, width, height-len(lines)-1)), "\n")
 	}
-	if e.state != RunDone {
-		if e.asking {
-			lines = append(lines, "", st.warnText.Render("It is waiting for your answer to its question."))
+	if entry.state != RunDone {
+		if entry.asking {
+			lines = append(lines, "", theme.warnText.Render("It is waiting for your answer to its question."))
 		}
 		lines = append(lines, "", "Press c to cancel it.")
 		if p.notice != "" {
-			lines = append(lines, wrap(st.okText.Render(output.SanitizeCell(p.notice)), width))
+			lines = append(lines, wrap(theme.okText.Render(output.SanitizeCell(p.notice)), width))
 		}
 		return strings.Join(lines, "\n")
 	}
 
 	lines = append(lines, p.tabBar())
-	for _, note := range p.caveats(e) {
-		lines = append(lines, wrap(st.warnText.Render(note), width))
+	for _, note := range p.caveats(entry) {
+		lines = append(lines, wrap(theme.warnText.Render(note), width))
 	}
 	if p.notice != "" {
-		lines = append(lines, wrap(st.okText.Render(output.SanitizeCell(p.notice)), width))
+		lines = append(lines, wrap(theme.okText.Render(output.SanitizeCell(p.notice)), width))
 	}
 	if p.failure != nil {
-		lines = append(lines, p.failure.view(st, width))
+		lines = append(lines, p.failure.view(theme, width))
 	}
 
-	p.fill(e, width, max(height-len(lines)-1, 1))
+	p.fill(entry, width, max(height-len(lines)-1, 1))
 	return strings.Join(append(lines, "", p.vp.View()), "\n")
 }
 
 // cancelOutcome says what a cancel turned out to do: a command that finished its
 // work before the cancel reached it reports how it ended, and a write among those
 // has landed.
-func cancelOutcome(r Result) string {
-	if r.ExitCode == exitcode.Interrupted {
+func cancelOutcome(result Result) string {
+	if result.ExitCode == exitcode.Interrupted {
 		return "Cancelled. A write that had already reached the tenant may still have landed."
 	}
 	return "It finished before the cancel reached it: this is how it ended."
 }
 
-func (p *responseScreen) header(e *runEntry) string {
-	st := p.st
+func (p *responseScreen) header(entry *runEntry) string {
+	theme := p.st
 	now := p.s.now()
-	switch e.state {
+	switch entry.state {
 	case RunQueued:
-		return st.dim.Render("queued " + elapsed(now.Sub(e.queued)))
+		return theme.dim.Render("queued " + elapsed(now.Sub(entry.queued)))
 	case RunRunning:
-		return "running " + elapsed(now.Sub(e.started))
+		return "running " + elapsed(now.Sub(entry.started))
 	}
 
-	r := e.result
-	outcome := fmt.Sprintf("exit %d (%s)", r.ExitCode, exitcode.Meaning(r.ExitCode))
-	if r.ExitCode == exitcode.OK {
-		outcome = st.okText.Render(outcome)
+	result := entry.result
+	outcome := fmt.Sprintf("exit %d (%s)", result.ExitCode, exitcode.Meaning(result.ExitCode))
+	if result.ExitCode == exitcode.OK {
+		outcome = theme.okText.Render(outcome)
 	} else {
-		outcome = st.errorText.Render(outcome)
+		outcome = theme.errorText.Render(outcome)
 	}
 	parts := []string{outcome}
-	if r.Status != 0 {
-		parts = append(parts, fmt.Sprintf("HTTP %d", r.Status))
+	if result.Status != 0 {
+		parts = append(parts, fmt.Sprintf("HTTP %d", result.Status))
 	} else {
 		parts = append(parts, "no HTTP response")
 	}
-	parts = append(parts, elapsed(r.Duration))
-	if r.Project != "" {
-		parts = append(parts, output.SanitizeCell(r.Project))
+	parts = append(parts, elapsed(result.Duration))
+	if result.Project != "" {
+		parts = append(parts, output.SanitizeCell(result.Project))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -499,61 +499,61 @@ func (p *responseScreen) tabBar() string {
 }
 
 // caveats are what the user must know before trusting what the tabs show.
-func (p *responseScreen) caveats(e *runEntry) []string {
+func (p *responseScreen) caveats(entry *runEntry) []string {
 	var notes []string
 	switch {
-	case e.dropped:
+	case entry.dropped:
 		notes = append(notes, fmt.Sprintf("This response is no longer held in memory: the session keeps the newest %d MiB of output.",
 			keptOutputBytes>>20))
-	case e.result.StdoutTruncated:
+	case entry.result.StdoutTruncated:
 		notes = append(notes, fmt.Sprintf("Only the first %s of the response is shown: the rest was too large to keep.",
-			byteSize(len(e.result.Stdout))))
+			byteSize(len(entry.result.Stdout))))
 	}
-	if e.result.StderrTruncated {
+	if entry.result.StderrTruncated {
 		notes = append(notes, "Stderr was too long to keep whole; only its beginning is shown.")
 	}
 	return notes
 }
 
-func byteSize(n int) string {
+func byteSize(size int) string {
 	switch {
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+	case size >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(size)/(1<<20))
+	case size >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(size)/(1<<10))
 	default:
-		return fmt.Sprintf("%d bytes", n)
+		return fmt.Sprintf("%d bytes", size)
 	}
 }
 
 // fill puts the current tab's contents in the viewport, when they have changed.
-func (p *responseScreen) fill(e *runEntry, width, height int) {
+func (p *responseScreen) fill(entry *runEntry, width, height int) {
 	p.vp.SetWidth(width)
 	p.vp.SetHeight(height)
 
 	tab := p.current()
-	k := viewKey{id: e.id, tab: tab, state: e.state, dropped: e.dropped, width: width}
-	if k == p.shown {
+	shown := viewKey{id: entry.id, tab: tab, state: entry.state, dropped: entry.dropped, width: width}
+	if shown == p.shown {
 		return
 	}
-	p.shown = k
+	p.shown = shown
 
 	// A table is as wide as its widest row, and wrapping it would break its
 	// columns; everything else wraps.
 	p.vp.SoftWrap = tab != tabTable
-	p.vp.SetContent(p.contents(e))
+	p.vp.SetContent(p.contents(entry))
 }
 
-func (p *responseScreen) contents(e *runEntry) string {
-	r := e.result
+func (p *responseScreen) contents(entry *runEntry) string {
+	result := entry.result
 	switch p.current() {
 	case tabStderr:
-		if len(r.Stderr) == 0 {
+		if len(result.Stderr) == 0 {
 			return p.st.dim.Render("The command said nothing on stderr.")
 		}
-		return output.Sanitize(string(r.Stderr))
+		return output.Sanitize(string(result.Stderr))
 	case tabTable:
-		table, err := p.cat.Table(p.request().op.Command, r.Stdout)
+		table, err := p.cat.Table(p.request().op.Command, result.Stdout)
 		switch {
 		case err != nil:
 			return p.st.errorText.Render("The table cannot be drawn: " + output.SanitizeCell(err.Error()))
@@ -563,17 +563,17 @@ func (p *responseScreen) contents(e *runEntry) string {
 			return output.Sanitize(table)
 		}
 	}
-	return p.document(r)
+	return p.document(result)
 }
 
 // document is stdout as the JSON tab shows it: indented when it is JSON, as text
 // when it is text, and described when it is neither.
-func (p *responseScreen) document(r Result) string {
-	out := r.Stdout
+func (p *responseScreen) document(result Result) string {
+	out := result.Stdout
 	switch {
 	case len(bytes.TrimSpace(out)) == 0:
 		note := "The command printed no data."
-		if len(r.Stderr) > 0 {
+		if len(result.Stderr) > 0 {
 			note += " See the Stderr view for what it said."
 		}
 		return p.st.dim.Render(note)
@@ -597,10 +597,10 @@ type inputDialog struct {
 	onSubmit func(value string) tea.Cmd
 }
 
-func newInputDialog(st styles, question, detail, value string, onSubmit func(string) tea.Cmd) *inputDialog {
+func newInputDialog(theme styles, question, detail, value string, onSubmit func(string) tea.Cmd) *inputDialog {
 	in := textinput.New()
 	in.Prompt = "> "
-	in.SetStyles(st.input)
+	in.SetStyles(theme.input)
 	in.SetWidth(formInputWidth)
 	in.SetValue(value)
 	in.CursorEnd()
@@ -608,8 +608,8 @@ func newInputDialog(st styles, question, detail, value string, onSubmit func(str
 	return &inputDialog{question: question, detail: detail, input: in, onSubmit: onSubmit}
 }
 
-func (d *inputDialog) update(msg tea.Msg) (bool, tea.Cmd) {
-	if keyMsg, isKey := msg.(tea.KeyPressMsg); isKey {
+func (d *inputDialog) update(message tea.Msg) (bool, tea.Cmd) {
+	if keyMsg, isKey := message.(tea.KeyPressMsg); isKey {
 		switch {
 		case key.Matches(keyMsg, cancelKey):
 			return true, nil
@@ -618,19 +618,19 @@ func (d *inputDialog) update(msg tea.Msg) (bool, tea.Cmd) {
 		}
 	}
 	// Typed, not submitted: enter is still the user's to press.
-	msg = trimPaste(msg)
+	message = trimPaste(message)
 	var cmd tea.Cmd
-	d.input, cmd = d.input.Update(msg)
+	d.input, cmd = d.input.Update(message)
 	return false, cmd
 }
 
-func (d *inputDialog) view(st styles, width, _ int) string {
-	lines := []string{st.title.Render(output.SanitizeCell(d.question))}
+func (d *inputDialog) view(theme styles, width, _ int) string {
+	lines := []string{theme.title.Render(output.SanitizeCell(d.question))}
 	if d.detail != "" {
 		lines = append(lines, output.SanitizeCell(d.detail))
 	}
 	lines = append(lines, d.input.View(), "", "enter confirm · esc cancel")
-	return st.dialog.Width(dialogWidth(width)).Render(strings.Join(lines, "\n"))
+	return theme.dialog.Width(dialogWidth(width)).Render(strings.Join(lines, "\n"))
 }
 
 func (d *inputDialog) bindings() []key.Binding { return []key.Binding{submitKey, cancelKey} }

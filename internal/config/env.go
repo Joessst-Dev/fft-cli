@@ -43,13 +43,13 @@ var affirmations = map[string]bool{"1": true, "t": true, "true": true, "yes": tr
 // denials are the only ways to say no to [EnvReadOnly].
 var denials = map[string]bool{"": true, "0": true, "f": true, "false": true, "no": true, "off": true}
 
-// ReadOnlyDenied reports whether v is one of the values that turns read-only off —
+// ReadOnlyDenied reports whether value is one of the values that turns read-only off —
 // the same short list [EnvReadOnly] recognises. It is exported for the one other
 // place that parses a read-only value fft did not get through a bound flag: a
 // --read-only passed to a flag-parsing-disabled component command, read as a raw
 // string. Case and surrounding space are forgiven, as they are for the variable.
-func ReadOnlyDenied(v string) bool {
-	return denials[strings.ToLower(strings.TrimSpace(v))]
+func ReadOnlyDenied(value string) bool {
+	return denials[strings.ToLower(strings.TrimSpace(value))]
 }
 
 // ReadOnlyFromEnv reports whether FFT_READ_ONLY forbids writes.
@@ -76,8 +76,8 @@ func ReadOnlyFromEnv(lookup func(string) (string, bool)) bool {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
-	v, _ := lookup(EnvReadOnly)
-	return !ReadOnlyDenied(v)
+	value, _ := lookup(EnvReadOnly)
+	return !ReadOnlyDenied(value)
 }
 
 // HistoryFromEnv reads FFT_HISTORY: whether it records, and whether it was set at
@@ -94,12 +94,12 @@ func HistoryFromEnv(lookup func(string) (string, bool)) (enabled, set bool) {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
-	v, _ := lookup(EnvHistory)
-	v = strings.ToLower(strings.TrimSpace(v))
-	if v == "" {
+	value, _ := lookup(EnvHistory)
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
 		return false, false
 	}
-	return affirmations[v], true
+	return affirmations[value], true
 }
 
 // FromEnv synthesizes an ephemeral project from the environment, reporting
@@ -139,8 +139,8 @@ func FromEnv(lookup func(string) (string, bool)) (Project, bool, error) {
 		lookup = os.LookupEnv
 	}
 	get := func(name string) string {
-		v, _ := lookup(name)
-		return strings.TrimSpace(v)
+		value, _ := lookup(name)
+		return strings.TrimSpace(value)
 	}
 	// The longer, explicit name wins when both are set.
 	environment := get(EnvEnvironment)
@@ -148,7 +148,7 @@ func FromEnv(lookup func(string) (string, bool)) (Project, bool, error) {
 		environment = get(EnvEnv)
 	}
 
-	p := Project{
+	project := Project{
 		Name:           EphemeralName,
 		BaseURL:        get(EnvBaseURL),
 		FirebaseAPIKey: get(EnvFirebaseAPIKey),
@@ -165,8 +165,8 @@ func FromEnv(lookup func(string) (string, bool)) (Project, bool, error) {
 		// until the write is refused.
 		ReadOnly: ReadOnlyFromEnv(lookup),
 	}
-	if p.Email == "" {
-		p.Email = CandidateEmail(p.Username, p.ProjectID, p.Environment)
+	if project.Email == "" {
+		project.Email = CandidateEmail(project.Username, project.ProjectID, project.Environment)
 	}
 
 	// The password is signed in with the Firebase key and an address, so that path
@@ -177,17 +177,17 @@ func FromEnv(lookup func(string) (string, bool)) (Project, bool, error) {
 	// to the static token (or to the config file).
 	hasPassword := get(EnvPassword) != ""
 	tokenOnly := !hasPassword && get(EnvIDToken) != ""
-	complete := p.BaseURL != "" && (tokenOnly ||
-		(hasPassword && p.FirebaseAPIKey != "" && p.Email != ""))
+	complete := project.BaseURL != "" && (tokenOnly ||
+		(hasPassword && project.FirebaseAPIKey != "" && project.Email != ""))
 	if !complete {
 		return Project{}, false, nil
 	}
 
-	normalized, err := NormalizeBaseURL(p.BaseURL)
+	normalized, err := NormalizeBaseURL(project.BaseURL)
 	if err != nil {
 		return Project{}, false, fmt.Errorf("%s: %w", EnvBaseURL, err)
 	}
-	p.BaseURL = normalized
+	project.BaseURL = normalized
 
-	return p, true, nil
+	return project, true, nil
 }

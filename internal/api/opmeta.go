@@ -154,9 +154,9 @@ type Operation struct {
 
 // Param returns the operation's parameter of that name.
 func (o Operation) Param(name string) (Param, bool) {
-	for _, p := range o.Params {
-		if p.Name == name {
-			return p, true
+	for _, param := range o.Params {
+		if param.Name == name {
+			return param, true
 		}
 	}
 	return Param{}, false
@@ -165,9 +165,9 @@ func (o Operation) Param(name string) (Param, bool) {
 // ParamsIn returns the operation's parameters that travel in one place.
 func (o Operation) ParamsIn(in ParamIn) []Param {
 	var out []Param
-	for _, p := range o.Params {
-		if p.In == in {
-			out = append(out, p)
+	for _, param := range o.Params {
+		if param.In == in {
+			out = append(out, param)
 		}
 	}
 	return out
@@ -192,25 +192,25 @@ func Operations() []Operation { return slices.Clone(operations) }
 // init() — a `fft version` should not pay for a map of 576 entries it will not
 // read.
 var index = sync.OnceValue(func() map[string]Operation {
-	m := make(map[string]Operation, len(operations))
-	for _, op := range operations {
-		m[op.ID] = op
+	byID := make(map[string]Operation, len(operations))
+	for _, operation := range operations {
+		byID[operation.ID] = operation
 	}
-	return m
+	return byID
 })
 
 // LookupOperation returns the operation with that operationId. The match is exact:
 // a near miss is a job for [SuggestOperations], which can say what was meant.
 func LookupOperation(id string) (Operation, bool) {
-	op, ok := index()[id]
-	return op, ok
+	operation, ok := index()[id]
+	return operation, ok
 }
 
 // Tags returns every tag in the spec, sorted.
 var Tags = sync.OnceValue(func() []string {
 	seen := make(map[string]bool)
-	for _, op := range operations {
-		for _, tag := range op.Tags {
+	for _, operation := range operations {
+		for _, tag := range operation.Tags {
 			seen[tag] = true
 		}
 	}
@@ -229,15 +229,23 @@ func OperationsByTag(tag string) []Operation {
 	}
 
 	var out []Operation
-	for _, op := range operations {
-		for _, t := range op.Tags {
-			if strings.Contains(strings.ToLower(t), needle) {
-				out = append(out, op)
-				break
-			}
+	for _, operation := range operations {
+		if hasTagContaining(operation, needle) {
+			out = append(out, operation)
 		}
 	}
 	return out
+}
+
+// hasTagContaining reports whether any of the operation's tags, lowercased,
+// contains needle.
+func hasTagContaining(operation Operation, needle string) bool {
+	for _, tag := range operation.Tags {
+		if strings.Contains(strings.ToLower(tag), needle) {
+			return true
+		}
+	}
+	return false
 }
 
 // maxSuggestions is how many "did you mean" candidates are worth showing. More
@@ -266,19 +274,9 @@ func SuggestOperations(id string) []string {
 	}
 	var found []candidate
 
-	for _, op := range operations {
-		lower := strings.ToLower(op.ID)
-
-		switch {
-		case lower == needle:
-			found = append(found, candidate{op.ID, 0})
-		case strings.Contains(lower, needle), strings.Contains(needle, lower):
-			found = append(found, candidate{op.ID, 1})
-		default:
-			if d := distance(needle, lower); d <= limit {
-				// +1 so that no edit distance can outrank a substring match.
-				found = append(found, candidate{op.ID, d + 1})
-			}
+	for _, operation := range operations {
+		if score, ok := suggestionScore(needle, strings.ToLower(operation.ID), limit); ok {
+			found = append(found, candidate{operation.ID, score})
 		}
 	}
 
@@ -290,33 +288,53 @@ func SuggestOperations(id string) []string {
 	})
 
 	out := make([]string, 0, min(len(found), maxSuggestions))
-	for _, c := range found[:min(len(found), maxSuggestions)] {
-		out = append(out, c.id)
+	for _, suggestion := range found[:min(len(found), maxSuggestions)] {
+		out = append(out, suggestion.id)
 	}
 	return out
 }
 
-// distance is the Levenshtein edit distance between a and b, computed with two
-// rows rather than a full matrix: this runs 576 times per suggestion.
-func distance(a, b string) int {
-	ar, br := []rune(a), []rune(b)
+// suggestionScore ranks one lowercased operationId against needle, lower is
+// better, and reports false for a name too far away to suggest.
+func suggestionScore(needle, lower string, limit int) (int, bool) {
+	switch {
+	case lower == needle:
+		return 0, true
+	case strings.Contains(lower, needle), strings.Contains(needle, lower):
+		return 1, true
+	}
+	if edits := distance(needle, lower); edits <= limit {
+		// +1 so that no edit distance can outrank a substring match.
+		return edits + 1, true
+	}
+	return 0, false
+}
 
-	prev := make([]int, len(br)+1)
-	curr := make([]int, len(br)+1)
+// distance is the Levenshtein edit distance between from and to, computed with
+// two rows rather than a full matrix: this runs 576 times per suggestion.
+func distance(from, to string) int {
+	fromRunes, toRunes := []rune(from), []rune(to)
+
+	prev := make([]int, len(toRunes)+1)
+	curr := make([]int, len(toRunes)+1)
 	for j := range prev {
 		prev[j] = j
 	}
 
-	for i := 1; i <= len(ar); i++ {
+	for i := 1; i <= len(fromRunes); i++ {
 		curr[0] = i
-		for j := 1; j <= len(br); j++ {
-			cost := 1
-			if ar[i-1] == br[j-1] {
-				cost = 0
-			}
+		for j := 1; j <= len(toRunes); j++ {
+			cost := substitutionCost(fromRunes[i-1], toRunes[j-1])
 			curr[j] = min(curr[j-1]+1, prev[j]+1, prev[j-1]+cost)
 		}
 		prev, curr = curr, prev
 	}
-	return prev[len(br)]
+	return prev[len(toRunes)]
+}
+
+func substitutionCost(from, to rune) int {
+	if from == to {
+		return 0
+	}
+	return 1
 }

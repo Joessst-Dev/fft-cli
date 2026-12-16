@@ -50,17 +50,17 @@ type snapshotInfo struct {
 
 // readSnapshotInfo reads the header of the snapshot at path.
 func readSnapshotInfo(path string) *snapshotInfo {
-	h, err := network.ReadHeader(path)
+	header, err := network.ReadHeader(path)
 	if err != nil {
-		var se *network.SnapshotError
-		if errors.As(err, &se) {
-			err = se.Err
+		var snapshotErr *network.SnapshotError
+		if errors.As(err, &snapshotErr) {
+			err = snapshotErr.Err
 		}
 		return &snapshotInfo{Unreadable: err.Error()}
 	}
-	created := h.CreatedAt
-	return &snapshotInfo{CreatedAt: &created, Scope: h.ScopeName(), FFTVersion: h.FFTVersion,
-		SchemaVersion: h.SchemaVersion}
+	created := header.CreatedAt
+	return &snapshotInfo{CreatedAt: &created, Scope: header.ScopeName(), FFTVersion: header.FFTVersion,
+		SchemaVersion: header.SchemaVersion}
 }
 
 // networkStatus is `network status`'s document. It is what the TUI's Network
@@ -93,55 +93,55 @@ func newNetworkStatusCmd(deps *Deps) *cobra.Command {
 			}
 			// Absolute, because the config is found from the working directory, and a
 			// relative name says nothing to a reader who is not standing in it.
-			cfg, err := filepath.Abs(configPath)
+			config, err := filepath.Abs(configPath)
 			if err != nil {
 				return err
 			}
-			var st networkStatus
-			for _, f := range []struct {
+			var status networkStatus
+			for _, file := range []struct {
 				into *networkFile
 				path string
 			}{
-				{&st.Snapshot, path},
-				{&st.Journal, path + network.JournalSuffix},
-				{&st.Report, reportPathFor(path)},
-				{&st.Config, cfg},
+				{&status.Snapshot, path},
+				{&status.Journal, path + network.JournalSuffix},
+				{&status.Report, reportPathFor(path)},
+				{&status.Config, config},
 			} {
-				if *f.into, err = statNetworkFile(f.path); err != nil {
+				if *file.into, err = statNetworkFile(file.path); err != nil {
 					return err
 				}
 			}
-			if st.Snapshot.Exists {
-				st.Snapshot.Info = readSnapshotInfo(st.Snapshot.Path)
+			if status.Snapshot.Exists {
+				status.Snapshot.Info = readSnapshotInfo(status.Snapshot.Path)
 			}
 
 			rows := make([][]string, 0, 4)
-			for _, r := range []struct {
+			for _, row := range []struct {
 				what string
 				f    networkFile
 			}{
-				{"snapshot", st.Snapshot}, {"journal", st.Journal}, {"report", st.Report}, {"config", st.Config},
+				{"snapshot", status.Snapshot}, {"journal", status.Journal}, {"report", status.Report}, {"config", status.Config},
 			} {
 				state := "missing"
-				if r.f.Exists {
-					state = r.f.ModifiedAt.Local().Format(time.DateTime)
+				if row.f.Exists {
+					state = row.f.ModifiedAt.Local().Format(time.DateTime)
 				}
-				switch i := r.f.Info; {
+				switch i := row.f.Info; {
 				case i == nil:
 				case i.Unreadable != "":
 					state += ", unreadable: " + i.Unreadable
 				default:
 					state += ", scope " + i.Scope
 				}
-				rows = append(rows, []string{r.what, r.f.Path, state})
+				rows = append(rows, []string{row.what, row.f.Path, state})
 			}
-			return deps.Printer.Render(output.Rows{Headers: []string{"WHAT", "PATH", "STATE"}, Rows: rows}, st)
+			return deps.Printer.Render(output.Rows{Headers: []string{"WHAT", "PATH", "STATE"}, Rows: rows}, status)
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&snapshot, "snapshot", "", "Report on this snapshot instead of the project's file in the cache directory")
-	f.StringVar(&configPath, "config", network.DefaultConfigFile, "The config file to report on")
+	flags := cmd.Flags()
+	flags.StringVar(&snapshot, "snapshot", "", "Report on this snapshot instead of the project's file in the cache directory")
+	flags.StringVar(&configPath, "config", network.DefaultConfigFile, "The config file to report on")
 	return cmd
 }
 

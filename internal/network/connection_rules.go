@@ -76,7 +76,7 @@ func skipOldSnapshot(run func(string) bool) []Skipped {
 
 // connectionRules runs the connection-detail rules run selects. On a snapshot
 // without the details it runs none of them and says so.
-func (n *Network) connectionRules(r Report, run func(string) bool) ([]Finding, []Skipped) {
+func (n *Network) connectionRules(report Report, run func(string) bool) ([]Finding, []Skipped) {
 	if !n.snap.HasConnectionDetails() {
 		return nil, skipOldSnapshot(run)
 	}
@@ -87,14 +87,14 @@ func (n *Network) connectionRules(r Report, run func(string) bool) ([]Finding, [
 	// These two judge a connection against its peers, the connections of one
 	// source kind, so a kind with an unread member has no complete peer group:
 	// its connections are left out, and each rule says so.
-	unread := n.unreadKinds(r)
+	unread := n.unreadKinds(report)
 	var skipped []Skipped
 	if run(RuleConnectionNoCutoff) {
-		out = append(out, n.noCutoff(r, unread)...)
+		out = append(out, n.noCutoff(report, unread)...)
 		skipped = append(skipped, n.peerSkips(RuleConnectionNoCutoff, unread)...)
 	}
 	if run(RuleConnectionCostOutlier) {
-		out = append(out, n.costOutliers(r, unread)...)
+		out = append(out, n.costOutliers(report, unread)...)
 		skipped = append(skipped, n.peerSkips(RuleConnectionCostOutlier, unread)...)
 	}
 	return out, skipped
@@ -109,44 +109,52 @@ type connectionMatcher struct {
 	categories map[string]bool
 }
 
-// connectionMatchers resolves the connection suppressions of cfg, by their
-// index in cfg.Suppress. A role is the set the check decided; one it did not
+// connectionMatchers resolves the connection suppressions of config, by their
+// index in config.Suppress. A role is the set the check decided; one it did not
 // define is the empty set, which matches nothing.
-func (n *Network) connectionMatchers(cfg Config, r Report) map[int]connectionMatcher {
-	resolve := func(e *ConnectionEnd) Bitset {
-		if e == nil {
+func (n *Network) connectionMatchers(config Config, report Report) map[int]connectionMatcher {
+	resolve := func(end *ConnectionEnd) Bitset {
+		if end == nil {
 			return nil
 		}
-		if sel := e.selector(); sel != nil {
+		if sel := end.selector(); sel != nil {
 			return n.Select(sel)
 		}
-		if set, ok := r.roleSet(e.Role); ok {
+		if set, ok := report.roleSet(end.Role); ok {
 			return set
 		}
 		return n.empty()
 	}
 	out := map[int]connectionMatcher{}
-	for i, s := range cfg.Suppress {
-		m := s.Connection
-		if m == nil {
+	for i, suppression := range config.Suppress {
+		match := suppression.Connection
+		if match == nil {
 			continue
 		}
-		cm := connectionMatcher{from: resolve(m.From), to: resolve(m.To)}
-		if m.Categories != nil {
-			cm.categories = map[string]bool{}
-			for _, c := range m.Categories {
-				cm.categories[c] = true
-			}
-		}
-		out[i] = cm
+		matcher := connectionMatcher{from: resolve(match.From), to: resolve(match.To)}
+		matcher.categories = categorySet(match.Categories)
+		out[i] = matcher
 	}
 	return out
 }
 
-// matches reports whether e is a connection the matcher describes, every
+// categorySet is categories as a set, nil when the match names none: a nil set
+// leaves the field out of the match, an empty one matches nothing.
+func categorySet(categories []string) map[string]bool {
+	if categories == nil {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, category := range categories {
+		set[category] = true
+	}
+	return set
+}
+
+// matches reports whether edge is a connection the matcher describes, every
 // field it gives holding.
 //
-// to holds only when e leads to something in it and every online facility e can
+// to holds only when edge leads to something in it and every online facility edge can
 // lead to is in it. A connection is often a wildcard narrowed by its context, so
 // "leads to XD-01" has to mean "leads to nothing but XD-01"; a wildcard that may
 // also reach a store is not a crossdock leg. A closed facility the end leaves
@@ -157,15 +165,15 @@ func (n *Network) connectionMatchers(cfg Config, r Report) map[int]connectionMat
 // [Network.StaticTargets] ignores the entries that depend on the order, so it
 // can only name more facilities than the connection reaches, never fewer: a
 // suppression that is unsure suppresses nothing.
-func (m connectionMatcher) matches(n *Network, e *Edge) bool {
+func (m connectionMatcher) matches(network *Network, edge *Edge) bool {
 	if m.from != nil {
-		src, ok := n.refs[e.Source]
-		if !ok || !m.from.Has(src) {
+		source, ok := network.refs[edge.Source]
+		if !ok || !m.from.Has(source) {
 			return false
 		}
 	}
 	if m.to != nil {
-		targets := n.StaticTargets(e)
+		targets := network.StaticTargets(edge)
 		if targets == nil {
 			return false
 		}
@@ -181,26 +189,26 @@ func (m connectionMatcher) matches(n *Network, e *Edge) bool {
 		// A closed facility the end leaves out is not one the connection can
 		// lead to, so it is not left uncovered; one the end names was covered
 		// above.
-		targets.And(n.online)
+		targets.And(network.online)
 		if !targets.Empty() {
 			return false
 		}
 	}
-	if m.categories != nil && !n.limitedTo(e, m.categories) {
+	if m.categories != nil && !network.limitedTo(edge, m.categories) {
 		return false
 	}
 	return true
 }
 
-// limitedTo reports whether a CATEGORY entry of e, without NOT, names one of
+// limitedTo reports whether a CATEGORY entry of edge, without NOT, names one of
 // categories. A NOT entry names a category too, but to keep it out: it says
 // the opposite of what a suppression of category leg means.
-func (n *Network) limitedTo(e *Edge, categories map[string]bool) bool {
-	for _, c := range e.Context {
-		if c.Type != ContextCategory || c.Operator != "" {
+func (n *Network) limitedTo(edge *Edge, categories map[string]bool) bool {
+	for _, entry := range edge.Context {
+		if entry.Type != ContextCategory || entry.Operator != "" {
 			continue
 		}
-		if slices.ContainsFunc(n.Values(c), func(v string) bool { return categories[v] }) {
+		if slices.ContainsFunc(n.Values(entry), func(value string) bool { return categories[value] }) {
 			return true
 		}
 	}
@@ -211,14 +219,14 @@ func (n *Network) limitedTo(e *Edge, categories map[string]bool) bool {
 // the facility it names (as written, when it names nothing in the snapshot),
 // the one facility a wildcard is narrowed to, or "*" when it leads to more
 // than one, or to customers.
-func (n *Network) targetLabel(e *Edge) string {
-	if ref := e.Target.FacilityRef; ref != "" {
+func (n *Network) targetLabel(edge *Edge) string {
+	if ref := edge.Target.FacilityRef; ref != "" {
 		if i, ok := n.lookupAny(ref); ok {
 			return n.Facility(i).Label()
 		}
 		return ref
 	}
-	if targets := n.StaticTargets(e); targets != nil && targets.Count() == 1 {
+	if targets := n.StaticTargets(edge); targets != nil && targets.Count() == 1 {
 		label := ""
 		targets.Each(func(i int) { label = n.Facility(i).Label() })
 		return label
@@ -230,14 +238,14 @@ func (n *Network) targetLabel(e *Edge) string {
 const anyTarget = "*"
 
 // toTarget is the detail's phrase for where a connection leads.
-func toTarget(target string, e *Edge) string {
+func toTarget(target string, edge *Edge) string {
 	switch {
 	case target != anyTarget:
 		return "to " + target
-	case e.Target.Type == TypeCustomer:
+	case edge.Target.Type == TypeCustomer:
 		return "to customers"
 	default:
-		return "to any " + e.Target.Type
+		return "to any " + edge.Target.Type
 	}
 }
 
@@ -264,35 +272,35 @@ func (n *Network) neverDelivers() []Finding {
 	closed := map[int][]string{}
 	var out []Finding
 	for i := range n.snap.Edges {
-		e := &n.snap.Edges[i]
-		if e.NonDelivery == nil {
+		edge := &n.snap.Edges[i]
+		if edge.NonDelivery == nil {
 			continue
 		}
-		countries, seen := closed[*e.NonDelivery]
+		countries, seen := closed[*edge.NonDelivery]
 		if !seen {
-			countries = closedCountries(n.schedule(e.NonDelivery))
-			closed[*e.NonDelivery] = countries
+			countries = closedCountries(n.schedule(edge.NonDelivery))
+			closed[*edge.NonDelivery] = countries
 		}
 		if len(countries) == 0 {
 			continue
 		}
-		src, ok := n.refs[e.Source]
+		sourceIndex, ok := n.refs[edge.Source]
 		if !ok {
 			continue
 		}
-		source, target := n.Facility(src).Label(), n.targetLabel(e)
+		source, target := n.Facility(sourceIndex).Label(), n.targetLabel(edge)
 		out = append(out, Finding{
 			Rule:       RuleConnectionNeverDelivers,
 			Subject:    source,
 			Facilities: []string{source},
 			Detail: fmt.Sprintf("connection %s of %s %s never delivers to %s: all seven weekdays are non-delivery days",
-				e.ID, source, toTarget(target, e), strings.Join(countries, ", ")),
-			Evidence: map[string]any{"connection": e.ID, "target": target, "targetType": e.Target.Type,
+				edge.ID, source, toTarget(target, edge), strings.Join(countries, ", ")),
+			Evidence: map[string]any{"connection": edge.ID, "target": target, "targetType": edge.Target.Type,
 				"countries": countries},
 			Next: "Read the connection's nonDeliveryDays for that country: a recurring weekday list that " +
 				"names every day is usually a lane switched off by hand and never switched back on. " +
 				"Delete the entry, or the connection if it is meant to be dead.",
-			edge: e,
+			edge: edge,
 		})
 	}
 	return out
@@ -311,14 +319,14 @@ func closedCountries(raw json.RawMessage) []string {
 		return nil
 	}
 	var out []string
-	for _, c := range table {
-		if len(c.Recurring) < len(allWeekdays) {
+	for _, entry := range table {
+		if len(entry.Recurring) < len(allWeekdays) {
 			continue
 		}
-		if slices.ContainsFunc(allWeekdays, func(d string) bool { return !slices.Contains(c.Recurring, d) }) {
+		if slices.ContainsFunc(allWeekdays, func(day string) bool { return !slices.Contains(entry.Recurring, day) }) {
 			continue
 		}
-		country := c.Country
+		country := entry.Country
 		if country == "" {
 			country = "(no country)"
 		}
@@ -333,7 +341,7 @@ func closedCountries(raw json.RawMessage) []string {
 // means the opposite, and does not count. A table it cannot read counts as one
 // that has a cut-off, for the same reason as above.
 func hasCutoff(raw json.RawMessage) bool {
-	var t struct {
+	var schedule struct {
 		Weekdays []struct {
 			Configs []json.RawMessage `json:"cutoffConfigurations"`
 		} `json:"weekdays"`
@@ -344,16 +352,16 @@ func hasCutoff(raw json.RawMessage) bool {
 	if raw == nil {
 		return false
 	}
-	if json.Unmarshal(raw, &t) != nil {
+	if json.Unmarshal(raw, &schedule) != nil {
 		return true
 	}
-	for _, w := range t.Weekdays {
-		if len(w.Configs) > 0 {
+	for _, weekday := range schedule.Weekdays {
+		if len(weekday.Configs) > 0 {
 			return true
 		}
 	}
-	for _, o := range t.Overwrites {
-		if len(o.Configs) > 0 {
+	for _, overwrite := range schedule.Overwrites {
+		if len(overwrite.Configs) > 0 {
 			return true
 		}
 	}
@@ -373,83 +381,85 @@ type peerConnection struct {
 // or unknown facility routes nothing, and counting it among the peers would only
 // dilute them; a kind with an unread member is a peer group that is missing
 // some of its connections, and its median or share would be a guess.
-func (n *Network) peerConnections(r Report, unread map[Kind]Bitset) []peerConnection {
+func (n *Network) peerConnections(report Report, unread map[Kind]Bitset) []peerConnection {
 	var out []peerConnection
 	for i := range n.snap.Edges {
-		e := &n.snap.Edges[i]
-		src, ok := n.refs[e.Source]
+		edge := &n.snap.Edges[i]
+		source, ok := n.refs[edge.Source]
 		if !ok {
 			continue
 		}
-		kind, ok := r.Roles.kind(src)
+		kind, ok := report.Roles.kind(source)
 		if !ok {
 			continue
 		}
 		if _, partial := unread[kind]; partial {
 			continue
 		}
-		out = append(out, peerConnection{edge: e, source: n.Facility(src).Label(), kind: kind})
+		out = append(out, peerConnection{edge: edge, source: n.Facility(source).Label(), kind: kind})
 	}
 	return out
 }
 
 // noCutoff reports connections with no cut-off where their peers have one:
 // the other connections from the same kind of source to the same type of target.
-func (n *Network) noCutoff(r Report, unread map[Kind]Bitset) []Finding {
-	conns := n.peerConnections(r, unread)
+func (n *Network) noCutoff(report Report, unread map[Kind]Bitset) []Finding {
+	conns := n.peerConnections(report, unread)
 
 	type group struct{ size, with int }
 	groups := map[string]*group{}
 	has := map[int]bool{}
-	cutoff := func(e *Edge) bool {
-		if e.Cutoffs == nil {
+	cutoff := func(edge *Edge) bool {
+		if edge.Cutoffs == nil {
 			return false
 		}
-		v, ok := has[*e.Cutoffs]
+		known, ok := has[*edge.Cutoffs]
 		if !ok {
-			v = hasCutoff(n.schedule(e.Cutoffs))
-			has[*e.Cutoffs] = v
+			known = hasCutoff(n.schedule(edge.Cutoffs))
+			has[*edge.Cutoffs] = known
 		}
-		return v
+		return known
 	}
-	key := func(c peerConnection) string { return string(c.kind) + "\x00" + c.edge.Target.Type }
-	for _, c := range conns {
-		g, ok := groups[key(c)]
+	key := func(connection peerConnection) string {
+		return string(connection.kind) + "\x00" + connection.edge.Target.Type
+	}
+	for _, connection := range conns {
+		tally, ok := groups[key(connection)]
 		if !ok {
-			g = &group{}
-			groups[key(c)] = g
+			tally = &group{}
+			groups[key(connection)] = tally
 		}
-		g.size++
-		if cutoff(c.edge) {
-			g.with++
+		tally.size++
+		if cutoff(connection.edge) {
+			tally.with++
 		}
 	}
 
 	var out []Finding
-	for _, c := range conns {
-		if cutoff(c.edge) {
+	for _, connection := range conns {
+		if cutoff(connection.edge) {
 			continue
 		}
-		g := groups[key(c)]
+		tally := groups[key(connection)]
 		// The connection itself has none, so every connection with one is a peer.
-		peers := g.size - 1
-		if peers < minPeers || float64(g.with)/float64(peers) < cutoffPeerShare {
+		peers := tally.size - 1
+		if peers < minPeers || float64(tally.with)/float64(peers) < cutoffPeerShare {
 			continue
 		}
-		peerShare := share(g.with, peers)
-		target := n.targetLabel(c.edge)
+		peerShare := share(tally.with, peers)
+		target := n.targetLabel(connection.edge)
 		out = append(out, Finding{
 			Rule:       RuleConnectionNoCutoff,
-			Subject:    c.source,
-			Facilities: []string{c.source},
+			Subject:    connection.source,
+			Facilities: []string{connection.source},
 			Detail: fmt.Sprintf("connection %s of %s %s has no cut-off time on any day, though %s of the other %s connections to a %s do",
-				c.edge.ID, c.source, toTarget(target, c.edge), peerShare, c.kind, c.edge.Target.Type),
-			Evidence: map[string]any{"connection": c.edge.ID, "target": target, "peerKind": string(c.kind),
-				"targetType": c.edge.Target.Type, "peers": peers, "peersWithCutoff": g.with, "peerShare": peerShare},
+				connection.edge.ID, connection.source, toTarget(target, connection.edge), peerShare, connection.kind, connection.edge.Target.Type),
+			Evidence: map[string]any{"connection": connection.edge.ID, "target": target, "peerKind": string(connection.kind),
+				"targetType": connection.edge.Target.Type, "peers": peers, "peersWithCutoff": tally.with, "peerShare": peerShare},
 			Next: "Compare it with a peer: a connection without a cut-off lets an order be promised for the same day " +
 				"however late it comes in. Add the cut-off, or, if it should have none, suppress it with a connection " +
 				"entry that names the connections it is right for, by target, source or category.",
-			edge: c.edge,
+			edge: connection.edge,
 		})
 	}
 	return out
@@ -478,92 +488,98 @@ type costGroup struct {
 // nothing about a flat one. A zero is a finding only where the peers are not
 // zero too — a tenant that prices nothing has no outliers — and a group too
 // small to have a median says nothing.
-func (n *Network) costOutliers(r Report, unread map[Kind]Bitset) []Finding {
+func (n *Network) costOutliers(report Report, unread map[Kind]Bitset) []Finding {
 	var samples []costSample
 	bySeries := map[string]*costGroup{}
-	for _, c := range n.peerConnections(r, unread) {
-		for _, cost := range c.edge.Costs {
-			series := strings.Join([]string{string(c.kind), c.edge.Target.Type, c.edge.Target.FacilityRef,
+	for _, connection := range n.peerConnections(report, unread) {
+		for _, cost := range connection.edge.Costs {
+			series := strings.Join([]string{string(connection.kind), connection.edge.Target.Type, connection.edge.Target.FacilityRef,
 				cost.Currency, cost.Unit}, "\x00")
-			samples = append(samples, costSample{conn: c, cost: cost, series: series})
-			g := bySeries[series]
-			if g == nil {
-				g = &costGroup{perConn: map[string][]float64{}}
-				bySeries[series] = g
-			}
-			g.amounts = append(g.amounts, cost.Amount)
-			g.perConn[c.edge.ID] = append(g.perConn[c.edge.ID], cost.Amount)
+			samples = append(samples, costSample{conn: connection, cost: cost, series: series})
+			group := seriesGroup(bySeries, series)
+			group.amounts = append(group.amounts, cost.Amount)
+			group.perConn[connection.edge.ID] = append(group.perConn[connection.edge.ID], cost.Amount)
 		}
 	}
-	for _, g := range bySeries {
-		slices.Sort(g.amounts)
+	for _, group := range bySeries {
+		slices.Sort(group.amounts)
 	}
 
 	var out []Finding
-	for _, s := range samples {
+	for _, sample := range samples {
 		// A connection is not its own peer: with several costs in one group it
 		// would otherwise pad the peer count and move the median it is judged by.
-		g := bySeries[s.series]
-		own := g.perConn[s.conn.edge.ID]
-		peers := len(g.perConn) - 1
+		group := bySeries[sample.series]
+		own := group.perConn[sample.conn.edge.ID]
+		peers := len(group.perConn) - 1
 		if peers < minPeers {
 			continue
 		}
-		med := medianWithout(g.amounts, own)
+		med := medianWithout(group.amounts, own)
 		if med <= 0 {
 			continue
 		}
 		var why string
-		switch a := s.cost.Amount; {
-		case a == 0:
+		switch amount := sample.cost.Amount; {
+		case amount == 0:
 			why = "is zero"
-		case a > med*costOutlierFactor:
-			why = fmt.Sprintf("is %.1f× the peer median", a/med)
-		case a < med/costOutlierFactor:
-			why = fmt.Sprintf("is %.1f× below the peer median", med/a)
+		case amount > med*costOutlierFactor:
+			why = fmt.Sprintf("is %.1f× the peer median", amount/med)
+		case amount < med/costOutlierFactor:
+			why = fmt.Sprintf("is %.1f× below the peer median", med/amount)
 		default:
 			continue
 		}
 		unit := ""
-		if s.cost.Unit != "" {
-			unit = " per " + s.cost.Unit
+		if sample.cost.Unit != "" {
+			unit = " per " + sample.cost.Unit
 		}
-		target := n.targetLabel(s.conn.edge)
-		evidence := map[string]any{"connection": s.conn.edge.ID, "target": target, "cost": s.cost.Amount,
-			"currency": s.cost.Currency, "peerMedian": med, "peers": peers, "peerKind": string(s.conn.kind),
-			"targetType": s.conn.edge.Target.Type}
-		if s.cost.Unit != "" {
-			evidence["unit"] = s.cost.Unit
+		target := n.targetLabel(sample.conn.edge)
+		evidence := map[string]any{"connection": sample.conn.edge.ID, "target": target, "cost": sample.cost.Amount,
+			"currency": sample.cost.Currency, "peerMedian": med, "peers": peers, "peerKind": string(sample.conn.kind),
+			"targetType": sample.conn.edge.Target.Type}
+		if sample.cost.Unit != "" {
+			evidence["unit"] = sample.cost.Unit
 		}
 		out = append(out, Finding{
 			Rule:       RuleConnectionCostOutlier,
-			Subject:    s.conn.source,
-			Facilities: []string{s.conn.source},
+			Subject:    sample.conn.source,
+			Facilities: []string{sample.conn.source},
 			Detail: fmt.Sprintf("connection %s of %s %s has a fallback cost of %g %s%s, which %s (median %g over %s)",
-				s.conn.edge.ID, s.conn.source, toTarget(target, s.conn.edge), s.cost.Amount, s.cost.Currency, unit,
+				sample.conn.edge.ID, sample.conn.source, toTarget(target, sample.conn.edge), sample.cost.Amount, sample.cost.Currency, unit,
 				why, med, plural(peers, "peer")),
 			Evidence: evidence,
 			Next: "A cost far below its peers wins every rating that weighs cost, and one far above never wins. " +
 				"Check the value and its decimal places in the connection's fallbackCosts; if it is meant, " +
 				"suppress it with a connection entry that names the connections priced this way, by target, " +
 				"source or category.",
-			edge: s.conn.edge,
+			edge: sample.conn.edge,
 		})
 	}
 	return out
 }
 
+// seriesGroup is the group of one series, made on its first cost.
+func seriesGroup(bySeries map[string]*costGroup, series string) *costGroup {
+	group := bySeries[series]
+	if group == nil {
+		group = &costGroup{perConn: map[string][]float64{}}
+		bySeries[series] = group
+	}
+	return group
+}
+
 // median is the middle of a sorted list, the mean of the two middle ones when
 // it has an even number.
 func median(sorted []float64) float64 {
-	n := len(sorted)
-	if n == 0 {
+	count := len(sorted)
+	if count == 0 {
 		return 0
 	}
-	if n%2 == 1 {
-		return sorted[n/2]
+	if count%2 == 1 {
+		return sorted[count/2]
 	}
-	return (sorted[n/2-1] + sorted[n/2]) / 2
+	return (sorted[count/2-1] + sorted[count/2]) / 2
 }
 
 // medianWithout is the median of sorted with the values in own taken out, one
@@ -573,25 +589,25 @@ func medianWithout(sorted, own []float64) float64 {
 		// The common case, taken without a copy: dropping one occurrence of a
 		// value from a sorted list leaves the same list whichever it was.
 		i := sort.SearchFloat64s(sorted, own[0])
-		n := len(sorted) - 1
-		at := func(k int) float64 {
-			if k >= i {
-				k++
+		count := len(sorted) - 1
+		at := func(rank int) float64 {
+			if rank >= i {
+				rank++
 			}
-			return sorted[k]
+			return sorted[rank]
 		}
 		switch {
-		case n == 0:
+		case count == 0:
 			return 0
-		case n%2 == 1:
-			return at(n / 2)
+		case count%2 == 1:
+			return at(count / 2)
 		default:
-			return (at(n/2-1) + at(n/2)) / 2
+			return (at(count/2-1) + at(count/2)) / 2
 		}
 	}
 	rest := slices.Clone(sorted)
-	for _, v := range own {
-		i := sort.SearchFloat64s(rest, v)
+	for _, value := range own {
+		i := sort.SearchFloat64s(rest, value)
 		rest = slices.Delete(rest, i, i+1)
 	}
 	return median(rest)
@@ -599,11 +615,11 @@ func medianWithout(sorted, own []float64) float64 {
 
 // flatCosts is the amounts of a connection's costs that are charged per
 // transfer, the only ones a plain number such as maxCost can be set against.
-func flatCosts(e *Edge) []Cost {
+func flatCosts(edge *Edge) []Cost {
 	var out []Cost
-	for _, c := range e.Costs {
-		if c.Unit == "" {
-			out = append(out, c)
+	for _, cost := range edge.Costs {
+		if cost.Unit == "" {
+			out = append(out, cost)
 		}
 	}
 	return out
@@ -613,8 +629,8 @@ func flatCosts(e *Edge) []Cost {
 func (n *Network) costCurrencies() []string {
 	seen := map[string]bool{}
 	for i := range n.snap.Edges {
-		for _, c := range flatCosts(&n.snap.Edges[i]) {
-			seen[c.Currency] = true
+		for _, cost := range flatCosts(&n.snap.Edges[i]) {
+			seen[cost.Currency] = true
 		}
 	}
 	out := sortedStrings(seen)
@@ -622,8 +638,8 @@ func (n *Network) costCurrencies() []string {
 }
 
 // withinCost reports whether the connection has a flat cost of at most ceiling.
-func withinCost(e *Edge, ceiling float64) bool {
-	return slices.ContainsFunc(flatCosts(e), func(c Cost) bool { return c.Amount <= ceiling })
+func withinCost(edge *Edge, ceiling float64) bool {
+	return slices.ContainsFunc(flatCosts(edge), func(cost Cost) bool { return cost.Amount <= ceiling })
 }
 
 // cannotJudgeCost says why an expectation with a maxCost cannot be judged, ""
@@ -638,13 +654,13 @@ func (n *Network) cannotJudgeCost(exp Expectation) string {
 	if !n.snap.HasConnectionDetails() {
 		return "maxCost needs costs, and " + snapshotPredatesDetails
 	}
-	cs := n.costCurrencies()
-	if len(cs) == 0 {
+	currencies := n.costCurrencies()
+	if len(currencies) == 0 {
 		return "maxCost needs costs, and no connection in the snapshot has a flat fallback cost"
 	}
 	// maxCost is a bare number, so it can only be read in one currency.
-	if len(cs) > 1 {
-		return fmt.Sprintf("maxCost has no currency, and the snapshot's connections are priced in %s", strings.Join(cs, ", "))
+	if len(currencies) > 1 {
+		return fmt.Sprintf("maxCost has no currency, and the snapshot's connections are priced in %s", strings.Join(currencies, ", "))
 	}
 	return ""
 }

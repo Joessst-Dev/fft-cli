@@ -107,7 +107,7 @@ func newListingSetCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -115,9 +115,9 @@ func newListingSetCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			raw, err := sendDoc(ctx, c, "put the listings of facility "+ref, body,
+			raw, err := sendDoc(ctx, apiClient, "put the listings of facility "+ref, body,
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().PutFacilityListingWithBody(ctx, ref, contentTypeJSON, body)
+					return apiClient.API().PutFacilityListingWithBody(ctx, ref, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err
@@ -140,10 +140,10 @@ func newListingSetCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&facility, "facility", "", "The facility, by tenantFacilityId or platform UUID (required)")
-	f.StringVar(&file, "file", "", `JSON file holding {"listings": [...]} ('-' for stdin)`)
-	f.BoolVar(&example, "example", false, "Print a sample request body and exit")
+	flags := cmd.Flags()
+	flags.StringVar(&facility, "facility", "", "The facility, by tenantFacilityId or platform UUID (required)")
+	flags.StringVar(&file, "file", "", `JSON file holding {"listings": [...]} ('-' for stdin)`)
+	flags.BoolVar(&example, "example", false, "Print a sample request body and exit")
 	cmd.MarkFlagsMutuallyExclusive("file", "example")
 
 	return cmd
@@ -184,8 +184,8 @@ func checkListingSet(raw []byte, path string) error {
 			path, len(body.Listings), maxListingSet)}
 	}
 
-	for i, l := range body.Listings {
-		if l.TenantArticleID == "" {
+	for i, listing := range body.Listings {
+		if listing.TenantArticleID == "" {
 			return exitcode.UsageError{Err: fmt.Errorf(
 				"%s: listing %d of %d has no tenantArticleId, and the API requires one on every listing",
 				path, i+1, len(body.Listings))}

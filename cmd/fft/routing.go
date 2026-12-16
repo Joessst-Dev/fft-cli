@@ -53,14 +53,14 @@ func newRoutingCmd(deps *Deps) *cobra.Command {
 // that the same entity renders the same cell every time — a map's iteration order is
 // deliberately random, and a table whose names shuffled between runs would read as a
 // bug.
-func localeName(m map[string]string) string {
-	if v, ok := m["en_US"]; ok && v != "" {
-		return v
+func localeName(names map[string]string) string {
+	if name, ok := names["en_US"]; ok && name != "" {
+		return name
 	}
 
-	for _, k := range slices.Sorted(maps.Keys(m)) {
-		if m[k] != "" {
-			return m[k]
+	for _, locale := range slices.Sorted(maps.Keys(names)) {
+		if names[locale] != "" {
+			return names[locale]
 		}
 	}
 	return ""

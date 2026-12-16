@@ -18,7 +18,7 @@ import (
 func tryLock(path string, wait time.Duration) (unlock func(), locked bool, err error) {
 	// O_NOFOLLOW, so that a symlink planted at the lock's path cannot have fft
 	// create, or lock, a file elsewhere. os.OpenFile adds O_CLOEXEC itself.
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, atomicfile.FileMode)
+	lockFile, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, atomicfile.FileMode)
 	if errors.Is(err, unix.ELOOP) {
 		return nil, false, fmt.Errorf("%s: %w", path, errNotRegular)
 	}
@@ -28,21 +28,27 @@ func tryLock(path string, wait time.Duration) (unlock func(), locked bool, err e
 
 	deadline := time.Now().Add(wait)
 	for {
-		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		err := unix.Flock(int(lockFile.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 		if err == nil {
 			return func() {
 				// Closing the descriptor releases the lock whatever Flock would say.
-				_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
-				_ = f.Close()
+				_ = unix.Flock(int(lockFile.Fd()), unix.LOCK_UN)
+				_ = lockFile.Close()
 			}, true, nil
 		}
 		if !errors.Is(err, unix.EWOULDBLOCK) || time.Now().After(deadline) {
-			closeErr := f.Close()
-			if errors.Is(err, unix.EWOULDBLOCK) {
-				return nil, false, closeErr
-			}
-			return nil, false, errors.Join(fmt.Errorf("flock: %w", err), closeErr)
+			return nil, false, giveUpLock(err, lockFile)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// giveUpLock closes the lock file once trying has stopped. Another process keeping
+// the lock is not an error; anything else flock answered is.
+func giveUpLock(lockErr error, lockFile *os.File) error {
+	closeErr := lockFile.Close()
+	if errors.Is(lockErr, unix.EWOULDBLOCK) {
+		return closeErr
+	}
+	return errors.Join(fmt.Errorf("flock: %w", lockErr), closeErr)
 }

@@ -22,6 +22,7 @@ import (
 // and nothing else, which rules out internal/ (and any other module path) transitively.
 var _ = Describe("dependencies", func() {
 	It("imports only the standard library", func() {
+		// given
 		_, thisFile, _, ok := runtime.Caller(0)
 		Expect(ok).To(BeTrue())
 		dir := filepath.Dir(thisFile)
@@ -29,23 +30,24 @@ var _ = Describe("dependencies", func() {
 		entries, err := os.ReadDir(dir)
 		Expect(err).NotTo(HaveOccurred())
 
-		fset := token.NewFileSet()
+		// when / then
+		fileSet := token.NewFileSet()
 		checked := 0
-		for _, e := range entries {
-			name := e.Name()
+		for _, entry := range entries {
+			name := entry.Name()
 			// Test files are excused: they legitimately reach for Ginkgo and this file
 			// parses the standard library. Only what an external import actually compiles
 			// — the package's non-test build — is the promise.
-			if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 				continue
 			}
 
-			f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.ImportsOnly)
+			parsed, err := parser.ParseFile(fileSet, filepath.Join(dir, name), nil, parser.ImportsOnly)
 			Expect(err).NotTo(HaveOccurred())
 			checked++
 
-			for _, imp := range f.Imports {
-				path, err := strconv.Unquote(imp.Path.Value)
+			for _, spec := range parsed.Imports {
+				path, err := strconv.Unquote(spec.Path.Value)
 				Expect(err).NotTo(HaveOccurred())
 
 				// A standard-library import path's first segment has no dot; anything with a

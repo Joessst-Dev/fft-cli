@@ -49,10 +49,10 @@ func newOrderListCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&tenantOrderID, "tenant-order-id", "", "Only the order with this tenantOrderId")
-	f.StringVar(&consumerID, "consumer-id", "", "Only orders for this consumerId")
-	page.register(f, "orders", client.DefaultListSize)
+	flags := cmd.Flags()
+	flags.StringVar(&tenantOrderID, "tenant-order-id", "", "Only the order with this tenantOrderId")
+	flags.StringVar(&consumerID, "consumer-id", "", "Only orders for this consumerId")
+	page.register(flags, "orders", client.DefaultListSize)
 
 	return cmd
 }

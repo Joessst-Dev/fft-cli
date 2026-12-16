@@ -100,36 +100,36 @@ func RawID(raw json.RawMessage) (string, error) {
 // through [ListAll] with the guarantees the curated ones have.
 //
 // base.Query must not already carry either parameter; the caller strips them.
-func RawListOp(c *Client, name, items string, base RawRequest) ListOp[json.RawMessage] {
+func RawListOp(client *Client, name, items string, base RawRequest) ListOp[json.RawMessage] {
 	return ListOp[json.RawMessage]{
 		Name:  name,
 		Items: items,
 		ID:    RawID,
 		Do: func(ctx context.Context, _ api.ClientInterface, after string, size int) (*http.Response, error) {
-			req := base
-			req.Query = append([]QueryParam(nil), base.Query...)
+			request := base
+			request.Query = append([]QueryParam(nil), base.Query...)
 			if size != 0 {
-				req.Query = append(req.Query, QueryParam{Name: "size", Values: []string{strconv.Itoa(size)}})
+				request.Query = append(request.Query, QueryParam{Name: "size", Values: []string{strconv.Itoa(size)}})
 			}
 			if after != "" {
-				req.Query = append(req.Query, QueryParam{Name: "startAfterId", Values: []string{after}})
+				request.Query = append(request.Query, QueryParam{Name: "startAfterId", Values: []string{after}})
 			}
 
-			target, err := req.URL(c.baseURL)
+			target, err := request.URL(client.baseURL)
 			if err != nil {
 				return nil, err
 			}
-			return c.rawDoer(target, req)(ctx)
+			return client.rawDoer(target, request)(ctx)
 		},
 	}
 }
 
 // List fetches one page. after is the id to start after — empty for the first page.
-func List[T any](ctx context.Context, c *Client, op ListOp[T], after string, size int) (ListPage[T], error) {
+func List[T any](ctx context.Context, client *Client, operation ListOp[T], after string, size int) (ListPage[T], error) {
 	var page ListPage[T]
 
-	if c == nil || op.Do == nil {
-		return page, fmt.Errorf("%s: there is no API client", op.Name)
+	if client == nil || operation.Do == nil {
+		return page, fmt.Errorf("%s: there is no API client", operation.Name)
 	}
 	// fft's bounds, not the API's: unlike the cursor searches, this endpoint's schema
 	// declares no minimum and no maximum on `size`. That is not a licence to pass any
@@ -142,13 +142,13 @@ func List[T any](ctx context.Context, c *Client, op ListOp[T], after string, siz
 			"the page size must be between %d and %d, not %d", MinSize, MaxSize, size)}
 	}
 
-	res, err := c.Do(ctx, op.Name, func(ctx context.Context) (*http.Response, error) {
-		return op.Do(ctx, c.api, after, size)
+	result, err := client.Do(ctx, operation.Name, func(ctx context.Context) (*http.Response, error) {
+		return operation.Do(ctx, client.api, after, size)
 	})
 	if err != nil {
 		return page, err
 	}
-	return decodeListPage(op, res.Body)
+	return decodeListPage(operation, result.Body)
 }
 
 // UnpageableError says that a list has more entries than one page, on an endpoint
@@ -177,119 +177,125 @@ func (e *UnpageableError) Hint() string {
 // that cut anything off it yields a *[TruncatedError] as its last element. A
 // truncated list that does not say it was truncated is a wrong answer that looks
 // like a right one.
-func ListAll[T any](ctx context.Context, c *Client, op ListOp[T], size int, opts ...AllOption) iter.Seq2[T, error] {
-	o := allOptions{maxItems: DefaultMaxItems}
+func ListAll[T any](ctx context.Context, client *Client, operation ListOp[T], size int, opts ...AllOption) iter.Seq2[T, error] {
+	settings := allOptions{maxItems: DefaultMaxItems}
 	for _, opt := range opts {
-		opt(&o)
+		opt(&settings)
 	}
 
 	return func(yield func(T, error) bool) {
-		var zero T
+		walkList(ctx, client, operation, size, settings.maxItems, yield)
+	}
+}
 
-		if size == 0 {
-			size = PageSize
-			if op.Unpageable {
-				size = MaxSize
-			}
-		}
+// walkList is the walk behind [ListAll]'s iterator.
+func walkList[T any](ctx context.Context, client *Client, operation ListOp[T], size, maxItems int, yield func(T, error) bool) {
+	var zero T
 
-		seen := 0
-		pages := 0
-		after := ""
-
-		for {
-			page, err := List(ctx, c, op, after, size)
-			if err != nil {
-				yield(zero, walkError(ctx, op.Name, err, pages, seen))
-				return
-			}
-			pages++
-
-			for _, item := range page.Items {
-				if seen >= o.maxItems {
-					yield(zero, &TruncatedError{MaxItems: o.maxItems, Op: op.Name})
-					return
-				}
-				if !yield(item, nil) {
-					return
-				}
-				seen++
-			}
-
-			// The first page is all there is to be had: asking for a second would
-			// send an id the API rejects, a 404 about a value the user never typed.
-			if op.Unpageable {
-				if page.Total > seen {
-					yield(zero, &UnpageableError{Op: op.Name, Fetched: seen, Total: page.Total})
-				}
-				return
-			}
-
-			// The end of the list. This envelope has no hasNextPage, so it has to be
-			// inferred — and the obvious inference, "a short page is the last page", is
-			// not safe on its own.
-			//
-			// The spec puts no maximum on this endpoint's `size`. A server that silently
-			// caps it — answers 100 to a request for 250 — hands back a short *first*
-			// page, and "a short page ends the list" would read that as the whole answer:
-			// 100 connections, exit 0, no truncation warning. A wrong answer that looks
-			// like a right one, which is the one thing this file exists to prevent.
-			//
-			// So the envelope's own count is the cross-check. It is on every page, and it
-			// is the number of matches for this query — so a short page ends the list only
-			// once we have seen as many as the API says there are. An empty page ends it
-			// unconditionally, which is what guarantees this terminates even if `total` is
-			// nonsense.
-			if len(page.Items) == 0 || (len(page.Items) < size && seen >= page.Total) {
-				return
-			}
-
-			next, err := op.ID(page.Items[len(page.Items)-1])
-			if err != nil {
-				yield(zero, fmt.Errorf("%s: %w", op.Name, err))
-				return
-			}
-
-			// An id that does not advance would ask for the same page forever. Better to
-			// say so than to fetch it until the user gives up.
-			if next == after {
-				yield(zero, fmt.Errorf("%s: the API keeps returning the page after %q, so there is no way forward", op.Name, after))
-				return
-			}
-			after = next
+	if size == 0 {
+		size = PageSize
+		if operation.Unpageable {
+			size = MaxSize
 		}
 	}
+
+	seen := 0
+	pages := 0
+	after := ""
+
+	for {
+		page, err := List(ctx, client, operation, after, size)
+		if err != nil {
+			yield(zero, walkError(ctx, operation.Name, err, pages, seen))
+			return
+		}
+		pages++
+
+		if !yieldItems(page.Items, &seen, maxItems, operation.Name, yield) {
+			return
+		}
+
+		// The first page is all there is to be had: asking for a second would
+		// send an id the API rejects, a 404 about a value the user never typed.
+		if operation.Unpageable {
+			yieldUnpageable(yield, operation.Name, seen, page.Total)
+			return
+		}
+
+		// The end of the list. This envelope has no hasNextPage, so it has to be
+		// inferred — and the obvious inference, "a short page is the last page", is
+		// not safe on its own.
+		//
+		// The spec puts no maximum on this endpoint's `size`. A server that silently
+		// caps it — answers 100 to a request for 250 — hands back a short *first*
+		// page, and "a short page ends the list" would read that as the whole answer:
+		// 100 connections, exit 0, no truncation warning. A wrong answer that looks
+		// like a right one, which is the one thing this file exists to prevent.
+		//
+		// So the envelope's own count is the cross-check. It is on every page, and it
+		// is the number of matches for this query — so a short page ends the list only
+		// once we have seen as many as the API says there are. An empty page ends it
+		// unconditionally, which is what guarantees this terminates even if `total` is
+		// nonsense.
+		if len(page.Items) == 0 || (len(page.Items) < size && seen >= page.Total) {
+			return
+		}
+
+		next, err := operation.ID(page.Items[len(page.Items)-1])
+		if err != nil {
+			yield(zero, fmt.Errorf("%s: %w", operation.Name, err))
+			return
+		}
+
+		// An id that does not advance would ask for the same page forever. Better to
+		// say so than to fetch it until the user gives up.
+		if next == after {
+			yield(zero, fmt.Errorf("%s: the API keeps returning the page after %q, so there is no way forward", operation.Name, after))
+			return
+		}
+		after = next
+	}
+}
+
+// yieldUnpageable yields an [*UnpageableError] when the one page an unpageable list
+// allows held fewer entities than the list has.
+func yieldUnpageable[T any](yield func(T, error) bool, operation string, fetched, total int) {
+	if total <= fetched {
+		return
+	}
+	var zero T
+	yield(zero, &UnpageableError{Op: operation, Fetched: fetched, Total: total})
 }
 
 // decodeListPage reads the envelope. As with the searches, the array is looked up by
 // the name the [ListOp] gives rather than guessed at, so a field the API grows
 // tomorrow cannot quietly become "the entities".
-func decodeListPage[T any](op ListOp[T], body []byte) (ListPage[T], error) {
+func decodeListPage[T any](operation ListOp[T], body []byte) (ListPage[T], error) {
 	var page ListPage[T]
 
-	if op.Items == "" {
+	if operation.Items == "" {
 		if err := json.Unmarshal(body, &page.Items); err != nil {
-			return page, fmt.Errorf("%s: decode the result as a list: %w", op.Name, err)
+			return page, fmt.Errorf("%s: decode the result as a list: %w", operation.Name, err)
 		}
 		return page, nil
 	}
 
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil {
-		return page, fmt.Errorf("%s: decode the result: %w", op.Name, err)
+		return page, fmt.Errorf("%s: decode the result: %w", operation.Name, err)
 	}
 
-	items, ok := fields[op.Items]
+	items, ok := fields[operation.Items]
 	if !ok {
-		return page, fmt.Errorf("%s: the result has no %q field", op.Name, op.Items)
+		return page, fmt.Errorf("%s: the result has no %q field", operation.Name, operation.Items)
 	}
 	if err := json.Unmarshal(items, &page.Items); err != nil {
-		return page, fmt.Errorf("%s: decode the %s: %w", op.Name, op.Items, err)
+		return page, fmt.Errorf("%s: decode the %s: %w", operation.Name, operation.Items, err)
 	}
 
 	if total, ok := fields["total"]; ok {
 		if err := json.Unmarshal(total, &page.Total); err != nil {
-			return page, fmt.Errorf("%s: decode the total: %w", op.Name, err)
+			return page, fmt.Errorf("%s: decode the total: %w", operation.Name, err)
 		}
 	}
 

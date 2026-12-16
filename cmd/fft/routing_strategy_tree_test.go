@@ -22,12 +22,12 @@ const treeStrategy = `{"id":"s1","nameLocalized":{"en_US":"Default"},"inUse":tru
     "nextNode":{"id":"n-bulky","name":"Bulky node","active":true}}}}}`
 
 var _ = Describe("fft routing strategy tree", func() {
-	var c *cli
+	var harness *cli
 
-	BeforeEach(func() { c = newCLI() })
+	BeforeEach(func() { harness = newCLI() })
 
 	tenant := func(logs string) *tenant {
-		return c.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		return harness.fakeTenant(func(w http.ResponseWriter, r *http.Request, _ []byte) {
 			switch r.URL.Path {
 			case "/api/routing/strategies":
 				writeJSON(w, http.StatusOK, `{"routingStrategies":[{"id":"s0","inUse":false},`+treeStrategy+`],"total":2}`)
@@ -42,11 +42,15 @@ var _ = Describe("fft routing strategy tree", func() {
 	}
 
 	It("draws the strategy in use as a tree, folding the inactive branch", func() {
+		// given
 		tenant("")
 
-		Expect(c.run("routing", "strategy", "tree")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("routing", "strategy", "tree")
 
-		Expect(c.out()).To(Equal(`Default (in use, revision 7)
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.out()).To(Equal(`Default (in use, revision 7)
 Root  [1 fence, 1 rating]
 ├─ when Express  (tags.orderType EQUALS express)
 │  └─ Express node
@@ -55,24 +59,32 @@ Root  [1 fence, 1 rating]
 	})
 
 	It("unfolds the inactive branch with --all", func() {
+		// given
 		tenant("")
 
-		Expect(c.run("routing", "strategy", "tree", "s1", "--all")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("routing", "strategy", "tree", "s1", "--all")
 
-		Expect(c.out()).To(ContainSubstring("└─ when Bulky  inactive\n   └─ Bulky node\n"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.out()).To(ContainSubstring("└─ when Bulky  inactive\n   └─ Bulky node\n"))
 	})
 
 	It("marks the branch the router took for an order, from its latest decision log", func() {
+		// given
 		api := tenant(`{"id":"l1","created":"2026-11-01T10:00:00Z","routingStrategyEvaluationResult":{"evaluatedPath":[` +
 			`{"type":"NODE","ref":"root","evaluationResult":"NODE_ACTIVE"},` +
 			`{"type":"CONDITION","ref":"c-express","evaluationResult":"CONDITION_TRUE"},` +
 			`{"type":"NODE","ref":"n-express","evaluationResult":"NODE_ACTIVE"}]}}`)
 
-		Expect(c.run("routing", "strategy", "tree", "--order", "o-1")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("routing", "strategy", "tree", "--order", "o-1")
 
-		Expect(c.out()).To(ContainSubstring("▶ Root"))
-		Expect(c.out()).To(ContainSubstring("├─ ▶ when Express"))
-		Expect(c.out()).To(ContainSubstring("└─ ▶ Express node"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.out()).To(ContainSubstring("▶ Root"))
+		Expect(harness.out()).To(ContainSubstring("├─ ▶ when Express"))
+		Expect(harness.out()).To(ContainSubstring("└─ ▶ Express node"))
 		var sawFilter bool
 		for _, call := range api.recorded() {
 			if call.Path == "/api/routing/decisionlogs" {
@@ -83,28 +95,40 @@ Root  [1 fence, 1 rating]
 	})
 
 	It("exits 6 when the order has no decision log to mark from", func() {
+		// given
 		tenant("")
 
-		Expect(c.run("routing", "strategy", "tree", "--order", "o-1")).To(Equal(exitcode.NotFound))
+		// when
+		exit := harness.run("routing", "strategy", "tree", "--order", "o-1")
 
-		Expect(c.errOut()).To(ContainSubstring("has no routing decision log"))
+		// then
+		Expect(exit).To(Equal(exitcode.NotFound))
+		Expect(harness.errOut()).To(ContainSubstring("has no routing decision log"))
 	})
 
 	It("warns when the order was routed with another strategy", func() {
+		// given
 		tenant(`{"id":"l1","routingStrategyEvaluationResult":{"evaluatedPath":[{"type":"NODE","ref":"other","evaluationResult":"NODE_ACTIVE"}]}}`)
 
-		Expect(c.run("routing", "strategy", "tree", "--order", "o-1")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("routing", "strategy", "tree", "--order", "o-1")
 
-		Expect(c.errOut()).To(ContainSubstring("routed with another one"))
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
+		Expect(harness.errOut()).To(ContainSubstring("routed with another one"))
 	})
 
 	It("prints the drawn tree as a document under -o json", func() {
+		// given
 		tenant("")
 
-		Expect(c.run("routing", "strategy", "tree", "-o", "json")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("routing", "strategy", "tree", "-o", "json")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		var doc map[string]any
-		Expect(json.Unmarshal([]byte(c.out()), &doc)).To(Succeed())
+		Expect(json.Unmarshal([]byte(harness.out()), &doc)).To(Succeed())
 		Expect(doc).To(HaveKeyWithValue("name", "Root"))
 		Expect(doc).To(HaveKeyWithValue("fences", []any{"STOCK"}))
 		conds := doc["conditions"].([]any)
@@ -112,22 +136,30 @@ Root  [1 fence, 1 rating]
 	})
 
 	It("runs under --read-only, sending only reads", func() {
+		// given
 		api := tenant("")
 
-		Expect(c.run("--read-only", "routing", "strategy", "tree")).To(Equal(exitcode.OK))
+		// when
+		exit := harness.run("--read-only", "routing", "strategy", "tree")
 
+		// then
+		Expect(exit).To(Equal(exitcode.OK))
 		for _, call := range api.recorded() {
 			Expect(call.Method).To(Equal(http.MethodGet))
 		}
 	})
 
 	It("says how to name one when no strategy is in use", func() {
-		c.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		// given
+		harness.fakeTenant(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			writeJSON(w, http.StatusOK, `{"routingStrategies":[{"id":"s0","inUse":false}],"total":1}`)
 		})
 
-		Expect(c.run("routing", "strategy", "tree")).To(Equal(exitcode.Usage))
+		// when
+		exit := harness.run("routing", "strategy", "tree")
 
-		Expect(strings.ToLower(c.errOut())).To(ContainSubstring("no routing strategy is in use"))
+		// then
+		Expect(exit).To(Equal(exitcode.Usage))
+		Expect(strings.ToLower(harness.errOut())).To(ContainSubstring("no routing strategy is in use"))
 	})
 })

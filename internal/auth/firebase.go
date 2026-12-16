@@ -54,18 +54,18 @@ type Option func(*Client)
 // WithClock replaces the clock a token's expiry is computed against. Specs use it
 // to make "this token has four minutes left" a fact rather than a race.
 func WithClock(now func() time.Time) Option {
-	return func(c *Client) {
+	return func(client *Client) {
 		if now != nil {
-			c.now = now
+			client.now = now
 		}
 	}
 }
 
-// WithDebug logs the identity traffic to w, which is what --debug does. The
+// WithDebug logs the identity traffic to out, which is what --debug does. The
 // request URL carries the API key and the request body carries the password, so
 // the dump is redacted — see [httplog.Redact].
-func WithDebug(w io.Writer) Option {
-	return func(c *Client) { c.debug = w }
+func WithDebug(out io.Writer) Option {
+	return func(client *Client) { client.debug = out }
 }
 
 // withEndpoints points the client at fake identity servers.
@@ -74,8 +74,8 @@ func WithDebug(w io.Writer) Option {
 // this package can redirect the Firebase API key at a host of its choosing. The
 // specs are in this package precisely so that this stays true of everything else.
 func withEndpoints(signIn, refresh string) Option {
-	return func(c *Client) {
-		c.signIn, c.refresh = signIn, refresh
+	return func(client *Client) {
+		client.signIn, client.refresh = signIn, refresh
 	}
 }
 
@@ -85,17 +85,17 @@ func NewClient(apiKey string, opts ...Option) (*Client, error) {
 		return nil, fmt.Errorf("the Firebase Web API key is empty")
 	}
 
-	c := &Client{
+	client := &Client{
 		apiKey:  apiKey,
 		signIn:  signInEndpoint,
 		refresh: refreshEndpoint,
 		now:     time.Now,
 	}
 	for _, opt := range opts {
-		opt(c)
+		opt(client)
 	}
 
-	hosts, err := hostsOf(c.signIn, c.refresh)
+	hosts, err := hostsOf(client.signIn, client.refresh)
 	if err != nil {
 		return nil, err
 	}
@@ -103,12 +103,12 @@ func NewClient(apiKey string, opts ...Option) (*Client, error) {
 	// The logger sits *under* the allowlist, so that it records what was actually
 	// sent rather than what was about to be refused.
 	base := baseTransport()
-	if c.debug != nil {
-		base = httplog.New(c.debug, base)
+	if client.debug != nil {
+		base = httplog.New(client.debug, base)
 	}
-	c.hc = &http.Client{Transport: &allowlistTransport{allowed: hosts, base: base}}
+	client.hc = &http.Client{Transport: &allowlistTransport{allowed: hosts, base: base}}
 
-	return c, nil
+	return client, nil
 }
 
 // baseTransport is a fresh transport rather than http.DefaultTransport, so that
@@ -116,21 +116,21 @@ func NewClient(apiKey string, opts ...Option) (*Client, error) {
 // over. TLS 1.2 is the floor: 1.0 and 1.1 are broken and Google does not offer
 // them anyway, so pinning the minimum costs nothing and closes a downgrade.
 func baseTransport() http.RoundTripper {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-	return t
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	return transport
 }
 
 func hostsOf(rawURLs ...string) (map[string]struct{}, error) {
 	hosts := make(map[string]struct{}, len(rawURLs))
 	for _, raw := range rawURLs {
-		u, err := url.Parse(raw)
+		parsed, err := url.Parse(raw)
 		if err != nil {
 			return nil, fmt.Errorf("parse the identity endpoint: %w", err)
 		}
 		// Lower-cased on both sides of the check: DNS is case-insensitive, and an
 		// allowlist that a differently-cased host slips past is not an allowlist.
-		hosts[strings.ToLower(u.Hostname())] = struct{}{}
+		hosts[strings.ToLower(parsed.Hostname())] = struct{}{}
 	}
 	return hosts, nil
 }
@@ -142,8 +142,8 @@ type allowlistTransport struct {
 	base    http.RoundTripper
 }
 
-func (t *allowlistTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	host := strings.ToLower(req.URL.Hostname())
+func (t *allowlistTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	host := strings.ToLower(request.URL.Hostname())
 
 	// Scheme first: the API key rides in the query string, so an https→http
 	// downgrade — a redirect the base transport followed, say — would put it on the
@@ -152,16 +152,16 @@ func (t *allowlistTransport) RoundTrip(req *http.Request) (*http.Response, error
 	// server the specs point withEndpoints at — the same bargain NormalizeBaseURL
 	// strikes for the tenant base URL. Google's real endpoints are not loopback, so
 	// this exception cannot fire against them.
-	overTLS := req.URL.Scheme == "https"
-	overLoopback := req.URL.Scheme == "http" && config.IsLoopbackHost(host)
+	overTLS := request.URL.Scheme == "https"
+	overLoopback := request.URL.Scheme == "http" && config.IsLoopbackHost(host)
 	if !overTLS && !overLoopback {
-		return nil, fmt.Errorf("auth: refusing to send the Firebase API key over %q", req.URL.Scheme)
+		return nil, fmt.Errorf("auth: refusing to send the Firebase API key over %q", request.URL.Scheme)
 	}
 	if _, ok := t.allowed[host]; !ok {
 		// The URL itself is not quoted: it carries the key we are refusing to leak.
 		return nil, fmt.Errorf("auth: refusing to send the Firebase API key to %q", host)
 	}
-	return t.base.RoundTrip(req)
+	return t.base.RoundTrip(request)
 }
 
 // signInResponse is Google's identitytoolkit answer. camelCase — see
@@ -199,24 +199,24 @@ func (c *Client) SignIn(ctx context.Context, email, password string) (Token, err
 		return Token{}, fmt.Errorf("encode the sign-in request: %w", err)
 	}
 
-	req, err := c.newRequest(ctx, c.signIn, "application/json", body)
+	request, err := c.newRequest(ctx, c.signIn, "application/json", body)
 	if err != nil {
 		return Token{}, err
 	}
 
-	var res signInResponse
-	if err := c.do(req, &res, password); err != nil {
+	var response signInResponse
+	if err := c.do(request, &response, password); err != nil {
 		return Token{}, fmt.Errorf("sign in as %s: %w", email, err)
 	}
 
-	tok, err := c.token(res.IDToken, res.RefreshToken, res.ExpiresIn, res.Email)
+	token, err := c.token(response.IDToken, response.RefreshToken, response.ExpiresIn, response.Email)
 	if err != nil {
 		return Token{}, fmt.Errorf("sign in as %s: %w", email, err)
 	}
-	if tok.Email == "" {
-		tok.Email = email
+	if token.Email == "" {
+		token.Email = email
 	}
-	return tok, nil
+	return token, nil
 }
 
 // Refresh renews an id token from a refresh token, without the password.
@@ -226,62 +226,62 @@ func (c *Client) Refresh(ctx context.Context, refreshToken string) (Token, error
 		"refresh_token": {refreshToken},
 	}
 
-	req, err := c.newRequest(ctx, c.refresh, "application/x-www-form-urlencoded", []byte(form.Encode()))
+	request, err := c.newRequest(ctx, c.refresh, "application/x-www-form-urlencoded", []byte(form.Encode()))
 	if err != nil {
 		return Token{}, err
 	}
 
-	var res refreshResponse
-	if err := c.do(req, &res, refreshToken); err != nil {
+	var response refreshResponse
+	if err := c.do(request, &response, refreshToken); err != nil {
 		return Token{}, fmt.Errorf("refresh the id token: %w", err)
 	}
 
 	// The refresh response carries no email; the caller keeps the one it already
 	// knows.
-	tok, err := c.token(res.IDToken, res.RefreshToken, res.ExpiresIn, "")
+	token, err := c.token(response.IDToken, response.RefreshToken, response.ExpiresIn, "")
 	if err != nil {
 		return Token{}, fmt.Errorf("refresh the id token: %w", err)
 	}
-	return tok, nil
+	return token, nil
 }
 
 func (c *Client) newRequest(ctx context.Context, endpoint, contentType string, body []byte) (*http.Request, error) {
-	u, err := url.Parse(endpoint)
+	endpointURL, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("parse the identity endpoint: %w", err)
 	}
-	u.RawQuery = url.Values{"key": {c.apiKey}}.Encode()
+	endpointURL.RawQuery = url.Values{"key": {c.apiKey}}.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL.String(), bytes.NewReader(body))
 	if err != nil {
 		// The URL holds the key, so the error the stdlib built from it cannot be
 		// shown as it is.
 		return nil, redact(fmt.Errorf("build the identity request: %w", err), c.apiKey)
 	}
-	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("Accept", "application/json")
-	return req, nil
+	request.Header.Set("Content-Type", contentType)
+	request.Header.Set("Accept", "application/json")
+	return request, nil
 }
 
 // do sends the request and decodes a successful response into out. Every error it
 // returns is redacted: the request URL carries the API key and the request body
 // carries the password.
-func (c *Client) do(req *http.Request, out any, extraSecrets ...string) error {
+func (c *Client) do(request *http.Request, out any, extraSecrets ...string) error {
 	secrets := append([]string{c.apiKey}, extraSecrets...)
 
-	res, err := c.hc.Do(req)
+	response, err := c.hc.Do(request)
 	if err != nil {
 		return redact(err, secrets...)
 	}
-	defer res.Body.Close()
+	defer response.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponse))
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponse))
 	if err != nil {
 		return redact(fmt.Errorf("read the identity response: %w", err), secrets...)
 	}
 
-	if res.StatusCode != http.StatusOK {
-		return parseError(res.StatusCode, body)
+	if response.StatusCode != http.StatusOK {
+		return parseError(response.StatusCode, body)
 	}
 
 	if err := json.Unmarshal(body, out); err != nil {
@@ -384,10 +384,10 @@ func parseError(status int, body []byte) error {
 		return &Error{Status: status}
 	}
 
-	msg := envelope.Error.Message
+	message := envelope.Error.Message
 	// Some messages carry detail after the code ("WEAK_PASSWORD : Password should
 	// be at least 6 characters"); the code is the part callers branch on.
-	code, _, _ := strings.Cut(msg, " : ")
+	code, _, _ := strings.Cut(message, " : ")
 
-	return &Error{Status: status, Code: strings.TrimSpace(code), Message: msg}
+	return &Error{Status: status, Code: strings.TrimSpace(code), Message: message}
 }

@@ -83,7 +83,7 @@ func templateTable(deps *Deps, rows []templateRow) output.Rows {
 	style := deps.Printer.Style()
 
 	table := output.Rows{Headers: []string{"NAME", "SCOPE", "OPERATION", "PROJECT", "DESCRIPTION"}}
-	for _, r := range rows {
+	for _, row := range rows {
 		// OperationID, Project and Description come from the template file, which
 		// for the project scope arrives via git clone — untrusted relative to
 		// whoever is running list to survey what fft can see before trusting any
@@ -92,11 +92,11 @@ func templateTable(deps *Deps, rows []templateRow) output.Rows {
 		// row here and let a crafted description write the rest of the table
 		// itself, which is the one thing "stdout is data" cannot allow.
 		table.Rows = append(table.Rows, []string{
-			r.Name,
-			string(r.Scope),
-			field(style, output.SanitizeCell(r.OperationID)),
-			field(style, output.SanitizeCell(r.Project)),
-			field(style, output.SanitizeCell(r.Description)),
+			row.Name,
+			string(row.Scope),
+			field(style, output.SanitizeCell(row.OperationID)),
+			field(style, output.SanitizeCell(row.Project)),
+			field(style, output.SanitizeCell(row.Description)),
 		})
 	}
 	return table

@@ -93,15 +93,20 @@ func withoutInstalledComponents(deps *Deps) *Deps {
 // nothing but generated commands.
 func pruneGenerated(root *cobra.Command) {
 	for _, parent := range root.Commands() {
-		for _, child := range parent.Commands() {
-			if child.Annotations[annotationGenerated] == "true" {
-				parent.RemoveCommand(child)
-			}
-		}
+		removeGenerated(parent)
 	}
 	for _, child := range root.Commands() {
 		if child.GroupID == groupResource && len(child.Commands()) == 0 {
 			root.RemoveCommand(child)
+		}
+	}
+}
+
+// removeGenerated removes parent's generated children.
+func removeGenerated(parent *cobra.Command) {
+	for _, child := range parent.Commands() {
+		if child.Annotations[annotationGenerated] == "true" {
+			parent.RemoveCommand(child)
 		}
 	}
 }
@@ -113,59 +118,64 @@ func writeCommandPage(dir string, cmd *cobra.Command) error {
 	path := cmd.CommandPath()
 	name := strings.ReplaceAll(path, " ", "_")
 
-	var b strings.Builder
+	var builder strings.Builder
 
 	// editLink: false because this page has no editable source. A guide page
 	// generated from the skill names that asset in a source: key and its edit
 	// link goes there; a reference page is rendered from the command tree, so
 	// the only thing to "edit" would be this drift-gated file itself.
-	fmt.Fprintf(&b, "---\ntitle: %s\neditLink: false\n---\n\n", path)
-	fmt.Fprintf(&b, "# %s\n\n", path)
+	fmt.Fprintf(&builder, "---\ntitle: %s\neditLink: false\n---\n\n", path)
+	fmt.Fprintf(&builder, "# %s\n\n", path)
 
 	if cmd.Short != "" {
-		fmt.Fprintf(&b, "%s\n\n", cmd.Short)
+		fmt.Fprintf(&builder, "%s\n\n", cmd.Short)
 	}
 	if long := strings.TrimSpace(cmd.Long); long != "" && long != cmd.Short {
-		fmt.Fprintf(&b, "%s\n\n", long)
+		fmt.Fprintf(&builder, "%s\n\n", long)
 	}
 
-	fmt.Fprintf(&b, "## Usage\n\n```\n%s\n```\n\n", strings.TrimSpace(cmd.UseLine()))
+	fmt.Fprintf(&builder, "## Usage\n\n```\n%s\n```\n\n", strings.TrimSpace(cmd.UseLine()))
 
-	if ex := strings.TrimSpace(cmd.Example); ex != "" {
-		fmt.Fprintf(&b, "## Examples\n\n```sh\n%s\n```\n\n", ex)
+	if example := strings.TrimSpace(cmd.Example); example != "" {
+		fmt.Fprintf(&builder, "## Examples\n\n```sh\n%s\n```\n\n", example)
 	}
 
 	if local := cmd.NonInheritedFlags().FlagUsages(); strings.TrimSpace(local) != "" {
-		fmt.Fprintf(&b, "## Flags\n\n```\n%s```\n\n", local)
+		fmt.Fprintf(&builder, "## Flags\n\n```\n%s```\n\n", local)
 	}
 
 	if children := documentedChildren(cmd); len(children) > 0 {
-		b.WriteString("## Subcommands\n\n")
-		for _, child := range children {
-			fmt.Fprintf(&b, "- [%s](./%s.md)", child.CommandPath(),
-				strings.ReplaceAll(child.CommandPath(), " ", "_"))
-			if child.Short != "" {
-				fmt.Fprintf(&b, " — %s", child.Short)
-			}
-			b.WriteString("\n")
-		}
-		b.WriteString("\n")
+		writeSubcommands(&builder, children)
 	}
 
 	if cmd.HasParent() {
-		b.WriteString("## See also\n\n")
+		builder.WriteString("## See also\n\n")
 		parent := cmd.Parent()
-		fmt.Fprintf(&b, "- [%s](./%s.md) — parent command\n\n", parent.CommandPath(),
+		fmt.Fprintf(&builder, "- [%s](./%s.md) — parent command\n\n", parent.CommandPath(),
 			strings.ReplaceAll(parent.CommandPath(), " ", "_"))
 	}
 
 	// Global flags live on the root page; repeating them on every page would be
 	// noise, and hardcoding their names here would be a drift the gate can't see.
 	if cmd.HasParent() && strings.TrimSpace(cmd.InheritedFlags().FlagUsages()) != "" {
-		b.WriteString("> This command also accepts the [global flags](./fft.md#flags).\n")
+		builder.WriteString("> This command also accepts the [global flags](./fft.md#flags).\n")
 	}
 
-	return os.WriteFile(filepath.Join(dir, name+".md"), []byte(docsmd.EscapeAngles(b.String())), 0o600)
+	return os.WriteFile(filepath.Join(dir, name+".md"), []byte(docsmd.EscapeAngles(builder.String())), 0o600)
+}
+
+// writeSubcommands writes the page's list of links to its subcommands.
+func writeSubcommands(builder *strings.Builder, children []*cobra.Command) {
+	builder.WriteString("## Subcommands\n\n")
+	for _, child := range children {
+		fmt.Fprintf(builder, "- [%s](./%s.md)", child.CommandPath(),
+			strings.ReplaceAll(child.CommandPath(), " ", "_"))
+		if child.Short != "" {
+			fmt.Fprintf(builder, " — %s", child.Short)
+		}
+		builder.WriteString("\n")
+	}
+	builder.WriteString("\n")
 }
 
 // documentedChildren are the subcommands a page links to, in a stable order: the
@@ -178,6 +188,6 @@ func documentedChildren(cmd *cobra.Command) []*cobra.Command {
 		}
 		out = append(out, child)
 	}
-	slices.SortFunc(out, func(a, b *cobra.Command) int { return strings.Compare(a.Name(), b.Name()) })
+	slices.SortFunc(out, func(left, right *cobra.Command) int { return strings.Compare(left.Name(), right.Name()) })
 	return out
 }

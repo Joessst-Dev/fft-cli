@@ -196,9 +196,9 @@ type Runner interface {
 	// it has been shut down and its last run has finished.
 	Events() <-chan RunEvent
 
-	// Answer answers question q of run id. An answer to a question the run is no
+	// Answer answers question questionID of run id. An answer to a question the run is no
 	// longer asking — it was cancelled, or it has ended — does nothing.
-	Answer(id RunID, q uint64, yes bool)
+	Answer(id RunID, questionID uint64, yes bool)
 
 	// SetProject selects the project the invocations started after it act on. ""
 	// leaves the choice to fft's own resolution: the active project, or the

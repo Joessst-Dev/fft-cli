@@ -37,9 +37,9 @@ type eventEmitter struct {
 }
 
 // newEventEmitter builds the emitter New wires into the handlers.
-func newEventEmitter(cfg Config, store *Store) *eventEmitter {
-	transports, unavailable := newTransports(cfg)
-	return &eventEmitter{transports: transports, unavailable: unavailable, store: store, log: cfg.Log}
+func newEventEmitter(config Config, store *Store) *eventEmitter {
+	transports, unavailable := newTransports(config)
+	return &eventEmitter{transports: transports, unavailable: unavailable, store: store, log: config.Log}
 }
 
 // enabled reports whether any transport is configured at all. A current emulator always
@@ -115,37 +115,37 @@ func (e *eventEmitter) emit(event string, payload map[string]any) (result emitRe
 	defer cancel()
 
 	// result is aggregated by the fan-out goroutines, so guard every write to it and
-	// the target-dedup map with mu.
+	// the target-dedup map with resultLock.
 	var (
-		mu   sync.Mutex
-		wg   sync.WaitGroup
-		seen = map[string]bool{}
+		resultLock sync.Mutex
+		workers    sync.WaitGroup
+		seen       = map[string]bool{}
 	)
-	for _, d := range deliveries {
-		wg.Go(func() {
+	for _, planned := range deliveries {
+		workers.Go(func() {
 			// Recovered so a panic inside a transport (not just a returned error) degrades
 			// to a logged, best-effort delivery failure instead of crashing the whole
 			// emulator process out from under every in-flight request.
 			defer func() {
-				if r := recover(); r != nil {
-					logf(e.log, "emulator: deliver %s to %s panicked: %v", event, d.label, r)
+				if recovered := recover(); recovered != nil {
+					logf(e.log, "emulator: deliver %s to %s panicked: %v", event, planned.label, recovered)
 				}
 			}()
 
-			if err := d.send(ctx, event, data); err != nil {
-				logf(e.log, "emulator: deliver %s to %s: %v", event, d.label, err)
+			if err := planned.send(ctx, event, data); err != nil {
+				logf(e.log, "emulator: deliver %s to %s: %v", event, planned.label, err)
 				return
 			}
-			mu.Lock()
-			defer mu.Unlock()
+			resultLock.Lock()
+			defer resultLock.Unlock()
 			result.Published++
-			if !seen[d.label] {
-				seen[d.label] = true
-				result.Targets = append(result.Targets, d.label)
+			if !seen[planned.label] {
+				seen[planned.label] = true
+				result.Targets = append(result.Targets, planned.label)
 			}
 		})
 	}
-	wg.Wait()
+	workers.Wait()
 	return result
 }
 
@@ -155,31 +155,31 @@ func (e *eventEmitter) emit(event string, payload map[string]any) (result emitRe
 // would enable it where there is one: a stored subscription that silently never fires is
 // otherwise a mystery, and the emit command points the user here for the reason.
 func (e *eventEmitter) plan(event string, payload map[string]any) []delivery {
-	var out []delivery
-	for _, sub := range e.store.List("subscriptions") {
-		if mapString(sub, "event") != event {
+	var deliveries []delivery
+	for _, subscription := range e.store.List("subscriptions") {
+		if mapString(subscription, "event") != event {
 			continue
 		}
-		if !payloadMatchesContexts(payload, subContexts(sub)) {
+		if !payloadMatchesContexts(payload, subContexts(subscription)) {
 			continue
 		}
 
-		target := subscriptionTarget(sub)
+		target := subscriptionTarget(subscription)
 		targetType := mapString(target, "type")
-		t, ok := e.transports[targetType]
+		sender, ok := e.transports[targetType]
 		if !ok {
-			logf(e.log, "emulator: skip %s subscription %q: %s", event, mapString(sub, "name"), e.noTransport(targetType))
+			logf(e.log, "emulator: skip %s subscription %q: %s", event, mapString(subscription, "name"), e.noTransport(targetType))
 			continue
 		}
 
-		d, err := t.plan(target)
+		planned, err := sender.plan(target)
 		if err != nil {
-			logf(e.log, "emulator: skip %s subscription %q: %v", event, mapString(sub, "name"), err)
+			logf(e.log, "emulator: skip %s subscription %q: %v", event, mapString(subscription, "name"), err)
 			continue
 		}
-		out = append(out, d)
+		deliveries = append(deliveries, planned)
 	}
-	return out
+	return deliveries
 }
 
 // knownTargets are the target types SubscriptionForCreation.target is an anyOf over,
@@ -242,16 +242,16 @@ func (e *eventEmitter) noTransport(targetType string) string {
 // onCreate, onUpdate and onRemove emit the lifecycle event a collection maps to, if
 // any. A collection with no mapping (most of them) emits nothing automatically; the
 // manual emit endpoint reaches those.
-func (e *eventEmitter) onCreate(coll string, doc map[string]any) {
-	e.emit(collectionEvents[coll].created, doc)
+func (e *eventEmitter) onCreate(collection string, doc map[string]any) {
+	e.emit(collectionEvents[collection].created, doc)
 }
 
-func (e *eventEmitter) onUpdate(coll string, doc map[string]any) {
-	e.emit(collectionEvents[coll].updated, doc)
+func (e *eventEmitter) onUpdate(collection string, doc map[string]any) {
+	e.emit(collectionEvents[collection].updated, doc)
 }
 
-func (e *eventEmitter) onRemove(coll string, doc map[string]any) {
-	e.emit(collectionEvents[coll].deleted, doc)
+func (e *eventEmitter) onRemove(collection string, doc map[string]any) {
+	e.emit(collectionEvents[collection].deleted, doc)
 }
 
 // Close releases the resources the transports hold, when they hold any.
@@ -297,29 +297,37 @@ type subscriptionContext struct {
 
 // subContexts pulls the contexts out of a stored subscription document. A missing or
 // malformed contexts array is no contexts — an unfiltered subscription.
-func subContexts(sub map[string]any) []subscriptionContext {
-	raw, ok := sub["contexts"].([]any)
+func subContexts(subscription map[string]any) []subscriptionContext {
+	raw, ok := subscription["contexts"].([]any)
 	if !ok {
 		return nil
 	}
 
-	var out []subscriptionContext
+	var contexts []subscriptionContext
 	for _, item := range raw {
-		m, ok := item.(map[string]any)
+		fields, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
-		c := subscriptionContext{}
-		if vals, ok := m["values"].([]any); ok {
-			for _, v := range vals {
-				if s, ok := v.(string); ok {
-					c.values = append(c.values, s)
-				}
-			}
-		}
-		out = append(out, c)
+		contexts = append(contexts, subscriptionContext{values: stringValues(fields["values"])})
 	}
-	return out
+	return contexts
+}
+
+// stringValues keeps the strings of a decoded JSON array, nil when there is no array.
+func stringValues(raw any) []string {
+	items, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+
+	var values []string
+	for _, item := range items {
+		if value, ok := item.(string); ok {
+			values = append(values, value)
+		}
+	}
+	return values
 }
 
 // payloadMatchesContexts reports whether an entity satisfies a subscription's
@@ -341,12 +349,12 @@ func payloadMatchesContexts(payload map[string]any, contexts []subscriptionConte
 	refs := map[string]struct{}{}
 	collectLocationRefs(payload, refs)
 
-	referenced := func(v string) bool {
-		_, ok := refs[v]
+	referenced := func(value string) bool {
+		_, ok := refs[value]
 		return ok
 	}
-	for _, ctx := range contexts {
-		if !slices.ContainsFunc(ctx.values, referenced) {
+	for _, filter := range contexts {
+		if !slices.ContainsFunc(filter.values, referenced) {
 			return false
 		}
 	}
@@ -366,35 +374,43 @@ var locationKeys = map[string]bool{
 
 // collectLocationRefs walks a decoded document and records every location reference
 // it finds into refs, adding both the raw value and, for a URN, its bare id.
-func collectLocationRefs(v any, refs map[string]struct{}) {
-	switch t := v.(type) {
+func collectLocationRefs(node any, refs map[string]struct{}) {
+	switch typed := node.(type) {
 	case map[string]any:
-		for key, val := range t {
-			if s, ok := val.(string); ok && locationKeys[key] {
-				refs[s] = struct{}{}
-				if _, id, ok := parseURN(s); ok {
-					refs[id] = struct{}{}
-				}
-			}
-			collectLocationRefs(val, refs)
+		for key, child := range typed {
+			recordLocationRef(key, child, refs)
+			collectLocationRefs(child, refs)
 		}
 	case []any:
-		for _, item := range t {
+		for _, item := range typed {
 			collectLocationRefs(item, refs)
 		}
 	}
 }
 
+// recordLocationRef records value into refs when key is a location field and value
+// a string, adding a URN's bare id as well.
+func recordLocationRef(key string, value any, refs map[string]struct{}) {
+	ref, ok := value.(string)
+	if !ok || !locationKeys[key] {
+		return
+	}
+	refs[ref] = struct{}{}
+	if _, id, ok := parseURN(ref); ok {
+		refs[id] = struct{}{}
+	}
+}
+
 // mapString reads a string field from a decoded document, "" when absent or not a
 // string.
-func mapString(m map[string]any, key string) string {
-	s, _ := m[key].(string)
-	return s
+func mapString(document map[string]any, key string) string {
+	value, _ := document[key].(string)
+	return value
 }
 
 // subMap reads a nested object from a decoded document, nil when absent or not an
 // object.
-func subMap(m map[string]any, key string) map[string]any {
-	sub, _ := m[key].(map[string]any)
-	return sub
+func subMap(document map[string]any, key string) map[string]any {
+	nested, _ := document[key].(map[string]any)
+	return nested
 }

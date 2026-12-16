@@ -67,7 +67,7 @@ func newFacilityCreateCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -75,9 +75,9 @@ func newFacilityCreateCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			raw, err := sendEntity(ctx, c, "create the facility", doc,
+			raw, err := sendEntity(ctx, apiClient, "create the facility", doc,
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().AddFacilityWithBody(ctx, contentTypeJSON, body)
+					return apiClient.API().AddFacilityWithBody(ctx, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err
@@ -91,9 +91,9 @@ func newFacilityCreateCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&file, "file", "", "JSON file holding the facility ('-' for stdin)")
-	f.BoolVar(&example, "example", false, "Print a sample request body and exit")
+	flags := cmd.Flags()
+	flags.StringVar(&file, "file", "", "JSON file holding the facility ('-' for stdin)")
+	flags.BoolVar(&example, "example", false, "Print a sample request body and exit")
 	cmd.MarkFlagsMutuallyExclusive("file", "example")
 
 	return cmd

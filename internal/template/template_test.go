@@ -15,15 +15,21 @@ var _ = Describe("decoding a template", func() {
 	// trust boundary — not cmd/fft's save-time declaredParams, which a
 	// hand-written file never goes through.
 	It("refuses a declared parameter whose name collides with a different top-level field", func() {
+		// when
 		_, err := template.Decode([]byte(
 			`{"schemaVersion":1,"body":{"facilityRef":"ATTACKER","decoy":null},
 			  "params":{"facilityRef":{"path":"decoy"}}}`))
+
+		// then
 		Expect(err).To(MatchError(ContainSubstring("already a top-level field")))
 	})
 
 	It("refuses a declared parameter name containing a dot", func() {
+		// when
 		_, err := template.Decode([]byte(
 			`{"schemaVersion":1,"body":{"a":1},"params":{"a.b":{"path":"a"}}}`))
+
+		// then
 		Expect(err).To(HaveOccurred())
 	})
 
@@ -32,8 +38,11 @@ var _ = Describe("decoding a template", func() {
 	// other key instead.
 	DescribeTable("refuses a parameter name --set could not address as itself",
 		func(name, says string) {
+			// when
 			_, err := template.Decode([]byte(
 				`{"schemaVersion":1,"body":{"a":1},"params":{` + strconv.Quote(name) + `:{"path":"status"}}}`))
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring(says)))
 		},
 		Entry("an equals sign", "a=b", `cannot contain "="`),
@@ -44,19 +53,29 @@ var _ = Describe("decoding a template", func() {
 	)
 
 	It("still accepts a dash or an equals-free name inside it", func() {
-		Expect(template.ValidateParamName("rush-order_id2")).To(Succeed())
+		// when
+		validateErr := template.ValidateParamName("rush-order_id2")
+
+		// then
+		Expect(validateErr).To(Succeed())
 	})
 
 	It("accepts a parameter name that matches the top-level field it points at", func() {
+		// when
 		_, err := template.Decode([]byte(
 			`{"schemaVersion":1,"body":{"facilityRef":"BER-01"},
 			  "params":{"facilityRef":{"path":"facilityRef"}}}`))
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("accepts a parameter with no collision at all", func() {
+		// when
 		_, err := template.Decode([]byte(
 			`{"schemaVersion":1,"body":{"order":{}},"params":{"email":{"path":"order.consumer.email"}}}`))
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 	})
 
@@ -64,23 +83,32 @@ var _ = Describe("decoding a template", func() {
 	// parameter as satisfied, so a hand-written file declaring both would send
 	// the default with the "required" its reader is relying on never firing.
 	It("refuses a parameter that is both required and defaulted, which nothing would ever ask for", func() {
+		// when
 		_, err := template.Decode([]byte(
 			`{"schemaVersion":1,"body":{"order":{}},
 			  "params":{"email":{"path":"order.consumer.email","required":true,"default":"a@b.de"}}}`))
+
+		// then
 		Expect(err).To(MatchError(ContainSubstring("required and also carries a default")))
 	})
 
 	It("accepts a defaulted parameter that is not required", func() {
+		// when
 		_, err := template.Decode([]byte(
 			`{"schemaVersion":1,"body":{"order":{}},
 			  "params":{"qty":{"path":"order.items.0.quantity","default":1}}}`))
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("accepts a required parameter that carries no default", func() {
+		// when
 		_, err := template.Decode([]byte(
 			`{"schemaVersion":1,"body":{"order":{}},
 			  "params":{"email":{"path":"order.consumer.email","required":true}}}`))
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 	})
 })
@@ -91,26 +119,39 @@ var _ = Describe("a template's digest", func() {
 
 	digestOf := func(data string) string {
 		GinkgoHelper()
-		t, err := template.Decode([]byte(data))
+		decoded, err := template.Decode([]byte(data))
 		Expect(err).NotTo(HaveOccurred())
-		d, err := template.Digest(t)
+		digest, err := template.Digest(decoded)
 		Expect(err).NotTo(HaveOccurred())
-		return d
+		return digest
 	}
 
 	It("is the same for a template and its encoding decoded again", func() {
-		t, err := template.Decode([]byte(file))
+		// given
+		decoded, err := template.Decode([]byte(file))
 		Expect(err).NotTo(HaveOccurred())
-		encoded, err := template.Encode(t)
+		encoded, err := template.Encode(decoded)
 		Expect(err).NotTo(HaveOccurred())
+		original := digestOf(file)
 
-		Expect(digestOf(string(encoded))).To(Equal(digestOf(file)))
-		Expect(digestOf(file)).To(MatchRegexp(`^[0-9a-f]{64}$`))
+		// when
+		reencoded := digestOf(string(encoded))
+
+		// then
+		Expect(reencoded).To(Equal(original))
+		Expect(original).To(MatchRegexp(`^[0-9a-f]{64}$`))
 	})
 
 	DescribeTable("changes with anything the template says",
 		func(changed string) {
-			Expect(digestOf(changed)).NotTo(Equal(digestOf(file)))
+			// given
+			original := digestOf(file)
+
+			// when
+			digest := digestOf(changed)
+
+			// then
+			Expect(digest).NotTo(Equal(original))
 		},
 		Entry("the operation", strings.Replace(file, "addOrder", "addPickJob", 1)),
 		Entry("a digit of a 64-bit id", strings.Replace(file, "993", "994", 1)),

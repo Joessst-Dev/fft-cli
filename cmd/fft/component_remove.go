@@ -46,12 +46,12 @@ func runComponentRemove(deps *Deps, name string) error {
 		return componentsDisabled()
 	}
 
-	c, ok := deps.Components.Lookup(name)
-	if !ok || !c.Installed {
+	installed, ok := deps.Components.Lookup(name)
+	if !ok || !installed.Installed {
 		return exitcode.UsageError{Err: fmt.Errorf("%s is not installed", name)}
 	}
 
-	ok, err := confirmDestructive(deps, fmt.Sprintf("Remove the %s component from %s?", name, c.Dir))
+	ok, err := confirmDestructive(deps, fmt.Sprintf("Remove the %s component from %s?", name, installed.Dir))
 	if err != nil {
 		return err
 	}

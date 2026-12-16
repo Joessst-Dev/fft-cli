@@ -50,12 +50,12 @@ func newAuthWhoamiCmd(deps *Deps) *cobra.Command {
 }
 
 func runAuthWhoami(cmd *cobra.Command, deps *Deps) error {
-	project, src, err := deps.tokenSource()
+	project, source, err := deps.tokenSource()
 	if err != nil {
 		return err
 	}
 
-	c, err := deps.apiClient(project, src)
+	apiClient, err := deps.apiClient(project, source)
 	if err != nil {
 		return err
 	}
@@ -65,16 +65,16 @@ func runAuthWhoami(cmd *cobra.Command, deps *Deps) error {
 
 	// Through Do: whoami is the command a user runs *because* something is wrong
 	// with their credentials, so it is the one that most needs the 401 refresh.
-	res, err := client.Fetch[api.EffectivePermissionsResponse](ctx, c,
+	result, err := client.Fetch[api.EffectivePermissionsResponse](ctx, apiClient,
 		"get the effective permissions",
 		func(ctx context.Context) (*http.Response, error) {
-			return c.API().GetEffectivePermissions(ctx)
+			return apiClient.API().GetEffectivePermissions(ctx)
 		})
 	if err != nil {
 		return err
 	}
 
-	view := newWhoamiView(project.Email, res)
+	view := newWhoamiView(project.Email, result)
 
 	// The identity goes to stderr, so that `-o json | jq` receives the permissions
 	// and nothing else — while a human still sees who they are.
@@ -88,13 +88,13 @@ func runAuthWhoami(cmd *cobra.Command, deps *Deps) error {
 	return deps.Printer.Render(whoamiRows(view), view)
 }
 
-func newWhoamiView(email string, res api.EffectivePermissionsResponse) whoamiView {
-	roles := make([]roleView, 0, len(res.Roles))
-	for _, role := range res.Roles {
+func newWhoamiView(email string, result api.EffectivePermissionsResponse) whoamiView {
+	roles := make([]roleView, 0, len(result.Roles))
+	for _, role := range result.Roles {
 		roles = append(roles, roleView{Name: role.Name, Permissions: permissionNames(role)})
 	}
 
-	return whoamiView{UserID: res.UserId, Email: email, Roles: roles}
+	return whoamiView{UserID: result.UserId, Email: email, Roles: roles}
 }
 
 // permissionNames flattens the generated enum slice into plain strings, sorted so
@@ -106,8 +106,8 @@ func permissionNames(role api.UserRoleWithPermissions) []string {
 	}
 
 	names := make([]string, 0, len(*role.Permissions))
-	for _, p := range *role.Permissions {
-		names = append(names, string(p))
+	for _, permission := range *role.Permissions {
+		names = append(names, string(permission))
 	}
 	slices.Sort(names)
 	return names
@@ -115,9 +115,9 @@ func permissionNames(role api.UserRoleWithPermissions) []string {
 
 var whoamiHeaders = []string{"ROLE", "PERMISSIONS"}
 
-func whoamiRows(v whoamiView) output.Rows {
-	rows := make([][]string, 0, len(v.Roles))
-	for _, role := range v.Roles {
+func whoamiRows(view whoamiView) output.Rows {
+	rows := make([][]string, 0, len(view.Roles))
+	for _, role := range view.Roles {
 		rows = append(rows, []string{role.Name, strings.Join(role.Permissions, ", ")})
 	}
 	return output.Rows{Headers: whoamiHeaders, Rows: rows}

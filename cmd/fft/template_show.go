@@ -96,7 +96,7 @@ type resolvedTemplate struct {
 // shape `fft api describe` uses for an operation — the same question about a
 // different noun deserves the same answer layout.
 func writeTemplate(out io.Writer, saved template.Saved, style output.Style) {
-	label := func(s string) string { return style.Bold(s) }
+	label := func(text string) string { return style.Bold(text) }
 
 	fmt.Fprintf(out, "%s\n  %s (%s scope)\n  %s\n",
 		label("TEMPLATE"), saved.Name, saved.Scope, style.Faint(saved.Path))
@@ -116,8 +116,8 @@ func writeTemplate(out io.Writer, saved template.Saved, style output.Style) {
 
 	if operationID := output.SanitizeCell(saved.OperationID); operationID != "" {
 		fmt.Fprintf(out, "\n%s\n  %s", label("OPERATION"), operationID)
-		if op, ok := api.LookupOperation(saved.OperationID); ok {
-			fmt.Fprintf(out, "  %s %s", op.Method, op.Path)
+		if operation, ok := api.LookupOperation(saved.OperationID); ok {
+			fmt.Fprintf(out, "  %s %s", operation.Method, operation.Path)
 		} else {
 			fmt.Fprintf(out, "  %s", style.Yellow("(this fft does not know it)"))
 		}
@@ -155,24 +155,24 @@ func writeTemplate(out io.Writer, saved template.Saved, style output.Style) {
 
 // describeTemplateParam is one line of the PARAMETERS block: what to call it,
 // where it goes, and whether the template will refuse to render without it.
-func describeTemplateParam(name string, p template.Param, width int, style output.Style) string {
-	var b strings.Builder
+func describeTemplateParam(name string, param template.Param, width int, style output.Style) string {
+	var builder strings.Builder
 
 	// Name and path are the two aligned columns of this block, so they are cells:
 	// a newline in either — a hand-written template declares its own parameter
 	// names, and Decode only refuses a dot and a backslash in one — would break
 	// the alignment out of the block entirely.
 	safe := output.SanitizeCell(name)
-	b.WriteString(style.Bold(safe))
+	builder.WriteString(style.Bold(safe))
 	pad := max(0, width-utf8.RuneCountInString(safe))
-	fmt.Fprintf(&b, "%s  %s", strings.Repeat(" ", pad), style.Faint(output.SanitizeCell(p.Path)))
+	fmt.Fprintf(&builder, "%s  %s", strings.Repeat(" ", pad), style.Faint(output.SanitizeCell(param.Path)))
 
 	switch {
-	case p.Required:
-		fmt.Fprintf(&b, "  %s", style.Yellow("required"))
-	case p.Default != nil:
-		if def, err := json.Marshal(p.Default); err == nil {
-			fmt.Fprintf(&b, "  default %s", string(def))
+	case param.Required:
+		fmt.Fprintf(&builder, "  %s", style.Yellow("required"))
+	case param.Default != nil:
+		if def, err := json.Marshal(param.Default); err == nil {
+			fmt.Fprintf(&builder, "  default %s", string(def))
 		}
 	}
 
@@ -180,8 +180,8 @@ func describeTemplateParam(name string, p template.Param, width int, style outpu
 	// caller), so an embedded newline here would forge output ahead of the real
 	// BODY section rather than staying inside the block — SanitizeCell, not
 	// Sanitize.
-	if description := output.SanitizeCell(p.Description); description != "" {
-		fmt.Fprintf(&b, "\n    %s", style.Faint(description))
+	if description := output.SanitizeCell(param.Description); description != "" {
+		fmt.Fprintf(&builder, "\n    %s", style.Faint(description))
 	}
-	return b.String()
+	return builder.String()
 }

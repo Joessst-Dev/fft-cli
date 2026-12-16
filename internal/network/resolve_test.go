@@ -9,14 +9,17 @@ import (
 
 var _ = Describe("resolving a connection for an order profile", func() {
 	DescribeTable("leads where the router would send the order",
-		func(sp spec, p network.Profile, verdict network.Verdict, want []string) {
-			n := network.New(snapshot(sp))
+		func(edgeSpec spec, orderProfile network.Profile, verdict network.Verdict, want []string) {
+			// given
+			graph := network.New(snapshot(edgeSpec))
 
-			r := n.Reach(&n.Snapshot().Edges[0], p)
+			// when
+			reach := graph.Reach(&graph.Snapshot().Edges[0], orderProfile)
 
-			Expect(r.Verdict).To(Equal(verdict))
+			// then
+			Expect(reach.Verdict).To(Equal(verdict))
 			if verdict != network.Excluded {
-				Expect(labels(n, r.Targets)).To(Equal(want))
+				Expect(labels(graph, reach.Targets)).To(Equal(want))
 			}
 		},
 		Entry("a wildcard reaches every facility of its type but the source",
@@ -76,54 +79,70 @@ var _ = Describe("resolving a connection for an order profile", func() {
 	)
 
 	It("leads to no facility when the target is the customer", func() {
-		n := network.New(snapshot(spec{target: wildcard(network.TypeCustomer)}))
+		// given
+		graph := network.New(snapshot(spec{target: wildcard(network.TypeCustomer)}))
 
-		r := n.Reach(&n.Snapshot().Edges[0], profile())
+		// when
+		reach := graph.Reach(&graph.Snapshot().Edges[0], profile())
 
-		Expect(r.Verdict).To(Equal(network.Applies))
-		Expect(r.Targets).To(BeNil())
+		// then
+		Expect(reach.Verdict).To(Equal(network.Applies))
+		Expect(reach.Targets).To(BeNil())
 	})
 
 	It("names the entry that excluded the profile", func() {
-		n := network.New(snapshot(spec{target: wildcard(network.TypeManaged), context: []entry{
+		// given
+		graph := network.New(snapshot(spec{target: wildcard(network.TypeManaged), context: []entry{
 			in(network.ContextFacility, ber1ID), in(network.ContextTag, "express"),
 		}}))
 
-		r := n.Reach(&n.Snapshot().Edges[0], profile("bulky"))
+		// when
+		reach := graph.Reach(&graph.Snapshot().Edges[0], profile("bulky"))
 
-		Expect(r.Verdict).To(Equal(network.Excluded))
-		Expect(r.Entry).To(Equal(1))
+		// then
+		Expect(reach.Verdict).To(Equal(network.Excluded))
+		Expect(reach.Entry).To(Equal(1))
 	})
 
 	It("does not reuse a memoised set across value lists", func() {
-		n := network.New(snapshot(
+		// given
+		graph := network.New(snapshot(
 			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextFacility, ber1ID)}},
 			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextFacility, ber2ID)}},
 		))
-		edges := n.Snapshot().Edges
+		edges := graph.Snapshot().Edges
 
-		Expect(labels(n, n.Reach(&edges[0], profile()).Targets)).To(Equal([]string{"BER-01"}))
-		Expect(labels(n, n.Reach(&edges[1], profile()).Targets)).To(Equal([]string{"BER-02"}))
-		Expect(labels(n, n.Reach(&edges[0], profile()).Targets)).To(Equal([]string{"BER-01"}))
+		// when
+		first := labels(graph, graph.Reach(&edges[0], profile()).Targets)
+		second := labels(graph, graph.Reach(&edges[1], profile()).Targets)
+		again := labels(graph, graph.Reach(&edges[0], profile()).Targets)
+
+		// then
+		Expect(first).To(Equal([]string{"BER-01"}))
+		Expect(second).To(Equal([]string{"BER-02"}))
+		Expect(again).To(Equal([]string{"BER-01"}))
 	})
 })
 
 var _ = Describe("explaining a connection for one facility", func() {
-	ber := func(n *network.Network, ref string) int {
-		i, ok := n.Lookup(ref)
+	ber := func(graph *network.Network, ref string) int {
+		i, ok := graph.Lookup(ref)
 		Expect(ok).To(BeTrue())
 		return i
 	}
 
 	DescribeTable("names the first thing that rules the facility out",
-		func(sp spec, p network.Profile, facility string, applies bool, entry int, why string) {
-			n := network.New(snapshot(sp))
+		func(edgeSpec spec, orderProfile network.Profile, facility string, applies bool, entry int, why string) {
+			// given
+			graph := network.New(snapshot(edgeSpec))
 
-			r := n.Explain(&n.Snapshot().Edges[0], ber(n, facility), p)
+			// when
+			reason := graph.Explain(&graph.Snapshot().Edges[0], ber(graph, facility), orderProfile)
 
-			Expect(r.Applies).To(Equal(applies))
-			Expect(r.Entry).To(Equal(entry))
-			Expect(r.Why).To(ContainSubstring(why))
+			// then
+			Expect(reason.Applies).To(Equal(applies))
+			Expect(reason.Entry).To(Equal(entry))
+			Expect(reason.Why).To(ContainSubstring(why))
 		},
 		Entry("a wildcard that passes every entry",
 			spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextTag, "express")}},

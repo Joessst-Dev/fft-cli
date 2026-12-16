@@ -45,7 +45,7 @@ func newConnectionListCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			build := func(ctx context.Context, c *client.Client) (client.ListOp[json.RawMessage], error) {
+			build := func(ctx context.Context, apiClient *client.Client) (client.ListOp[json.RawMessage], error) {
 				// --facility is a *path* parameter, and path parameters take the URN form —
 				// so the tenantFacilityId the user typed needs no lookup and costs no
 				// request.
@@ -59,7 +59,7 @@ func newConnectionListCmd(deps *Deps) *cobra.Command {
 				id := ""
 				if target != "" {
 					var err error
-					if id, err = resolveFacilityID(ctx, c, target); err != nil {
+					if id, err = resolveFacilityID(ctx, apiClient, target); err != nil {
 						return client.ListOp[json.RawMessage]{}, err
 					}
 				}
@@ -71,11 +71,11 @@ func newConnectionListCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
+	flags := cmd.Flags()
 	registerFacilityFlag(cmd, &facility)
-	f.StringVar(&target, "target", "",
+	flags.StringVar(&target, "target", "",
 		"Only connections that go to this facility, by tenantFacilityId or platform UUID")
-	page.register(f, "connections", client.DefaultListSize)
+	page.register(flags, "connections", client.DefaultListSize)
 
 	return cmd
 }

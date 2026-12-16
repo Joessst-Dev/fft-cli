@@ -10,7 +10,11 @@ import (
 var _ = Describe("redacting a command line", func() {
 	DescribeTable("keeps what says what was done, and drops what could be a secret or a body",
 		func(arg, want string) {
-			Expect(history.Redact([]string{arg})).To(Equal([]string{want}))
+			// when
+			redacted := history.Redact([]string{arg})
+
+			// then
+			Expect(redacted).To(Equal([]string{want}))
 		},
 		Entry("a positional argument", "getPickJob", "getPickJob"),
 		Entry("a plain flag", "--status=OPEN", "--status=OPEN"),
@@ -40,8 +44,13 @@ var _ = Describe("redacting a command line", func() {
 	)
 
 	It("leaves the caller's slice alone", func() {
+		// given
 		args := []string{`--data={"a":1}`}
+
+		// when
 		history.Redact(args)
+
+		// then
 		Expect(args).To(Equal([]string{`--data={"a":1}`}))
 	})
 })

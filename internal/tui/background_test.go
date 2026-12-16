@@ -23,44 +23,67 @@ var replyTail = []tea.KeyPressMsg{
 }
 
 var _ = Describe("the terminal's background", func() {
-	var h *harness
+	var driver *harness
 
 	BeforeEach(func() {
-		h = newHarness(Options{Color: true})
-		h.loaded(twoProjects, validToken)
+		driver = newHarness(Options{Color: true})
+		driver.loaded(twoProjects, validToken)
 	})
 
 	It("is asked for when the UI starts in colour, and not without colour", func() {
+		// when / then
 		Expect(msgsOf(newHarness(Options{Color: true}).m.Init())).To(ContainElement(isBackgroundQuery))
 		Expect(msgsOf(newHarness(Options{}).m.Init())).NotTo(ContainElement(isBackgroundQuery))
 	})
 
 	Describe("while the answer is awaited", func() {
 		It("takes no keys", func() {
-			h.press("2")
-			Expect(h.m.current).To(Equal(tabProjects))
+			// when
+			driver.press("2")
+
+			// then
+			Expect(driver.m.current).To(Equal(tabProjects))
 		})
 
 		It("takes keys once the terminal has answered", func() {
-			h.send(tea.BackgroundColorMsg{Color: color.Black})
-			h.press("2")
-			Expect(h.m.current).To(Equal(tabOperations))
+			// given
+			driver.send(tea.BackgroundColorMsg{Color: color.Black})
+
+			// when
+			driver.press("2")
+
+			// then
+			Expect(driver.m.current).To(Equal(tabOperations))
 		})
 
 		It("takes keys once a terminal that never answers has had its moment", func() {
-			h.now = h.now.Add(backgroundWait)
-			h.press("2")
-			Expect(h.m.current).To(Equal(tabOperations))
+			// given
+			driver.now = driver.now.Add(backgroundWait)
+
+			// when
+			driver.press("2")
+
+			// then
+			Expect(driver.m.current).To(Equal(tabOperations))
 		})
 
 		It("still quits on ctrl+c", func() {
-			Expect(quits(h.press("ctrl+c"))).To(BeTrue())
+			// when
+			cmd := driver.press("ctrl+c")
+
+			// then
+			Expect(quits(cmd)).To(BeTrue())
 		})
 
 		It("waits for nothing without colour", func() {
+			// given
 			plain := newHarness(Options{})
 			plain.loaded(twoProjects, validToken)
+
+			// when
 			plain.press("2")
+
+			// then
 			Expect(plain.m.current).To(Equal(tabOperations))
 		})
 	})
@@ -68,31 +91,39 @@ var _ = Describe("the terminal's background", func() {
 	Describe("an answer split in transit", func() {
 		BeforeEach(func() {
 			// The head comes after the wait, as it does over a slow link.
-			h.now = h.now.Add(backgroundWait)
-			h.send(uv.UnknownEvent("\x1b]11;rgb:1e"))
+			driver.now = driver.now.Add(backgroundWait)
+			driver.send(uv.UnknownEvent("\x1b]11;rgb:1e"))
 		})
 
 		It("is not read as keys, so no screen changes and no dialog opens", func() {
-			h.press("1", "e")
-			h.press("d")
-			for _, k := range replyTail {
-				h.send(k)
+			// given
+			driver.press("1", "e")
+
+			// when / then
+			driver.press("d")
+			for _, tailKey := range replyTail {
+				driver.send(tailKey)
 			}
-			Expect(h.m.current).To(Equal(tabProjects))
-			Expect(h.m.projects.dialog).To(BeNil())
-			Expect(h.r.commandLines()).To(HaveLen(2), "a key started a command")
+			Expect(driver.m.current).To(Equal(tabProjects))
+			Expect(driver.m.projects.dialog).To(BeNil())
+			Expect(driver.r.commandLines()).To(HaveLen(2), "a key started a command")
 
 			// The user's keys are the user's again after the terminator.
-			h.press("2")
-			Expect(h.m.current).To(Equal(tabOperations))
+			driver.press("2")
+			Expect(driver.m.current).To(Equal(tabOperations))
 		})
 
 		DescribeTable("ends at whichever terminator the terminal sends",
 			func(end tea.KeyPressMsg) {
-				h.send(tea.KeyPressMsg{Code: '1', Text: "1"})
-				h.send(end)
-				h.press("2")
-				Expect(h.m.current).To(Equal(tabOperations))
+				// given
+				driver.send(tea.KeyPressMsg{Code: '1', Text: "1"})
+				driver.send(end)
+
+				// when
+				driver.press("2")
+
+				// then
+				Expect(driver.m.current).To(Equal(tabOperations))
 			},
 			Entry("ST", tea.KeyPressMsg{Code: '\\', Mod: tea.ModAlt}),
 			Entry("BEL", tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl}),
@@ -101,46 +132,72 @@ var _ = Describe("the terminal's background", func() {
 		)
 
 		It("gives back a key that cannot be part of it", func() {
-			h.press("1")
-			Expect(quits(h.press("q"))).To(BeTrue())
+			// given
+			driver.press("1")
+
+			// when
+			quit := quits(driver.press("q"))
+
+			// then
+			Expect(quit).To(BeTrue())
 		})
 
 		It("stops being dropped after a moment, even without its terminator", func() {
-			h.press("1")
-			h.now = h.now.Add(replyWait + 1)
-			h.press("2")
-			Expect(h.m.current).To(Equal(tabOperations))
+			// given
+			driver.press("1")
+			driver.now = driver.now.Add(replyWait + 1)
+
+			// when
+			driver.press("2")
+
+			// then
+			Expect(driver.m.current).To(Equal(tabOperations))
 		})
 
 		It("drops no more keys than a reply can have", func() {
+			// given
 			for range replyMaxKeys {
-				h.press("1")
+				driver.press("1")
 			}
-			h.press("2")
-			Expect(h.m.current).To(Equal(tabOperations))
+
+			// when
+			driver.press("2")
+
+			// then
+			Expect(driver.m.current).To(Equal(tabOperations))
 		})
 
 		It("still quits on ctrl+c", func() {
-			Expect(quits(h.press("ctrl+c"))).To(BeTrue())
+			// when
+			cmd := driver.press("ctrl+c")
+
+			// then
+			Expect(quits(cmd)).To(BeTrue())
 		})
 	})
 
 	It("reads a head split right after ESC ] the same way", func() {
-		h.now = h.now.Add(backgroundWait)
-		h.send(tea.KeyPressMsg{Code: ']', Mod: tea.ModAlt})
-		h.press("1", "1", "d")
-		h.send(tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl})
-		Expect(h.m.projects.dialog).To(BeNil())
+		// given
+		driver.now = driver.now.Add(backgroundWait)
+		driver.send(tea.KeyPressMsg{Code: ']', Mod: tea.ModAlt})
+		driver.press("1", "1", "d")
 
-		h.press("2")
-		Expect(h.m.current).To(Equal(tabOperations))
+		// when / then
+		driver.send(tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl})
+		Expect(driver.m.projects.dialog).To(BeNil())
+
+		driver.press("2")
+		Expect(driver.m.current).To(Equal(tabOperations))
 	})
 
 	It("takes an unknown event that is no answer, or one after the answer, for nothing", func() {
-		h.send(tea.BackgroundColorMsg{Color: color.Black})
-		h.send(uv.UnknownEvent("\x1b]11;rgb:1e"))
-		h.press("2")
-		Expect(h.m.current).To(Equal(tabOperations))
+		// given
+		driver.send(tea.BackgroundColorMsg{Color: color.Black})
+		driver.send(uv.UnknownEvent("\x1b]11;rgb:1e"))
+
+		// when / then
+		driver.press("2")
+		Expect(driver.m.current).To(Equal(tabOperations))
 
 		other := newHarness(Options{Color: true})
 		other.loaded(twoProjects, validToken)

@@ -20,51 +20,62 @@ var _ = Describe("a snapshot on disk", func() {
 	BeforeEach(func() { path = filepath.Join(GinkgoT().TempDir(), "s.json.gz") })
 
 	gzipped := func(content string) {
-		f, err := os.Create(path)
+		file, err := os.Create(path)
 		Expect(err).NotTo(HaveOccurred())
-		zw := gzip.NewWriter(f)
-		_, err = zw.Write([]byte(content))
+		gzipWriter := gzip.NewWriter(file)
+		_, err = gzipWriter.Write([]byte(content))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(zw.Close()).To(Succeed())
-		Expect(f.Close()).To(Succeed())
+		Expect(gzipWriter.Close()).To(Succeed())
+		Expect(file.Close()).To(Succeed())
 	}
 
 	It("reads back what was saved", func() {
-		s := snapshot(spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextTag, "express")}})
+		// given
+		captured := snapshot(spec{target: wildcard(network.TypeManaged), context: []entry{in(network.ContextTag, "express")}})
 
-		Expect(network.Save(path, s)).To(Succeed())
+		Expect(network.Save(path, captured)).To(Succeed())
+
+		// when
 		loaded, err := network.Load(path)
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(loaded).To(Equal(s))
+		Expect(loaded).To(Equal(captured))
 	})
 
 	It("reads back the connection details it saved", func() {
-		s := snapshot(spec{target: wildcard(network.TypeManaged)})
+		// given
+		captured := snapshot(spec{target: wildcard(network.TypeManaged)})
 		cutoffs, nonDelivery := 0, 1
-		s.Schedules = []json.RawMessage{
+		captured.Schedules = []json.RawMessage{
 			json.RawMessage(`{"overwrites":[],"weekdays":[{"cutoffConfigurations":[{"time":"12:00"}],"day":"MONDAY"}]}`),
 			json.RawMessage(`[{"country":"DE","recurringNonDeliveryWeekdays":["SUNDAY"]}]`),
 		}
-		s.Edges[0].Cutoffs, s.Edges[0].NonDelivery = &cutoffs, &nonDelivery
-		s.Edges[0].Costs = []network.Cost{{Amount: 4.5, Currency: "EUR"}, {Amount: 1.25, Currency: "EUR", Unit: "KILOGRAM"}}
+		captured.Edges[0].Cutoffs, captured.Edges[0].NonDelivery = &cutoffs, &nonDelivery
+		captured.Edges[0].Costs = []network.Cost{{Amount: 4.5, Currency: "EUR"}, {Amount: 1.25, Currency: "EUR", Unit: "KILOGRAM"}}
 
-		Expect(network.Save(path, s)).To(Succeed())
+		Expect(network.Save(path, captured)).To(Succeed())
+
+		// when
 		loaded, err := network.Load(path)
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(loaded).To(Equal(s))
+		Expect(loaded).To(Equal(captured))
 		Expect(loaded.HasConnectionDetails()).To(BeTrue())
 	})
 
 	It("still loads a snapshot of format 1, with the connection details absent and said to be", func() {
+		// given
 		// What fft wrote before it read cut-offs, costs and non-delivery days.
 		gzipped(`{"schemaVersion":1,"facilities":[{"id":"a","type":"MANAGED_FACILITY","status":"ONLINE"}],` +
 			`"edges":[{"id":"c1","source":"a","target":{"type":"CUSTOMER"},"transit":{"minTransitDays":1,"maxTransitDays":2}}],` +
 			`"valueSets":[],"groups":[],"tags":[],"strategies":[],"decisionLogs":[],"orderProfiles":[]}`)
 
+		// when
 		loaded, err := network.Load(path)
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.SchemaVersion).To(Equal(1))
 		Expect(loaded.HasConnectionDetails()).To(BeFalse())
@@ -76,10 +87,13 @@ var _ = Describe("a snapshot on disk", func() {
 
 	DescribeTable("is refused with exit 3 and a way forward",
 		func(prepare func(), message, hint string) {
+			// given
 			prepare()
 
+			// when
 			_, err := network.Load(path)
 
+			// then
 			Expect(err).To(MatchError(ContainSubstring(message)))
 			Expect(exitcode.FromError(err)).To(Equal(exitcode.Config))
 			var snapErr *network.SnapshotError
@@ -107,22 +121,29 @@ var _ = Describe("a snapshot on disk", func() {
 	)
 
 	It("reads back the scope it saved", func() {
-		s := snapshot(spec{target: wildcard(network.TypeManaged)})
-		s.Scope = network.ScopeManaged
+		// given
+		captured := snapshot(spec{target: wildcard(network.TypeManaged)})
+		captured.Scope = network.ScopeManaged
 
-		Expect(network.Save(path, s)).To(Succeed())
+		Expect(network.Save(path, captured)).To(Succeed())
+
+		// when
 		loaded, err := network.Load(path)
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Scope).To(Equal(network.ScopeManaged))
 		Expect(loaded.Scoped()).To(BeTrue())
 	})
 
 	It("reads a snapshot of format 2 as complete: it predates scopes", func() {
+		// given
 		gzipped(`{"schemaVersion":2,"facilities":[{"id":"s","type":"SUPPLIER","status":"ONLINE"}],"edges":[]}`)
 
+		// when
 		loaded, err := network.Load(path)
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.ScopeName()).To(Equal(network.ScopeAll))
 		Expect(loaded.ConnectionsRead(loaded.Facilities[0])).To(BeTrue())
@@ -130,59 +151,76 @@ var _ = Describe("a snapshot on disk", func() {
 
 	Describe("its header", func() {
 		It("is what was saved", func() {
-			s := snapshot(spec{target: wildcard(network.TypeManaged)})
-			s.Scope = network.ScopeManaged
-			s.FFTVersion = "v1.2.3"
-			s.Source = network.Source{Project: "spec", BaseURL: "https://tenant.example"}
-			Expect(network.Save(path, s)).To(Succeed())
+			// given
+			captured := snapshot(spec{target: wildcard(network.TypeManaged)})
+			captured.Scope = network.ScopeManaged
+			captured.FFTVersion = "v1.2.3"
+			captured.Source = network.Source{Project: "spec", BaseURL: "https://tenant.example"}
+			Expect(network.Save(path, captured)).To(Succeed())
 
-			h, err := network.ReadHeader(path)
+			// when
+			header, err := network.ReadHeader(path)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect(h.SchemaVersion).To(Equal(network.SchemaVersion))
-			Expect(h.FFTVersion).To(Equal("v1.2.3"))
-			Expect(h.Source.Project).To(Equal("spec"))
-			Expect(h.ScopeName()).To(Equal(network.ScopeManaged))
+			Expect(header.SchemaVersion).To(Equal(network.SchemaVersion))
+			Expect(header.FFTVersion).To(Equal("v1.2.3"))
+			Expect(header.Source.Project).To(Equal("spec"))
+			Expect(header.ScopeName()).To(Equal(network.ScopeManaged))
 		})
 
 		It("is read without decoding the network after it", func() {
+			// given
 			// Cut off inside the facilities: Load would fail, and the header is
 			// all before the cut.
 			gzipped(`{"schemaVersion":3,"fftVersion":"v1.2.3","createdAt":"2026-11-30T09:12:00Z",` +
 				`"source":{"project":"spec","baseUrl":"https://tenant.example"},"scope":"managed",` +
 				`"stats":{"duration":0,"resumed":0,"pauses":0},"facilities":[{"id":"a","ty`)
 
-			h, err := network.ReadHeader(path)
+			// when
+			// The header is read before Load has touched the file, so nothing Load
+			// leaves behind can answer for it.
+			header, err := network.ReadHeader(path)
+			_, loadErr := network.Load(path)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect(h.Scope).To(Equal(network.ScopeManaged))
-			Expect(h.CreatedAt.Year()).To(Equal(2026))
-			_, err = network.Load(path)
-			Expect(err).To(HaveOccurred(), "the spec's premise: the file is not whole")
+			Expect(header.Scope).To(Equal(network.ScopeManaged))
+			Expect(header.CreatedAt.Year()).To(Equal(2026))
+			Expect(loadErr).To(HaveOccurred(), "the spec's premise: the file is not whole")
 		})
 
 		It("is refused when a newer fft wrote the snapshot", func() {
+			// given
 			gzipped(`{"schemaVersion":99}`)
 
+			// when
 			_, err := network.ReadHeader(path)
 
+			// then
 			Expect(err).To(MatchError(ContainSubstring("format 99")))
 		})
 
 		It("says the scope is all when the snapshot has none", func() {
+			// given
 			gzipped(`{"schemaVersion":2,"facilities":[]}`)
 
-			h, err := network.ReadHeader(path)
+			// when
+			header, err := network.ReadHeader(path)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect(h.ScopeName()).To(Equal(network.ScopeAll))
+			Expect(header.ScopeName()).To(Equal(network.ScopeAll))
 		})
 	})
 })
 
 var _ = DescribeTable("a --scope value",
-	func(in, stored string, ok bool) {
-		got, err := network.ParseScope(in)
+	func(input, stored string, ok bool) {
+		// when
+		got, err := network.ParseScope(input)
+
+		// then
 		if !ok {
 			Expect(err).To(MatchError(ContainSubstring("--scope must be one of all, managed")))
 			return

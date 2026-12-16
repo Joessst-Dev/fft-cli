@@ -36,7 +36,7 @@ func newRoutingStrategyActivateCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -47,7 +47,7 @@ func newRoutingStrategyActivateCmd(deps *Deps) *cobra.Command {
 			id := args[0]
 
 			get := func(ctx context.Context) (entityDoc, int, error) {
-				return getStrategyDoc(ctx, c, id)
+				return getStrategyDoc(ctx, apiClient, id)
 			}
 
 			// The body sent to /actions is the action, not the strategy: {name, version}.
@@ -59,9 +59,9 @@ func newRoutingStrategyActivateCmd(deps *Deps) *cobra.Command {
 				return nil
 			}
 
-			answer, err := putVersioned(ctx, c, "activate routing strategy "+id, get, activate, version.value(),
+			answer, err := putVersioned(ctx, apiClient, "activate routing strategy "+id, get, activate, version.value(),
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().ActionsRoutingStrategyWithBody(ctx, id, contentTypeJSON, body)
+					return apiClient.API().ActionsRoutingStrategyWithBody(ctx, id, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err

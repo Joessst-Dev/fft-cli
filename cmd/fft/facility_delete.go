@@ -45,7 +45,7 @@ func newFacilityDeleteCmd(deps *Deps) *cobra.Command {
 				return nil
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -55,8 +55,8 @@ func newFacilityDeleteCmd(deps *Deps) *cobra.Command {
 
 			// A DELETE is idempotent, so Do may safely retry it on a dropped
 			// connection — unlike the create, which it may not.
-			if _, err := c.Do(ctx, "delete facility "+ref, func(ctx context.Context) (*http.Response, error) {
-				return c.API().DeleteFacility(ctx, ref, &api.DeleteFacilityParams{})
+			if _, err := apiClient.Do(ctx, "delete facility "+ref, func(ctx context.Context) (*http.Response, error) {
+				return apiClient.API().DeleteFacility(ctx, ref, &api.DeleteFacilityParams{})
 			}); err != nil {
 				return err
 			}

@@ -80,38 +80,28 @@ type MissedLine struct {
 // line says what 'fft network reach --to' says about that source's
 // connections; this only sorts the sources into them. members are the
 // per-source matrices' sources, by CoverageMatrix.Source.
-func (n *Network) explainMissed(v *View, r Report, members map[string]Bitset, classes *classIndex) {
+func (n *Network) explainMissed(view *View, report Report, members map[string]Bitset, classes *classIndex) {
 	// listed[label][matrix] is the kinds of order the matrix's cells name the
 	// facility for.
-	listed := map[string]map[int][]int{}
-	for mi, m := range v.Coverage {
-		for _, row := range m.Cells {
-			for pi, c := range row {
-				for _, label := range c.Missing {
-					if _, ok := v.Neighbourhoods[label]; !ok {
-						continue
-					}
-					if listed[label] == nil {
-						listed[label] = map[int][]int{}
-					}
-					listed[label][mi] = append(listed[label][mi], pi)
-				}
-			}
+	listed := missedListing{}
+	for matrixIndex, matrix := range view.Coverage {
+		for _, row := range matrix.Cells {
+			listed.addRow(view.Neighbourhoods, matrixIndex, row)
 		}
 	}
 	if len(listed) == 0 {
 		return
 	}
 
-	every := r.Roles.Hubs.Clone()
-	every.Or(r.Roles.Stores)
-	every.Or(r.Roles.Suppliers)
-	byKind := map[Kind]Bitset{KindHub: r.Roles.Hubs, KindSupplier: r.Roles.Suppliers, KindAny: every}
-	matrixMembers := func(m CoverageMatrix) Bitset {
-		if m.Kind != "" {
-			return byKind[m.Kind]
+	every := report.Roles.Hubs.Clone()
+	every.Or(report.Roles.Stores)
+	every.Or(report.Roles.Suppliers)
+	byKind := map[Kind]Bitset{KindHub: report.Roles.Hubs, KindSupplier: report.Roles.Suppliers, KindAny: every}
+	matrixMembers := func(matrix CoverageMatrix) Bitset {
+		if matrix.Kind != "" {
+			return byKind[matrix.Kind]
 		}
-		return members[m.Source]
+		return members[matrix.Source]
 	}
 
 	// Each facility's reasons are its own work, and are put into the view once
@@ -119,88 +109,140 @@ func (n *Network) explainMissed(v *View, r Report, members map[string]Bitset, cl
 	labels := slices.Sorted(maps.Keys(listed))
 	explained := make([]Neighbourhood, len(labels))
 	done := make([]bool, len(labels))
-	forEach(len(labels), func(c int) {
-		label := labels[c]
+	forEach(len(labels), func(position int) {
+		label := labels[position]
 		i, ok := n.Locate(label)
 		if !ok {
 			return
 		}
-		nb := v.Neighbourhoods[label]
-		// The bundles of a set are the same for every kind of order that has it,
-		// so they are worked out again once per set, from its first.
-		fb := classes.forFacility(i)
-		sources := make([][]Bitset, len(nb.Sets))
-		setSources := func(set int) []Bitset {
-			if sources[set] == nil {
-				k := slices.Index(nb.Profiles, set)
-				_, sources[set] = fb.bundleSources(k)
-			}
-			return sources[set]
-		}
-		nb.Missed = map[string]MissedBy{}
-		for mi, profiles := range listed[label] {
-			m := v.Coverage[mi]
-			set := matrixMembers(m)
-			if set == nil {
-				continue
-			}
-			var sets []int
-			for _, pi := range profiles {
-				if s := nb.Profiles[pi]; !slices.Contains(sets, s) {
-					sets = append(sets, s)
-				}
-			}
-
-			var by MissedBy
-			if set.Count() <= MaxBundleSources {
-				by.Sources = []string{}
-				set.Each(func(src int) {
-					if src == i {
-						by.Itself = true
-						return
-					}
-					name := n.Facility(src).Label()
-					by.Sources = append(by.Sources, name)
-					if nb.BySource == nil {
-						nb.BySource = map[string][][]int{}
-					}
-					if nb.BySource[name] == nil {
-						nb.BySource[name] = make([][]int, len(nb.Sets))
-					}
-					for _, s := range sets {
-						if nb.BySource[name][s] == nil {
-							nb.BySource[name][s] = bundlesOf(src, setSources(s))
-						}
-					}
-				})
-				slices.Sort(by.Sources)
-			} else {
-				by.Bundled = make([]*MissedLines, len(nb.Sets))
-				for _, s := range sets {
-					by.Bundled[s] = n.bundled(i, set, setSources(s), classes.rank)
-				}
-			}
-			nb.Missed[m.Source] = by
-		}
-		explained[c], done[c] = nb, true
+		neighbourhood := n.missedNeighbourhood(view.Neighbourhoods[label], i, listed[label], view.Coverage, matrixMembers, classes)
+		explained[position], done[position] = neighbourhood, true
 	})
-	for c, label := range labels {
-		if done[c] {
-			v.Neighbourhoods[label] = explained[c]
+	for position, label := range labels {
+		if done[position] {
+			view.Neighbourhoods[label] = explained[position]
 		}
 	}
 }
 
-// bundlesOf is the indexes of the bundles src is a source of, never nil, so
-// that "in none" reads as [] rather than as a set left out.
-func bundlesOf(src int, sources []Bitset) []int {
-	ks := []int{}
-	for k, b := range sources {
-		if b.Has(src) {
-			ks = append(ks, k)
+// missedListing is, by facility label and then by matrix index, the kinds of
+// order the matrix's cells name the facility for.
+type missedListing map[string]map[int][]int
+
+// addRow lists the facilities a row of matrix matrixIndex names, of those the
+// view has a neighbourhood for.
+func (listed missedListing) addRow(neighbourhoods map[string]Neighbourhood, matrixIndex int, row []Cell) {
+	for profileIndex, cell := range row {
+		listed.addLabels(neighbourhoods, matrixIndex, profileIndex, cell.Missing)
+	}
+}
+
+func (listed missedListing) addLabels(neighbourhoods map[string]Neighbourhood, matrixIndex, profileIndex int, labels []string) {
+	for _, label := range labels {
+		if _, ok := neighbourhoods[label]; !ok {
+			continue
+		}
+		if listed[label] == nil {
+			listed[label] = map[int][]int{}
+		}
+		listed[label][matrixIndex] = append(listed[label][matrixIndex], profileIndex)
+	}
+}
+
+// missedNeighbourhood is the neighbourhood of the facility at i with Missed
+// and BySource filled in, for the matrices of coverage listed names it in.
+func (n *Network) missedNeighbourhood(neighbourhood Neighbourhood, i int, listed map[int][]int, coverage []CoverageMatrix,
+	matrixMembers func(CoverageMatrix) Bitset, classes *classIndex,
+) Neighbourhood {
+	// The bundles of a set are the same for every kind of order that has it,
+	// so they are worked out again once per set, from its first.
+	perFacility := classes.forFacility(i)
+	sources := make([][]Bitset, len(neighbourhood.Sets))
+	setSources := func(set int) []Bitset {
+		if sources[set] == nil {
+			profileIndex := slices.Index(neighbourhood.Profiles, set)
+			_, sources[set] = perFacility.bundleSources(profileIndex)
+		}
+		return sources[set]
+	}
+	neighbourhood.Missed = map[string]MissedBy{}
+	for matrixIndex, profiles := range listed {
+		matrix := coverage[matrixIndex]
+		set := matrixMembers(matrix)
+		if set == nil {
+			continue
+		}
+		sets := distinctSets(neighbourhood.Profiles, profiles)
+		if set.Count() <= MaxBundleSources {
+			neighbourhood.Missed[matrix.Source] = n.missedBySource(&neighbourhood, i, set, sets, setSources)
+		} else {
+			neighbourhood.Missed[matrix.Source] = n.missedByBundle(i, set, sets, len(neighbourhood.Sets), setSources, classes.rank)
 		}
 	}
-	return ks
+	return neighbourhood
+}
+
+// distinctSets is the bundle sets of the kinds of order profiles, each once,
+// in order of each's first; setOf[p] is profile p's set.
+func distinctSets(setOf, profiles []int) []int {
+	var sets []int
+	for _, profileIndex := range profiles {
+		if set := setOf[profileIndex]; !slices.Contains(sets, set) {
+			sets = append(sets, set)
+		}
+	}
+	return sets
+}
+
+// missedBySource names a small matrix's sources one by one, and records in
+// the neighbourhood which bundles of each of sets each source is in.
+func (n *Network) missedBySource(neighbourhood *Neighbourhood, i int, set Bitset, sets []int, setSources func(int) []Bitset) MissedBy {
+	var by MissedBy
+	by.Sources = []string{}
+	set.Each(func(source int) {
+		if source == i {
+			by.Itself = true
+			return
+		}
+		name := n.Facility(source).Label()
+		by.Sources = append(by.Sources, name)
+		if neighbourhood.BySource == nil {
+			neighbourhood.BySource = map[string][][]int{}
+		}
+		if neighbourhood.BySource[name] == nil {
+			neighbourhood.BySource[name] = make([][]int, len(neighbourhood.Sets))
+		}
+		for _, setIndex := range sets {
+			if neighbourhood.BySource[name][setIndex] == nil {
+				neighbourhood.BySource[name][setIndex] = bundlesOf(source, setSources(setIndex))
+			}
+		}
+	})
+	slices.Sort(by.Sources)
+	return by
+}
+
+// missedByBundle sorts a large matrix's sources into lines per bundle set of
+// sets, setCount being how many the neighbourhood has.
+func (n *Network) missedByBundle(i int, set Bitset, sets []int, setCount int, setSources func(int) []Bitset, rank []int) MissedBy {
+	var by MissedBy
+	by.Bundled = make([]*MissedLines, setCount)
+	for _, setIndex := range sets {
+		by.Bundled[setIndex] = n.bundled(i, set, setSources(setIndex), rank)
+	}
+	return by
+}
+
+// bundlesOf is the indexes of the bundles source is a source of, never nil, so
+// that "in none" reads as [] rather than as a set left out.
+func bundlesOf(source int, sources []Bitset) []int {
+	indices := []int{}
+	for bundleIndex, sourceSet := range sources {
+		if sourceSet.Has(source) {
+			indices = append(indices, bundleIndex)
+		}
+	}
+	return indices
 }
 
 // bundled sorts a large matrix's members into lines by which bundles of the
@@ -212,70 +254,78 @@ func bundlesOf(src int, sources []Bitset) []int {
 // facility is left out: among thousands, that it does not source itself is no
 // news.
 func (n *Network) bundled(i int, members Bitset, sources []Bitset, rank []int) *MissedLines {
-	type part struct {
-		set     Bitset
-		bundles []int
-	}
 	rest := members.Clone()
 	if rest.Has(i) {
 		rest[i/64] &^= 1 << (uint(i) % 64)
 	}
-	parts := []part{{set: rest, bundles: []int{}}}
-	for k, b := range sources {
-		var next []part
-		for _, p := range parts {
-			with := p.set.Clone()
-			with.And(b)
-			without := p.set
-			without.AndNot(b)
-			if !with.Empty() {
-				next = append(next, part{set: with, bundles: append(slices.Clone(p.bundles), k)})
-			}
-			if !without.Empty() {
-				next = append(next, part{set: without, bundles: p.bundles})
-			}
-		}
-		parts = next
+	parts := []missedPart{{set: rest, bundles: []int{}}}
+	for bundleIndex, sourceSet := range sources {
+		parts = splitParts(parts, bundleIndex, sourceSet)
 	}
 
 	lines := make([]MissedLine, 0, len(parts))
-	for _, p := range parts {
-		if p.set.Empty() {
+	for _, part := range parts {
+		if part.set.Empty() {
 			continue
 		}
-		line := MissedLine{Count: p.set.Count(), Bundles: p.bundles, Sources: make([]string, 0, MaxMissedNames+1)}
+		line := MissedLine{Count: part.set.Count(), Bundles: part.bundles, Sources: make([]string, 0, MaxMissedNames+1)}
 		// The first few labels in order, kept as they come: a part can hold
 		// every store, and sorting thousands of labels to name three is most of
 		// the work otherwise. They are compared by rank, which orders the
 		// facilities as their labels, so no string is compared per source.
 		var best [MaxMissedNames]int
 		found := 0
-		p.set.Each(func(src int) {
-			r := rank[src]
-			if found == MaxMissedNames && r >= rank[best[MaxMissedNames-1]] {
+		part.set.Each(func(source int) {
+			sourceRank := rank[source]
+			if found == MaxMissedNames && sourceRank >= rank[best[MaxMissedNames-1]] {
 				return
 			}
 			at := found
-			for at > 0 && rank[best[at-1]] > r {
+			for at > 0 && rank[best[at-1]] > sourceRank {
 				at--
 			}
 			if found < MaxMissedNames {
 				found++
 			}
 			copy(best[at+1:found], best[at:found-1])
-			best[at] = src
+			best[at] = source
 		})
-		for _, src := range best[:found] {
-			line.Sources = append(line.Sources, n.Facility(src).Label())
+		for _, source := range best[:found] {
+			line.Sources = append(line.Sources, n.Facility(source).Label())
 		}
 		lines = append(lines, line)
 	}
-	slices.SortFunc(lines, func(a, b MissedLine) int {
-		return cmp.Or(cmp.Compare(b.Count, a.Count), strings.Compare(a.Sources[0], b.Sources[0]))
+	slices.SortFunc(lines, func(left, right MissedLine) int {
+		return cmp.Or(cmp.Compare(right.Count, left.Count), strings.Compare(left.Sources[0], right.Sources[0]))
 	})
 	out := &MissedLines{Lines: lines[:min(len(lines), MaxMissedLines)]}
-	for _, l := range lines[len(out.Lines):] {
-		out.More += l.Count
+	for _, line := range lines[len(out.Lines):] {
+		out.More += line.Count
 	}
 	return out
+}
+
+// missedPart is members whose connections are in the same bundles.
+type missedPart struct {
+	set     Bitset
+	bundles []int
+}
+
+// splitParts splits each of parts by whether its members are sources of the
+// bundle at bundleIndex, whose sources are sourceSet, dropping empty halves.
+func splitParts(parts []missedPart, bundleIndex int, sourceSet Bitset) []missedPart {
+	var next []missedPart
+	for _, piece := range parts {
+		with := piece.set.Clone()
+		with.And(sourceSet)
+		without := piece.set
+		without.AndNot(sourceSet)
+		if !with.Empty() {
+			next = append(next, missedPart{set: with, bundles: append(slices.Clone(piece.bundles), bundleIndex)})
+		}
+		if !without.Empty() {
+			next = append(next, missedPart{set: without, bundles: piece.bundles})
+		}
+	}
+	return next
 }

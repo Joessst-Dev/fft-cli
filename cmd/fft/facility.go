@@ -58,20 +58,20 @@ func newFacilityCmd(deps *Deps) *cobra.Command {
 }
 
 // getFacility reads one facility, as the API wrote it.
-func getFacility(ctx context.Context, c *client.Client, ref string) ([]byte, error) {
-	res, err := c.Do(ctx, fmt.Sprintf("get facility %s", ref), func(ctx context.Context) (*http.Response, error) {
-		return c.API().GetFacility(ctx, ref)
+func getFacility(ctx context.Context, apiClient *client.Client, ref string) ([]byte, error) {
+	result, err := apiClient.Do(ctx, fmt.Sprintf("get facility %s", ref), func(ctx context.Context) (*http.Response, error) {
+		return apiClient.API().GetFacility(ctx, ref)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return res.Body, nil
+	return result.Body, nil
 }
 
 // getFacilityDoc reads one facility and its version together, which is what every
 // read-then-write mutation starts with.
-func getFacilityDoc(ctx context.Context, c *client.Client, ref string) (entityDoc, int, error) {
-	raw, err := getFacility(ctx, c, ref)
+func getFacilityDoc(ctx context.Context, apiClient *client.Client, ref string) (entityDoc, int, error) {
+	raw, err := getFacility(ctx, apiClient, ref)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -92,14 +92,14 @@ func getFacilityDoc(ctx context.Context, c *client.Client, ref string) (entityDo
 // So a value that is already a UUID passes through untouched, and anything else
 // costs one GET to turn into one. A request fft cannot spell correctly is worth
 // more than a wrong answer delivered quickly.
-func resolveFacilityID(ctx context.Context, c *client.Client, value string) (string, error) {
+func resolveFacilityID(ctx context.Context, apiClient *client.Client, value string) (string, error) {
 	// Already a platform id (or a ref the caller built themselves): nothing to look
 	// up, and looking it up anyway would cost a request to learn what we were told.
 	if key, id := client.FacilitySelector(value); key == client.KeyFacilityRef {
 		return id, nil
 	}
 
-	facility, err := lookupFacility(ctx, c, value)
+	facility, err := lookupFacility(ctx, apiClient, value)
 	if err != nil {
 		return "", err
 	}
@@ -139,7 +139,7 @@ func (f facilityIdentity) String() string {
 
 // lookupFacility reads the facility named by value, which may be a UUID or the
 // tenant's own id.
-func lookupFacility(ctx context.Context, c *client.Client, value string) (facilityIdentity, error) {
+func lookupFacility(ctx context.Context, apiClient *client.Client, value string) (facilityIdentity, error) {
 	value = strings.TrimSpace(value)
 
 	ref := client.FacilityRef(value)
@@ -147,7 +147,7 @@ func lookupFacility(ctx context.Context, c *client.Client, value string) (facili
 		return facilityIdentity{}, exitcode.UsageError{Err: fmt.Errorf("--facility cannot be empty")}
 	}
 
-	raw, err := getFacility(ctx, c, ref)
+	raw, err := getFacility(ctx, apiClient, ref)
 	if err != nil {
 		return facilityIdentity{}, fmt.Errorf("resolve facility %s: %w", value, err)
 	}
@@ -200,15 +200,15 @@ func facilityStatuses() []string { return []string{statusOnline, statusSuspended
 
 // checkFacilityType refuses a body whose discriminator is missing or unknown,
 // naming the two values that work.
-func checkFacilityType(v string) error {
-	switch v {
+func checkFacilityType(value string) error {
+	switch value {
 	case "":
 		return fmt.Errorf("the body has no %q field: a facility is a %s or a %s, and the API needs to be told which",
 			"type", typeManagedFacility, typeSupplier)
 	case typeManagedFacility, typeSupplier:
 		return nil
 	default:
-		return fmt.Errorf("unknown facility type %q: want %s", v, strings.Join(facilityTypes(), " or "))
+		return fmt.Errorf("unknown facility type %q: want %s", value, strings.Join(facilityTypes(), " or "))
 	}
 }
 
@@ -265,16 +265,16 @@ var facilityHeaders = []string{"ID", "TENANT ID", "NAME", "TYPE", "STATUS", "LOC
 //
 // A facility fft cannot parse is a bug worth reporting, not a row worth skipping.
 func facilityRows(style output.Style, items []json.RawMessage) (output.Rows, error) {
-	return viewRows(items, "facility", facilityHeaders, func(v facilityView) []string {
+	return viewRows(items, "facility", facilityHeaders, func(view facilityView) []string {
 		return []string{
-			field(style, v.ID),
-			field(style, v.TenantFacilityID),
-			field(style, v.Name),
-			field(style, v.Type),
-			facilityStatusCell(style, v.Status),
-			field(style, v.LocationType),
-			field(style, v.Address.City),
-			fmt.Sprintf("%d", v.Version),
+			field(style, view.ID),
+			field(style, view.TenantFacilityID),
+			field(style, view.Name),
+			field(style, view.Type),
+			facilityStatusCell(style, view.Status),
+			field(style, view.LocationType),
+			field(style, view.Address.City),
+			fmt.Sprintf("%d", view.Version),
 		}
 	})
 }

@@ -56,7 +56,7 @@ func newOrderUpdateCmd(deps *Deps) *cobra.Command {
 				return err
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -67,16 +67,16 @@ func newOrderUpdateCmd(deps *Deps) *cobra.Command {
 			id := args[0]
 
 			get := func(ctx context.Context) (entityDoc, int, error) {
-				return getOrderDoc(ctx, c, id)
+				return getOrderDoc(ctx, apiClient, id)
 			}
 
 			// The mutation is the file: whatever was read, the file's fields are what
 			// gets sent. fft adds only the version. This is why, with --if-version, the
 			// file has to carry everything the update should change — there is no read
 			// for it to be merged into.
-			answer, err := putVersioned(ctx, c, "update order "+id, get, replaceWith(body), version.value(),
+			answer, err := putVersioned(ctx, apiClient, "update order "+id, get, replaceWith(body), version.value(),
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return c.API().UpdateOrderWithBody(ctx, id, contentTypeJSON, body)
+					return apiClient.API().UpdateOrderWithBody(ctx, id, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err
@@ -87,9 +87,9 @@ func newOrderUpdateCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&file, "file", "", "JSON file holding the order changes ('-' for stdin)")
-	version.register(f)
+	flags := cmd.Flags()
+	flags.StringVar(&file, "file", "", "JSON file holding the order changes ('-' for stdin)")
+	version.register(flags)
 
 	return cmd
 }

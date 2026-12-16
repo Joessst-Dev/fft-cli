@@ -29,10 +29,13 @@ var _ = Describe("the API's 'Query too complex' 400", func() {
 
 	Describe("one page", func() {
 		It("is a QueryTooComplexError that keeps the API's words and the 400's exit code", func() {
-			t := refuse(http.StatusBadRequest, apiTooComplex)
+			// given
+			fakeTenant := refuse(http.StatusBadRequest, apiTooComplex)
 
-			_, err := client.Search(ctx, unauthenticated(t), facilities(), client.FacilitySearchPayload{})
+			// when
+			_, err := client.Search(ctx, unauthenticated(fakeTenant), facilities(), client.FacilitySearchPayload{})
 
+			// then
 			var tooComplex *client.QueryTooComplexError
 			Expect(errors.As(err, &tooComplex)).To(BeTrue())
 			Expect(tooComplex.Walk).To(BeFalse())
@@ -45,10 +48,13 @@ var _ = Describe("the API's 'Query too complex' 400", func() {
 		})
 
 		It("matches the message whatever its case", func() {
-			t := refuse(http.StatusBadRequest, `[{"summary":"QUERY TOO COMPLEX"}]`)
+			// given
+			fakeTenant := refuse(http.StatusBadRequest, `[{"summary":"QUERY TOO COMPLEX"}]`)
 
-			_, err := client.Search(ctx, unauthenticated(t), facilities(), client.FacilitySearchPayload{})
+			// when
+			_, err := client.Search(ctx, unauthenticated(fakeTenant), facilities(), client.FacilitySearchPayload{})
 
+			// then
 			var tooComplex *client.QueryTooComplexError
 			Expect(errors.As(err, &tooComplex)).To(BeTrue())
 		})
@@ -56,10 +62,13 @@ var _ = Describe("the API's 'Query too complex' 400", func() {
 		// The same 400 is what an unknown enum value gets: only the message says which.
 		DescribeTable("leaves any other refusal alone",
 			func(status int, body string) {
-				t := refuse(status, body)
+				// given
+				fakeTenant := refuse(status, body)
 
-				_, err := client.Search(ctx, unauthenticated(t), facilities(), client.FacilitySearchPayload{})
+				// when
+				_, err := client.Search(ctx, unauthenticated(fakeTenant), facilities(), client.FacilitySearchPayload{})
 
+				// then
 				Expect(err).To(HaveOccurred())
 				var tooComplex *client.QueryTooComplexError
 				Expect(errors.As(err, &tooComplex)).To(BeFalse())
@@ -73,8 +82,9 @@ var _ = Describe("the API's 'Query too complex' 400", func() {
 
 	Describe("an --all walk", func() {
 		It("reports how far it got when a later page is refused", func() {
-			t := newTenant(func(w http.ResponseWriter, _ *http.Request, n int) {
-				if n == 1 {
+			// given
+			fakeTenant := newTenant(func(w http.ResponseWriter, _ *http.Request, attempt int) {
+				if attempt == 1 {
 					fmt.Fprint(w, `{"facilities":[{"name":"A"},{"name":"B"}],"pageInfo":{"hasNextPage":true,"endCursor":"cursor-1"}}`)
 					return
 				}
@@ -82,11 +92,12 @@ var _ = Describe("the API's 'Query too complex' 400", func() {
 				fmt.Fprint(w, apiTooComplex)
 			})
 
+			// when
 			var (
 				items int
 				last  error
 			)
-			for _, err := range client.SearchAll(ctx, unauthenticated(t), facilities(), client.FacilitySearchPayload{}) {
+			for _, err := range client.SearchAll(ctx, unauthenticated(fakeTenant), facilities(), client.FacilitySearchPayload{}) {
 				if err != nil {
 					last = err
 					break
@@ -94,6 +105,7 @@ var _ = Describe("the API's 'Query too complex' 400", func() {
 				items++
 			}
 
+			// then
 			Expect(items).To(Equal(2))
 			var tooComplex *client.QueryTooComplexError
 			Expect(errors.As(last, &tooComplex)).To(BeTrue())
@@ -106,13 +118,16 @@ var _ = Describe("the API's 'Query too complex' 400", func() {
 		})
 
 		It("stays a plain refusal when the first page is refused: nothing was walked yet", func() {
-			t := refuse(http.StatusBadRequest, apiTooComplex)
+			// given
+			fakeTenant := refuse(http.StatusBadRequest, apiTooComplex)
 
+			// when
 			var last error
-			for _, err := range client.SearchAll(ctx, unauthenticated(t), facilities(), client.FacilitySearchPayload{}) {
+			for _, err := range client.SearchAll(ctx, unauthenticated(fakeTenant), facilities(), client.FacilitySearchPayload{}) {
 				last = err
 			}
 
+			// then
 			var tooComplex *client.QueryTooComplexError
 			Expect(errors.As(last, &tooComplex)).To(BeTrue())
 			Expect(tooComplex.Walk).To(BeFalse())
@@ -122,17 +137,28 @@ var _ = Describe("the API's 'Query too complex' 400", func() {
 
 	Describe("ExplainQueryTooComplex", func() {
 		It("passes nil and foreign errors through untouched", func() {
-			Expect(client.ExplainQueryTooComplex("op", nil)).To(BeNil())
-
+			// given
 			foreign := errors.New("boom")
-			Expect(client.ExplainQueryTooComplex("op", foreign)).To(BeIdenticalTo(foreign))
+
+			// when
+			fromNil := client.ExplainQueryTooComplex("op", nil)
+			fromForeign := client.ExplainQueryTooComplex("op", foreign)
+
+			// then
+			Expect(fromNil).To(BeNil())
+			Expect(fromForeign).To(BeIdenticalTo(foreign))
 		})
 
 		It("does not wrap an error it already explained", func() {
-			t := refuse(http.StatusBadRequest, apiTooComplex)
-			_, err := client.Search(ctx, unauthenticated(t), facilities(), client.FacilitySearchPayload{})
+			// given
+			fakeTenant := refuse(http.StatusBadRequest, apiTooComplex)
+			_, err := client.Search(ctx, unauthenticated(fakeTenant), facilities(), client.FacilitySearchPayload{})
 
-			Expect(client.ExplainQueryTooComplex("op", err)).To(BeIdenticalTo(err))
+			// when
+			explained := client.ExplainQueryTooComplex("op", err)
+
+			// then
+			Expect(explained).To(BeIdenticalTo(err))
 		})
 	})
 })

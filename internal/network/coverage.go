@@ -103,40 +103,35 @@ type CoverageTable struct {
 // eachSourceReach, so a row never disagrees with the expectation it stands in
 // for. Connections that depend on an item's category or the recipient's address
 // do not count, as there.
-func (n *Network) MeasureCoverage(cfg Config, q CoverageQuery) (CoverageTable, error) {
-	roles := n.InferRoles(cfg)
+func (n *Network) MeasureCoverage(config Config, query CoverageQuery) (CoverageTable, error) {
+	roles := n.InferRoles(config)
 
-	forRole := cmp.Or(q.For.Role, string(KindStore))
+	forRole := cmp.Or(query.For.Role, string(KindStore))
 	forSet, ok := roles.set(forRole)
 	if !ok {
 		return CoverageTable{}, undefinedCoverageRole(forRole)
 	}
-	if err := checkFields(q.For.Where, "for"); err != nil {
+	if err := checkFields(query.For.Where, "for"); err != nil {
 		return CoverageTable{}, err
 	}
-	by := cmp.Or(q.By, cfg.PeerBy, DefaultConfig().PeerBy)
+	by := cmp.Or(query.By, config.PeerBy, DefaultConfig().PeerBy)
 	if !validField(by) || by == "group" {
 		return CoverageTable{}, badQuery("by %q: want address.country, address.postalCode or customAttributes.<key>", by)
 	}
 
-	sources, offline, err := n.coverageSources(q.From, roles)
+	sources, offline, err := n.coverageSources(query.From, roles)
 	if err != nil {
 		return CoverageTable{}, err
 	}
 
-	all := n.InferProfiles(cfg)
-	profiles := expectationProfiles(Expectation{Profiles: q.Profiles}, all)
-	if len(q.Profiles) > 0 && len(profiles) == 0 {
-		available := make([]string, len(all))
-		for i, pc := range all {
-			available[i] = pc.Profile.String()
-		}
-		return CoverageTable{}, badQuery("no order profile matches --profiles; the profiles are: %s",
-			strings.Join(available, "; "))
+	all := n.InferProfiles(config)
+	profiles := expectationProfiles(Expectation{Profiles: query.Profiles}, all)
+	if len(query.Profiles) > 0 && len(profiles) == 0 {
+		return CoverageTable{}, noProfileMatch(all)
 	}
 
 	targets := forSet.Clone()
-	targets.And(n.Select(&Selector{Where: q.For.Where}))
+	targets.And(n.Select(&Selector{Where: query.For.Where}))
 	groups := n.groupsOf(targets, by)
 
 	table := CoverageTable{Roles: roles, By: by, Groups: groups, Profiles: profiles}
@@ -154,121 +149,186 @@ func (n *Network) MeasureCoverage(cfg Config, q CoverageQuery) (CoverageTable, e
 	}
 	var order []int
 	sources.Each(func(i int) { order = append(order, i) })
-	slices.SortFunc(order, func(a, b int) int { return strings.Compare(n.Facility(a).Label(), n.Facility(b).Label()) })
-	for _, src := range order {
-		table.Sources = append(table.Sources, n.Facility(src).Label())
+	slices.SortFunc(order, func(left, right int) int { return strings.Compare(n.Facility(left).Label(), n.Facility(right).Label()) })
+	for _, source := range order {
+		table.Sources = append(table.Sources, n.Facility(source).Label())
 	}
 
-	groupOf := make([]int, n.Len())
-	for i := range groupOf {
-		groupOf[i] = -1
+	counter := n.newCoverageCounter(&table, order)
+	counter.countReach(sources, targets, query)
+	counter.countTransit(sources, targets, query.MaxTransitDays)
+	return table, nil
+}
+
+// noProfileMatch is the error for a --profiles that matches none of all.
+func noProfileMatch(all []ProfileCount) error {
+	available := make([]string, len(all))
+	for i, profileCount := range all {
+		available[i] = profileCount.Profile.String()
 	}
-	for g, grp := range groups {
-		grp.members.Each(func(i int) { groupOf[i] = g })
+	return badQuery("no order profile matches --profiles; the profiles are: %s",
+		strings.Join(available, "; "))
+}
+
+// coverageCounter fills a coverage table's rows from the walks over its
+// sources.
+type coverageCounter struct {
+	network *Network
+	table   *CoverageTable
+	// order is the sources, in the table's order, and indexOfSource each
+	// one's place in it.
+	order         []int
+	indexOfSource map[int]int
+	// groupOf[i] is the group of the facility at i, -1 for one in none.
+	groupOf  []int
+	perGroup []int
+}
+
+func (n *Network) newCoverageCounter(table *CoverageTable, order []int) coverageCounter {
+	groups := table.Groups
+	counter := coverageCounter{network: n, table: table, order: order,
+		indexOfSource: make(map[int]int, len(order)), groupOf: make([]int, n.Len()), perGroup: make([]int, len(groups))}
+	for i := range counter.groupOf {
+		counter.groupOf[i] = -1
 	}
-	srcIndex := make(map[int]int, len(order))
-	for si, src := range order {
-		srcIndex[src] = si
+	for groupIndex, group := range groups {
+		group.members.Each(func(i int) { counter.groupOf[i] = groupIndex })
+	}
+	for sourceIndex, source := range order {
+		counter.indexOfSource[source] = sourceIndex
 	}
 
 	// Every source gets its rows, whether or not it has a connection: a source
 	// that reaches nothing is the answer, not a gap in the table.
-	table.Rows = make([]CoverageRow, 0, len(order)*len(groups)*len(profiles))
-	for _, src := range order {
-		label := n.Facility(src).Label()
-		for _, grp := range groups {
-			size := grp.Size
-			if grp.members.Has(src) {
-				size--
-			}
-			for _, pc := range profiles {
-				table.Rows = append(table.Rows, CoverageRow{Source: label, Group: grp.Key,
-					Profile: pc.Profile.String(), Name: pc.Profile.Alias, Size: size})
-			}
+	table.Rows = make([]CoverageRow, 0, len(order)*len(groups)*len(table.Profiles))
+	for _, source := range order {
+		counter.addRows(source)
+	}
+	return counter
+}
+
+// addRows adds the rows of source, one per group and profile.
+func (counter *coverageCounter) addRows(source int) {
+	table := counter.table
+	label := counter.network.Facility(source).Label()
+	for _, group := range table.Groups {
+		size := group.Size
+		if group.members.Has(source) {
+			size--
+		}
+		for _, profileCount := range table.Profiles {
+			table.Rows = append(table.Rows, CoverageRow{Source: label, Group: group.Key,
+				Profile: profileCount.Profile.String(), Name: profileCount.Profile.Alias, Size: size})
 		}
 	}
-	row := func(si, g, p int) *CoverageRow { return &table.Rows[(si*len(groups)+g)*len(profiles)+p] }
+}
 
-	// The counting passes keep no set per source and profile: a role of thousands
-	// of sources over thousands of stores would not fit. A source is never its
-	// own source, so it is not counted among what it reaches.
-	perGroup := make([]int, len(groups))
-	tally := func(src int, reached Bitset) []int {
-		clear(perGroup)
-		reached.Each(func(i int) {
-			if i != src && groupOf[i] >= 0 {
-				perGroup[groupOf[i]]++
-			}
-		})
-		return perGroup
-	}
+// rowIndex is the place in Rows of the row of a source, group and profile.
+func (counter *coverageCounter) rowIndex(sourceIndex, groupIndex, profileIndex int) int {
+	return (sourceIndex*len(counter.table.Groups)+groupIndex)*len(counter.table.Profiles) + profileIndex
+}
 
-	visited := make([]bool, len(order))
-	n.eachSourceReach(sources, targets, profiles, q.MaxTransitDays, nil, func(src, p int, reached Bitset) {
-		si := srcIndex[src]
-		visited[si] = true
-		for g, c := range tally(src, reached) {
-			row(si, g, p).Reached = c
-		}
-		if q.Missing {
-			n.fillMissing(&table, groups, si, p, src, reached)
+// tally counts by group what source reaches, into a slice the next tally
+// reuses.
+//
+// The counting passes keep no set per source and profile: a role of thousands
+// of sources over thousands of stores would not fit. A source is never its
+// own source, so it is not counted among what it reaches.
+func (counter *coverageCounter) tally(source int, reached Bitset) []int {
+	clear(counter.perGroup)
+	reached.Each(func(i int) {
+		if i != source && counter.groupOf[i] >= 0 {
+			counter.perGroup[counter.groupOf[i]]++
 		}
 	})
-	if q.Missing {
-		// A source without an applicable connection is never visited, and misses
-		// every store.
-		for si, src := range order {
-			if !visited[si] {
-				for p := range profiles {
-					n.fillMissing(&table, groups, si, p, src, n.empty())
-				}
-			}
+	return counter.perGroup
+}
+
+// countReach fills each row's Reached at the query's transit limit, and its
+// Missing when the query asks for it.
+func (counter *coverageCounter) countReach(sources, targets Bitset, query CoverageQuery) {
+	network, table := counter.network, counter.table
+	visited := make([]bool, len(counter.order))
+	network.eachSourceReach(sources, targets, table.Profiles, query.MaxTransitDays, nil, func(source, profileIndex int, reached Bitset) {
+		sourceIndex := counter.indexOfSource[source]
+		visited[sourceIndex] = true
+		for groupIndex, count := range counter.tally(source, reached) {
+			table.Rows[counter.rowIndex(sourceIndex, groupIndex, profileIndex)].Reached = count
+		}
+		if query.Missing {
+			network.fillMissing(table, table.Groups, sourceIndex, profileIndex, source, reached)
+		}
+	})
+	if !query.Missing {
+		return
+	}
+	// A source without an applicable connection is never visited, and misses
+	// every store.
+	for sourceIndex, source := range counter.order {
+		if visited[sourceIndex] {
+			continue
+		}
+		for profileIndex := range table.Profiles {
+			network.fillMissing(table, table.Groups, sourceIndex, profileIndex, source, network.empty())
 		}
 	}
+}
 
-	ceilings := n.transitCeilings(sources, q.MaxTransitDays)
+// countTransit fills each row's Transit and Untimed, limit being the query's
+// transit limit.
+func (counter *coverageCounter) countTransit(sources, targets Bitset, limit *float64) {
+	network, table := counter.network, counter.table
+	ceilings := network.transitCeilings(sources, limit)
 	// Reach only grows with the ceiling, so walking them upwards finds, per row,
 	// the first ceiling that reaches anything and the last one that reaches
 	// something new: the smallest and the largest transit among the reached
 	// stores. A store reached by a 2-day and a 4-day connection is a 2-day store.
 	prev := make([]int, len(table.Rows))
-	for _, d := range ceilings {
-		n.eachSourceReach(sources, targets, profiles, &d, nil, func(src, p int, reached Bitset) {
-			si := srcIndex[src]
-			for g, c := range tally(src, reached) {
-				k := (si*len(groups)+g)*len(profiles) + p
-				if c > prev[k] {
-					r := &table.Rows[k]
-					if r.Transit == nil {
-						r.Transit = &Transit{Min: d}
-					}
-					r.Transit.Max = d
-					prev[k] = c
-				}
-			}
+	for _, ceiling := range ceilings {
+		network.eachSourceReach(sources, targets, table.Profiles, &ceiling, nil, func(source, profileIndex int, reached Bitset) {
+			counter.widenTransit(prev, ceiling, source, profileIndex, reached)
 		})
 	}
-	for k := range table.Rows {
+	for rowIndex := range table.Rows {
 		// What the timed connections do not reach, the untimed ones did.
-		table.Rows[k].Untimed = table.Rows[k].Reached - prev[k]
+		table.Rows[rowIndex].Untimed = table.Rows[rowIndex].Reached - prev[rowIndex]
 	}
-	return table, nil
 }
 
-// fillMissing sets the missing stores of the rows of source si and profile p: the
-// members of each group that the source does not reach, and is not.
-func (n *Network) fillMissing(t *CoverageTable, groups []PeerGroup, si, p, src int, reached Bitset) {
-	for g, grp := range groups {
-		miss := grp.members.Clone()
+// widenTransit widens to ceiling the transit of each row of source and the
+// profile at profileIndex where it reaches more than at the ceiling before;
+// prev holds each row's count there.
+func (counter *coverageCounter) widenTransit(prev []int, ceiling float64, source, profileIndex int, reached Bitset) {
+	sourceIndex := counter.indexOfSource[source]
+	for groupIndex, count := range counter.tally(source, reached) {
+		rowIndex := counter.rowIndex(sourceIndex, groupIndex, profileIndex)
+		if count <= prev[rowIndex] {
+			continue
+		}
+		row := &counter.table.Rows[rowIndex]
+		if row.Transit == nil {
+			row.Transit = &Transit{Min: ceiling}
+		}
+		row.Transit.Max = ceiling
+		prev[rowIndex] = count
+	}
+}
+
+// fillMissing sets the missing stores of the rows of source sourceIndex and
+// profile profileIndex: the members of each group that the source does not
+// reach, and is not.
+func (n *Network) fillMissing(table *CoverageTable, groups []PeerGroup, sourceIndex, profileIndex, source int, reached Bitset) {
+	for groupIndex, group := range groups {
+		miss := group.members.Clone()
 		miss.AndNot(reached)
 		var labels []string
 		miss.Each(func(i int) {
-			if i != src {
+			if i != source {
 				labels = append(labels, n.Facility(i).Label())
 			}
 		})
 		slices.Sort(labels)
-		t.Rows[(si*len(groups)+g)*len(t.Profiles)+p].Missing = labels
+		table.Rows[(sourceIndex*len(groups)+groupIndex)*len(table.Profiles)+profileIndex].Missing = labels
 	}
 }
 
@@ -346,8 +406,8 @@ func (n *Network) groupsOf(set Bitset, by string) []PeerGroup {
 	for key, members := range byKey {
 		groups = append(groups, PeerGroup{Key: key, Size: members.Count(), members: members})
 	}
-	slices.SortFunc(groups, func(a, b PeerGroup) int {
-		return cmp.Or(cmp.Compare(b.Size, a.Size), strings.Compare(a.Key, b.Key))
+	slices.SortFunc(groups, func(left, right PeerGroup) int {
+		return cmp.Or(cmp.Compare(right.Size, left.Size), strings.Compare(left.Key, right.Key))
 	})
 	return groups
 }
@@ -358,16 +418,16 @@ func (n *Network) groupsOf(set Bitset, by string) []PeerGroup {
 // lower one does.
 func (n *Network) transitCeilings(sources Bitset, limit *float64) []float64 {
 	var out []float64
-	for k := range n.snap.Edges {
-		e := &n.snap.Edges[k]
-		src, ok := n.refs[e.Source]
-		if !ok || !sources.Has(src) || e.Target.Type == TypeCustomer || e.Transit == nil {
+	for edgeIndex := range n.snap.Edges {
+		edge := &n.snap.Edges[edgeIndex]
+		source, ok := n.refs[edge.Source]
+		if !ok || !sources.Has(source) || edge.Target.Type == TypeCustomer || edge.Transit == nil {
 			continue
 		}
-		if limit != nil && e.Transit.Max > *limit {
+		if limit != nil && edge.Transit.Max > *limit {
 			continue
 		}
-		out = append(out, e.Transit.Max)
+		out = append(out, edge.Transit.Max)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)

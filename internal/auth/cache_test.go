@@ -15,58 +15,65 @@ import (
 
 var _ = Describe("the caching Firebase token source", func() {
 	var (
-		g     *google
-		clk   *clock
-		store *secrets.MemStore
-		src   *FirebaseTokenSource
-		ctx   context.Context
+		fakeGoogle *google
+		fakeClock  *clock
+		store      *secrets.MemStore
+		source     *FirebaseTokenSource
+		ctx        context.Context
 	)
 
 	BeforeEach(func() {
-		g, clk = newGoogle(), newClock()
+		fakeGoogle, fakeClock = newGoogle(), newClock()
 		store = storeWithPassword(testPassword)
-		src = NewFirebaseTokenSource(g.client(clk.Now), testProjectConfig(), store, clk.Now)
+		source = NewFirebaseTokenSource(fakeGoogle.client(fakeClock.Now), testProjectConfig(), store, fakeClock.Now)
 		ctx = context.Background()
 	})
 
 	When("nothing is cached yet", func() {
 		It("signs in with the stored password", func() {
-			token, err := src.Token(ctx)
+			// when
+			token, err := source.Token(ctx)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(token).To(Equal("id-from-signin-1"))
 
-			signIns, refreshes := g.counts()
+			signIns, refreshes := fakeGoogle.counts()
 			Expect(signIns).To(Equal(1))
 			Expect(refreshes).To(BeZero())
 		})
 
 		It("caches the new token so the next process does not have to sign in again", func() {
-			_, err := src.Token(ctx)
-			Expect(err).NotTo(HaveOccurred())
+			// when
+			_, err := source.Token(ctx)
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
 			Expect(store.Snapshot()).To(HaveKeyWithValue("fft:staging:idToken", "id-from-signin-1"))
 			Expect(store.Snapshot()).To(HaveKeyWithValue("fft:staging:refreshToken", "refresh-from-signin-1"))
 			Expect(store.Snapshot()).To(HaveKeyWithValue("fft:staging:idTokenExp",
-				clk.Now().Add(time.Hour).UTC().Format(time.RFC3339)))
+				fakeClock.Now().Add(time.Hour).UTC().Format(time.RFC3339)))
 		})
 	})
 
 	When("a cached token still has plenty of life left", func() {
 		BeforeEach(func() {
-			_, err := src.Token(ctx)
+			_, err := source.Token(ctx)
 			Expect(err).NotTo(HaveOccurred())
 		})
 
 		It("serves it without talking to Google at all", func() {
-			clk.advance(50 * time.Minute) // 10 minutes left, twice the leeway
+			// given
+			fakeClock.advance(50 * time.Minute) // 10 minutes left, twice the leeway
 
-			token, err := src.Token(ctx)
+			// when
+			token, err := source.Token(ctx)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(token).To(Equal("id-from-signin-1"))
 
-			signIns, refreshes := g.counts()
+			signIns, refreshes := fakeGoogle.counts()
 			Expect(signIns).To(Equal(1))
 			Expect(refreshes).To(BeZero())
 		})
@@ -74,27 +81,31 @@ var _ = Describe("the caching Firebase token source", func() {
 
 	When("a cached token has less than five minutes left", func() {
 		BeforeEach(func() {
-			_, err := src.Token(ctx)
+			_, err := source.Token(ctx)
 			Expect(err).NotTo(HaveOccurred())
 
-			clk.advance(56 * time.Minute) // 4 minutes left, inside the leeway
+			fakeClock.advance(56 * time.Minute) // 4 minutes left, inside the leeway
 		})
 
 		It("refreshes it before use, rather than letting it expire mid-request", func() {
-			token, err := src.Token(ctx)
+			// when
+			token, err := source.Token(ctx)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(token).To(Equal("id-from-refresh-1"))
 
-			signIns, refreshes := g.counts()
+			signIns, refreshes := fakeGoogle.counts()
 			Expect(signIns).To(Equal(1), "the password is not needed while the refresh token works")
 			Expect(refreshes).To(Equal(1))
 		})
 
 		It("persists the rotated refresh token, not just the id token", func() {
-			_, err := src.Token(ctx)
-			Expect(err).NotTo(HaveOccurred())
+			// when
+			_, err := source.Token(ctx)
 
+			// then
+			Expect(err).NotTo(HaveOccurred())
 			Expect(store.Snapshot()).To(HaveKeyWithValue("fft:staging:refreshToken", "refresh-from-refresh-1"))
 		})
 	})
@@ -107,38 +118,43 @@ var _ = Describe("the caching Firebase token source", func() {
 			Expect(store.Set(secrets.Key(testProject, secrets.KindIDToken), "stale")).To(Succeed())
 			Expect(store.Set(secrets.Key(testProject, secrets.KindRefreshToken), "long-dead")).To(Succeed())
 			Expect(store.Set(secrets.Key(testProject, secrets.KindIDTokenExp),
-				clk.Now().Add(-time.Hour).Format(time.RFC3339))).To(Succeed())
+				fakeClock.Now().Add(-time.Hour).Format(time.RFC3339))).To(Succeed())
 
-			g.failRefresh(400, "TOKEN_EXPIRED")
+			fakeGoogle.failRefresh(400, "TOKEN_EXPIRED")
 		})
 
 		It("falls back to a full password sign-in", func() {
-			token, err := src.Token(ctx)
+			// when
+			token, err := source.Token(ctx)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(token).To(Equal("id-from-signin-1"))
 
-			signIns, refreshes := g.counts()
+			signIns, refreshes := fakeGoogle.counts()
 			Expect(refreshes).To(Equal(1), "the dead refresh token is tried first")
 			Expect(signIns).To(Equal(1))
 		})
 
 		When("the password no longer works either", func() {
 			BeforeEach(func() {
-				g.failSignIn(400, "INVALID_LOGIN_CREDENTIALS")
+				fakeGoogle.failSignIn(400, "INVALID_LOGIN_CREDENTIALS")
 			})
 
 			It("asks the user to sign in again, rather than retrying forever", func() {
-				_, err := src.Token(ctx)
+				// when
+				_, err := source.Token(ctx)
 
+				// then
 				Expect(err).To(MatchError(ErrReauthRequired))
 			})
 
 			It("exits 4 with the command that fixes it", func() {
-				_, err := src.Token(ctx)
+				// when
+				_, err := source.Token(ctx)
 
+				// then
 				Expect(exitcode.FromError(err)).To(Equal(exitcode.Auth))
-
 				var reauth *ReauthError
 				Expect(errors.As(err, &reauth)).To(BeTrue())
 				Expect(reauth.Hint()).To(ContainSubstring("fft project add staging --force"))
@@ -149,12 +165,14 @@ var _ = Describe("the caching Firebase token source", func() {
 	When("there is no password stored at all", func() {
 		BeforeEach(func() {
 			store = secrets.NewMem()
-			src = NewFirebaseTokenSource(g.client(clk.Now), testProjectConfig(), store, clk.Now)
+			source = NewFirebaseTokenSource(fakeGoogle.client(fakeClock.Now), testProjectConfig(), store, fakeClock.Now)
 		})
 
 		It("asks the user to sign in again", func() {
-			_, err := src.Token(ctx)
+			// when
+			_, err := source.Token(ctx)
 
+			// then
 			Expect(err).To(MatchError(ErrReauthRequired))
 			Expect(exitcode.FromError(err)).To(Equal(exitcode.Auth))
 		})
@@ -167,12 +185,14 @@ var _ = Describe("the caching Firebase token source", func() {
 	// to re-enter a password that is not the problem.
 	When("the keychain the password lives in is not there", func() {
 		BeforeEach(func() {
-			src = NewFirebaseTokenSource(g.client(clk.Now), testProjectConfig(), unreachableStore{}, clk.Now)
+			source = NewFirebaseTokenSource(fakeGoogle.client(fakeClock.Now), testProjectConfig(), unreachableStore{}, fakeClock.Now)
 		})
 
 		It("reports the missing keychain rather than demanding a fresh sign-in", func() {
-			_, err := src.Token(ctx)
+			// when
+			_, err := source.Token(ctx)
 
+			// then
 			Expect(err).To(MatchError(secrets.ErrKeyringUnavailable))
 			Expect(err).NotTo(MatchError(ErrReauthRequired))
 		})
@@ -181,45 +201,48 @@ var _ = Describe("the caching Firebase token source", func() {
 	When("Google is unreachable while refreshing", func() {
 		BeforeEach(func() {
 			Expect(store.Set(secrets.Key(testProject, secrets.KindRefreshToken), "still-good")).To(Succeed())
-			g.failRefresh(503, "UNAVAILABLE")
+			fakeGoogle.failRefresh(503, "UNAVAILABLE")
 		})
 
 		It("does not send the password: a network failure is not a dead token", func() {
-			_, err := src.Token(ctx)
+			// when
+			_, err := source.Token(ctx)
 
+			// then
 			Expect(err).To(HaveOccurred())
 			Expect(err).NotTo(MatchError(ErrReauthRequired))
 			Expect(exitcode.FromError(err)).To(Equal(exitcode.Unavailable))
-
-			signIns, _ := g.counts()
+			signIns, _ := fakeGoogle.counts()
 			Expect(signIns).To(BeZero())
 		})
 	})
 
 	When("several commands ask for a token at once", func() {
 		It("mints exactly one, rather than one sign-in per caller", func() {
+			// given
 			const callers = 20
 
-			var wg sync.WaitGroup
+			var waitGroup sync.WaitGroup
 			tokens := make([]string, callers)
 			errs := make([]error, callers)
 
-			wg.Add(callers)
+			// when
+			waitGroup.Add(callers)
 			for i := range callers {
 				go func() {
-					defer wg.Done()
+					defer waitGroup.Done()
 					defer GinkgoRecover()
-					tokens[i], errs[i] = src.Token(ctx)
+					tokens[i], errs[i] = source.Token(ctx)
 				}()
 			}
-			wg.Wait()
+			waitGroup.Wait()
 
+			// then
 			for i := range callers {
 				Expect(errs[i]).NotTo(HaveOccurred())
 				Expect(tokens[i]).To(Equal("id-from-signin-1"))
 			}
-
-			signIns, refreshes := g.counts()
+			signIns, refreshes := fakeGoogle.counts()
 			Expect(signIns).To(Equal(1))
 			Expect(refreshes).To(BeZero())
 		})
@@ -227,24 +250,29 @@ var _ = Describe("the caching Firebase token source", func() {
 
 	Describe("fft auth refresh", func() {
 		It("mints a new token even though the cached one is still good", func() {
-			_, err := src.Token(ctx)
+			// given
+			_, err := source.Token(ctx)
 			Expect(err).NotTo(HaveOccurred())
 
-			token, err := src.Renew(ctx)
+			// when
+			token, err := source.Renew(ctx)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(token.ID).To(Equal("id-from-refresh-1"))
-
-			_, refreshes := g.counts()
+			_, refreshes := fakeGoogle.counts()
 			Expect(refreshes).To(Equal(1), "the cache must not short-circuit an explicit refresh")
 		})
 
 		It("carries the email forward, which the snake_case response does not carry", func() {
-			_, err := src.Token(ctx)
+			// given
+			_, err := source.Token(ctx)
 			Expect(err).NotTo(HaveOccurred())
 
-			token, err := src.Renew(ctx)
+			// when
+			token, err := source.Renew(ctx)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(token.Email).To(Equal(testEmail))
 		})
@@ -260,12 +288,14 @@ var _ = Describe("the caching Firebase token source", func() {
 				}
 				return "", false
 			})
-			src = NewFirebaseTokenSource(g.client(clk.Now), testProjectConfig(), readOnly, clk.Now)
+			source = NewFirebaseTokenSource(fakeGoogle.client(fakeClock.Now), testProjectConfig(), readOnly, fakeClock.Now)
 		})
 
 		It("signs in and serves the token without failing on the write it cannot do", func() {
-			token, err := src.Token(ctx)
+			// when
+			token, err := source.Token(ctx)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			Expect(token).To(Equal("id-from-signin-1"))
 		})
@@ -274,30 +304,38 @@ var _ = Describe("the caching Firebase token source", func() {
 
 var _ = Describe("a static token source", func() {
 	It("serves the token it was given, for a CI job that signed in elsewhere", func() {
+		// when
 		token, err := StaticTokenSource("eyJhbGciOi").Token(context.Background())
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(token).To(Equal("eyJhbGciOi"))
 	})
 
 	It("cannot be renewed: there is nothing behind a fixed token to renew from", func() {
+		// when
 		_, ok := StaticTokenSource("eyJhbGciOi").(Renewer)
 
+		// then
 		Expect(ok).To(BeFalse())
 	})
 })
 
 var _ = Describe("saveToken", func() {
 	It("writes the token secrets in a fixed order, with the expiry last", func() {
+		// given
 		// A partial failure part-way through must not leave a fresh expiry vouching
 		// for a stale id token, so the expiry is committed last. Ranging a map would
 		// make which pairing survives a crash a matter of hash order.
-		rec := &orderRecordingStore{}
-		tok := Token{ID: "id", Refresh: "ref", ExpiresAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+		recorder := &orderRecordingStore{}
+		token := Token{ID: "id", Refresh: "ref", ExpiresAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 
-		Expect(saveToken(rec, "staging", tok)).To(Succeed())
+		// when
+		err := saveToken(recorder, "staging", token)
 
-		Expect(rec.sets).To(Equal([]string{
+		// then
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.sets).To(Equal([]string{
 			secrets.Key("staging", secrets.KindRefreshToken),
 			secrets.Key("staging", secrets.KindIDToken),
 			secrets.Key("staging", secrets.KindIDTokenExp),
@@ -310,8 +348,10 @@ var _ = Describe("saveToken", func() {
 	// minted from came out of the same store, so a store that answers a read and
 	// then cannot take a write is broken, and the user should hear about it.
 	It("reports an unreachable keychain rather than swallowing it", func() {
+		// when
 		err := saveToken(unreachableStore{}, "staging", Token{ID: "id", Refresh: "ref"})
 
+		// then
 		Expect(err).To(MatchError(secrets.ErrKeyringUnavailable))
 	})
 })
@@ -339,7 +379,11 @@ var _ = Describe("a token's freshness", func() {
 
 	DescribeTable("Fresh",
 		func(token Token, want bool) {
-			Expect(token.Fresh(now, Leeway)).To(Equal(want))
+			// when
+			fresh := token.Fresh(now, Leeway)
+
+			// then
+			Expect(fresh).To(Equal(want))
 		},
 		Entry("an hour left", Token{ID: "x", ExpiresAt: now.Add(time.Hour)}, true),
 		Entry("six minutes left", Token{ID: "x", ExpiresAt: now.Add(6 * time.Minute)}, true),

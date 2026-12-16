@@ -55,25 +55,25 @@ type Option func(*Prompter)
 // Nothing in fft passes it: production reads the answer off the file descriptor.
 // The specs pass it, because that is the only way to drive the question a
 // destructive command asks.
-func WithInteractive(v bool) Option {
-	return func(p *Prompter) { p.interactive = &v }
+func WithInteractive(interactive bool) Option {
+	return func(prompter *Prompter) { prompter.interactive = &interactive }
 }
 
-// WithConfirmer sends every [Prompter.Confirm] to c. The other prompts still read
+// WithConfirmer sends every [Prompter.Confirm] to confirmer. The other prompts still read
 // in, and still need a terminal there: a Confirmer answers yes or no, and nothing
 // else.
-func WithConfirmer(c Confirmer) Option {
-	return func(p *Prompter) { p.confirmer = c }
+func WithConfirmer(confirmer Confirmer) Option {
+	return func(prompter *Prompter) { prompter.confirmer = confirmer }
 }
 
 // New returns a Prompter reading from in and writing prompts to out. out should
 // be stderr.
 func New(in io.Reader, out io.Writer, opts ...Option) *Prompter {
-	p := &Prompter{in: in, out: out, reader: bufio.NewReader(in)}
+	prompter := &Prompter{in: in, out: out, reader: bufio.NewReader(in)}
 	for _, opt := range opts {
-		opt(p)
+		opt(prompter)
 	}
-	return p
+	return prompter
 }
 
 // Interactive reports whether in is a terminal a user could answer on.
@@ -90,16 +90,16 @@ func (p *Prompter) CanConfirm() bool {
 	return p.confirmer != nil || p.Interactive()
 }
 
-// IsTerminal reports whether v is an interactive terminal. It accepts anything
+// IsTerminal reports whether stream is an interactive terminal. It accepts anything
 // carrying a file descriptor, so it answers for os.Stdin and os.Stdout alike;
 // a bytes.Buffer has none, which is exactly why a spec's streams are never
 // mistaken for a terminal.
-func IsTerminal(v any) bool {
-	f, ok := v.(interface{ Fd() uintptr })
+func IsTerminal(stream any) bool {
+	file, ok := stream.(interface{ Fd() uintptr })
 	if !ok {
 		return false
 	}
-	return term.IsTerminal(int(f.Fd()))
+	return term.IsTerminal(int(file.Fd()))
 }
 
 // Line asks for a value, offering def as the default. An empty answer takes the
@@ -124,12 +124,12 @@ func (p *Prompter) Line(label, def string) (string, error) {
 // Required asks for a value and keeps asking until it gets a non-empty one.
 func (p *Prompter) Required(label string) (string, error) {
 	for {
-		val, err := p.Line(label, "")
+		value, err := p.Line(label, "")
 		if err != nil {
 			return "", err
 		}
-		if val != "" {
-			return val, nil
+		if value != "" {
+			return value, nil
 		}
 		fmt.Fprintln(p.out, "A value is required.")
 	}
@@ -140,15 +140,15 @@ func (p *Prompter) Required(label string) (string, error) {
 // with a caller-supplied acceptance rule on top.
 func (p *Prompter) Validated(label string, validate func(string) error) (string, error) {
 	for {
-		val, err := p.Required(label)
+		value, err := p.Required(label)
 		if err != nil {
 			return "", err
 		}
-		if verr := validate(val); verr != nil {
-			fmt.Fprintln(p.out, verr.Error())
+		if rejection := validate(value); rejection != nil {
+			fmt.Fprintln(p.out, rejection.Error())
 			continue
 		}
-		return val, nil
+		return value, nil
 	}
 }
 
@@ -157,12 +157,12 @@ func (p *Prompter) Validated(label string, validate func(string) error) (string,
 func (p *Prompter) Password(label string) (string, error) {
 	fmt.Fprintf(p.out, "%s: ", label)
 
-	f, ok := p.in.(*os.File)
-	if !ok || !term.IsTerminal(int(f.Fd())) {
+	file, ok := p.in.(*os.File)
+	if !ok || !term.IsTerminal(int(file.Fd())) {
 		return p.readLine()
 	}
 
-	secret, err := term.ReadPassword(int(f.Fd()))
+	secret, err := term.ReadPassword(int(file.Fd()))
 	// The terminal swallowed the user's Enter, so the cursor is still on the
 	// prompt line. Put it back where the next write expects it.
 	fmt.Fprintln(p.out)
@@ -219,13 +219,13 @@ func (p *Prompter) readLine() (string, error) {
 // trailing newline — `echo secret | fft ...` appends one and the user did not
 // mean it to be part of the password — but nothing else, because leading and
 // trailing spaces can be genuine.
-func ReadAll(r io.Reader) (string, error) {
-	data, err := io.ReadAll(r)
+func ReadAll(in io.Reader) (string, error) {
+	data, err := io.ReadAll(in)
 	if err != nil {
 		return "", fmt.Errorf("read stdin: %w", err)
 	}
 
-	s := strings.TrimSuffix(string(data), "\n")
-	s = strings.TrimSuffix(s, "\r")
-	return s, nil
+	secret := strings.TrimSuffix(string(data), "\n")
+	secret = strings.TrimSuffix(secret, "\r")
+	return secret, nil
 }

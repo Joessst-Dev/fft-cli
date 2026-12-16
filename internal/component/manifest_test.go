@@ -22,18 +22,24 @@ commands:
 `
 
 	It("reads a well-formed manifest", func() {
-		m, err := component.ParseManifest([]byte(valid), "component.yaml")
+		// when
+		manifest, err := component.ParseManifest([]byte(valid), "component.yaml")
+
+		// then
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(m.Name).To(Equal("weather"))
-		Expect(m.Kind).To(Equal(component.KindCommand))
-		Expect(m.Commands).To(HaveLen(1))
-		Expect(m.Commands[0].Session).To(Equal(component.SessionNone))
+		Expect(manifest.Name).To(Equal("weather"))
+		Expect(manifest.Kind).To(Equal(component.KindCommand))
+		Expect(manifest.Commands).To(HaveLen(1))
+		Expect(manifest.Commands[0].Session).To(Equal(component.SessionNone))
 	})
 
 	DescribeTable("refuses a manifest fft cannot honour",
 		func(yaml, because string) {
+			// when
 			_, err := component.ParseManifest([]byte(yaml), "component.yaml")
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring(because)))
 		},
 
@@ -161,12 +167,15 @@ exec: bin/x
 var _ = Describe("ParseSource", func() {
 	DescribeTable("reads an install spec",
 		func(spec, repo, version, name string) {
-			src, err := component.ParseSource(spec)
+			// when
+			source, err := component.ParseSource(spec)
+
+			// then
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(src.Repo).To(Equal(repo))
-			Expect(src.Version).To(Equal(version))
-			Expect(src.Name).To(Equal(name))
+			Expect(source.Repo).To(Equal(repo))
+			Expect(source.Version).To(Equal(version))
+			Expect(source.Name).To(Equal(name))
 		},
 
 		// A bare name is a component fft ships, so it resolves to fft's own releases.
@@ -177,7 +186,10 @@ var _ = Describe("ParseSource", func() {
 
 	DescribeTable("refuses what it cannot resolve",
 		func(spec, because string) {
+			// when
 			_, err := component.ParseSource(spec)
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring(because)))
 		},
 

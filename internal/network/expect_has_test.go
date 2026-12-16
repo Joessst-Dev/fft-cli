@@ -50,36 +50,45 @@ const (
 var _ = Describe("an expectation on facility data (has)", func() {
 	Describe("the file format", func() {
 		It("reads a field path with [] and its predicate, with no reachableFrom", func() {
-			lf, err := parse(crossdockListed)
+			// when
+			loaded, err := parse(crossdockListed)
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
 			want := "XD-01"
-			Expect(lf.Expect[0].Has).To(Equal(map[string]network.Predicate{supplierPath: {Contains: &want}}))
-			Expect(lf.Expect[0].ReachableFrom).To(BeNil())
+			Expect(loaded.Expect[0].Has).To(Equal(map[string]network.Predicate{supplierPath: {Contains: &want}}))
+			Expect(loaded.Expect[0].ReachableFrom).To(BeNil())
 		})
 
 		It("reads a key with [] written in flow style when it is quoted", func() {
-			lf, err := parse("version: 1\nexpect:\n  - {name: e, for: {role: store}, has: {\"customAttributes.suppliers[].id\": {contains: XD-01}}}\n")
+			// when
+			loaded, err := parse("version: 1\nexpect:\n  - {name: e, for: {role: store}, has: {\"customAttributes.suppliers[].id\": {contains: XD-01}}}\n")
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect(lf.Expect[0].Has).To(HaveKey("customAttributes.suppliers[].id"))
+			Expect(loaded.Expect[0].Has).To(HaveKey("customAttributes.suppliers[].id"))
 		})
 
 		It("reads a number and a boolean as the text where would compare them as", func() {
-			lf, err := parse(hasBlock("customAttributes.n: {in: [5, true, DE]}"))
+			// when
+			loaded, err := parse(hasBlock("customAttributes.n: {in: [5, true, DE]}"))
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect(lf.Expect[0].Has["customAttributes.n"].In).To(Equal([]string{"5", "true", "DE"}))
+			Expect(loaded.Expect[0].Has["customAttributes.n"].In).To(Equal([]string{"5", "true", "DE"}))
 		})
 
 		It("writes has back as JSON, without an empty reachableFrom", func() {
-			lf, err := parse(crossdockListed)
+			// given
+			loaded, err := parse(crossdockListed)
 			Expect(err).NotTo(HaveOccurred())
 
-			b, err := json.Marshal(lf.Expect[0])
+			// when
+			encoded, err := json.Marshal(loaded.Expect[0])
 
+			// then
 			Expect(err).NotTo(HaveOccurred())
-			Expect(string(b)).To(MatchJSON(`{
+			Expect(string(encoded)).To(MatchJSON(`{
 				"name": "crossdock-supplier-listed",
 				"for": {"role": "store", "where": {"address.country": "DE", "customAttributes.crossdockEnabled": "true"}},
 				"has": {"customAttributes.suppliers[].tenantFacilityId": {"contains": "XD-01"}}
@@ -91,8 +100,10 @@ var _ = Describe("an expectation on facility data (has)", func() {
 
 		DescribeTable("names the line and the path of every has it cannot use",
 			func(text string, line int, path, message string) {
+				// when
 				_, err := parse(text)
 
+				// then
 				Expect(problems(err)).To(ContainElement(network.Problem{Line: line, Path: path, Message: message}))
 			},
 			Entry("an unknown predicate", hasBlock("customAttributes.k: {includes: XD-01}"), 6, "",
@@ -178,87 +189,110 @@ var _ = Describe("an expectation on facility data (has)", func() {
 
 		for name, text := range refused {
 			It("is refused by the decoder and by its JSON Schema: "+name, func() {
+				// when
 				_, err := parse(text)
+				schemaErr := schemaValidates(text)
+
+				// then
 				Expect(err).To(HaveOccurred(), "the decoder")
-				Expect(schemaValidates(text)).NotTo(Succeed(), "the schema")
+				Expect(schemaErr).NotTo(Succeed(), "the schema")
 			})
 		}
 		for name, text := range accepted {
 			It("is accepted by the decoder and by its JSON Schema: "+name, func() {
+				// when
 				_, err := parse(text)
+				schemaErr := schemaValidates(text)
+
+				// then
 				Expect(err).NotTo(HaveOccurred(), "the decoder")
-				Expect(schemaValidates(text)).To(Succeed(), "the schema")
+				Expect(schemaErr).To(Succeed(), "the schema")
 			})
 		}
 	})
 
 	Describe("checking", func() {
 		It("reports one finding for a store whose field lacks the value, naming the field and its value", func() {
-			r := checkWith(crossdockWorld(), crossdockListed)
+			// when
+			report := checkWith(crossdockWorld(), crossdockListed)
 
-			Expect(subjects(r, network.RuleExpect)).To(ConsistOf("BER-02", "BER-03"))
-			f := finding(r, network.RuleExpect, "BER-02")
-			Expect(f.Detail).To(Equal("crossdock-supplier-listed: customAttributes.suppliers[].tenantFacilityId is [SUP-01], and should contain XD-01"))
-			Expect(f.Facilities).To(Equal([]string{"BER-02"}))
-			Expect(f.Profiles).To(BeEmpty())
-			Expect(f.Evidence).To(HaveKeyWithValue("expectation", "crossdock-supplier-listed"))
-			Expect(f.Evidence["has"]).To(Equal([]map[string]any{{
+			// then
+			Expect(subjects(report, network.RuleExpect)).To(ConsistOf("BER-02", "BER-03"))
+			issue := finding(report, network.RuleExpect, "BER-02")
+			Expect(issue.Detail).To(Equal("crossdock-supplier-listed: customAttributes.suppliers[].tenantFacilityId is [SUP-01], and should contain XD-01"))
+			Expect(issue.Facilities).To(Equal([]string{"BER-02"}))
+			Expect(issue.Profiles).To(BeEmpty())
+			Expect(issue.Evidence).To(HaveKeyWithValue("expectation", "crossdock-supplier-listed"))
+			Expect(issue.Evidence["has"]).To(Equal([]map[string]any{{
 				"field": supplierPath, "predicate": "contains", "want": "XD-01", "value": []string{"SUP-01"},
 			}}))
-			Expect(f.Next).To(Equal("Run `fft facility get BER-02` to see its fields and correct the value — or, if the expectation is wrong for it, narrow its 'for'."))
+			Expect(issue.Next).To(Equal("Run `fft facility get BER-02` to see its fields and correct the value — or, if the expectation is wrong for it, narrow its 'for'."))
 		})
 
 		It("says a field is not set when the facility does not carry it", func() {
-			r := checkWith(crossdockWorld(), crossdockListed)
+			// when
+			report := checkWith(crossdockWorld(), crossdockListed)
 
-			f := finding(r, network.RuleExpect, "BER-03")
-			Expect(f.Detail).To(Equal("crossdock-supplier-listed: customAttributes.suppliers[].tenantFacilityId is not set, and should contain XD-01"))
-			Expect(f.Evidence["has"]).To(Equal([]map[string]any{{
+			// then
+			issue := finding(report, network.RuleExpect, "BER-03")
+			Expect(issue.Detail).To(Equal("crossdock-supplier-listed: customAttributes.suppliers[].tenantFacilityId is not set, and should contain XD-01"))
+			Expect(issue.Evidence["has"]).To(Equal([]map[string]any{{
 				"field": supplierPath, "predicate": "contains", "want": "XD-01", "value": []string{},
 			}}), "an empty list, not null, so a consumer can always iterate it")
 		})
 
 		It("leaves out the facilities for.where does not select", func() {
-			r := checkWith(crossdockWorld(), crossdockListed)
+			// when
+			report := checkWith(crossdockWorld(), crossdockListed)
 
-			Expect(subjects(r, network.RuleExpect)).NotTo(ContainElement("BER-04"), "it does not take part")
-			Expect(subjects(r, network.RuleExpect)).NotTo(ContainElement("BER-05"), "it has no attributes")
+			// then
+			Expect(subjects(report, network.RuleExpect)).NotTo(ContainElement("BER-04"), "it does not take part")
+			Expect(subjects(report, network.RuleExpect)).NotTo(ContainElement("BER-05"), "it has no attributes")
 		})
 
 		It("words a single value of a field that is not a list as that value", func() {
+			// given
 			text := "version: 1\nexpect:\n  - name: region\n    for: {role: store, where: {address.country: DE}}\n    has:\n      customAttributes.region: {equals: south}\n"
 
-			f := finding(checkWith(crossdockWorld().attrs("BER-01", `{"region":"north"}`), text), network.RuleExpect, "BER-01")
+			// when
+			issue := finding(checkWith(crossdockWorld().attrs("BER-01", `{"region":"north"}`), text), network.RuleExpect, "BER-01")
 
-			Expect(f.Detail).To(Equal("region: customAttributes.region is north, and should equal south"))
+			// then
+			Expect(issue.Detail).To(Equal("region: customAttributes.region is north, and should equal south"))
 		})
 
 		It("reports one finding per facility however many fields fail, listing each in order", func() {
+			// given
 			text := "version: 1\nexpect:\n  - name: both\n    for: {role: store, where: {customAttributes.crossdockEnabled: true}}\n    has:\n" +
 				"      customAttributes.suppliers[].tenantFacilityId: {contains: XD-01}\n" +
 				"      address.country: {in: [AT, CH]}\n"
 
-			r := checkWith(crossdockWorld(), text)
+			// when
+			report := checkWith(crossdockWorld(), text)
 
-			Expect(subjects(r, network.RuleExpect)).To(ConsistOf("BER-01", "BER-02", "BER-03"))
-			f := finding(r, network.RuleExpect, "BER-02")
-			Expect(f.Detail).To(Equal("both: address.country is DE, and should be one of [AT, CH]; " +
+			// then
+			Expect(subjects(report, network.RuleExpect)).To(ConsistOf("BER-01", "BER-02", "BER-03"))
+			issue := finding(report, network.RuleExpect, "BER-02")
+			Expect(issue.Detail).To(Equal("both: address.country is DE, and should be one of [AT, CH]; " +
 				"customAttributes.suppliers[].tenantFacilityId is [SUP-01], and should contain XD-01"))
-			Expect(f.Evidence["has"]).To(HaveLen(2))
-			Expect(f.Evidence["has"].([]map[string]any)[0]).To(HaveKeyWithValue("field", "address.country"))
+			Expect(issue.Evidence["has"]).To(HaveLen(2))
+			Expect(issue.Evidence["has"].([]map[string]any)[0]).To(HaveKeyWithValue("field", "address.country"))
 		})
 
 		DescribeTable("each predicate",
 			func(attrs, has string, holds bool) {
-				w := germany().attrs("BER-01", attrs)
+				// given
+				fixture := germany().attrs("BER-01", attrs)
 				text := "version: 1\nexpect:\n  - name: e\n    for: {role: store, where: {customAttributes.mark: x}}\n    has:\n      " + has + "\n"
 
-				r := checkWith(w, text)
+				// when
+				report := checkWith(fixture, text)
 
+				// then
 				if holds {
-					Expect(subjects(r, network.RuleExpect)).To(BeEmpty())
+					Expect(subjects(report, network.RuleExpect)).To(BeEmpty())
 				} else {
-					Expect(subjects(r, network.RuleExpect)).To(ConsistOf("BER-01"))
+					Expect(subjects(report, network.RuleExpect)).To(ConsistOf("BER-01"))
 				}
 			},
 			Entry("equals on a scalar that is that value", `{"mark":"x","kind":"a"}`, "customAttributes.kind: {equals: a}", true),
@@ -300,61 +334,72 @@ var _ = Describe("an expectation on facility data (has)", func() {
 			// both hubs reach it.
 			both := "version: 1\nexpect:\n  - name: both\n    for: {role: store, where: {customAttributes.crossdockEnabled: true}}\n" +
 				"    reachableFrom: {role: hub, atLeast: 2}\n    has:\n      customAttributes.suppliers[].tenantFacilityId: {contains: XD-01}\n"
-			world := func() *world {
+			newFixture := func() *world {
 				return crossdockWorld().
 					attrs("BER-11", `{"crossdockEnabled":true,"suppliers":[]}`)
 			}
 
 			It("reports the field and the reach separately, so both must hold", func() {
-				r := checkWith(world(), both)
+				// when
+				report := checkWith(newFixture(), both)
 
+				// then
 				var have, has []string
-				for _, f := range r.Findings {
-					if f.Rule != network.RuleExpect {
+				for _, issue := range report.Findings {
+					if issue.Rule != network.RuleExpect {
 						continue
 					}
-					if _, ok := f.Evidence["has"]; ok {
-						has = append(has, f.Subject)
+					if _, ok := issue.Evidence["has"]; ok {
+						has = append(has, issue.Subject)
 					}
-					if _, ok := f.Evidence["have"]; ok {
-						have = append(have, f.Subject)
+					if _, ok := issue.Evidence["have"]; ok {
+						have = append(have, issue.Subject)
 					}
 				}
 				Expect(has).To(ConsistOf("BER-02", "BER-03", "BER-11"))
 				Expect(have).To(ConsistOf("BER-11"))
-				Expect(subjects(r, network.RuleExpect)).NotTo(ContainElement("BER-01"), "it lists XD-01 and both hubs reach it")
+				Expect(subjects(report, network.RuleExpect)).NotTo(ContainElement("BER-01"), "it lists XD-01 and both hubs reach it")
 			})
 
 			It("still checks has when the reach part is skipped", func() {
+				// given
 				text := "version: 1\nexpect:\n  - name: both\n    for: {role: store, where: {customAttributes.crossdockEnabled: true}}\n" +
 					"    reachableFrom: {role: hub, atLeast: 1, maxCost: 5}\n    has:\n      customAttributes.suppliers[].tenantFacilityId: {contains: XD-01}\n"
 
-				r := checkWith(world(), text)
+				// when
+				report := checkWith(newFixture(), text)
 
-				Expect(r.Skipped).To(ConsistOf(HaveField("Rule", "both")))
-				Expect(subjects(r, network.RuleExpect)).To(ConsistOf("BER-02", "BER-03", "BER-11"))
+				// then
+				Expect(report.Skipped).To(ConsistOf(HaveField("Rule", "both")))
+				Expect(subjects(report, network.RuleExpect)).To(ConsistOf("BER-02", "BER-03", "BER-11"))
 			})
 
 			It("lets a suppression by the expectation's name and facility accept both parts", func() {
+				// given
 				text := both + "suppress:\n  - {rule: both, facility: BER-11, reason: accepted, until: 2999-01-01}\n"
 
-				r := checkWith(world(), text)
+				// when
+				report := checkWith(newFixture(), text)
 
-				Expect(subjects(r, network.RuleExpect)).NotTo(ContainElement("BER-11"))
+				// then
+				Expect(subjects(report, network.RuleExpect)).NotTo(ContainElement("BER-11"))
 				var accepted []string
-				for _, f := range r.Suppressed {
-					accepted = append(accepted, f.Subject)
+				for _, issue := range report.Suppressed {
+					accepted = append(accepted, issue.Subject)
 				}
 				Expect(accepted).To(Equal([]string{"BER-11", "BER-11"}))
 			})
 
 			It("lets a where suppression accept a has finding", func() {
+				// given
 				text := crossdockListed + "suppress:\n  - {rule: crossdock-supplier-listed, where: {customAttributes.crossdockEnabled: true}, reason: accepted, until: 2999-01-01}\n"
 
-				r := checkWith(crossdockWorld(), text)
+				// when
+				report := checkWith(crossdockWorld(), text)
 
-				Expect(subjects(r, network.RuleExpect)).To(BeEmpty())
-				Expect(r.Suppressed).To(HaveLen(2))
+				// then
+				Expect(subjects(report, network.RuleExpect)).To(BeEmpty())
+				Expect(report.Suppressed).To(HaveLen(2))
 			})
 		})
 	})
@@ -362,34 +407,48 @@ var _ = Describe("an expectation on facility data (has)", func() {
 	Describe("a number or a boolean in customAttributes", func() {
 		// An ERP id past 2^53 is not representable as a float64: read through one,
 		// it is another id, and a facility that holds the right one fails.
-		world := func() *world {
+		newFixture := func() *world {
 			return germany().attrs("BER-01", `{"erp": 9007199254740993, "ratio": 1.0, "flag": true, "label": "1.0", "version": "2.10", "ref": "1e2", "shout": "TRUE"}`)
 		}
 		holds := func(field, predicate string) []string {
 			GinkgoHelper()
-			r := checkWith(world(), "version: 1\nexpect:\n  - name: e\n    for: {role: store, where: {address.country: DE}}\n    has:\n      customAttributes."+
+			report := checkWith(newFixture(), "version: 1\nexpect:\n  - name: e\n    for: {role: store, where: {address.country: DE}}\n    has:\n      customAttributes."+
 				field+": "+predicate+"\n")
 			var failing []string
-			for _, f := range r.Findings {
-				if f.Rule == network.RuleExpect && f.Subject == "BER-01" {
-					failing = append(failing, f.Detail)
+			for _, issue := range report.Findings {
+				if issue.Rule == network.RuleExpect && issue.Subject == "BER-01" {
+					failing = append(failing, issue.Detail)
 				}
 			}
 			return failing
 		}
 
 		It("keeps the digits of a 64-bit integer", func() {
-			Expect(holds("erp", "{equals: 9007199254740993}")).To(BeEmpty())
+			// when
+			failing := holds("erp", "{equals: 9007199254740993}")
+
+			// then
+			Expect(failing).To(BeEmpty())
 		})
 
 		It("does not take the neighbouring integer for it", func() {
+			// when
 			// 9007199254740992 is what a float64 reads the id as.
-			Expect(holds("erp", "{equals: 9007199254740992}")).To(ConsistOf(
+			failing := holds("erp", "{equals: 9007199254740992}")
+
+			// then
+			Expect(failing).To(ConsistOf(
 				"e: customAttributes.erp is 9007199254740993, and should equal 9007199254740992"))
 		})
 
 		DescribeTable("meets a predicate however the file spells the value",
-			func(field, predicate string) { Expect(holds(field, predicate)).To(BeEmpty()) },
+			func(field, predicate string) {
+				// when
+				failing := holds(field, predicate)
+
+				// then
+				Expect(failing).To(BeEmpty())
+			},
 			Entry("1.0 for a 1.0", "ratio", "{equals: 1.0}"),
 			Entry("1 for a 1.0", "ratio", "{equals: 1}"),
 			Entry("1e0 for a 1.0", "ratio", "{equals: 1e0}"),
@@ -401,7 +460,13 @@ var _ = Describe("an expectation on facility data (has)", func() {
 		)
 
 		DescribeTable("still refuses a value that is not the one held",
-			func(field, predicate string) { Expect(holds(field, predicate)).NotTo(BeEmpty()) },
+			func(field, predicate string) {
+				// when
+				failing := holds(field, predicate)
+
+				// then
+				Expect(failing).NotTo(BeEmpty())
+			},
 			Entry("2 for a 1.0", "ratio", "{equals: 2}"),
 			Entry("false for a true", "flag", "{equals: False}"),
 			Entry("a word for a number", "ratio", "{equals: one}"),
@@ -416,31 +481,41 @@ var _ = Describe("an expectation on facility data (has)", func() {
 		)
 
 		It("reads a number as text of the document, whatever its size", func() {
+			// when
 			// An exponent big.Rat would expand to hundreds of megabytes is text.
-			Expect(holds("ratio", "{equals: 1e999999999}")).NotTo(BeEmpty())
+			failing := holds("ratio", "{equals: 1e999999999}")
+
+			// then
+			Expect(failing).NotTo(BeEmpty())
 		})
 
 		It("selects by value in a where, as has does", func() {
+			// when
 			// where: {n: 1} must select a facility holding 1.0, or where and has
 			// disagree about the same value in one file.
-			r := checkWith(world(), "version: 1\nexpect:\n  - name: e\n    for: {role: store, where: {customAttributes.ratio: 1}}\n"+
+			report := checkWith(newFixture(), "version: 1\nexpect:\n  - name: e\n    for: {role: store, where: {customAttributes.ratio: 1}}\n"+
 				"    has:\n      address.country: {equals: AT}\n")
 
-			Expect(subjects(r, network.RuleExpect)).To(ConsistOf("BER-01"))
+			// then
+			Expect(subjects(report, network.RuleExpect)).To(ConsistOf("BER-01"))
 		})
 
 		It("does not select a string by value in a where", func() {
-			r := checkWith(world(), "version: 1\nexpect:\n  - name: e\n    for: {role: store, where: {customAttributes.version: 2.1}}\n"+
+			// when
+			report := checkWith(newFixture(), "version: 1\nexpect:\n  - name: e\n    for: {role: store, where: {customAttributes.version: 2.1}}\n"+
 				"    has:\n      address.country: {equals: AT}\n")
 
-			Expect(subjects(r, network.RuleExpect)).NotTo(ContainElement("BER-01"))
+			// then
+			Expect(subjects(report, network.RuleExpect)).NotTo(ContainElement("BER-01"))
 		})
 
 		It("keeps the digits in a where as well", func() {
-			r := checkWith(world(), "version: 1\nexpect:\n  - name: e\n    for: {role: store, where: {customAttributes.erp: 9007199254740993}}\n"+
+			// when
+			report := checkWith(newFixture(), "version: 1\nexpect:\n  - name: e\n    for: {role: store, where: {customAttributes.erp: 9007199254740993}}\n"+
 				"    has:\n      address.country: {equals: AT}\n")
 
-			Expect(subjects(r, network.RuleExpect)).To(ConsistOf("BER-01"))
+			// then
+			Expect(subjects(report, network.RuleExpect)).To(ConsistOf("BER-01"))
 		})
 	})
 
@@ -448,37 +523,53 @@ var _ = Describe("an expectation on facility data (has)", func() {
 		const typo = "version: 1\nexpect:\n  - name: e\n    for: {role: store}\n    has:\n      customAttributes.supplier[].tenantFacilityId: {contains: XD-01}\n"
 
 		It("reports a has field no facility in the snapshot carries, with its line", func() {
-			lf, err := parse(typo)
+			// given
+			loaded, err := parse(typo)
 			Expect(err).NotTo(HaveOccurred())
 
-			got := lf.Unmatched(network.New(&crossdockWorld().s))
+			// when
+			got := loaded.Unmatched(network.New(&crossdockWorld().s))
 
+			// then
 			Expect(got).To(ConsistOf(network.Problem{Line: 6, Path: "expect[0].has.customAttributes.supplier[].tenantFacilityId",
 				Message: "no facility in the snapshot carries customAttributes.supplier[].tenantFacilityId, so every facility the expectation is about fails it"}))
 		})
 
 		It("says a notExists on such a field always holds", func() {
-			lf, err := parse(hasBlock("customAttributes.supplier[].id: {notExists: true}"))
+			// given
+			loaded, err := parse(hasBlock("customAttributes.supplier[].id: {notExists: true}"))
 			Expect(err).NotTo(HaveOccurred())
 
-			got := lf.Unmatched(network.New(&crossdockWorld().s))
+			// when
+			got := loaded.Unmatched(network.New(&crossdockWorld().s))
 
+			// then
 			Expect(got).To(ConsistOf(HaveField("Message",
 				"no facility in the snapshot carries customAttributes.supplier[].id, so this check always holds")))
 		})
 
 		It("accepts a field some facility carries", func() {
-			lf, err := parse(crossdockListed)
+			// given
+			loaded, err := parse(crossdockListed)
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(lf.Unmatched(network.New(&crossdockWorld().s))).To(BeEmpty())
+			// when
+			got := loaded.Unmatched(network.New(&crossdockWorld().s))
+
+			// then
+			Expect(got).To(BeEmpty())
 		})
 
 		It("accepts the country of the address", func() {
-			lf, err := parse(hasBlock("address.country: {equals: DE}"))
+			// given
+			loaded, err := parse(hasBlock("address.country: {equals: DE}"))
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(lf.Unmatched(network.New(&crossdockWorld().s))).To(BeEmpty())
+			// when
+			got := loaded.Unmatched(network.New(&crossdockWorld().s))
+
+			// then
+			Expect(got).To(BeEmpty())
 		})
 	})
 })

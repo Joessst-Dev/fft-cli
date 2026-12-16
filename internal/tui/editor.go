@@ -55,67 +55,89 @@ func editorCommand(getenv func(string) string) ([]string, error) {
 // or a backslash with nothing after it.
 var errUnclosed = errors.New("a quote or a backslash is not closed")
 
-// splitCommand splits s into words the way a POSIX shell splits a simple command,
+// splitCommand splits line into words the way a POSIX shell splits a simple command,
 // and does nothing else a shell does: no variables, no globs, no operators.
 // Single quotes keep everything literally; double quotes keep everything but a
 // backslash before " or \. Outside quotes, a backslash keeps the next character —
 // unless backslashes is false, as on Windows, where they separate a path.
-func splitCommand(s string, backslashes bool) ([]string, error) {
-	var (
-		words  []string
-		word   strings.Builder
-		inWord bool
-		quote  rune
-	)
-	runes := []rune(s)
-	for i := 0; i < len(runes); i++ {
-		r := runes[i]
-		escapes := backslashes && r == '\\'
-		switch {
-		case quote == '\'':
-			if r == '\'' {
-				quote = 0
-			} else {
-				word.WriteRune(r)
-			}
-		case quote == '"':
-			switch {
-			case r == '"':
-				quote = 0
-			case escapes && i+1 < len(runes) && (runes[i+1] == '"' || runes[i+1] == '\\'):
-				i++
-				word.WriteRune(runes[i])
-			default:
-				word.WriteRune(r)
-			}
-		case r == '\'' || r == '"':
-			quote = r
-			inWord = true
-		case escapes:
-			if i+1 == len(runes) {
-				return nil, errUnclosed
-			}
-			i++
-			word.WriteRune(runes[i])
-			inWord = true
-		case r == ' ' || r == '\t' || r == '\n':
-			if inWord {
-				words = append(words, word.String())
-				word.Reset()
-				inWord = false
-			}
-		default:
-			word.WriteRune(r)
-			inWord = true
+func splitCommand(line string, backslashes bool) ([]string, error) {
+	splitter := commandSplitter{runes: []rune(line), backslashes: backslashes}
+	for i := 0; i < len(splitter.runes); i++ {
+		var err error
+		if i, err = splitter.take(i); err != nil {
+			return nil, err
 		}
 	}
-	if quote != 0 {
+	if splitter.quote != 0 {
 		return nil, errUnclosed
 	}
-	if inWord {
-		words = append(words, word.String())
+	if splitter.inWord {
+		splitter.words = append(splitter.words, splitter.word.String())
 	}
-	return words, nil
+	return splitter.words, nil
+}
+
+// commandSplitter is splitCommand's state between one character and the next.
+type commandSplitter struct {
+	runes       []rune
+	backslashes bool
+
+	words  []string
+	word   strings.Builder
+	inWord bool
+	quote  rune
+}
+
+// take reads the character at i, and returns the index of the last character it
+// read: one past i when a backslash kept the character after it.
+func (c *commandSplitter) take(i int) (int, error) {
+	char := c.runes[i]
+	escapes := c.backslashes && char == '\\'
+	switch {
+	case c.quote == '\'':
+		if char == '\'' {
+			c.quote = 0
+		} else {
+			c.word.WriteRune(char)
+		}
+	case c.quote == '"':
+		return c.takeQuoted(i, escapes), nil
+	case char == '\'' || char == '"':
+		c.quote = char
+		c.inWord = true
+	case escapes:
+		if i+1 == len(c.runes) {
+			return i, errUnclosed
+		}
+		i++
+		c.word.WriteRune(c.runes[i])
+		c.inWord = true
+	case char == ' ' || char == '\t' || char == '\n':
+		if c.inWord {
+			c.words = append(c.words, c.word.String())
+			c.word.Reset()
+			c.inWord = false
+		}
+	default:
+		c.word.WriteRune(char)
+		c.inWord = true
+	}
+	return i, nil
+}
+
+// takeQuoted reads the character at i inside double quotes.
+func (c *commandSplitter) takeQuoted(i int, escapes bool) int {
+	char := c.runes[i]
+	switch {
+	case char == '"':
+		c.quote = 0
+	case escapes && i+1 < len(c.runes) && (c.runes[i+1] == '"' || c.runes[i+1] == '\\'):
+		i++
+		c.word.WriteRune(c.runes[i])
+	default:
+		c.word.WriteRune(char)
+	}
+	return i
 }
 
 // bodyFileName is the name the body has in its directory. The directory is the
@@ -159,30 +181,30 @@ func (s *session) openEditor(body []byte, gen uint64) (tea.Cmd, error) {
 	}
 	s.tempDirs[filepath.Dir(path)] = true
 
-	c := exec.Command(argv[0], append(argv[1:], path)...)
+	command := exec.Command(argv[0], append(argv[1:], path)...)
 	// The editor is the user's program, not fft's, and a plugin or a shell escape in
 	// it has no business with the credentials a headless session exported.
-	c.Env = component.WithoutFFT(s.environ())
-	return s.execProcess(c, func(err error) tea.Msg {
+	command.Env = component.WithoutFFT(s.environ())
+	return s.execProcess(command, func(err error) tea.Msg {
 		return editorDoneMsg{path: path, gen: gen, err: err}
 	}), nil
 }
 
-// finishEditing reads back what the editor left in msg's file, and removes the
+// finishEditing reads back what the editor left in edited's file, and removes the
 // file's directory with everything in it.
-func (s *session) finishEditing(msg editorDoneMsg) ([]byte, error) {
+func (s *session) finishEditing(edited editorDoneMsg) ([]byte, error) {
 	defer func() {
 		// Nothing more can be done about a directory that will not go: the UI ends by
 		// trying once more.
-		dir := filepath.Dir(msg.path)
+		dir := filepath.Dir(edited.path)
 		if err := os.RemoveAll(dir); err == nil {
 			delete(s.tempDirs, dir)
 		}
 	}()
-	if msg.err != nil {
-		return nil, fmt.Errorf("the editor did not finish: %w", msg.err)
+	if edited.err != nil {
+		return nil, fmt.Errorf("the editor did not finish: %w", edited.err)
 	}
-	body, err := readEditedBody(msg.path)
+	body, err := readEditedBody(edited.path)
 	if err != nil {
 		return nil, fmt.Errorf("read what the editor saved: %w", err)
 	}
@@ -195,12 +217,12 @@ func (s *session) finishEditing(msg editorDoneMsg) ([]byte, error) {
 const maxEditedBody = 8 << 20
 
 func readEditedBody(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	body, err := io.ReadAll(io.LimitReader(f, maxEditedBody+1))
-	if err := errors.Join(err, f.Close()); err != nil {
+	body, err := io.ReadAll(io.LimitReader(file, maxEditedBody+1))
+	if err := errors.Join(err, file.Close()); err != nil {
 		return nil, err
 	}
 	if len(body) > maxEditedBody {

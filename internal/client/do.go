@@ -75,7 +75,7 @@ type Retry struct {
 	// Sleep waits, or returns the context's error if the wait is cancelled. It is a
 	// seam: nil means a real sleep, and specs replace it so that a spec exercising
 	// a Retry-After of one second does not take one second.
-	Sleep func(ctx context.Context, d time.Duration) error
+	Sleep func(ctx context.Context, delay time.Duration) error
 }
 
 // Retry defaults. Three attempts because a CLI that hangs on a struggling API is
@@ -109,103 +109,144 @@ func (r Retry) withDefaults() Retry {
 // Do issues the request, retrying it where that is safe, and turns the answer into
 // a *Result or an error a user can act on.
 //
-// op names the operation in errors ("list the facilities"), so that a failure
+// operation names the request in errors ("list the facilities"), so that a failure
 // reads as a sentence rather than as a URL.
-func (c *Client) Do(ctx context.Context, op string, do Doer) (*Result, error) {
-	return c.do(ctx, op, do, false)
+func (c *Client) Do(ctx context.Context, operation string, do Doer) (*Result, error) {
+	return c.do(ctx, operation, do, false)
 }
 
 // do is [Client.Do] with one more fact: readOnly says the request is known to change
 // nothing, whatever its method, so a 5xx or a dropped connection may be retried.
 // Only a caller that has looked the operation up may say so — see [readOperation].
-func (c *Client) do(ctx context.Context, op string, do Doer, readOnly bool) (*Result, error) {
+func (c *Client) do(ctx context.Context, operation string, do Doer, readOnly bool) (*Result, error) {
 	if do == nil {
-		return nil, fmt.Errorf("%s: no request to send", op)
+		return nil, fmt.Errorf("%s: no request to send", operation)
 	}
-	policy := c.retry.withDefaults()
+	call := &attempts{policy: c.retry.withDefaults(), operation: operation, readOnly: readOnly}
+
+	for {
+		result, again, err := c.attempt(ctx, call, do)
+		if err != nil {
+			return nil, err
+		}
+		if !again {
+			return result, nil
+		}
+	}
+}
+
+// attempts is what one [Client.do] call carries from one attempt to the next.
+type attempts struct {
+	policy    Retry
+	operation string
+	readOnly  bool
+	sent      int
 
 	// The reactive 401 gets exactly one chance. The bool — not a counter, not a
 	// condition on the response — is what makes a refresh loop structurally
 	// impossible: a second 401 cannot reach the refresh branch, whatever the server
 	// does.
-	refreshed := false
-	sent := 0
+	refreshed bool
+}
 
-	for {
-		res, err := do(ctx)
-		sent++
+// attempt sends the request once and turns the outcome into the call's result or
+// its error, or reports again: another attempt is due, and any wait before it is
+// already over.
+func (c *Client) attempt(ctx context.Context, call *attempts, do Doer) (*Result, bool, error) {
+	response, err := do(ctx)
+	call.sent++
 
-		if err != nil {
-			// A cancelled context is the user pressing ^C or --timeout expiring. It is
-			// not a flaky network, and retrying it would only delay the exit.
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if sent < policy.MaxAttempts && retryable(err) && (readOnly || idempotent(methodOf(err))) {
-				if err := policy.Sleep(ctx, policy.backoff(sent)); err != nil {
-					return nil, err
-				}
-				continue
-			}
-			return nil, RequestError(op, err)
+	if err != nil {
+		if err := call.afterFailure(ctx, err); err != nil {
+			return nil, false, err
 		}
-
-		result, err := read(res)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", op, err)
-		}
-
-		switch {
-		case result.Status == http.StatusUnauthorized && !refreshed && c.renewer() != nil:
-			refreshed = true
-			if err := c.refresh(ctx); err != nil {
-				return nil, err
-			}
-			continue
-
-		case result.Status == http.StatusTooManyRequests && sent < policy.MaxAttempts:
-			// A 429 is safe to retry whatever the method: the request did not happen.
-			wait, ok := policy.throttle(result.Header, sent)
-			if !ok {
-				break
-			}
-			if err := policy.Sleep(ctx, wait); err != nil {
-				return nil, err
-			}
-			continue
-
-		case result.Status >= http.StatusInternalServerError &&
-			sent < policy.MaxAttempts &&
-			(readOnly || idempotent(res.Request.Method)):
-			if err := policy.Sleep(ctx, policy.backoff(sent)); err != nil {
-				return nil, err
-			}
-			continue
-		}
-
-		if err := Check(result.Status, result.Body); err != nil {
-			return nil, err
-		}
-		return result, nil
+		return nil, true, nil
 	}
+
+	result, err := read(response)
+	if err != nil {
+		return nil, false, fmt.Errorf("%s: %w", call.operation, err)
+	}
+
+	again, err := c.retryAnswer(ctx, call, response, result)
+	if err != nil {
+		return nil, false, err
+	}
+	if again {
+		return nil, true, nil
+	}
+
+	if err := Check(result.Status, result.Body); err != nil {
+		return nil, false, err
+	}
+	return result, false, nil
+}
+
+// afterFailure handles a request that got no answer: nil once it has waited out the
+// backoff before another attempt, or the error the call ends with.
+func (call *attempts) afterFailure(ctx context.Context, err error) error {
+	policy := call.policy
+	// A cancelled context is the user pressing ^C or --timeout expiring. It is
+	// not a flaky network, and retrying it would only delay the exit.
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if call.sent < policy.MaxAttempts && retryable(err) && (call.readOnly || idempotent(methodOf(err))) {
+		return policy.Sleep(ctx, policy.backoff(call.sent))
+	}
+	return RequestError(call.operation, err)
+}
+
+// retryAnswer reports whether an answer is one to send the request again for, once
+// it has refreshed the token or waited as the answer requires.
+func (c *Client) retryAnswer(ctx context.Context, call *attempts, response *http.Response, result *Result) (bool, error) {
+	policy := call.policy
+	switch {
+	case result.Status == http.StatusUnauthorized && !call.refreshed && c.renewer() != nil:
+		call.refreshed = true
+		if err := c.refresh(ctx); err != nil {
+			return false, err
+		}
+		return true, nil
+
+	case result.Status == http.StatusTooManyRequests && call.sent < policy.MaxAttempts:
+		// A 429 is safe to retry whatever the method: the request did not happen.
+		wait, ok := policy.throttle(result.Header, call.sent)
+		if !ok {
+			return false, nil
+		}
+		if err := policy.Sleep(ctx, wait); err != nil {
+			return false, err
+		}
+		return true, nil
+
+	case result.Status >= http.StatusInternalServerError &&
+		call.sent < policy.MaxAttempts &&
+		(call.readOnly || idempotent(response.Request.Method)):
+		if err := policy.Sleep(ctx, policy.backoff(call.sent)); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 // Fetch issues the request and decodes its JSON answer into T.
-func Fetch[T any](ctx context.Context, c *Client, op string, do Doer) (T, error) {
+func Fetch[T any](ctx context.Context, client *Client, operation string, do Doer) (T, error) {
 	var out T
-	if c == nil {
-		return out, fmt.Errorf("%s: there is no API client", op)
+	if client == nil {
+		return out, fmt.Errorf("%s: there is no API client", operation)
 	}
 
-	res, err := c.Do(ctx, op, do)
+	result, err := client.Do(ctx, operation, do)
 	if err != nil {
 		return out, err
 	}
-	if len(res.Body) == 0 {
-		return out, fmt.Errorf("%s: the API answered with an empty body", op)
+	if len(result.Body) == 0 {
+		return out, fmt.Errorf("%s: the API answered with an empty body", operation)
 	}
-	if err := json.Unmarshal(res.Body, &out); err != nil {
-		return out, fmt.Errorf("%s: decode the API's answer: %w", op, err)
+	if err := json.Unmarshal(result.Body, &out); err != nil {
+		return out, fmt.Errorf("%s: decode the API's answer: %w", operation, err)
 	}
 	return out, nil
 }
@@ -214,8 +255,8 @@ func Fetch[T any](ctx context.Context, c *Client, op string, do Doer) (T, error)
 // token. A static FFT_ID_TOKEN is not: there is nothing behind it to renew from,
 // so a 401 on it is final and retrying would only send the same dead token twice.
 func (c *Client) renewer() auth.Renewer {
-	r, _ := c.source.(auth.Renewer)
-	return r
+	renewer, _ := c.source.(auth.Renewer)
+	return renewer
 }
 
 // refresh forces a new token after a 401. The next attempt picks it up through the
@@ -227,14 +268,14 @@ func (c *Client) refresh(ctx context.Context) error {
 
 // read consumes and closes the response body, which is what returns the connection
 // to the pool. Everything after this point works on bytes.
-func read(res *http.Response) (*Result, error) {
-	defer res.Body.Close()
+func read(response *http.Response) (*Result, error) {
+	defer response.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponse))
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponse))
 	if err != nil {
 		return nil, fmt.Errorf("read the API's answer: %w", err)
 	}
-	return &Result{Status: res.StatusCode, Header: res.Header, Body: body}, nil
+	return &Result{Status: response.StatusCode, Header: response.Header, Body: body}, nil
 }
 
 // idempotent reports whether a request of this method may be sent twice.
@@ -255,8 +296,8 @@ func idempotent(method string) bool {
 // changes nothing. An id it does not know — an empty one included — is not a read:
 // the retry decision fails closed exactly as the read-only gate does.
 func readOperation(id string) bool {
-	o, ok := api.LookupOperation(id)
-	return ok && !o.Mutates()
+	operation, ok := api.LookupOperation(id)
+	return ok && !operation.Mutates()
 }
 
 // methodOf recovers the request's method from a transport failure, where there is
@@ -305,8 +346,8 @@ func (r Retry) backoff(attempt int) time.Duration {
 // absent or unparseable. ok is false when the API asks for longer than [Retry.MaxWait]:
 // a CLI that silently sits for five minutes looks broken, so that surfaces as the
 // 429 it is.
-func (r Retry) throttle(h http.Header, attempt int) (time.Duration, bool) {
-	value := strings.TrimSpace(h.Get("Retry-After"))
+func (r Retry) throttle(header http.Header, attempt int) (time.Duration, bool) {
+	value := strings.TrimSpace(header.Get("Retry-After"))
 	if value == "" {
 		return r.backoff(attempt), true
 	}
@@ -327,12 +368,12 @@ func (r Retry) throttle(h http.Header, attempt int) (time.Duration, bool) {
 	return wait, true
 }
 
-func sleep(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
+func sleep(ctx context.Context, delay time.Duration) error {
+	if delay <= 0 {
 		return ctx.Err()
 	}
 
-	timer := time.NewTimer(d)
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 
 	select {

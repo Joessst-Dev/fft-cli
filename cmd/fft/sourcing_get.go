@@ -30,7 +30,7 @@ func newSourcingGetCmd(deps *Deps) *cobra.Command {
 		Annotations: map[string]string{annotationOperationID: "getSourcingOption"},
 
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -38,14 +38,14 @@ func newSourcingGetCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			res, err := c.Do(ctx, fmt.Sprintf("get sourcing run %s", args[0]),
+			result, err := apiClient.Do(ctx, fmt.Sprintf("get sourcing run %s", args[0]),
 				func(ctx context.Context) (*http.Response, error) {
-					return c.API().GetSourcingOption(ctx, args[0])
+					return apiClient.API().GetSourcingOption(ctx, args[0])
 				})
 			if err != nil {
 				return err
 			}
-			return renderSourcing(deps, res.Body)
+			return renderSourcing(deps, result.Body)
 		},
 	}
 }

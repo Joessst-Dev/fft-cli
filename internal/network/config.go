@@ -103,12 +103,13 @@ func (r *RoleSelectors) UnmarshalJSON(data []byte) error {
 	}
 	*r = RoleSelectors{Hub: all["hub"], Store: all["store"], Supplier: all["supplier"]}
 	for name, sel := range all {
-		if !slices.Contains(roleNames, name) {
-			if r.Custom == nil {
-				r.Custom = map[string]*Selector{}
-			}
-			r.Custom[name] = sel
+		if slices.Contains(roleNames, name) {
+			continue
 		}
+		if r.Custom == nil {
+			r.Custom = map[string]*Selector{}
+		}
+		r.Custom[name] = sel
 	}
 	return nil
 }
@@ -216,11 +217,11 @@ func (d DeclaredProfile) Profile() Profile {
 	for _, id := range sortedStrings(d.Tags) {
 		tags = append(tags, TagValue{ID: id, Value: d.Tags[id]})
 	}
-	p := NewProfile(tags).With(d.Categories, d.Recipient)
+	profile := NewProfile(tags).With(d.Categories, d.Recipient)
 	if d.Name != nil {
-		p.Alias = *d.Name
+		profile.Alias = *d.Name
 	}
-	return p
+	return profile
 }
 
 // UnmarshalYAML reads either form; see [DeclaredProfile] for how it tells them
@@ -241,13 +242,7 @@ func (d *DeclaredProfile) UnmarshalYAML(entry *yaml.Node) error {
 		if err := node.Decode(&raw); err != nil {
 			return err
 		}
-		*d = DeclaredProfile{Name: raw.Name, Tags: raw.Tags}
-		if raw.Categories != nil {
-			d.Categories = []string(*raw.Categories)
-			if d.Categories == nil {
-				d.Categories = []string{}
-			}
-		}
+		*d = DeclaredProfile{Name: raw.Name, Tags: raw.Tags, Categories: declaredCategories(raw.Categories)}
 		if raw.Recipient != nil {
 			d.Recipient = &Recipient{Country: raw.Recipient.Country}
 		}
@@ -273,12 +268,12 @@ func (d *DeclaredProfile) UnmarshalYAML(entry *yaml.Node) error {
 // as a *yaml.TypeError as well, so the type alone cannot tell the two apart;
 // the row text is the only discriminator it offers.
 func onlyShapeMismatches(err error) bool {
-	var te *yaml.TypeError
-	if !errors.As(err, &te) || len(te.Errors) == 0 {
+	var typeError *yaml.TypeError
+	if !errors.As(err, &typeError) || len(typeError.Errors) == 0 {
 		return false
 	}
-	for _, e := range te.Errors {
-		if !strings.Contains(e, ": cannot unmarshal ") {
+	for _, row := range typeError.Errors {
+		if !strings.Contains(row, ": cannot unmarshal ") {
 			return false
 		}
 	}
@@ -290,17 +285,17 @@ func onlyShapeMismatches(err error) bool {
 // future parser or a hand-built node from looping.
 const maxAliasDepth = 8
 
-// resolveAlias returns the node an alias stands for, or n itself when it is
+// resolveAlias returns the node an alias stands for, or node itself when it is
 // not an alias. node.Decode follows aliases on its own, so this is for the
 // code that looks at a node's Kind or Content before decoding it.
 //
 // It is not specific to declared profiles: any shape check on a node a user may
 // have written as an alias should go through it rather than grow its own.
-func resolveAlias(n *yaml.Node) *yaml.Node {
-	for i := 0; i < maxAliasDepth && n != nil && n.Kind == yaml.AliasNode && n.Alias != nil; i++ {
-		n = n.Alias
+func resolveAlias(node *yaml.Node) *yaml.Node {
+	for i := 0; i < maxAliasDepth && node != nil && node.Kind == yaml.AliasNode && node.Alias != nil; i++ {
+		node = node.Alias
 	}
-	return n
+	return node
 }
 
 // structuredShape reports whether a mapping is the structured form: only its
@@ -312,24 +307,25 @@ func structuredShape(node *yaml.Node) bool {
 		kind := resolveAlias(node.Content[i+1]).Kind
 		key := node.Content[i].Value
 		described = described || key != "name"
-		switch key {
-		case "name":
-			if kind != yaml.ScalarNode {
-				return false
-			}
-		case "tags", "recipient":
-			if kind != yaml.MappingNode {
-				return false
-			}
-		case "categories":
-			if kind != yaml.SequenceNode {
-				return false
-			}
-		default:
+		if want, ok := structuredKeyKind(key); !ok || kind != want {
 			return false
 		}
 	}
 	return described
+}
+
+// structuredKeyKind is the kind of node the structured form gives key, and
+// false for a key the form does not have.
+func structuredKeyKind(key string) (yaml.Kind, bool) {
+	switch key {
+	case "name":
+		return yaml.ScalarNode, true
+	case "tags", "recipient":
+		return yaml.MappingNode, true
+	case "categories":
+		return yaml.SequenceNode, true
+	}
+	return 0, false
 }
 
 // rejectUnknownRecipientKeys makes a recipient field this fft does not know an
@@ -341,11 +337,18 @@ func rejectUnknownRecipientKeys(node *yaml.Node) error {
 		if node.Content[i].Value != "recipient" {
 			continue
 		}
-		r := resolveAlias(node.Content[i+1])
-		for j := 0; j+1 < len(r.Content); j += 2 {
-			if k := r.Content[j]; k.Value != "country" {
-				return fmt.Errorf("line %d: field %s not found in type network.Recipient", k.Line, k.Value)
-			}
+		if err := rejectUnknownKeysOf(resolveAlias(node.Content[i+1])); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// rejectUnknownKeysOf is [rejectUnknownRecipientKeys] for one recipient mapping.
+func rejectUnknownKeysOf(recipient *yaml.Node) error {
+	for j := 0; j+1 < len(recipient.Content); j += 2 {
+		if keyNode := recipient.Content[j]; keyNode.Value != "country" {
+			return fmt.Errorf("line %d: field %s not found in type network.Recipient", keyNode.Line, keyNode.Value)
 		}
 	}
 	return nil
@@ -400,8 +403,8 @@ func (d DeclaredProfile) MarshalYAML() (any, error) {
 // WriteYAML writes the file as YAML, in the order the format documents its
 // keys. It is what `fft network config show` prints: the effective file, which
 // reads back as the same config. Comments are not part of it.
-func (f File) WriteYAML(w io.Writer) error {
-	enc := yaml.NewEncoder(w)
+func (f File) WriteYAML(out io.Writer) error {
+	enc := yaml.NewEncoder(out)
 	enc.SetIndent(2)
 	if err := enc.Encode(f); err != nil {
 		return fmt.Errorf("render YAML: %w", err)
@@ -410,19 +413,19 @@ func (f File) WriteYAML(w io.Writer) error {
 }
 
 // UnmarshalJSON reads either form, by the same shape rule as the YAML.
-func (d *DeclaredProfile) UnmarshalJSON(b []byte) error {
+func (d *DeclaredProfile) UnmarshalJSON(data []byte) error {
 	var keys map[string]json.RawMessage
-	if err := json.Unmarshal(b, &keys); err != nil {
+	if err := json.Unmarshal(data, &keys); err != nil {
 		return err
 	}
 	structured, described := true, false
-	for k, v := range keys {
+	for key, value := range keys {
 		first := byte(0)
-		if t := bytes.TrimSpace(v); len(t) > 0 {
+		if t := bytes.TrimSpace(value); len(t) > 0 {
 			first = t[0]
 		}
-		described = described || k != "name"
-		switch k {
+		described = described || key != "name"
+		switch key {
 		case "name":
 			structured = structured && first == '"'
 		case "tags", "recipient":
@@ -435,7 +438,7 @@ func (d *DeclaredProfile) UnmarshalJSON(b []byte) error {
 	}
 	if !structured || !described {
 		var tags map[string]string
-		if err := json.Unmarshal(b, &tags); err != nil {
+		if err := json.Unmarshal(data, &tags); err != nil {
 			return err
 		}
 		*d = DeclaredProfile{Tags: tags}
@@ -447,19 +450,25 @@ func (d *DeclaredProfile) UnmarshalJSON(b []byte) error {
 		Categories *CategoryList     `json:"categories"`
 		Recipient  *Recipient        `json:"recipient"`
 	}
-	dec := json.NewDecoder(bytes.NewReader(b))
+	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&raw); err != nil {
 		return err
 	}
-	*d = DeclaredProfile{Name: raw.Name, Tags: raw.Tags, Recipient: raw.Recipient}
-	if raw.Categories != nil {
-		d.Categories = []string(*raw.Categories)
-		if d.Categories == nil {
-			d.Categories = []string{}
-		}
-	}
+	*d = DeclaredProfile{Name: raw.Name, Tags: raw.Tags, Categories: declaredCategories(raw.Categories), Recipient: raw.Recipient}
 	return nil
+}
+
+// declaredCategories keeps a written empty list apart from no list at all:
+// Validate rejects the first, which would not say what the writer meant.
+func declaredCategories(list *CategoryList) []string {
+	if list == nil {
+		return nil
+	}
+	if categories := []string(*list); categories != nil {
+		return categories
+	}
+	return []string{}
 }
 
 // The profile sources.
@@ -622,10 +631,10 @@ func (e ConnectionEnd) selector() *Selector {
 type Date struct{ time.Time }
 
 // UnmarshalYAML reads a YYYY-MM-DD date.
-func (d *Date) UnmarshalYAML(n *yaml.Node) error {
-	t, err := time.Parse(time.DateOnly, n.Value)
+func (d *Date) UnmarshalYAML(node *yaml.Node) error {
+	t, err := time.Parse(time.DateOnly, node.Value)
 	if err != nil {
-		return fmt.Errorf("line %d: %q is not a date: write it as YYYY-MM-DD", n.Line, n.Value)
+		return fmt.Errorf("line %d: %q is not a date: write it as YYYY-MM-DD", node.Line, node.Value)
 	}
 	d.Time = t
 	return nil
@@ -637,8 +646,8 @@ func (d *Date) UnmarshalYAML(n *yaml.Node) error {
 // into the next day east of it; "through that day" is a calendar statement, and
 // the caller's calendar is the one that counts.
 func (d Date) Passed(now time.Time) bool {
-	y, m, day := now.Date()
-	return !time.Date(y, m, day, 0, 0, 0, 0, time.UTC).Before(d.AddDate(0, 0, 1))
+	year, month, day := now.Date()
+	return !time.Date(year, month, day, 0, 0, 0, 0, time.UTC).Before(d.AddDate(0, 0, 1))
 }
 
 // MarshalYAML writes the date as YYYY-MM-DD.
@@ -652,23 +661,32 @@ func (d Date) MarshalJSON() ([]byte, error) { return json.Marshal(d.Format(time.
 type OneOrMany []string
 
 // UnmarshalYAML reads a scalar or a sequence of scalars.
-func (o *OneOrMany) UnmarshalYAML(n *yaml.Node) error {
-	switch n.Kind {
+func (o *OneOrMany) UnmarshalYAML(node *yaml.Node) error {
+	switch node.Kind {
 	case yaml.ScalarNode:
-		*o = OneOrMany{n.Value}
+		*o = OneOrMany{node.Value}
 		return nil
 	case yaml.SequenceNode:
-		out := make(OneOrMany, 0, len(n.Content))
-		for _, c := range n.Content {
-			if c.Kind != yaml.ScalarNode {
-				return fmt.Errorf("line %d: write a tag value as a string", c.Line)
-			}
-			out = append(out, c.Value)
+		values, err := scalarValues(node.Content)
+		if err != nil {
+			return err
 		}
-		*o = out
+		*o = values
 		return nil
 	}
-	return fmt.Errorf("line %d: write a tag value as a string or a list of strings", n.Line)
+	return fmt.Errorf("line %d: write a tag value as a string or a list of strings", node.Line)
+}
+
+// scalarValues is the values of a sequence's items, every one a scalar.
+func scalarValues(items []*yaml.Node) (OneOrMany, error) {
+	out := make(OneOrMany, 0, len(items))
+	for _, item := range items {
+		if item.Kind != yaml.ScalarNode {
+			return nil, fmt.Errorf("line %d: write a tag value as a string", item.Line)
+		}
+		out = append(out, item.Value)
+	}
+	return out, nil
 }
 
 // MarshalJSON writes a single value as a string and several as an array, the
@@ -690,27 +708,27 @@ func (o OneOrMany) MarshalYAML() (any, error) {
 
 // UnmarshalJSON reads a string or an array of strings, the two forms
 // [OneOrMany.MarshalJSON] writes.
-func (o *OneOrMany) UnmarshalJSON(b []byte) error {
+func (o *OneOrMany) UnmarshalJSON(data []byte) error {
 	var one string
-	if err := json.Unmarshal(b, &one); err == nil {
+	if err := json.Unmarshal(data, &one); err == nil {
 		*o = OneOrMany{one}
 		return nil
 	}
 	var many []string
-	if err := json.Unmarshal(b, &many); err != nil {
+	if err := json.Unmarshal(data, &many); err != nil {
 		return errors.New("write a tag value as a string or a list of strings")
 	}
 	*o = many
 	return nil
 }
 
-// matchesProfile reports whether the expectation is evaluated for p: always
+// matchesProfile reports whether the expectation is evaluated for profile: always
 // when it names no profiles, otherwise when any entry matches.
-func (e Expectation) matchesProfile(p Profile) bool {
+func (e Expectation) matchesProfile(profile Profile) bool {
 	if len(e.Profiles) == 0 {
 		return true
 	}
-	return slices.ContainsFunc(e.Profiles, func(m ProfileMatcher) bool { return m.Matches(p) })
+	return slices.ContainsFunc(e.Profiles, func(matcher ProfileMatcher) bool { return matcher.Matches(profile) })
 }
 
 // roleNames are the built-in roles.
@@ -731,12 +749,12 @@ func (lf *LoadedFile) validRoles() []string {
 
 // customRoleProblem says why name cannot be a custom role, or "" when it can.
 func customRoleProblem(name string) string {
-	for _, b := range roleNames {
+	for _, builtIn := range roleNames {
 		switch {
-		case name == b:
+		case name == builtIn:
 			return fmt.Sprintf("%q is a built-in role; it is set by its own key, not defined again", name)
-		case strings.EqualFold(name, b):
-			return fmt.Sprintf("role names are lower case, and %q would not name the built-in %q", name, b)
+		case strings.EqualFold(name, builtIn):
+			return fmt.Sprintf("role names are lower case, and %q would not name the built-in %q", name, builtIn)
 		}
 	}
 	switch {
@@ -745,43 +763,49 @@ func customRoleProblem(name string) string {
 	case !customRoleName.MatchString(name):
 		return fmt.Sprintf("%q is not a role name: use lower case letters, digits and hyphens, starting with a letter", name)
 	}
-	for _, b := range roleNames {
-		if withinOneTypo(name, b) {
+	for _, builtIn := range roleNames {
+		if withinOneTypo(name, builtIn) {
 			return fmt.Sprintf("%q is one typo away from the built-in role %q, and would be read as a new role "+
-				"rather than as %s; spell it %q, or choose a name that cannot be mistaken for it", name, b, b, b)
+				"rather than as %s; spell it %q, or choose a name that cannot be mistaken for it", name, builtIn, builtIn, builtIn)
 		}
 	}
 	return ""
 }
 
-// withinOneTypo reports whether a and b differ by one inserted or deleted
+// withinOneTypo reports whether word and other differ by one inserted or deleted
 // letter, by two neighbouring letters swapped, or, in a word of five letters or
 // more, by one replaced letter. A replaced letter in "hub" makes "pub" or "tub",
 // which are other words rather than slips of the keyboard.
-func withinOneTypo(a, b string) bool {
-	if a == b {
+func withinOneTypo(word, other string) bool {
+	if word == other {
 		return false
 	}
-	if len(a) < len(b) {
-		a, b = b, a
+	longer, shorter := word, other
+	if len(longer) < len(shorter) {
+		longer, shorter = shorter, longer
 	}
-	switch len(a) - len(b) {
+	switch len(longer) - len(shorter) {
 	case 0:
-		var diff []int
-		for i := range a {
-			if a[i] != b[i] {
-				diff = append(diff, i)
-			}
-		}
-		return (len(diff) == 1 && len(b) >= minReplaceLen) || (len(diff) == 2 && diff[1] == diff[0]+1 && a[diff[0]] == b[diff[1]] && a[diff[1]] == b[diff[0]])
+		return replacedOrSwapped(longer, shorter)
 	case 1:
 		i := 0
-		for i < len(b) && a[i] == b[i] {
+		for i < len(shorter) && longer[i] == shorter[i] {
 			i++
 		}
-		return a[i+1:] == b[i:]
+		return longer[i+1:] == shorter[i:]
 	}
 	return false
+}
+
+// replacedOrSwapped is [withinOneTypo] for two different words of one length.
+func replacedOrSwapped(word, other string) bool {
+	var diff []int
+	for i := range word {
+		if word[i] != other[i] {
+			diff = append(diff, i)
+		}
+	}
+	return (len(diff) == 1 && len(other) >= minReplaceLen) || (len(diff) == 2 && diff[1] == diff[0]+1 && word[diff[0]] == other[diff[1]] && word[diff[1]] == other[diff[0]])
 }
 
 // Problem is one thing wrong with a config file.
@@ -795,21 +819,21 @@ type Problem struct {
 }
 
 func (p Problem) String() string {
-	var b strings.Builder
+	var text strings.Builder
 	switch {
 	case p.File != "" && p.Line > 0:
-		fmt.Fprintf(&b, "line %d of %s: ", p.Line, p.File)
+		fmt.Fprintf(&text, "line %d of %s: ", p.Line, p.File)
 	case p.File != "":
-		fmt.Fprintf(&b, "in %s: ", p.File)
+		fmt.Fprintf(&text, "in %s: ", p.File)
 	case p.Line > 0:
-		fmt.Fprintf(&b, "line %d: ", p.Line)
+		fmt.Fprintf(&text, "line %d: ", p.Line)
 	}
 	if p.Path != "" {
-		b.WriteString(p.Path)
-		b.WriteString(": ")
+		text.WriteString(p.Path)
+		text.WriteString(": ")
 	}
-	b.WriteString(p.Message)
-	return b.String()
+	text.WriteString(p.Message)
+	return text.String()
 }
 
 // ConfigError is a config file that cannot be used. It exits 3, like any
@@ -821,8 +845,8 @@ type ConfigError struct {
 
 func (e *ConfigError) Error() string {
 	parts := make([]string, len(e.Problems))
-	for i, p := range e.Problems {
-		parts[i] = p.String()
+	for i, problem := range e.Problems {
+		parts[i] = problem.String()
 	}
 	return fmt.Sprintf("%s: %s", e.Path, strings.Join(parts, "; "))
 }
@@ -861,8 +885,8 @@ func ReadConfig(path string) (*LoadedFile, error) {
 	if err := yaml.Unmarshal(data, &root); err != nil {
 		return nil, &ConfigError{Path: path, Problems: yamlProblems(err)}
 	}
-	if k, v := topKey(&root, keyExtends); k != nil {
-		return parseExtending(data, path, &root, k, v)
+	if extendsKey, extendsValue := topKey(&root, keyExtends); extendsKey != nil {
+		return parseExtending(data, path, &root, extendsKey, extendsValue)
 	}
 	return ParseConfig(data, path)
 }
@@ -871,22 +895,22 @@ func ReadConfig(path string) (*LoadedFile, error) {
 // names it in errors. It reads one file: a file that extends another is read
 // with [ReadConfig], which can open the base.
 func ParseConfig(data []byte, path string) (*LoadedFile, error) {
-	lf := &LoadedFile{Path: path}
+	loaded := &LoadedFile{Path: path}
 
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
 		return nil, &ConfigError{Path: path, Problems: yamlProblems(err)}
 	}
-	lf.root = &root
+	loaded.root = &root
 	// The decoder would call these unknown fields; say what they need instead.
 	var layered []Problem
-	if k, _ := topKey(&root, keyExtends); k != nil {
-		layered = append(layered, Problem{Line: k.Line, Path: keyExtends,
+	if extendsKey, _ := topKey(&root, keyExtends); extendsKey != nil {
+		layered = append(layered, Problem{Line: extendsKey.Line, Path: keyExtends,
 			Message: "a file that extends another is read from disk, where its base can be found"})
 	}
 	for _, key := range []string{keyExpectAppend, keySuppressAppend} {
-		if k, _ := topKey(&root, key); k != nil {
-			layered = append(layered, Problem{Line: k.Line, Path: key,
+		if keyNode, _ := topKey(&root, key); keyNode != nil {
+			layered = append(layered, Problem{Line: keyNode.Line, Path: key,
 				Message: fmt.Sprintf("adds to a base's %s, and this file extends none: write %s", appendTo[key], appendTo[key])})
 		}
 	}
@@ -899,33 +923,33 @@ func ParseConfig(data []byte, path string) (*LoadedFile, error) {
 	// A field this fft does not know is a file written for another version, or a
 	// typo — `suppres:` — that would otherwise switch a suppression off silently.
 	dec.KnownFields(true)
-	if err := dec.Decode(&lf.File); err != nil && !errors.Is(err, io.EOF) {
+	if err := dec.Decode(&loaded.File); err != nil && !errors.Is(err, io.EOF) {
 		return nil, &ConfigError{Path: path, Problems: yamlProblems(err)}
 	}
 
-	if problems := lf.Validate(); len(problems) > 0 {
+	if problems := loaded.Validate(); len(problems) > 0 {
 		return nil, &ConfigError{Path: path, Problems: problems}
 	}
-	return lf, nil
+	return loaded, nil
 }
 
 var yamlLine = regexp.MustCompile(`^(?:yaml: )?line (\d+): (.*)$`)
 
 // yamlProblems turns the YAML library's errors into problems with lines.
 func yamlProblems(err error) []Problem {
-	var te *yaml.TypeError
+	var typeError *yaml.TypeError
 	msgs := []string{err.Error()}
-	if errors.As(err, &te) {
-		msgs = te.Errors
+	if errors.As(err, &typeError) {
+		msgs = typeError.Errors
 	}
 	out := make([]Problem, 0, len(msgs))
-	for _, m := range msgs {
-		if g := yamlLine.FindStringSubmatch(m); g != nil {
-			line, _ := strconv.Atoi(g[1])
-			out = append(out, Problem{Line: line, Message: g[2]})
+	for _, message := range msgs {
+		if match := yamlLine.FindStringSubmatch(message); match != nil {
+			line, _ := strconv.Atoi(match[1])
+			out = append(out, Problem{Line: line, Message: match[2]})
 			continue
 		}
-		out = append(out, Problem{Message: strings.TrimPrefix(m, "yaml: ")})
+		out = append(out, Problem{Message: strings.TrimPrefix(message, "yaml: ")})
 	}
 	return out
 }
@@ -952,197 +976,261 @@ func (lf *LoadedFile) roleSelectors() []struct {
 
 // sortProblems orders problems by line, then path, so the same file always
 // gives the same report: two runs can be diffed.
-func sortProblems(ps []Problem) {
-	slices.SortStableFunc(ps, func(a, b Problem) int {
-		return cmp.Or(strings.Compare(a.File, b.File), a.Line-b.Line, strings.Compare(a.Path, b.Path))
+func sortProblems(problems []Problem) {
+	slices.SortStableFunc(problems, func(left, right Problem) int {
+		return cmp.Or(strings.Compare(left.File, right.File), left.Line-right.Line, strings.Compare(left.Path, right.Path))
 	})
+}
+
+// problemSink collects a check's problems in the order they are found, each
+// on the line of the path it names.
+type problemSink struct {
+	file     *LoadedFile
+	problems []Problem
+}
+
+// bad records a problem at path.
+func (sink *problemSink) bad(path, format string, args ...any) {
+	sink.problems = append(sink.problems, Problem{Line: sink.file.line(path), Path: path, Message: fmt.Sprintf(format, args...)})
+}
+
+// add records problems another check found, in their order.
+func (sink *problemSink) add(problems ...Problem) {
+	sink.problems = append(sink.problems, problems...)
 }
 
 // Validate reports what is wrong with the file on its own, without a
 // snapshot: values out of range, names that clash, a suppression with no
 // reason. Expired suppressions are not among them — see [LoadedFile.Expired].
 func (lf *LoadedFile) Validate() []Problem {
-	var out []Problem
-	bad := func(path, format string, args ...any) {
-		out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf(format, args...)})
-	}
-	f := lf.File
+	sink := &problemSink{file: lf}
+	file := lf.File
 
-	if f.Version != ConfigVersion {
-		bad("version", "must be %d, the format this fft reads; got %d", ConfigVersion, f.Version)
+	if file.Version != ConfigVersion {
+		sink.bad("version", "must be %d, the format this fft reads; got %d", ConfigVersion, file.Version)
 	}
-	for i, r := range f.Rules {
-		if !slices.Contains(RuleIDs(), r) {
-			bad(fmt.Sprintf("rules[%d]", i), "unknown rule %q: want one of %s", r, strings.Join(RuleIDs(), ", "))
+	for i, rule := range file.Rules {
+		if !slices.Contains(RuleIDs(), rule) {
+			sink.bad(fmt.Sprintf("rules[%d]", i), "unknown rule %q: want one of %s", rule, strings.Join(RuleIDs(), ", "))
 		}
 	}
 
+	lf.validateRoles(sink)
+	validatePeers(file.Peers, sink.bad)
+	lf.validateProfileSource(file.Profiles, sink.bad)
+	names := lf.validateExpectations(file.Expect, sink)
+
+	if offline := file.Offline; offline != nil && offline.ClosedSince != "" {
+		if message := closedSinceProblem(offline.ClosedSince); message != "" {
+			sink.bad("offline.closedSince", "%s", message)
+		}
+	}
+
+	lf.validateSuppressions(file.Suppress, names, sink.bad)
+	return lf.locate(sink.problems)
+}
+
+// validateRoles checks the custom roles' names and every role's selector.
+func (lf *LoadedFile) validateRoles(sink *problemSink) {
 	for _, name := range sortedStrings(lf.Roles.Custom) {
-		if msg := customRoleProblem(name); msg != "" {
-			bad("roles."+name, "%s", msg)
+		if message := customRoleProblem(name); message != "" {
+			sink.bad("roles."+name, "%s", message)
 		} else if lf.Roles.Custom[name] == nil {
-			bad("roles."+name, "say which facilities the role is, such as type: MANAGED_FACILITY")
+			sink.bad("roles."+name, "say which facilities the role is, such as type: MANAGED_FACILITY")
 		}
 	}
-	for _, r := range lf.roleSelectors() {
-		name, sel := r.name, r.sel
-		if sel == nil {
+	for _, role := range lf.roleSelectors() {
+		if role.sel == nil {
 			continue
 		}
-		path := "roles." + name
-		if sel.Type != "" && sel.Type != TypeManaged && sel.Type != TypeSupplier {
-			bad(path+".type", "must be %s or %s, not %q", TypeManaged, TypeSupplier, sel.Type)
-		}
-		if sel.OutDegree != "" && sel.OutDegree != OutDegreeRelative {
-			bad(path+".outDegree", "must be %q, not %q", OutDegreeRelative, sel.OutDegree)
-		}
-		if sel.OutDegree != "" && name != "hub" {
-			bad(path+".outDegree", "only the hub role is chosen by reach")
-		}
-		if sel.OutDegree != "" && len(sel.Facilities) > 0 {
-			bad(path, "pin the facilities or choose them by reach, not both")
-		}
-		out = append(out, lf.hubOnlyProblems(name, sel)...)
-		for key := range sel.Where {
-			if !validField(key) {
-				bad(path+".where."+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
-			}
+		lf.validateRoleSelector(role.name, role.sel, sink)
+	}
+}
+
+// validateRoleSelector checks the selector of the role called name.
+func (lf *LoadedFile) validateRoleSelector(name string, sel *Selector, sink *problemSink) {
+	path := "roles." + name
+	if sel.Type != "" && sel.Type != TypeManaged && sel.Type != TypeSupplier {
+		sink.bad(path+".type", "must be %s or %s, not %q", TypeManaged, TypeSupplier, sel.Type)
+	}
+	if sel.OutDegree != "" && sel.OutDegree != OutDegreeRelative {
+		sink.bad(path+".outDegree", "must be %q, not %q", OutDegreeRelative, sel.OutDegree)
+	}
+	if sel.OutDegree != "" && name != "hub" {
+		sink.bad(path+".outDegree", "only the hub role is chosen by reach")
+	}
+	if sel.OutDegree != "" && len(sel.Facilities) > 0 {
+		sink.bad(path, "pin the facilities or choose them by reach, not both")
+	}
+	sink.add(lf.hubOnlyProblems(name, sel)...)
+	validateWhere(path+".where.", sel.Where, sink.bad)
+}
+
+// validateWhere checks that every key of a where names a field fft can read;
+// prefix is the path each key's problem is reported under.
+func validateWhere(prefix string, where map[string]string, bad func(path, format string, args ...any)) {
+	for key := range where {
+		if !validField(key) {
+			bad(prefix+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
 		}
 	}
+}
 
-	if p := f.Peers; p != nil {
-		if p.By != "" && (!validField(p.By) || p.By == "group") {
-			bad("peers.by", "must be address.country, address.postalCode or customAttributes.<key>, not %q", p.By)
-		}
-		if p.MinSize != nil && *p.MinSize < 1 {
-			bad("peers.minSize", "must be at least 1")
-		}
-		if p.Share != nil && (*p.Share <= 0 || *p.Share > 1) {
-			bad("peers.share", "must be a fraction above 0 and at most 1, such as 0.9")
-		}
+// validatePeers checks the peers settings, when the file has them.
+func validatePeers(peers *PeerSettings, bad func(path, format string, args ...any)) {
+	if peers == nil {
+		return
 	}
-
-	if p := f.Profiles; p != nil {
-		switch p.From {
-		case "", ProfilesFromDecisionLogs:
-			if len(p.Declared) > 0 {
-				bad("profiles.declared", "is read only with from: declared")
-			}
-		case ProfilesDeclared:
-			if len(p.Declared) == 0 {
-				bad("profiles.declared", "from: declared needs at least one profile")
-			}
-			named := map[string]int{}
-			byProfile := map[string]int{}
-			for i, d := range p.Declared {
-				path := fmt.Sprintf("profiles.declared[%d]", i)
-				lf.validateDeclared(path, d, bad)
-				// Two columns under one name could not be told apart, which is
-				// the one thing the name is for.
-				if d.Name == nil || strings.TrimSpace(*d.Name) == "" {
-					continue
-				}
-				// Trimmed, because "Restock" and "Restock " head the same
-				// column as far as a reader can tell.
-				name := strings.TrimSpace(*d.Name)
-				if j, ok := named[name]; ok {
-					bad(path+".name", "%q already names profiles.declared[%d]; give each profile its own name", name, j)
-					continue
-				}
-				named[name] = i
-				// The check labels findings by profile string, so one profile
-				// under two names would show only the last of them.
-				key := d.Profile().String()
-				if j, ok := byProfile[key]; ok {
-					bad(path+".name", "profiles.declared[%d] already declares this profile under another name; one profile takes one name", j)
-					continue
-				}
-				byProfile[key] = i
-			}
-		default:
-			bad("profiles.from", "must be %s or %s, not %q", ProfilesFromDecisionLogs, ProfilesDeclared, p.From)
-		}
+	if peers.By != "" && (!validField(peers.By) || peers.By == "group") {
+		bad("peers.by", "must be address.country, address.postalCode or customAttributes.<key>, not %q", peers.By)
 	}
+	if peers.MinSize != nil && *peers.MinSize < 1 {
+		bad("peers.minSize", "must be at least 1")
+	}
+	if peers.Share != nil && (*peers.Share <= 0 || *peers.Share > 1) {
+		bad("peers.share", "must be a fraction above 0 and at most 1, such as 0.9")
+	}
+}
 
+// validateProfileSource checks where the profiles come from, when the file
+// says.
+func (lf *LoadedFile) validateProfileSource(profileSource *ProfileSource, bad func(path, format string, args ...any)) {
+	if profileSource == nil {
+		return
+	}
+	switch profileSource.From {
+	case "", ProfilesFromDecisionLogs:
+		if len(profileSource.Declared) > 0 {
+			bad("profiles.declared", "is read only with from: declared")
+		}
+	case ProfilesDeclared:
+		if len(profileSource.Declared) == 0 {
+			bad("profiles.declared", "from: declared needs at least one profile")
+		}
+		lf.validateDeclaredList(profileSource.Declared, bad)
+	default:
+		bad("profiles.from", "must be %s or %s, not %q", ProfilesFromDecisionLogs, ProfilesDeclared, profileSource.From)
+	}
+}
+
+// validateDeclaredList checks each declared profile, and that no two share a
+// name or a profile.
+func (lf *LoadedFile) validateDeclaredList(declaredList []DeclaredProfile, bad func(path, format string, args ...any)) {
+	named := map[string]int{}
+	byProfile := map[string]int{}
+	for i, declared := range declaredList {
+		path := fmt.Sprintf("profiles.declared[%d]", i)
+		lf.validateDeclared(path, declared, bad)
+		// Two columns under one name could not be told apart, which is
+		// the one thing the name is for.
+		if declared.Name == nil || strings.TrimSpace(*declared.Name) == "" {
+			continue
+		}
+		// Trimmed, because "Restock" and "Restock " head the same
+		// column as far as a reader can tell.
+		name := strings.TrimSpace(*declared.Name)
+		if j, ok := named[name]; ok {
+			bad(path+".name", "%q already names profiles.declared[%d]; give each profile its own name", name, j)
+			continue
+		}
+		named[name] = i
+		// The check labels findings by profile string, so one profile
+		// under two names would show only the last of them.
+		key := declared.Profile().String()
+		if j, ok := byProfile[key]; ok {
+			bad(path+".name", "profiles.declared[%d] already declares this profile under another name; one profile takes one name", j)
+			continue
+		}
+		byProfile[key] = i
+	}
+}
+
+// validateExpectations checks every expectation, and returns the names they
+// take, which a suppression's rule may be.
+func (lf *LoadedFile) validateExpectations(expectations []Expectation, sink *problemSink) map[string]bool {
 	names := map[string]bool{}
 	valid := lf.validRoles()
-	for i, e := range f.Expect {
-		path := fmt.Sprintf("expect[%d]", i)
-		switch {
-		case e.Name == "":
-			bad(path+".name", "every expectation needs a name, which its findings and suppressions use")
-		case slices.Contains(RuleIDs(), e.Name):
-			bad(path+".name", "%q is a rule id; name the expectation something else", e.Name)
-		case names[e.Name]:
-			bad(path+".name", "%q names two expectations", e.Name)
-		}
-		names[e.Name] = true
-		if !slices.Contains(valid, e.For.Role) {
-			bad(path+".for.role", "must be one of %s, not %q", strings.Join(valid, ", "), e.For.Role)
-		}
-		for key := range e.For.Where {
-			if !validField(key) {
-				bad(path+".for.where."+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
-			}
-		}
-		switch {
-		case e.ReachableFrom.given():
-			rf := *e.ReachableFrom
-			out = append(out, lf.validReachableFrom(path+".reachableFrom", rf)...)
-			validateBounds(rf, path+".reachableFrom", bad)
-			if d := rf.MaxTransitDays; d != nil && *d < 0 {
-				bad(path+".reachableFrom.maxTransitDays", "must not be negative")
-			}
-			if c := rf.MaxCost; c != nil && *c < 0 {
-				bad(path+".reachableFrom.maxCost", "must not be negative")
-			}
-		case e.Has == nil:
-			bad(path, "say what the facilities must meet: reachableFrom, has, or both")
-		case len(e.Profiles) > 0:
-			// A facility's fields are the same for every order, so there is no
-			// profile to scope a has to.
-			bad(path+".profiles", "scopes reach to order profiles: add reachableFrom, or leave profiles out")
-		}
-		if e.Has != nil {
-			lf.validateHas(path+".has", e.Has, bad)
-		}
-		lf.validateMatchers(path, e.Profiles, bad)
+	for i, expectation := range expectations {
+		lf.validateExpectation(fmt.Sprintf("expect[%d]", i), expectation, names, valid, sink)
 	}
+	return names
+}
 
-	if o := f.Offline; o != nil && o.ClosedSince != "" {
-		if msg := closedSinceProblem(o.ClosedSince); msg != "" {
-			bad("offline.closedSince", "%s", msg)
-		}
+// validateExpectation checks one expectation, written at path. names are the
+// names of the expectations before it, and it adds its own; valid are the
+// roles it may be for.
+func (lf *LoadedFile) validateExpectation(path string, expectation Expectation, names map[string]bool, valid []string, sink *problemSink) {
+	switch {
+	case expectation.Name == "":
+		sink.bad(path+".name", "every expectation needs a name, which its findings and suppressions use")
+	case slices.Contains(RuleIDs(), expectation.Name):
+		sink.bad(path+".name", "%q is a rule id; name the expectation something else", expectation.Name)
+	case names[expectation.Name]:
+		sink.bad(path+".name", "%q names two expectations", expectation.Name)
 	}
+	names[expectation.Name] = true
+	if !slices.Contains(valid, expectation.For.Role) {
+		sink.bad(path+".for.role", "must be one of %s, not %q", strings.Join(valid, ", "), expectation.For.Role)
+	}
+	validateWhere(path+".for.where.", expectation.For.Where, sink.bad)
+	switch {
+	case expectation.ReachableFrom.given():
+		lf.validateReach(path+".reachableFrom", *expectation.ReachableFrom, sink)
+	case expectation.Has == nil:
+		sink.bad(path, "say what the facilities must meet: reachableFrom, has, or both")
+	case len(expectation.Profiles) > 0:
+		// A facility's fields are the same for every order, so there is no
+		// profile to scope a has to.
+		sink.bad(path+".profiles", "scopes reach to order profiles: add reachableFrom, or leave profiles out")
+	}
+	if expectation.Has != nil {
+		lf.validateHas(path+".has", expectation.Has, sink.bad)
+	}
+	lf.validateMatchers(path, expectation.Profiles, sink.bad)
+}
 
-	for i, s := range f.Suppress {
+// validateReach checks an expectation's reachableFrom, written at path.
+func (lf *LoadedFile) validateReach(path string, reach ExpectFrom, sink *problemSink) {
+	sink.add(lf.validReachableFrom(path, reach)...)
+	validateBounds(reach, path, sink.bad)
+	if days := reach.MaxTransitDays; days != nil && *days < 0 {
+		sink.bad(path+".maxTransitDays", "must not be negative")
+	}
+	if cost := reach.MaxCost; cost != nil && *cost < 0 {
+		sink.bad(path+".maxCost", "must not be negative")
+	}
+}
+
+// validateSuppressions checks every suppression; names are the expectations'
+// names, which a suppression's rule may be.
+func (lf *LoadedFile) validateSuppressions(suppressions []Suppression, names map[string]bool, bad func(path, format string, args ...any)) {
+	for i, suppression := range suppressions {
 		path := fmt.Sprintf("suppress[%d]", i)
-		if !slices.Contains(RuleIDs(), s.Rule) && !names[s.Rule] {
-			bad(path+".rule", "%q is neither a rule id nor the name of an expectation", s.Rule)
+		if !slices.Contains(RuleIDs(), suppression.Rule) && !names[suppression.Rule] {
+			bad(path+".rule", "%q is neither a rule id nor the name of an expectation", suppression.Rule)
 		}
-		lf.validateSuppressionSubject(s, path, bad)
-		if strings.TrimSpace(s.Reason) == "" {
+		lf.validateSuppressionSubject(suppression, path, bad)
+		if strings.TrimSpace(suppression.Reason) == "" {
 			bad(path+".reason", "say why the finding is accepted, so the next person can judge whether it still is")
 		}
-		if s.Until.IsZero() {
+		if suppression.Until.IsZero() {
 			bad(path+".until", "give the date it stops applying, as YYYY-MM-DD")
 		}
 	}
-	return lf.locate(out)
 }
 
 // validReachableFrom checks that an expectation names its sources one way: a
 // role, or a selector.
-func (lf *LoadedFile) validReachableFrom(path string, rf ExpectFrom) []Problem {
+func (lf *LoadedFile) validReachableFrom(path string, reach ExpectFrom) []Problem {
 	var out []Problem
 	bad := func(path, format string, args ...any) {
 		out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf(format, args...)})
 	}
-	lf.validateEnd(path, "the sources", rf.end(), bad)
+	lf.validateEnd(path, "the sources", reach.end(), bad)
 	// Only a bare list bounds the set: with type or where the set is whatever
 	// they match, which the snapshot decides.
-	if n := len(rf.Facilities); rf.Role == "" && n > 0 && rf.Type == "" && rf.Where == nil && rf.AtLeast > n {
-		bad(path+".atLeast", "is %d, but facilities names only %d: no store could ever have that many", rf.AtLeast, n)
+	if count := len(reach.Facilities); reach.Role == "" && count > 0 && reach.Type == "" && reach.Where == nil && reach.AtLeast > count {
+		bad(path+".atLeast", "is %d, but facilities names only %d: no store could ever have that many", reach.AtLeast, count)
 	}
 	return out
 }
@@ -1150,42 +1238,38 @@ func (lf *LoadedFile) validReachableFrom(path string, rf ExpectFrom) []Problem {
 // validateEnd checks that an end names its facilities one way, a role or a
 // selector, and that what it names can be read. what is the end as the
 // messages call it: "the sources", "the target".
-func (lf *LoadedFile) validateEnd(path, what string, e ConnectionEnd, bad func(path, format string, args ...any)) {
+func (lf *LoadedFile) validateEnd(path, what string, end ConnectionEnd, bad func(path, format string, args ...any)) {
 	switch {
-	case e.Role != "" && e.namesSet():
+	case end.Role != "" && end.namesSet():
 		bad(path, "name a role, or select facilities with facilities, where or type, not both")
-	case e.Role == "" && !e.namesSet():
+	case end.Role == "" && !end.namesSet():
 		bad(path, "name %s: a role (one of %s), or facilities, where or type", what, strings.Join(lf.validRoles(), ", "))
-	case e.Role != "":
-		if !slices.Contains(lf.validRoles(), e.Role) {
-			bad(path+".role", "must be one of %s, not %q", strings.Join(lf.validRoles(), ", "), e.Role)
+	case end.Role != "":
+		if !slices.Contains(lf.validRoles(), end.Role) {
+			bad(path+".role", "must be one of %s, not %q", strings.Join(lf.validRoles(), ", "), end.Role)
 		}
 	default:
 		// An empty list pins nothing, so on its own it would select every facility;
 		// it is a mistake whether or not type or where is also given.
-		if e.Facilities != nil && len(e.Facilities) == 0 {
+		if end.Facilities != nil && len(end.Facilities) == 0 {
 			bad(path+".facilities", "is empty: list a facility, or leave it out and select with where or type")
 		}
 		// where: {} is the same mistake: no field to match, so every facility.
-		if e.Where != nil && len(e.Where) == 0 {
+		if end.Where != nil && len(end.Where) == 0 {
 			bad(path+".where", "is empty: name a field to match, or leave it out and select with facilities or type")
 		}
-		if e.Type != "" && e.Type != TypeManaged && e.Type != TypeSupplier {
-			bad(path+".type", "must be %s or %s, not %q", TypeManaged, TypeSupplier, e.Type)
+		if end.Type != "" && end.Type != TypeManaged && end.Type != TypeSupplier {
+			bad(path+".type", "must be %s or %s, not %q", TypeManaged, TypeSupplier, end.Type)
 		}
-		for key := range e.Where {
-			if !validField(key) {
-				bad(path+".where."+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
-			}
-		}
+		validateWhere(path+".where.", end.Where, bad)
 	}
 }
 
 // validateMatchers checks an expectation's profile matchers on their own; see
 // [ProfileMatcher.validate].
 func (lf *LoadedFile) validateMatchers(path string, matchers []ProfileMatcher, bad func(path, format string, args ...any)) {
-	for j, m := range matchers {
-		m.validate(fmt.Sprintf("%s.profiles[%d]", path, j), bad)
+	for j, matcher := range matchers {
+		matcher.validate(fmt.Sprintf("%s.profiles[%d]", path, j), bad)
 	}
 }
 
@@ -1242,8 +1326,8 @@ var facilitySubjectRules = []string{RuleNoSource, RulePeerCoverage, RuleFacility
 
 // validateSuppressionSubject checks that a suppression names its subject one
 // way, and that a where or a connection can ever match what its rule reports.
-func (lf *LoadedFile) validateSuppressionSubject(s Suppression, path string, bad func(path, format string, args ...any)) {
-	hasFacility, hasWhere, hasConnection := strings.TrimSpace(s.Facility) != "", len(s.Where) > 0, s.Connection != nil
+func (lf *LoadedFile) validateSuppressionSubject(suppression Suppression, path string, bad func(path, format string, args ...any)) {
+	hasFacility, hasWhere, hasConnection := strings.TrimSpace(suppression.Facility) != "", len(suppression.Where) > 0, suppression.Connection != nil
 	switch given := btoi(hasFacility) + btoi(hasWhere) + btoi(hasConnection); {
 	case given > 1:
 		bad(path, "name the finding's subject one way, with facility, where or connection, not several")
@@ -1252,61 +1336,57 @@ func (lf *LoadedFile) validateSuppressionSubject(s Suppression, path string, bad
 			"or, for a connection-* rule, the connections with connection")
 	}
 	if hasConnection {
-		lf.validateConnectionMatch(s, path+".connection", bad)
+		lf.validateConnectionMatch(suppression, path+".connection", bad)
 	}
-	for key := range s.Where {
-		if !validField(key) {
-			bad(path+".where."+key, "unknown field: want address.country, address.postalCode, group or customAttributes.<key>")
-		}
-	}
+	validateWhere(path+".where.", suppression.Where, bad)
 	// An expectation's findings are about facilities, and its name is never a
 	// rule id, so only a rule id outside the list can be refused here; an
 	// unknown rule is reported on its own.
-	if hasWhere && !hasConnection && slices.Contains(RuleIDs(), s.Rule) && !slices.Contains(facilitySubjectRules, s.Rule) {
+	if hasWhere && !hasConnection && slices.Contains(RuleIDs(), suppression.Rule) && !slices.Contains(facilitySubjectRules, suppression.Rule) {
 		instead := "name the subject with facility"
-		if slices.Contains(connectionRuleIDs, s.Rule) {
+		if slices.Contains(connectionRuleIDs, suppression.Rule) {
 			instead = "name the connections with connection, or the source with facility"
 		}
-		bad(path+".where", "%s findings are not about a facility, so no facility field can match them: %s", s.Rule, instead)
+		bad(path+".where", "%s findings are not about a facility, so no facility field can match them: %s", suppression.Rule, instead)
 	}
 }
 
 // validateConnectionMatch checks a suppression's connection: only a
 // connection-* rule reports a connection, and a match that says nothing, or
 // says it emptily, would accept every one.
-func (lf *LoadedFile) validateConnectionMatch(s Suppression, path string, bad func(path, format string, args ...any)) {
-	m := s.Connection
+func (lf *LoadedFile) validateConnectionMatch(suppression Suppression, path string, bad func(path, format string, args ...any)) {
+	match := suppression.Connection
 	// An expectation's findings are about stores, not connections. A rule that is
 	// neither is reported on its own, and saying twice that it is wrong helps
 	// nobody find the typo.
-	known := slices.Contains(RuleIDs(), s.Rule) ||
-		slices.ContainsFunc(lf.Expect, func(e Expectation) bool { return e.Name == s.Rule })
-	if known && !slices.Contains(connectionRuleIDs, s.Rule) {
+	known := slices.Contains(RuleIDs(), suppression.Rule) ||
+		slices.ContainsFunc(lf.Expect, func(expectation Expectation) bool { return expectation.Name == suppression.Rule })
+	if known && !slices.Contains(connectionRuleIDs, suppression.Rule) {
 		bad(path, "%s findings are not about a connection: connection is only for %s",
-			s.Rule, strings.Join(connectionRuleIDs, ", "))
+			suppression.Rule, strings.Join(connectionRuleIDs, ", "))
 	}
-	if m.empty() {
+	if match.empty() {
 		bad(path, "is empty: describe the connections with from, to or categories")
 		return
 	}
-	if m.From != nil {
-		lf.validateEnd(path+".from", "the source", *m.From, bad)
+	if match.From != nil {
+		lf.validateEnd(path+".from", "the source", *match.From, bad)
 	}
-	if m.To != nil {
-		lf.validateEnd(path+".to", "the target", *m.To, bad)
+	if match.To != nil {
+		lf.validateEnd(path+".to", "the target", *match.To, bad)
 	}
-	if m.Categories != nil && len(m.Categories) == 0 {
+	if match.Categories != nil && len(match.Categories) == 0 {
 		bad(path+".categories", "is empty: list a category id, or leave categories out")
 	}
-	for i, c := range m.Categories {
-		if msg := categoryProblem(c); msg != "" {
-			bad(fmt.Sprintf("%s.categories[%d]", path, i), "%s", msg)
+	for i, category := range match.Categories {
+		if message := categoryProblem(category); message != "" {
+			bad(fmt.Sprintf("%s.categories[%d]", path, i), "%s", message)
 		}
 	}
 }
 
-func btoi(b bool) int {
-	if b {
+func btoi(flag bool) int {
+	if flag {
 		return 1
 	}
 	return 0
@@ -1316,11 +1396,11 @@ func btoi(b bool) int {
 // suppress anything, and validate reports them so they are renewed or removed.
 func (lf *LoadedFile) Expired(now time.Time) []Problem {
 	var out []Problem
-	for i, s := range lf.Suppress {
-		if !s.Until.IsZero() && s.Until.Passed(now) {
+	for i, suppression := range lf.Suppress {
+		if !suppression.Until.IsZero() && suppression.Until.Passed(now) {
 			path := fmt.Sprintf("suppress[%d].until", i)
 			out = append(out, Problem{Line: lf.line(path), Path: path,
-				Message: fmt.Sprintf("expired on %s: renew it with a reason that still holds, or remove it", s.Until.Format(time.DateOnly))})
+				Message: fmt.Sprintf("expired on %s: renew it with a reason that still holds, or remove it", suppression.Until.Format(time.DateOnly))})
 		}
 	}
 	return lf.locate(out)
@@ -1330,9 +1410,9 @@ func (lf *LoadedFile) Expired(now time.Time) []Problem {
 // now because their date has passed, in the file's order.
 func (lf *LoadedFile) ExpiredSuppressions(now time.Time) []Suppression {
 	var out []Suppression
-	for _, s := range lf.Suppress {
-		if s.Until.Passed(now) {
-			out = append(out, s)
+	for _, suppression := range lf.Suppress {
+		if suppression.Until.Passed(now) {
+			out = append(out, suppression)
 		}
 	}
 	return out
@@ -1340,157 +1420,193 @@ func (lf *LoadedFile) ExpiredSuppressions(now time.Time) []Suppression {
 
 // Unmatched is every selector, pinned facility and suppression that names
 // nothing in the snapshot: almost always a typo, or a facility since retired.
-func (lf *LoadedFile) Unmatched(n *Network) []Problem {
-	var out []Problem
-	miss := func(path, format string, args ...any) {
-		out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf(format, args...)})
-	}
-	for _, r := range lf.roleSelectors() {
-		name, sel := r.name, r.sel
-		if sel == nil {
+func (lf *LoadedFile) Unmatched(network *Network) []Problem {
+	sink := &problemSink{file: lf}
+	for _, role := range lf.roleSelectors() {
+		if role.sel == nil {
 			continue
 		}
-		for i, ref := range sel.Facilities {
-			if _, ok := n.lookupAny(ref); !ok {
-				miss(fmt.Sprintf("roles.%s.facilities[%d]", name, i), "%s is not a facility in the snapshot", ref)
-			}
+		lf.unmatchedRole(network, role.name, role.sel, sink)
+	}
+	sink.add(lf.unmatchedCategories(network)...)
+	profiles := network.InferProfiles(Config{Declared: lf.declaredProfiles()})
+	for i, expectation := range lf.Expect {
+		if network.Select(&Selector{Where: expectation.For.Where}).Empty() {
+			sink.bad(fmt.Sprintf("expect[%d].for.where", i), "selects no facility in the snapshot")
 		}
-		out = append(out, lf.notHubProblems(n, name, sel)...)
-		if n.Select(sel).Empty() {
-			miss("roles."+name, "selects no facility in the snapshot")
-		}
-		if g, ok := sel.Where["group"]; ok && !n.HasGroup(g) {
-			miss("roles."+name+".where.group", "%s is not a facility group in the snapshot", g)
+		lf.unmatchedHas(network, i, expectation, sink.bad)
+		lf.deadMatchers(i, expectation, profiles, sink.bad)
+	}
+	if offline := lf.Offline; offline != nil && offline.ClosedSince != "" && !network.anyFacilityHas(offline.ClosedSince) {
+		sink.bad("offline.closedSince", "no facility in the snapshot carries %s, so every offline-ref finding stays unknown", offline.ClosedSince)
+	}
+	sink.add(lf.unmatchedSources(network)...)
+	lf.unmatchedSuppressions(network, sink.bad)
+	return lf.locate(sink.problems)
+}
+
+// unmatchedRole is what the selector of the role called name names that the
+// snapshot does not have.
+func (lf *LoadedFile) unmatchedRole(network *Network, name string, sel *Selector, sink *problemSink) {
+	for i, ref := range sel.Facilities {
+		if _, ok := network.lookupAny(ref); !ok {
+			sink.bad(fmt.Sprintf("roles.%s.facilities[%d]", name, i), "%s is not a facility in the snapshot", ref)
 		}
 	}
-	out = append(out, lf.unmatchedCategories(n)...)
-	profiles := n.InferProfiles(Config{Declared: lf.declaredProfiles()})
-	for i, e := range lf.Expect {
-		if n.Select(&Selector{Where: e.For.Where}).Empty() {
-			miss(fmt.Sprintf("expect[%d].for.where", i), "selects no facility in the snapshot")
+	sink.add(lf.notHubProblems(network, name, sel)...)
+	if network.Select(sel).Empty() {
+		sink.bad("roles."+name, "selects no facility in the snapshot")
+	}
+	if group, ok := sel.Where["group"]; ok && !network.HasGroup(group) {
+		sink.bad("roles."+name+".where.group", "%s is not a facility group in the snapshot", group)
+	}
+}
+
+// deadMatchers is every profile entry of the i-th expectation that matches
+// none of the snapshot's profiles.
+func (lf *LoadedFile) deadMatchers(i int, expectation Expectation, profiles []ProfileCount, miss func(path, format string, args ...any)) {
+	// Entries are ORed, so one dead entry leaves the expectation running for the
+	// others: "never runs" is true only when every entry is dead.
+	var dead []int
+	for j, matcher := range expectation.Profiles {
+		if slices.ContainsFunc(matcher.Categories, isTenantCategory) {
+			continue // unresolved: ResolveCategories has said why
 		}
-		lf.unmatchedHas(n, i, e, miss)
-		// Entries are ORed, so one dead entry leaves the expectation running for the
-		// others: "never runs" is true only when every entry is dead.
-		var dead []int
-		for j, m := range e.Profiles {
-			if slices.ContainsFunc(m.Categories, isTenantCategory) {
-				continue // unresolved: ResolveCategories has said why
-			}
-			if !slices.ContainsFunc(profiles, func(pc ProfileCount) bool { return m.Matches(pc.Profile) }) {
-				dead = append(dead, j)
-			}
-		}
-		for _, j := range dead {
-			msg := "matches none of the snapshot's profiles"
-			// A category or recipient no profile has is the typo to look for, so say
-			// which, and where those come from when the profiles are not declared.
-			if why := e.Profiles[j].missingFrom(profiles); why != "" {
-				msg += " (" + why
-				if lf.Profiles == nil || lf.Profiles.From != ProfilesDeclared {
-					msg += "; categories and the recipient come only from profiles.declared"
-				}
-				msg += ")"
-			}
-			if len(dead) == len(e.Profiles) {
-				msg += ", so this expectation never runs"
-			}
-			miss(fmt.Sprintf("expect[%d].profiles[%d]", i, j), "%s", msg)
+		if !slices.ContainsFunc(profiles, func(profileCount ProfileCount) bool { return matcher.Matches(profileCount.Profile) }) {
+			dead = append(dead, j)
 		}
 	}
-	if o := lf.Offline; o != nil && o.ClosedSince != "" && !n.anyFacilityHas(o.ClosedSince) {
-		miss("offline.closedSince", "no facility in the snapshot carries %s, so every offline-ref finding stays unknown", o.ClosedSince)
+	for _, j := range dead {
+		message := lf.deadMatcherMessage(expectation.Profiles[j], profiles, len(dead) == len(expectation.Profiles))
+		miss(fmt.Sprintf("expect[%d].profiles[%d]", i, j), "%s", message)
 	}
-	out = append(out, lf.unmatchedSources(n)...)
+}
+
+// deadMatcherMessage says that matcher matches none of profiles and, when all
+// of its expectation's entries are dead, that the expectation never runs.
+func (lf *LoadedFile) deadMatcherMessage(matcher ProfileMatcher, profiles []ProfileCount, all bool) string {
+	message := "matches none of the snapshot's profiles"
+	// A category or recipient no profile has is the typo to look for, so say
+	// which, and where those come from when the profiles are not declared.
+	if why := matcher.missingFrom(profiles); why != "" {
+		message += " (" + why
+		if lf.Profiles == nil || lf.Profiles.From != ProfilesDeclared {
+			message += "; categories and the recipient come only from profiles.declared"
+		}
+		message += ")"
+	}
+	if all {
+		message += ", so this expectation never runs"
+	}
+	return message
+}
+
+// unmatchedSuppressions is every suppression whose subject names nothing in
+// the snapshot.
+func (lf *LoadedFile) unmatchedSuppressions(network *Network, miss func(path, format string, args ...any)) {
 	// Roles are inferred only when an end names one: inference reads the whole
 	// network, and most files have no such suppression.
 	var roles *Roles
 	inferred := func() Roles {
 		if roles == nil {
-			r := n.InferRoles(lf.Settings(time.Now()))
-			roles = &r
+			computed := network.InferRoles(lf.Settings(time.Now()))
+			roles = &computed
 		}
 		return *roles
 	}
-	for i, s := range lf.Suppress {
-		if s.Connection != nil {
-			lf.unmatchedConnection(n, fmt.Sprintf("suppress[%d].connection", i), s.Connection, inferred, miss)
-			continue
-		}
-		if len(s.Where) > 0 {
-			if n.Select(&Selector{Where: s.Where}).Empty() {
-				miss(fmt.Sprintf("suppress[%d].where", i), "selects no facility in the snapshot")
-			}
-			continue
-		}
-		_, isFacility := n.lookupAny(s.Facility)
-		known := isFacility || n.mentions(s.Facility) ||
-			(s.Rule == RuleConfigDrift && lf.isProfile(n, s.Facility))
-		if !known {
-			miss(fmt.Sprintf("suppress[%d].facility", i), "%s is neither a facility nor a reference in the snapshot", s.Facility)
-		}
+	for i, suppression := range lf.Suppress {
+		lf.unmatchedSuppression(network, i, suppression, inferred, miss)
 	}
-	return lf.locate(out)
+}
+
+// unmatchedSuppression is what the i-th suppression names that the snapshot
+// does not have.
+func (lf *LoadedFile) unmatchedSuppression(network *Network, i int, suppression Suppression, roles func() Roles,
+	miss func(path, format string, args ...any)) {
+	if suppression.Connection != nil {
+		lf.unmatchedConnection(network, fmt.Sprintf("suppress[%d].connection", i), suppression.Connection, roles, miss)
+		return
+	}
+	if len(suppression.Where) > 0 {
+		if network.Select(&Selector{Where: suppression.Where}).Empty() {
+			miss(fmt.Sprintf("suppress[%d].where", i), "selects no facility in the snapshot")
+		}
+		return
+	}
+	_, isFacility := network.lookupAny(suppression.Facility)
+	known := isFacility || network.mentions(suppression.Facility) ||
+		(suppression.Rule == RuleConfigDrift && lf.isProfile(network, suppression.Facility))
+	if !known {
+		miss(fmt.Sprintf("suppress[%d].facility", i), "%s is neither a facility nor a reference in the snapshot", suppression.Facility)
+	}
 }
 
 // unmatchedCategories is every declared category id that no connection's
 // CATEGORY entry names: such a profile can match no CATEGORY entry, which is
 // almost always a typo or a category since renamed.
-func (lf *LoadedFile) unmatchedCategories(n *Network) []Problem {
-	p := lf.Profiles
-	if p == nil || p.From != ProfilesDeclared {
+func (lf *LoadedFile) unmatchedCategories(network *Network) []Problem {
+	profileSource := lf.Profiles
+	if profileSource == nil || profileSource.From != ProfilesDeclared {
 		return nil
 	}
 	var named map[string]bool
-	var out []Problem
-	for i, d := range p.Declared {
-		for j, c := range d.Categories {
-			if _, unresolved := tenantCategory(c); unresolved {
-				continue // ResolveCategories has said why
-			}
-			if named == nil {
-				named = n.categoryNames()
-			}
-			if !named[c] {
-				path := fmt.Sprintf("profiles.declared[%d].categories[%d]", i, j)
-				out = append(out, Problem{Line: lf.line(path), Path: path,
-					Message: fmt.Sprintf("%s is not named by any connection's CATEGORY entry in the snapshot", c)})
-			}
+	categoryNames := func() map[string]bool {
+		if named == nil {
+			named = network.categoryNames()
+		}
+		return named
+	}
+	sink := &problemSink{file: lf}
+	for i, declared := range profileSource.Declared {
+		unnamedCategories(fmt.Sprintf("profiles.declared[%d].categories", i), declared.Categories, categoryNames, sink.bad)
+	}
+	return sink.problems
+}
+
+// unnamedCategories reports each of categories, the list written at path,
+// that names does not hold. names is called only once a category needs it,
+// since it reads every connection of the snapshot.
+func unnamedCategories(path string, categories []string, names func() map[string]bool, miss func(path, format string, args ...any)) {
+	for j, category := range categories {
+		if _, unresolved := tenantCategory(category); unresolved {
+			continue // ResolveCategories has said why
+		}
+		if !names()[category] {
+			miss(fmt.Sprintf("%s[%d]", path, j), "%s is not named by any connection's CATEGORY entry in the snapshot", category)
 		}
 	}
-	return out
 }
 
 // unmatchedSources is what the reachableFrom selectors name that the snapshot
 // does not have: a facility id that matches nothing, or a selector that picks
 // no facility at all.
-func (lf *LoadedFile) unmatchedSources(n *Network) []Problem {
+func (lf *LoadedFile) unmatchedSources(network *Network) []Problem {
 	var out []Problem
 	miss := func(path, format string, args ...any) {
 		out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf(format, args...)})
 	}
-	for i, e := range lf.Expect {
-		sel := e.reach().selector()
+	for i, expectation := range lf.Expect {
+		sel := expectation.reach().selector()
 		if sel == nil {
 			continue
 		}
-		lf.unmatchedSelector(n, fmt.Sprintf("expect[%d].reachableFrom", i), sel, miss)
+		lf.unmatchedSelector(network, fmt.Sprintf("expect[%d].reachableFrom", i), sel, miss)
 	}
 	return out
 }
 
 // unmatchedSelector is what a selector names that the snapshot does not have.
-func (lf *LoadedFile) unmatchedSelector(n *Network, path string, sel *Selector, miss func(path, format string, args ...any)) {
+func (lf *LoadedFile) unmatchedSelector(network *Network, path string, sel *Selector, miss func(path, format string, args ...any)) {
 	for j, ref := range sel.Facilities {
-		if _, ok := n.lookupAny(ref); !ok {
+		if _, ok := network.lookupAny(ref); !ok {
 			miss(fmt.Sprintf("%s.facilities[%d]", path, j), "%s is not a facility in the snapshot", ref)
 		}
 	}
-	if n.Select(sel).Empty() {
+	if network.Select(sel).Empty() {
 		miss(path, "selects no facility in the snapshot")
 	}
-	if g, ok := sel.Where["group"]; ok && !n.HasGroup(g) {
-		miss(path+".where.group", "%s is not a facility group in the snapshot", g)
+	if group, ok := sel.Where["group"]; ok && !network.HasGroup(group) {
+		miss(path+".where.group", "%s is not a facility group in the snapshot", group)
 	}
 }
 
@@ -1498,18 +1614,18 @@ func (lf *LoadedFile) unmatchedSelector(n *Network, path string, sel *Selector, 
 // snapshot does not have: a facility, a role no facility plays, a category no
 // connection is limited to. Any of them leaves the suppression silencing
 // nothing, which is the typo to catch before the findings come back.
-func (lf *LoadedFile) unmatchedConnection(n *Network, path string, m *ConnectionMatch, roles func() Roles,
+func (lf *LoadedFile) unmatchedConnection(network *Network, path string, match *ConnectionMatch, roles func() Roles,
 	miss func(path, format string, args ...any)) {
 	for _, end := range []struct {
 		key string
 		e   *ConnectionEnd
-	}{{"from", m.From}, {"to", m.To}} {
+	}{{"from", match.From}, {"to", match.To}} {
 		if end.e == nil {
 			continue
 		}
 		at := path + "." + end.key
 		if sel := end.e.selector(); sel != nil {
-			lf.unmatchedSelector(n, at, sel, miss)
+			lf.unmatchedSelector(network, at, sel, miss)
 			continue
 		}
 		if set, ok := roles().set(end.e.Role); ok && set.Empty() {
@@ -1517,36 +1633,41 @@ func (lf *LoadedFile) unmatchedConnection(n *Network, path string, m *Connection
 		}
 	}
 	var named map[string]bool
-	for j, c := range m.Categories {
-		if _, unresolved := tenantCategory(c); unresolved {
-			continue // ResolveCategories has said why
-		}
+	limiting := func() map[string]bool {
 		if named == nil {
-			named = n.limitingCategories()
+			named = network.limitingCategories()
 		}
-		if !named[c] {
-			miss(fmt.Sprintf("%s.categories[%d]", path, j), "%s is not named by any connection's CATEGORY entry in the snapshot", c)
-		}
+		return named
 	}
+	unnamedCategories(path+".categories", match.Categories, limiting, miss)
 }
 
 // notHubProblems is what the snapshot adds to the notHubs checks: a facility it
 // does not have, and one that is pinned under another spelling of its id, which
 // Validate cannot see without the snapshot.
-func (lf *LoadedFile) notHubProblems(n *Network, name string, sel *Selector) []Problem {
+func (lf *LoadedFile) notHubProblems(network *Network, name string, sel *Selector) []Problem {
 	var out []Problem
 	for i, ref := range sel.NotHubs {
 		path := fmt.Sprintf("roles.%s.notHubs[%d]", name, i)
-		at, ok := n.lookupAny(ref)
+		at, ok := network.lookupAny(ref)
 		if !ok {
 			out = append(out, Problem{Line: lf.line(path), Path: path, Message: fmt.Sprintf("%s is not a facility in the snapshot", ref)})
 			continue
 		}
-		for j, pin := range sel.Facilities {
-			if pinned, ok := n.lookupAny(pin); ok && pinned == at {
-				out = append(out, Problem{Line: lf.line(path), Path: path,
-					Message: fmt.Sprintf("%s is the facility pinned as %s in roles.%s.facilities[%d]: a facility is a hub or it is not", ref, pin, name, j)})
-			}
+		out = append(out, lf.pinnedNotHub(network, path, ref, at, name, sel.Facilities)...)
+	}
+	return out
+}
+
+// pinnedNotHub is a problem at path for each of pins, the role's pinned
+// facilities, that resolves to the facility at index at, which ref lists as not
+// a hub.
+func (lf *LoadedFile) pinnedNotHub(network *Network, path, ref string, at int, name string, pins []string) []Problem {
+	var out []Problem
+	for j, pin := range pins {
+		if pinned, ok := network.lookupAny(pin); ok && pinned == at {
+			out = append(out, Problem{Line: lf.line(path), Path: path,
+				Message: fmt.Sprintf("%s is the facility pinned as %s in roles.%s.facilities[%d]: a facility is a hub or it is not", ref, pin, name, j)})
 		}
 	}
 	return out
@@ -1562,17 +1683,22 @@ func (n *Network) limitingCategories() map[string]bool { return n.categories(tru
 
 func (n *Network) categories(positiveOnly bool) map[string]bool {
 	names := map[string]bool{}
-	for _, e := range n.snap.Edges {
-		for _, c := range e.Context {
-			if c.Type != ContextCategory || (positiveOnly && c.Operator != "") {
-				continue
-			}
-			for _, v := range n.Values(c) {
-				names[v] = true
-			}
+	for _, edge := range n.snap.Edges {
+		for _, entry := range edge.Context {
+			n.addCategoryNames(names, entry, positiveOnly)
 		}
 	}
 	return names
+}
+
+// addCategoryNames adds the category ids a CATEGORY entry lists to names.
+func (n *Network) addCategoryNames(names map[string]bool, entry ContextEntry, positiveOnly bool) {
+	if entry.Type != ContextCategory || (positiveOnly && entry.Operator != "") {
+		return
+	}
+	for _, value := range n.Values(entry) {
+		names[value] = true
+	}
 }
 
 // isProfile reports whether subject is an order profile a config-drift finding
@@ -1580,9 +1706,9 @@ func (n *Network) categories(positiveOnly bool) map[string]bool {
 // profiles.declared does not list, so the subject is always one the snapshot's
 // decision logs routed; a profile the file declares, or one a tag implies that
 // no order carried, can never be a subject.
-func (lf *LoadedFile) isProfile(n *Network, subject string) bool {
-	for _, pc := range n.InferProfiles(Config{}) {
-		if pc.Orders > 0 && pc.Profile.String() == subject {
+func (lf *LoadedFile) isProfile(network *Network, subject string) bool {
+	for _, profileCount := range network.InferProfiles(Config{}) {
+		if profileCount.Orders > 0 && profileCount.Profile.String() == subject {
 			return true
 		}
 	}
@@ -1591,13 +1717,13 @@ func (lf *LoadedFile) isProfile(n *Network, subject string) bool {
 
 // declaredProfiles are the profiles profiles.declared lists.
 func (lf *LoadedFile) declaredProfiles() []Profile {
-	p := lf.Profiles
-	if p == nil || p.From != ProfilesDeclared {
+	profileSource := lf.Profiles
+	if profileSource == nil || profileSource.From != ProfilesDeclared {
 		return nil
 	}
-	out := make([]Profile, 0, len(p.Declared))
-	for _, d := range p.Declared {
-		out = append(out, d.Profile())
+	out := make([]Profile, 0, len(profileSource.Declared))
+	for _, declared := range profileSource.Declared {
+		out = append(out, declared.Profile())
 	}
 	return out
 }
@@ -1605,32 +1731,32 @@ func (lf *LoadedFile) declaredProfiles() []Profile {
 // validateDeclared reports a declared profile that says nothing it could mean:
 // an empty name, an empty category list, an empty recipient, a country that is
 // not a code.
-func (lf *LoadedFile) validateDeclared(path string, d DeclaredProfile, bad func(path, format string, args ...any)) {
-	if d.Name != nil && strings.TrimSpace(*d.Name) == "" {
+func (lf *LoadedFile) validateDeclared(path string, declared DeclaredProfile, bad func(path, format string, args ...any)) {
+	if declared.Name != nil && strings.TrimSpace(*declared.Name) == "" {
 		bad(path+".name", "is empty: name the profile, or leave name out")
 	}
-	if d.Categories != nil && len(d.Categories) == 0 {
+	if declared.Categories != nil && len(declared.Categories) == 0 {
 		bad(path+".categories", "is empty: list the category ids the order's items are in, or leave categories out")
 	}
-	for i, c := range d.Categories {
-		if msg := categoryProblem(c); msg != "" {
-			bad(fmt.Sprintf("%s.categories[%d]", path, i), "%s", msg)
+	for i, category := range declared.Categories {
+		if message := categoryProblem(category); message != "" {
+			bad(fmt.Sprintf("%s.categories[%d]", path, i), "%s", message)
 		}
 	}
-	if r := d.Recipient; r != nil {
+	if recipient := declared.Recipient; recipient != nil {
 		switch {
-		case r.Country == "":
+		case recipient.Country == "":
 			bad(path+".recipient", "is empty: give the recipient's country, as recipient.country, or leave recipient out")
-		case !ValidCountry(r.Country):
-			bad(path+".recipient.country", "must be a two-letter upper-case country code such as DE, not %q", r.Country)
+		case !ValidCountry(recipient.Country):
+			bad(path+".recipient.country", "must be a two-letter upper-case country code such as DE, not %q", recipient.Country)
 		}
 	}
 }
 
-// ValidCountry reports whether s is a country code a profile can declare: two
+// ValidCountry reports whether code is a country code a profile can declare: two
 // upper-case ASCII letters, an ISO 3166 alpha-2 code as the API writes one.
-func ValidCountry(s string) bool {
-	return len(s) == 2 && s[0] >= 'A' && s[0] <= 'Z' && s[1] >= 'A' && s[1] <= 'Z'
+func ValidCountry(code string) bool {
+	return len(code) == 2 && code[0] >= 'A' && code[0] <= 'Z' && code[1] >= 'A' && code[1] <= 'Z'
 }
 
 func validField(key string) bool {
@@ -1644,8 +1770,8 @@ func validField(key string) bool {
 // line finds the line a dotted path (roles.hub.facilities[2]) is written on,
 // or 0 when the file does not spell it out.
 func (lf *LoadedFile) line(path string) int {
-	if n := lf.node(path); n != nil {
-		return n.Line
+	if node := lf.node(path); node != nil {
+		return node.Line
 	}
 	return 0
 }
@@ -1660,41 +1786,43 @@ func (lf *LoadedFile) node(path string) *yaml.Node {
 	node := lf.root.Content[0]
 	last := node
 	for _, part := range splitPath(path) {
-		switch {
-		case node.Kind == yaml.MappingNode && part.key != "":
-			var next *yaml.Node
-			for i := 0; i+1 < len(node.Content); i += 2 {
-				if node.Content[i].Value == part.key {
-					last, next = node.Content[i], node.Content[i+1]
-					break
-				}
-			}
-			if next == nil {
-				return last
-			}
-			node = next
-		case node.Kind == yaml.SequenceNode && part.index >= 0 && part.index < len(node.Content):
-			node = node.Content[part.index]
-			last = node
-		default:
+		next, at := pathStep(node, part)
+		if at != nil {
+			last = at
+		}
+		if next == nil {
 			return last
 		}
+		node = next
 	}
 	return last
 }
 
+// pathStep is the node part leads to from node, and the node a problem there
+// is reported at: a mapping entry's key, or a list's item. Both are nil when
+// the file does not spell part out.
+func pathStep(node *yaml.Node, part pathPart) (next, at *yaml.Node) {
+	switch {
+	case node.Kind == yaml.MappingNode && part.key != "":
+		keyNode, valueNode := mappingEntry(node, part.key)
+		return valueNode, keyNode
+	case node.Kind == yaml.SequenceNode && part.index >= 0 && part.index < len(node.Content):
+		item := node.Content[part.index]
+		return item, item
+	}
+	return nil, nil
+}
+
 // locate names the base file in each problem whose path is written there, and
 // sorts the problems, so that a base's come together after the file's own.
-func (lf *LoadedFile) locate(ps []Problem) []Problem {
-	if lf.Base != "" {
-		for i := range ps {
-			if ps[i].File == "" && ps[i].Path != "" && lf.baseNodes[lf.node(ps[i].Path)] {
-				ps[i].File = lf.Base
-			}
+func (lf *LoadedFile) locate(problems []Problem) []Problem {
+	for i := range problems {
+		if lf.Base != "" && problems[i].File == "" && problems[i].Path != "" && lf.baseNodes[lf.node(problems[i].Path)] {
+			problems[i].File = lf.Base
 		}
 	}
-	sortProblems(ps)
-	return ps
+	sortProblems(problems)
+	return problems
 }
 
 type pathPart struct {
@@ -1720,10 +1848,10 @@ func splitPath(path string) []pathPart {
 		}
 		seg, rest, _ := strings.Cut(path, ".")
 		path = rest
-		key, idx, hasIdx := strings.Cut(seg, "[")
+		key, indexText, hasIdx := strings.Cut(seg, "[")
 		out = append(out, pathPart{key: key, index: -1})
 		if hasIdx {
-			i, _ := strconv.Atoi(strings.TrimSuffix(idx, "]"))
+			i, _ := strconv.Atoi(strings.TrimSuffix(indexText, "]"))
 			out = append(out, pathPart{index: i})
 		}
 	}
@@ -1732,37 +1860,37 @@ func splitPath(path string) []pathPart {
 
 // Settings turns the file into what a check runs with, over the defaults.
 func (lf *LoadedFile) Settings(now time.Time) Config {
-	cfg := DefaultConfig()
-	cfg.FromFile = true
-	cfg.Rules = lf.Rules
-	cfg.Hub, cfg.Store, cfg.Supplier = lf.Roles.Hub, lf.Roles.Store, lf.Roles.Supplier
-	cfg.Custom = lf.Roles.Custom
-	if h := lf.Roles.Hub; h != nil && h.MinJump > 0 {
-		cfg.HubRatio = h.MinJump
+	config := DefaultConfig()
+	config.FromFile = true
+	config.Rules = lf.Rules
+	config.Hub, config.Store, config.Supplier = lf.Roles.Hub, lf.Roles.Store, lf.Roles.Supplier
+	config.Custom = lf.Roles.Custom
+	if hub := lf.Roles.Hub; hub != nil && hub.MinJump > 0 {
+		config.HubRatio = hub.MinJump
 	}
-	if p := lf.Peers; p != nil {
-		if p.By != "" {
-			cfg.PeerBy = p.By
+	if peers := lf.Peers; peers != nil {
+		if peers.By != "" {
+			config.PeerBy = peers.By
 		}
-		if p.MinSize != nil {
-			cfg.PeerMinSize = *p.MinSize
+		if peers.MinSize != nil {
+			config.PeerMinSize = *peers.MinSize
 		}
-		if p.Share != nil {
-			cfg.PeerShare = *p.Share
-		}
-	}
-	cfg.Declared = append(cfg.Declared, lf.declaredProfiles()...)
-	cfg.Expect = lf.Expect
-	if o := lf.Offline; o != nil {
-		cfg.OfflineClosedSince = o.ClosedSince
-	}
-	cfg.Now = now
-	for _, s := range lf.Suppress {
-		if !s.Until.Passed(now) {
-			cfg.Suppress = append(cfg.Suppress, s)
+		if peers.Share != nil {
+			config.PeerShare = *peers.Share
 		}
 	}
-	return cfg
+	config.Declared = append(config.Declared, lf.declaredProfiles()...)
+	config.Expect = lf.Expect
+	if offline := lf.Offline; offline != nil {
+		config.OfflineClosedSince = offline.ClosedSince
+	}
+	config.Now = now
+	for _, suppression := range lf.Suppress {
+		if !suppression.Until.Passed(now) {
+			config.Suppress = append(config.Suppress, suppression)
+		}
+	}
+	return config
 }
 
 // lookupAny finds a facility by platform id, tenant id, or URN.
@@ -1777,15 +1905,23 @@ func (n *Network) lookupAny(ref string) (int, bool) {
 // mentions reports whether any connection names ref, which is what a
 // dangling-ref finding's subject is.
 func (n *Network) mentions(ref string) bool {
-	for _, e := range n.snap.Edges {
-		if e.Target.FacilityRef == ref || slices.Contains(e.Target.ExcludedFacilities, ref) ||
-			slices.Contains(e.Target.ExcludedGroups, ref) {
+	for _, edge := range n.snap.Edges {
+		if edge.Target.FacilityRef == ref || slices.Contains(edge.Target.ExcludedFacilities, ref) ||
+			slices.Contains(edge.Target.ExcludedGroups, ref) {
 			return true
 		}
-		for _, c := range e.Context {
-			if slices.Contains(n.Values(c), ref) {
-				return true
-			}
+		if n.contextMentions(edge.Context, ref) {
+			return true
+		}
+	}
+	return false
+}
+
+// contextMentions reports whether any of the context entries lists ref.
+func (n *Network) contextMentions(entries []ContextEntry, ref string) bool {
+	for _, entry := range entries {
+		if slices.Contains(n.Values(entry), ref) {
+			return true
 		}
 	}
 	return false
@@ -1831,16 +1967,11 @@ func (n *Network) Select(sel *Selector) Bitset {
 	}
 	var pinned map[int]bool
 	if len(sel.Facilities) > 0 {
-		pinned = map[int]bool{}
-		for _, ref := range sel.Facilities {
-			if i, ok := n.lookupAny(ref); ok {
-				pinned[i] = true
-			}
-		}
+		pinned = n.pinnedIndices(sel.Facilities)
 	}
 	for i := range n.snap.Facilities {
-		f := n.Facility(i)
-		if sel.Type != "" && f.Type != sel.Type {
+		facility := n.Facility(i)
+		if sel.Type != "" && facility.Type != sel.Type {
 			continue
 		}
 		if pinned != nil && !pinned[i] {
@@ -1852,6 +1983,18 @@ func (n *Network) Select(sel *Selector) Bitset {
 		out.Set(i)
 	}
 	return out
+}
+
+// pinnedIndices is the facilities refs name, by index; a ref that names none
+// adds nothing.
+func (n *Network) pinnedIndices(refs []string) map[int]bool {
+	pinned := map[int]bool{}
+	for _, ref := range refs {
+		if i, ok := n.lookupAny(ref); ok {
+			pinned[i] = true
+		}
+	}
+	return pinned
 }
 
 // anyFacilityHas reports whether any facility carries a value for the field.
@@ -1867,12 +2010,13 @@ func (n *Network) anyFacilityHas(key string) bool {
 // matches reports whether the facility at i has every field where names.
 func (n *Network) matches(i int, where map[string]string) bool {
 	for key, want := range where {
-		if !n.fieldVal(i, key).is(want) {
-			if key == "group" && n.groups[want].Has(i) {
-				continue
-			}
-			return false
+		if n.fieldVal(i, key).is(want) {
+			continue
 		}
+		if key == "group" && n.groups[want].Has(i) {
+			continue
+		}
+		return false
 	}
 	return true
 }
@@ -1883,21 +2027,32 @@ func (n *Network) field(i int, key string) string { return n.fieldVal(i, key).te
 // fieldVal is field with the type the document held it as, so where and has
 // compare a number by value, and a string as the text it is.
 func (n *Network) fieldVal(i int, key string) fieldVal {
-	f := n.Facility(i)
+	facility := n.Facility(i)
 	switch key {
 	case "address.country":
-		return fieldVal{text: f.Country}
+		return fieldVal{text: facility.Country}
 	case "address.postalCode":
-		return fieldVal{text: f.PostalCode}
+		return fieldVal{text: facility.PostalCode}
 	}
-	if attr, ok := strings.CutPrefix(key, "customAttributes."); ok && len(f.CustomAttributes) > 0 {
-		if root, ok := decodeAttrs(f.CustomAttributes); ok {
-			if attrs, ok := root.(map[string]any); ok {
-				if v, ok := attrs[attr]; ok && v != nil {
-					return attrValue(v)
-				}
-			}
-		}
+	if attr, ok := strings.CutPrefix(key, "customAttributes."); ok && len(facility.CustomAttributes) > 0 {
+		return customAttrValue(facility.CustomAttributes, attr)
+	}
+	return fieldVal{}
+}
+
+// customAttrValue is the value of the custom attribute attr in raw, a
+// facility's customAttributes, or the zero fieldVal when it holds none.
+func customAttrValue(raw json.RawMessage, attr string) fieldVal {
+	root, ok := decodeAttrs(raw)
+	if !ok {
+		return fieldVal{}
+	}
+	attrs, ok := root.(map[string]any)
+	if !ok {
+		return fieldVal{}
+	}
+	if value, ok := attrs[attr]; ok && value != nil {
+		return attrValue(value)
 	}
 	return fieldVal{}
 }

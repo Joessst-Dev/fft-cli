@@ -112,8 +112,8 @@ func onlyUnavailable(err error) bool {
 	if !ok {
 		return errors.Is(err, secrets.ErrKeyringUnavailable)
 	}
-	for _, e := range joined.Unwrap() {
-		if !errors.Is(e, secrets.ErrKeyringUnavailable) {
+	for _, cause := range joined.Unwrap() {
+		if !errors.Is(cause, secrets.ErrKeyringUnavailable) {
 			return false
 		}
 	}

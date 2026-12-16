@@ -159,8 +159,8 @@ func (l Log) maxBytes() int64 {
 // places each write at the end, whole. Only compaction, which rewrites the file,
 // takes a lock — and skips its turn rather than wait, for that lock or for the
 // handles that keep it from renaming anything into place on Windows.
-func (l Log) Append(e Entry) error {
-	line, err := json.Marshal(e)
+func (l Log) Append(entry Entry) error {
+	line, err := json.Marshal(entry)
 	if err != nil {
 		return fmt.Errorf("encode history entry: %w", err)
 	}
@@ -176,21 +176,21 @@ func (l Log) Append(e Entry) error {
 		return fmt.Errorf("make %s private: %w", dir, err)
 	}
 
-	f, info, err := l.open(os.O_APPEND | os.O_CREATE | os.O_WRONLY)
+	file, info, err := l.open(os.O_APPEND | os.O_CREATE | os.O_WRONLY)
 	if err != nil {
 		return err
 	}
-	if err := tightenFile(f, info); err != nil {
-		return errors.Join(fmt.Errorf("make %s private: %w", l.Path, err), f.Close())
+	if err := tightenFile(file, info); err != nil {
+		return errors.Join(fmt.Errorf("make %s private: %w", l.Path, err), file.Close())
 	}
-	n, writeErr := f.Write(line)
-	if err := errors.Join(writeErr, f.Close()); err != nil {
+	written, writeErr := file.Write(line)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return fmt.Errorf("append to %s: %w", l.Path, err)
 	}
 
 	// The size before the write plus the write is enough to decide on: compaction
 	// looks at the file again under its lock before it rewrites anything.
-	if info.Size()+int64(n) > l.maxBytes() {
+	if info.Size()+int64(written) > l.maxBytes() {
 		if err := l.compact(); err != nil {
 			// The entry above is already durable; only the trailing compaction
 			// failed, and that must not read to a caller as "not recorded".
@@ -289,8 +289,8 @@ func (l Log) Read() ([]Entry, error) {
 
 	var entries []Entry
 	for line := range bytes.SplitSeq(data, []byte("\n")) {
-		if e, ok := decode(line); ok {
-			entries = append(entries, e)
+		if entry, ok := decode(line); ok {
+			entries = append(entries, entry)
 		}
 	}
 	return entries, nil
@@ -319,48 +319,48 @@ func (l Log) open(flag int) (*os.File, fs.FileInfo, error) {
 	if info, err := os.Lstat(l.Path); err == nil && !info.Mode().IsRegular() {
 		return nil, nil, fmt.Errorf("%s: %w", l.Path, errNotRegular)
 	}
-	f, err := openFile(l.Path, flag|openFlags)
+	file, err := openFile(l.Path, flag|openFlags)
 	if err != nil {
 		return nil, nil, err
 	}
-	info, err := f.Stat()
+	info, err := file.Stat()
 	if err == nil && !info.Mode().IsRegular() {
 		err = fmt.Errorf("%s: %w", l.Path, errNotRegular)
 	}
 	if err != nil {
-		return nil, nil, errors.Join(err, f.Close())
+		return nil, nil, errors.Join(err, file.Close())
 	}
-	return f, info, nil
+	return file, info, nil
 }
 
 // read returns the file's contents, or, for a file over the read limit, its last
 // whole lines within the limit.
 func (l Log) read() ([]byte, error) {
-	f, info, err := l.open(os.O_RDONLY)
+	file, info, err := l.open(os.O_RDONLY)
 	if err != nil {
 		return nil, err
 	}
-	data, err := readTail(f, info.Size(), readLimitFactor*l.maxBytes())
-	if err := errors.Join(err, f.Close()); err != nil {
+	data, err := readTail(file, info.Size(), readLimitFactor*l.maxBytes())
+	if err := errors.Join(err, file.Close()); err != nil {
 		return nil, fmt.Errorf("read %s: %w", l.Path, err)
 	}
 	return data, nil
 }
 
-// readTail reads at most limit bytes of f, which was size bytes long when it was
+// readTail reads at most limit bytes of file, which was size bytes long when it was
 // opened. A longer file is read from the start of the first line that begins
 // within the last limit bytes; a file that grew since is still cut at limit, and
 // the line that cuts short is skipped like any other that is not an entry.
-func readTail(f *os.File, size, limit int64) ([]byte, error) {
+func readTail(file *os.File, size, limit int64) ([]byte, error) {
 	if size <= limit {
-		return io.ReadAll(io.LimitReader(f, limit))
+		return io.ReadAll(io.LimitReader(file, limit))
 	}
 	// One byte early, so that a cut that falls right after a newline keeps the line
 	// that starts there.
-	if _, err := f.Seek(size-limit-1, io.SeekStart); err != nil {
+	if _, err := file.Seek(size-limit-1, io.SeekStart); err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return nil, err
 	}
@@ -376,9 +376,9 @@ func decode(line []byte) (Entry, bool) {
 	if len(line) == 0 {
 		return Entry{}, false
 	}
-	var e Entry
-	if err := json.Unmarshal(line, &e); err != nil || e.V < 1 || e.OperationID == "" {
+	var entry Entry
+	if err := json.Unmarshal(line, &entry); err != nil || entry.V < 1 || entry.OperationID == "" {
 		return Entry{}, false
 	}
-	return e, true
+	return entry, true
 }

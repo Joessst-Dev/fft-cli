@@ -25,8 +25,10 @@ var _ = Describe("redacting a trace", func() {
 	// report. The bar is not "unlikely to leak" but "cannot".
 	DescribeTable("Redact",
 		func(given string, wants []string, unwanted string) {
+			// when
 			got := httplog.Redact(given)
 
+			// then
 			for _, want := range wants {
 				Expect(got).To(ContainSubstring(want))
 			}
@@ -78,8 +80,10 @@ var _ = Describe("redacting a trace", func() {
 	)
 
 	It("removes a secret it is handed verbatim, wherever it appears", func() {
+		// when
 		got := httplog.Redact("dial https://acme.example/x?t=super-secret-token", "super-secret-token")
 
+		// then
 		Expect(got).NotTo(ContainSubstring("super-secret-token"))
 		Expect(got).To(ContainSubstring(httplog.Redacted))
 	})
@@ -87,7 +91,12 @@ var _ = Describe("redacting a trace", func() {
 	It("leaves a very short secret alone, rather than mangling the message into uselessness", func() {
 		// Replacing every occurrence of a three-letter password would redact half the
 		// sentence, and the sentence is all the user has to go on.
-		Expect(httplog.Redact("no such host: acme.api", "acme")).To(ContainSubstring("no such host: acme.api"))
+
+		// when
+		got := httplog.Redact("no such host: acme.api", "acme")
+
+		// then
+		Expect(got).To(ContainSubstring("no such host: acme.api"))
 	})
 })
 
@@ -113,19 +122,21 @@ var _ = Describe("logging a request and its answer", func() {
 	send := func(body string) *http.Response {
 		GinkgoHelper()
 
-		req, err := http.NewRequest(http.MethodPost, server.URL+"/api/facilities/search", bytes.NewReader([]byte(body)))
+		request, err := http.NewRequest(http.MethodPost, server.URL+"/api/facilities/search", bytes.NewReader([]byte(body)))
 		Expect(err).NotTo(HaveOccurred())
-		req.Header.Set("Authorization", "Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6")
+		request.Header.Set("Authorization", "Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6")
 
-		res, err := client.Do(req)
+		response, err := client.Do(request)
 		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(res.Body.Close)
-		return res
+		DeferCleanup(response.Body.Close)
+		return response
 	}
 
 	It("records the request line, the status and the body", func() {
+		// when
 		send(`{"query":{}}`)
 
+		// then
 		Expect(log.String()).To(ContainSubstring("> POST " + server.URL + "/api/facilities/search"))
 		Expect(log.String()).To(ContainSubstring("200 OK"))
 		Expect(log.String()).To(ContainSubstring(`{"query":{}}`))
@@ -133,24 +144,28 @@ var _ = Describe("logging a request and its answer", func() {
 	})
 
 	It("never writes the bearer token, which is a credential for as long as it lives", func() {
+		// when
 		send(`{"query":{}}`)
 
+		// then
 		Expect(log.String()).NotTo(ContainSubstring("eyJhbGciOiJSUzI1NiIsImtpZCI6"))
 		Expect(log.String()).To(ContainSubstring("Authorization: " + httplog.Redacted))
 	})
 
 	It("leaves the response body intact for the caller that asked for it", func() {
+		// when
 		// The logger reads the body to print it. If it did not put it back, --debug
 		// would break every command it was meant to explain.
-		res := send(`{"query":{}}`)
+		response := send(`{"query":{}}`)
 
-		body, err := io.ReadAll(res.Body)
-
+		// then
+		body, err := io.ReadAll(response.Body)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(body)).To(Equal(`{"facilities":[{"name":"Berlin Mitte"}]}`))
 	})
 
 	It("never prints a token whose value runs past the logged-body cap", func() {
+		// given
 		// The logger reads only the first few KiB of a body. A token longer than
 		// that has no closing quote inside the buffer; the redactor must take it out
 		// anyway rather than print it up to the cut.
@@ -160,26 +175,32 @@ var _ = Describe("logging a request and its answer", func() {
 		}))
 		DeferCleanup(big.Close)
 
-		req, err := http.NewRequest(http.MethodGet, big.URL, nil)
+		request, err := http.NewRequest(http.MethodGet, big.URL, nil)
 		Expect(err).NotTo(HaveOccurred())
-		res, err := client.Do(req)
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(res.Body.Close)
 
+		// when
+		response, err := client.Do(request)
+
+		// then
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(response.Body.Close)
 		Expect(log.String()).NotTo(ContainSubstring("STRADDLE"))
 		Expect(log.String()).To(ContainSubstring(httplog.Redacted))
 	})
 
 	It("writes nothing at all when there is nowhere to write it", func() {
+		// given
 		quiet := &http.Client{Transport: httplog.New(nil, nil)}
 
-		req, err := http.NewRequest(http.MethodGet, server.URL, nil)
+		request, err := http.NewRequest(http.MethodGet, server.URL, nil)
 		Expect(err).NotTo(HaveOccurred())
 
-		res, err := quiet.Do(req)
+		// when
+		response, err := quiet.Do(request)
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(res.Body.Close()).To(Succeed())
+		Expect(response.Body.Close()).To(Succeed())
 		Expect(log.Len()).To(BeZero())
 	})
 })

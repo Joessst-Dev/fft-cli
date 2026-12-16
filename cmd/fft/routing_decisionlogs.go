@@ -50,15 +50,15 @@ func newRoutingDecisionLogsCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&filter.OrderRef, "order", "", "Only logs for this orderRef")
-	f.StringVar(&filter.RoutingPlanRef, "routing-plan", "", "Only logs for this routingPlanRef")
-	f.StringVar(&filter.ProcessRef, "process", "", "Only logs for this processRef")
-	f.StringVar(&filter.TenantOrderID, "tenant-order-id", "", "Only logs for this tenantOrderId")
-	f.StringVar(&filter.SourcingOptionRef, "sourcing-option", "", "Only logs for this sourcingOptionRef")
-	f.StringVar(&filter.SourcingOptionsRef, "sourcing-options", "",
+	flags := cmd.Flags()
+	flags.StringVar(&filter.OrderRef, "order", "", "Only logs for this orderRef")
+	flags.StringVar(&filter.RoutingPlanRef, "routing-plan", "", "Only logs for this routingPlanRef")
+	flags.StringVar(&filter.ProcessRef, "process", "", "Only logs for this processRef")
+	flags.StringVar(&filter.TenantOrderID, "tenant-order-id", "", "Only logs for this tenantOrderId")
+	flags.StringVar(&filter.SourcingOptionRef, "sourcing-option", "", "Only logs for this sourcingOptionRef")
+	flags.StringVar(&filter.SourcingOptionsRef, "sourcing-options", "",
 		"Only logs for this sourcingOptionsRef (the spec marks this filter deprecated; prefer --sourcing-option)")
-	page.register(f, "decision logs", client.DefaultListSize)
+	page.register(flags, "decision logs", client.DefaultListSize)
 
 	return cmd
 }
@@ -82,13 +82,13 @@ func routingDecisionLogsView() listView {
 var routingDecisionLogHeaders = []string{"ID", "TENANT ORDER", "ORDER", "PROCESS", "CREATED"}
 
 func routingDecisionLogRows(style output.Style, items []json.RawMessage) (output.Rows, error) {
-	return viewRows(items, "decision log", routingDecisionLogHeaders, func(v routingDecisionLogView) []string {
+	return viewRows(items, "decision log", routingDecisionLogHeaders, func(view routingDecisionLogView) []string {
 		return []string{
-			field(style, v.ID),
-			field(style, v.RelatedRefs.TenantOrderID),
-			field(style, v.RelatedRefs.OrderRef),
-			field(style, v.RelatedRefs.ProcessRef),
-			field(style, v.Created),
+			field(style, view.ID),
+			field(style, view.RelatedRefs.TenantOrderID),
+			field(style, view.RelatedRefs.OrderRef),
+			field(style, view.RelatedRefs.ProcessRef),
+			field(style, view.Created),
 		}
 	})
 }

@@ -43,7 +43,7 @@ type copier interface {
 // screen is one tab of the UI.
 type screen interface {
 	// update handles a key, or text pasted while the screen is focused.
-	update(msg tea.Msg) tea.Cmd
+	update(message tea.Msg) tea.Cmd
 	view(width, height int) string
 	bindings() []key.Binding
 
@@ -63,7 +63,7 @@ type screen interface {
 // started in the background. Every receiver is offered every such message, and
 // ignores what is not its own.
 type receiver interface {
-	receive(msg tea.Msg) tea.Cmd
+	receive(message tea.Msg) tea.Cmd
 }
 
 // app is the root model: the tab bar, the screen underneath it, the in-flight
@@ -111,49 +111,49 @@ type app struct {
 }
 
 func newApp(opts Options) *app {
-	st := newStyles(opts.Color)
-	s := newSession(opts, st)
+	theme := newStyles(opts.Color)
+	shared := newSession(opts, theme)
 
-	m := &app{
-		s:          s,
-		st:         st,
+	model := &app{
+		s:          shared,
+		st:         theme,
 		keys:       newGlobalKeys(),
 		legendKeys: newLegendKeys(),
 		events:     opts.Runner.Events(),
 		spin:       spinner.New(spinner.WithSpinner(spinner.MiniDot)),
-		panel:      newRunsPanel(s),
+		panel:      newRunsPanel(shared),
 	}
-	m.projects = newProjectsScreen(s, st)
-	m.operations = newOperationsScreen(s, st, m, opts.Catalog)
-	m.request = newRequestScreen(s, st, m)
-	m.response = newResponseScreen(s, st, opts.Catalog, m)
-	m.templates = newTemplatesScreen(s, st, m, opts.Catalog)
-	m.history = newHistoryScreen(s, st, m, opts.Catalog, opts.History)
-	m.roles = newRolesScreen(s, st, opts.Catalog)
-	m.components = newComponentsScreen(s, st)
-	m.network = newNetworkScreen(s, st)
-	m.operations.hint = m.hint
+	model.projects = newProjectsScreen(shared, theme)
+	model.operations = newOperationsScreen(shared, theme, model, opts.Catalog)
+	model.request = newRequestScreen(shared, theme, model)
+	model.response = newResponseScreen(shared, theme, opts.Catalog, model)
+	model.templates = newTemplatesScreen(shared, theme, model, opts.Catalog)
+	model.history = newHistoryScreen(shared, theme, model, opts.Catalog, opts.History)
+	model.roles = newRolesScreen(shared, theme, opts.Catalog)
+	model.components = newComponentsScreen(shared, theme)
+	model.network = newNetworkScreen(shared, theme)
+	model.operations.hint = model.hint
 	// The emulator is a component, and the pane that runs it asks this screen
 	// whether it is installed rather than reading the list a second time.
-	m.projects.setComponents(m.components)
-	m.screens = []screen{
-		m.projects,
-		m.operations,
-		m.request,
-		m.response,
-		m.templates,
-		m.history,
-		m.roles,
-		m.components,
-		m.network,
+	model.projects.setComponents(model.components)
+	model.screens = []screen{
+		model.projects,
+		model.operations,
+		model.request,
+		model.response,
+		model.templates,
+		model.history,
+		model.roles,
+		model.components,
+		model.network,
 	}
-	return m
+	return model
 }
 
-// hint is what the Operations list shows beside op: how often it was sent to the
+// hint is what the Operations list shows beside operation: how often it was sent to the
 // current project, and what the user appears to lack for it.
-func (m *app) hint(op Operation) opHint {
-	return opHint{uses: m.history.usesOf(op.ID), lacking: m.s.lacking(op)}
+func (m *app) hint(operation Operation) opHint {
+	return opHint{uses: m.history.usesOf(operation.ID), lacking: m.s.lacking(operation)}
 }
 
 var _ navigator = (*app)(nil)
@@ -163,8 +163,8 @@ func (m *app) openOperations() tea.Cmd {
 	return nil
 }
 
-func (m *app) openRequest(op Operation) tea.Cmd {
-	m.request.open(op)
+func (m *app) openRequest(operation Operation) tea.Cmd {
+	m.request.open(operation)
 	m.current = tabRequest
 	return nil
 }
@@ -174,17 +174,17 @@ func (m *app) openRequestScreen() tea.Cmd {
 	return nil
 }
 
-func (m *app) sendBody(op Operation, body []byte, from string) tea.Cmd {
+func (m *app) sendBody(operation Operation, body []byte, from string) tea.Cmd {
 	m.current = tabRequest
-	return m.request.sendBody(op, body, from)
+	return m.request.sendBody(operation, body, from)
 }
 
 func (m *app) unsentForm(body []byte) (form, lost string) {
 	return m.request.unsent(body)
 }
 
-func (m *app) openRecalled(op Operation, rc recalled) tea.Cmd {
-	m.request.openRecalled(op, rc)
+func (m *app) openRecalled(operation Operation, prior recalled) tea.Cmd {
+	m.request.openRecalled(operation, prior)
 	m.current = tabRequest
 	return nil
 }
@@ -216,24 +216,24 @@ func (m *app) Init() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-func (m *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m *app) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
-	switch msg := msg.(type) {
+	switch message := message.(type) {
 	case tea.WindowSizeMsg:
-		m.width, m.height = msg.Width, msg.Height
+		m.width, m.height = message.Width, message.Height
 	case runEventMsg:
-		if msg.State == RunDone && msg.Result.Recorded {
+		if message.State == RunDone && message.Result.Recorded {
 			// Recorded before the runner says it is done.
 			m.history.runFinished()
 		}
-		m.response.observe(RunEvent(msg))
-		cmds = append(cmds, m.s.handle(RunEvent(msg)), waitForEvent(m.events))
+		m.response.observe(RunEvent(message))
+		cmds = append(cmds, m.s.handle(RunEvent(message)), waitForEvent(m.events))
 	case tea.BackgroundColorMsg:
 		m.background.answered()
-		m.st.hint = newHintStyles(m.st.color, msg.IsDark())
+		m.st.hint = newHintStyles(m.st.color, message.IsDark())
 	case uv.UnknownEvent:
 		// Bubble Tea hands on what the terminal reader could not decode as is.
-		m.background.unknown(msg, m.s.now())
+		m.background.unknown(message, m.s.now())
 	case runnerClosedMsg:
 		// The runner is shut down only as the UI goes; there is nothing left to wait for.
 	case spinner.TickMsg:
@@ -243,27 +243,23 @@ func (m *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		var cmd tea.Cmd
-		m.spin, cmd = m.spin.Update(msg)
+		m.spin, cmd = m.spin.Update(message)
 		cmds = append(cmds, cmd)
 	case tea.KeyPressMsg:
-		if key.Matches(msg, m.keys.forceQ) || !m.background.swallow(msg, m.s.now()) {
-			cmds = append(cmds, m.key(msg))
+		if key.Matches(message, m.keys.forceQ) || !m.background.swallow(message, m.s.now()) {
+			cmds = append(cmds, m.key(message))
 		}
 	case tea.PasteMsg:
 		// A paste is typing, so it goes where typing goes: to a focused field. With
 		// nothing focused, pasted text would be read as a burst of commands.
 		switch m.owner() {
 		case ownerFocused:
-			cmds = append(cmds, m.screens[m.current].update(msg))
+			cmds = append(cmds, m.screens[m.current].update(message))
 		case ownerQuestion:
-			cmds = append(cmds, m.s.answerWith(msg))
+			cmds = append(cmds, m.s.answerWith(message))
 		}
 	default:
-		for _, scr := range m.screens {
-			if r, ok := scr.(receiver); ok {
-				cmds = append(cmds, r.receive(msg))
-			}
-		}
+		cmds = append(cmds, m.broadcast(message)...)
 	}
 
 	if m.s.runs.inFlight() > 0 && !m.spinning {
@@ -279,6 +275,18 @@ func (m *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmds = append(cmds, m.readShown())
 	m.history.sync()
 	return m, tea.Batch(cmds...)
+}
+
+// broadcast hands a message no case of Update claims to every screen that listens
+// for one.
+func (m *app) broadcast(message tea.Msg) []tea.Cmd {
+	var cmds []tea.Cmd
+	for _, scr := range m.screens {
+		if listener, ok := scr.(receiver); ok {
+			cmds = append(cmds, listener.receive(message))
+		}
+	}
+	return cmds
 }
 
 // readShown reads what the screen on display shows and is not current: the
@@ -322,8 +330,8 @@ func (m *app) hintLine() string {
 	return m.hintLineOf(m.bindings())
 }
 
-func (m *app) hintLineOf(b helpKeys) string {
-	hint := hintView(m.st, m.width, b)
+func (m *app) hintLineOf(help helpKeys) string {
+	hint := hintView(m.st, m.width, help)
 	if m.width <= 0 || m.height-3-lipgloss.Height(hint)-1 < ruleMinBody {
 		return hint
 	}
@@ -373,90 +381,96 @@ func (m *app) owner() keyOwner {
 	}
 }
 
-func (m *app) key(msg tea.KeyPressMsg) tea.Cmd {
+func (m *app) key(keyMessage tea.KeyPressMsg) tea.Cmd {
 	m.flash = ""
 	scr := m.screens[m.current]
 
 	switch m.owner() {
 	case ownerQuit:
 		switch {
-		case key.Matches(msg, yesKey), key.Matches(msg, m.keys.forceQ):
+		case key.Matches(keyMessage, yesKey), key.Matches(keyMessage, m.keys.forceQ):
 			return tea.Quit
-		case key.Matches(msg, noKey):
+		case key.Matches(keyMessage, noKey):
 			m.confirmQuit = false
 		}
 		return nil
 	case ownerFocused:
-		if key.Matches(msg, m.keys.forceQ) {
+		if key.Matches(keyMessage, m.keys.forceQ) {
 			return m.quit()
 		}
-		return scr.update(msg)
+		return scr.update(keyMessage)
 	case ownerQuestion:
-		if key.Matches(msg, m.keys.forceQ) {
+		if key.Matches(keyMessage, m.keys.forceQ) {
 			return m.quit()
 		}
-		return m.s.answerWith(msg)
+		return m.s.answerWith(keyMessage)
 	case ownerLegend:
-		return m.legendKey(msg)
+		return m.legendKey(keyMessage)
 	}
 
 	switch {
-	case key.Matches(msg, m.keys.quit):
+	case key.Matches(keyMessage, m.keys.quit):
 		return m.quit()
-	case key.Matches(msg, m.keys.help):
+	case key.Matches(keyMessage, m.keys.help):
 		m.legendOpen, m.legendScroll = true, 0
-	case key.Matches(msg, m.keys.runs):
+	case key.Matches(keyMessage, m.keys.runs):
 		m.showPanel = !m.showPanel
-	case key.Matches(msg, m.keys.copy):
+	case key.Matches(keyMessage, m.keys.copy):
 		return m.copyEquivalent()
-	case key.Matches(msg, m.keys.next):
+	case key.Matches(keyMessage, m.keys.next):
 		m.current = (m.current + 1) % len(m.screens)
-	case key.Matches(msg, m.keys.prev):
+	case key.Matches(keyMessage, m.keys.prev):
 		m.current = (m.current + len(m.screens) - 1) % len(m.screens)
-	case key.Matches(msg, m.keys.projects):
+	case key.Matches(keyMessage, m.keys.projects):
 		// Projects is where a project is switched; a picker of its own can come later.
 		m.current = tabProjects
 		m.showPanel = false
 	default:
-		for i, b := range m.keys.screens {
-			if key.Matches(msg, b) {
-				m.current = i
-				return nil
-			}
-		}
-		// An open panel has the keyboard, so that its c cancels a run rather than
-		// meaning whatever c means on the screen underneath.
-		if m.showPanel {
-			switch m.panel.update(msg) {
-			case panelClose:
-				m.showPanel = false
-			case panelOpen:
-				m.openResponse(m.panel.selected().id)
-			}
-			return nil
-		}
-		return scr.update(msg)
+		return m.screenKey(scr, keyMessage)
 	}
 	return nil
+}
+
+// screenKey handles a key none of the global ones match: a screen's number, else
+// the runs panel's key while it is open, else the screen's own.
+func (m *app) screenKey(scr screen, keyMessage tea.KeyPressMsg) tea.Cmd {
+	for i, binding := range m.keys.screens {
+		if key.Matches(keyMessage, binding) {
+			m.current = i
+			return nil
+		}
+	}
+	// An open panel has the keyboard, so that its c cancels a run rather than
+	// meaning whatever c means on the screen underneath.
+	if m.showPanel {
+		switch m.panel.update(keyMessage) {
+		case panelClose:
+			m.showPanel = false
+		case panelOpen:
+			m.openResponse(m.panel.selected().id)
+		}
+		return nil
+	}
+	return scr.update(keyMessage)
 }
 
 // legendKey handles a key while the legend is open. It swallows every key it does
 // not know: the legend covers the screen, and a key must not act on what the user
 // cannot see.
-func (m *app) legendKey(msg tea.KeyPressMsg) tea.Cmd {
-	k := m.legendKeys
+func (m *app) legendKey(keyMessage tea.KeyPressMsg) tea.Cmd {
+	keys := m.legendKeys
 	switch {
-	case key.Matches(msg, k.close):
+	case key.Matches(keyMessage, keys.close):
 		m.legendOpen = false
-	case key.Matches(msg, m.keys.quit):
+	case key.Matches(keyMessage, m.keys.quit):
 		return m.quit()
-	case key.Matches(msg, k.up):
+	case key.Matches(keyMessage, keys.up):
 		m.scrollLegend(-1)
-	case key.Matches(msg, k.down):
+	case key.Matches(keyMessage, keys.down):
 		m.scrollLegend(1)
-	case key.Matches(msg, k.pageUp):
+	case key.Matches(keyMessage, keys.pageUp):
 		m.scrollLegend(-max(m.legendHeight()-2, 1))
-	case key.Matches(msg, k.pageDn):
+	case key.Matches(keyMessage, keys.pageDn):
 		m.scrollLegend(max(m.legendHeight()-2, 1))
 	}
 	return nil
@@ -489,24 +503,24 @@ func (m *app) equivalent() shellCommand {
 // copyEquivalent puts the focused action's fft command on the clipboard, through
 // the terminal (OSC 52), so that it works over SSH too.
 func (m *app) copyEquivalent() tea.Cmd {
-	if c, ok := m.screens[m.current].(copier); ok && m.owner() == ownerScreen {
-		if text := c.copyText(); text != "" {
+	if copyable, ok := m.screens[m.current].(copier); ok && m.owner() == ownerScreen {
+		if text := copyable.copyText(); text != "" {
 			m.flash = "Copied: " + output.SanitizeCell(text)
 			return tea.SetClipboard(text)
 		}
 	}
-	eq := m.equivalent()
+	equivalent := m.equivalent()
 	switch {
-	case eq.empty():
+	case equivalent.empty():
 		m.flash = "Nothing to copy here."
 		return nil
-	case eq.unportable:
+	case equivalent.unportable:
 		m.flash = "This command cannot be copied safely: a value holds a quote, a backslash or a " +
 			"control character that shells do not all read the same way."
 		return nil
 	}
-	m.flash = "Copied: " + eq.line
-	return tea.SetClipboard(eq.line)
+	m.flash = "Copied: " + equivalent.line
+	return tea.SetClipboard(equivalent.line)
 }
 
 // bindings is what the hint line offers. While a dialog, a form or the quit
@@ -578,11 +592,11 @@ func (m *app) View() tea.View {
 		content = strings.Join([]string{tabs, "", body, status, hint}, "\n")
 	}
 
-	v := tea.NewView(content)
+	view := tea.NewView(content)
 	// The alternate screen gives the shell's scrollback back untouched on exit.
-	v.AltScreen = true
-	v.WindowTitle = "fft"
-	return v
+	view.AltScreen = true
+	view.WindowTitle = "fft"
+	return view
 }
 
 // chromeOnly draws the frame of a terminal with no row left for the body, within
@@ -648,18 +662,18 @@ func (m *app) statusBar() string {
 	}
 	// The token's state is read from a command's JSON, like any other response.
 	parts = append(parts, output.SanitizeCell(m.s.status.tokenSummary(m.s.now())))
-	if n := m.s.runs.inFlight(); n > 0 {
-		parts = append(parts, fmt.Sprintf("%s %d running", m.spin.View(), n))
+	if running := m.s.runs.inFlight(); running > 0 {
+		parts = append(parts, fmt.Sprintf("%s %d running", m.spin.View(), running))
 	}
-	if n := len(m.s.questions); n > 0 {
-		parts = append(parts, m.st.warnText.Render(fmt.Sprintf("%d waiting for your answer", n)))
+	if waiting := len(m.s.questions); waiting > 0 {
+		parts = append(parts, m.st.warnText.Render(fmt.Sprintf("%d waiting for your answer", waiting)))
 	}
 	left := " " + strings.Join(parts, " · ")
 
 	right := m.flash
 	if right == "" {
-		if eq := m.equivalent(); !eq.empty() {
-			right = "$ " + eq.String()
+		if equivalent := m.equivalent(); !equivalent.empty() {
+			right = "$ " + equivalent.String()
 		}
 	}
 	line := left
@@ -674,26 +688,26 @@ func (m *app) statusBar() string {
 }
 
 func (m *app) quitDialog() string {
-	n := m.s.runs.inFlight()
+	running := m.s.runs.inFlight()
 	noun := "commands are"
-	if n == 1 {
+	if running == 1 {
 		noun = "command is"
 	}
-	d := &confirmDialog{
-		question: fmt.Sprintf("%d %s still running. Quit and cancel them?", n, noun),
+	confirm := &confirmDialog{
+		question: fmt.Sprintf("%d %s still running. Quit and cancel them?", running, noun),
 		detail:   "A write that is cancelled may already have reached the tenant.",
 	}
 	if m.network.crawl != 0 {
 		// An hour of reading is not lost: the journal keeps it.
-		d.detail += " A snapshot that is stopped can be resumed: press 9, then r."
+		confirm.detail += " A snapshot that is stopped can be resumed: press 9, then r."
 	}
-	return d.view(m.st, m.width, 0)
+	return confirm.view(m.st, m.width, 0)
 }
 
-// fit makes s exactly height lines tall: cut when it is longer, padded when it is
+// fit makes text exactly height lines tall: cut when it is longer, padded when it is
 // shorter, so that what comes after it stays where it is.
-func fit(s string, height int) string {
-	lines := strings.Split(s, "\n")
+func fit(text string, height int) string {
+	lines := strings.Split(text, "\n")
 	if len(lines) > height {
 		lines = lines[:max(height, 0)]
 	}

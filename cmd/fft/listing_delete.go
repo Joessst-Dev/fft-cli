@@ -54,7 +54,7 @@ func newListingDeleteCmd(deps *Deps) *cobra.Command {
 				return nil
 			}
 
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -62,11 +62,11 @@ func newListingDeleteCmd(deps *Deps) *cobra.Command {
 			ctx, cancel := deps.Context(cmd)
 			defer cancel()
 
-			op := fmt.Sprintf("delete listing %s of facility %s", article, ref)
+			operation := fmt.Sprintf("delete listing %s of facility %s", article, ref)
 
 			// A DELETE is idempotent, so Do may safely retry it on a dropped connection.
-			if _, err := c.Do(ctx, op, func(ctx context.Context) (*http.Response, error) {
-				return c.API().DeleteFacilityListing(ctx, ref, article)
+			if _, err := apiClient.Do(ctx, operation, func(ctx context.Context) (*http.Response, error) {
+				return apiClient.API().DeleteFacilityListing(ctx, ref, article)
 			}); err != nil {
 				return err
 			}

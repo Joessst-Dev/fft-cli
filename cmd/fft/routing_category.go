@@ -45,21 +45,21 @@ func newRoutingCategoryCmd(deps *Deps) *cobra.Command {
 }
 
 // getCategory reads one category, as the API wrote it.
-func getCategory(ctx context.Context, c *client.Client, id string) ([]byte, error) {
-	res, err := c.Do(ctx, fmt.Sprintf("get routing category %s", id),
+func getCategory(ctx context.Context, apiClient *client.Client, id string) ([]byte, error) {
+	result, err := apiClient.Do(ctx, fmt.Sprintf("get routing category %s", id),
 		func(ctx context.Context) (*http.Response, error) {
-			return c.API().GetRoutingStrategyNodeConfigCategory(ctx, id)
+			return apiClient.API().GetRoutingStrategyNodeConfigCategory(ctx, id)
 		})
 	if err != nil {
 		return nil, err
 	}
-	return res.Body, nil
+	return result.Body, nil
 }
 
 // getCategoryDoc reads one category and its version together — the read half of the
 // read-then-write update.
-func getCategoryDoc(ctx context.Context, c *client.Client, id string) (entityDoc, int, error) {
-	raw, err := getCategory(ctx, c, id)
+func getCategoryDoc(ctx context.Context, apiClient *client.Client, id string) (entityDoc, int, error) {
+	raw, err := getCategory(ctx, apiClient, id)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -97,12 +97,12 @@ func renderCategory(deps *Deps, raw []byte) error {
 var routingCategoryHeaders = []string{"ID", "NAME", "COLOR", "VERSION"}
 
 func routingCategoryRows(style output.Style, items []json.RawMessage) (output.Rows, error) {
-	return viewRows(items, "routing category", routingCategoryHeaders, func(v routingCategoryView) []string {
+	return viewRows(items, "routing category", routingCategoryHeaders, func(view routingCategoryView) []string {
 		return []string{
-			field(style, v.ID),
-			field(style, v.displayName()),
-			field(style, v.Color),
-			fmt.Sprintf("%d", v.Version),
+			field(style, view.ID),
+			field(style, view.displayName()),
+			field(style, view.Color),
+			fmt.Sprintf("%d", view.Version),
 		}
 	})
 }

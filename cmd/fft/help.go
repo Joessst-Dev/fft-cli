@@ -63,7 +63,7 @@ func installHelp(deps *Deps, root *cobra.Command) {
 			fmt.Fprintln(out, cmd.Short)
 		}
 
-		if op, ok := operationOf(cmd); ok {
+		if operation, ok := operationOf(cmd); ok {
 			fmt.Fprintln(out)
 
 			// The same block `fft api describe` renders, and coloured the same way. Help
@@ -74,7 +74,7 @@ func installHelp(deps *Deps, root *cobra.Command) {
 			if deps.Printer != nil {
 				style = deps.Printer.Style()
 			}
-			writeOperation(out, cmd.Root(), op, style)
+			writeOperation(out, cmd.Root(), operation, style)
 		}
 
 		fmt.Fprintln(out)
@@ -96,108 +96,108 @@ func operationOf(cmd *cobra.Command) (api.Operation, bool) {
 //
 // The same block backs `--help` and `fft api describe`, because they are the same
 // question asked twice.
-func writeOperation(out io.Writer, root *cobra.Command, op api.Operation, style output.Style) {
-	label := func(s string) string { return style.Bold(s) }
+func writeOperation(out io.Writer, root *cobra.Command, operation api.Operation, style output.Style) {
+	label := func(text string) string { return style.Bold(text) }
 
-	fmt.Fprintf(out, "%s\n  %s %s\n", label("ENDPOINT"), op.Method, op.Path)
-	if op.Deprecated {
+	fmt.Fprintf(out, "%s\n  %s %s\n", label("ENDPOINT"), operation.Method, operation.Path)
+	if operation.Deprecated {
 		fmt.Fprintf(out, "  %s\n", style.Yellow("This operation is deprecated."))
 	}
 
-	if purpose := purposeOf(op); purpose != "" {
+	if purpose := purposeOf(operation); purpose != "" {
 		fmt.Fprintf(out, "\n%s\n%s\n", label("PURPOSE"), indent(wrap(purpose, helpWidth-2), "  "))
 	}
 
-	if len(op.Permissions) > 0 {
-		fmt.Fprintf(out, "\n%s\n  %s\n", label("PERMISSIONS"), strings.Join(op.Permissions, ", "))
+	if len(operation.Permissions) > 0 {
+		fmt.Fprintf(out, "\n%s\n  %s\n", label("PERMISSIONS"), strings.Join(operation.Permissions, ", "))
 	}
 
-	if len(op.Params) > 0 {
+	if len(operation.Params) > 0 {
 		fmt.Fprintf(out, "\n%s\n", label("PARAMETERS"))
-		for _, p := range op.Params {
-			fmt.Fprintf(out, "  %s\n", describeSpecParam(p, style))
+		for _, param := range operation.Params {
+			fmt.Fprintf(out, "  %s\n", describeSpecParam(param, style))
 		}
 	}
 
-	if op.SampleBody != "" {
-		fmt.Fprintf(out, "\n%s\n%s\n", label("EXAMPLE BODY"), indent(strings.TrimRight(op.SampleBody, "\n"), "  "))
+	if operation.SampleBody != "" {
+		fmt.Fprintf(out, "\n%s\n%s\n", label("EXAMPLE BODY"), indent(strings.TrimRight(operation.SampleBody, "\n"), "  "))
 	}
 
-	fmt.Fprintf(out, "\n%s\n%s\n", label("EXAMPLES"), indent(examplesFor(root, op), "  "))
+	fmt.Fprintf(out, "\n%s\n%s\n", label("EXAMPLES"), indent(examplesFor(root, operation), "  "))
 }
 
 // purposeOf is what the endpoint is for: the summary and the description, without
 // repeating one in the other — for many operations the two are the same sentence.
-func purposeOf(op api.Operation) string {
+func purposeOf(operation api.Operation) string {
 	switch {
-	case op.Description == "":
-		return op.Summary
-	case op.Summary == "", strings.HasPrefix(op.Description, op.Summary):
-		return op.Description
+	case operation.Description == "":
+		return operation.Summary
+	case operation.Summary == "", strings.HasPrefix(operation.Description, operation.Summary):
+		return operation.Description
 	default:
-		return op.Summary + ". " + op.Description
+		return operation.Summary + ". " + operation.Description
 	}
 }
 
 // describeSpecParam is one line of the PARAMETERS block.
-func describeSpecParam(p api.Param, style output.Style) string {
-	var b strings.Builder
+func describeSpecParam(param api.Param, style output.Style) string {
+	var builder strings.Builder
 
-	fmt.Fprintf(&b, "--%s", kebab(p.Name))
+	fmt.Fprintf(&builder, "--%s", kebab(param.Name))
 
-	kind := string(p.Type)
-	if p.Type == api.TypeArray {
+	kind := string(param.Type)
+	if param.Type == api.TypeArray {
 		// The encoding is the one thing about an array parameter a caller cannot guess,
 		// and getting it wrong is silent. So --help says which one it is.
 		encoding := "comma-joined"
-		if p.Explode {
+		if param.Explode {
 			encoding = "repeated"
 		}
-		kind = fmt.Sprintf("%s of %s, %s", p.Type, p.Item, encoding)
+		kind = fmt.Sprintf("%s of %s, %s", param.Type, param.Item, encoding)
 	}
-	fmt.Fprintf(&b, " (%s, %s", p.In, kind)
+	fmt.Fprintf(&builder, " (%s, %s", param.In, kind)
 
-	if p.Required {
-		b.WriteString(", required")
+	if param.Required {
+		builder.WriteString(", required")
 	}
-	b.WriteString(")")
+	builder.WriteString(")")
 
-	if len(p.Enum) > 0 {
-		fmt.Fprintf(&b, ": one of %s", strings.Join(p.Enum, ", "))
+	if len(param.Enum) > 0 {
+		fmt.Fprintf(&builder, ": one of %s", strings.Join(param.Enum, ", "))
 	}
-	if p.Description != "" {
-		fmt.Fprintf(&b, " — %s", style.Faint(truncateAt(p.Description, 120)))
+	if param.Description != "" {
+		fmt.Fprintf(&builder, " — %s", style.Faint(truncateAt(param.Description, 120)))
 	}
-	return b.String()
+	return builder.String()
 }
 
 // examplesFor writes the two invocations that reach an operation: the generated
 // command and the escape hatch. They are shown together because they are not
 // interchangeable — the generated one has real flags, and `fft api` works even when
 // the spec has an operation this build of fft has never heard of.
-func examplesFor(root *cobra.Command, op api.Operation) string {
+func examplesFor(root *cobra.Command, operation api.Operation) string {
 	var lines []string
 
-	if cmd := commandFor(root, op); cmd != nil {
-		lines = append(lines, commandExample(cmd, op))
+	if cmd := commandFor(root, operation); cmd != nil {
+		lines = append(lines, commandExample(cmd, operation))
 	}
-	lines = append(lines, "fft api "+op.ID+exampleFlags(op, false))
+	lines = append(lines, "fft api "+operation.ID+exampleFlags(operation, false))
 
-	if op.SampleBody != "" {
+	if operation.SampleBody != "" {
 		lines = append(lines,
-			fmt.Sprintf("fft api %s --example > body.json && fft api %s --file body.json", op.ID, op.ID))
+			fmt.Sprintf("fft api %s --example > body.json && fft api %s --file body.json", operation.ID, operation.ID))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// commandExample is how to invoke the command that reaches op. A curated command
+// commandExample is how to invoke the command that reaches operation. A curated command
 // shadows its generated twin but not its flag set — it may take the id as an
 // argument, or build the body from typed flags and have no --file at all — so its
 // example is its own usage line, which its author wrote to show exactly that. Only
 // a generated command's flags follow mechanically from the spec.
-func commandExample(cmd *cobra.Command, op api.Operation) string {
+func commandExample(cmd *cobra.Command, operation api.Operation) string {
 	if cmd.Annotations[annotationGenerated] == "true" || !cmd.HasParent() {
-		return cmd.CommandPath() + exampleFlags(op, true)
+		return cmd.CommandPath() + exampleFlags(operation, true)
 	}
 	return cmd.Parent().CommandPath() + " " + cmd.Use
 }
@@ -205,65 +205,65 @@ func commandExample(cmd *cobra.Command, op api.Operation) string {
 // exampleFlags is the required parameters, spelled the way the tier in question
 // spells them: --pick-job-id X for a generated command, --param pickJobId=X for the
 // escape hatch.
-func exampleFlags(op api.Operation, typed bool) string {
-	var b strings.Builder
+func exampleFlags(operation api.Operation, typed bool) string {
+	var builder strings.Builder
 
-	for _, p := range op.Params {
-		if !p.Required {
+	for _, param := range operation.Params {
+		if !param.Required {
 			continue
 		}
 
-		value := "<" + p.Name + ">"
-		if len(p.Enum) > 0 {
-			value = p.Enum[0]
+		value := "<" + param.Name + ">"
+		if len(param.Enum) > 0 {
+			value = param.Enum[0]
 		}
 
 		switch {
 		case typed:
-			fmt.Fprintf(&b, " --%s %s", kebab(p.Name), value)
-		case p.In == api.InQuery:
-			fmt.Fprintf(&b, " --query %s=%s", p.Name, value)
-		case p.In == api.InHeader:
-			fmt.Fprintf(&b, " --header %s=%s", p.Name, value)
+			fmt.Fprintf(&builder, " --%s %s", kebab(param.Name), value)
+		case param.In == api.InQuery:
+			fmt.Fprintf(&builder, " --query %s=%s", param.Name, value)
+		case param.In == api.InHeader:
+			fmt.Fprintf(&builder, " --header %s=%s", param.Name, value)
 		default:
-			fmt.Fprintf(&b, " --param %s=%s", p.Name, value)
+			fmt.Fprintf(&builder, " --param %s=%s", param.Name, value)
 		}
 	}
 
-	if op.BodyRequired {
-		b.WriteString(" --file body.json")
+	if operation.BodyRequired {
+		builder.WriteString(" --file body.json")
 	}
-	return b.String()
+	return builder.String()
 }
 
 // wrap breaks prose at width columns, on word boundaries.
-func wrap(s string, width int) string {
-	words := strings.Fields(s)
+func wrap(text string, width int) string {
+	words := strings.Fields(text)
 	if len(words) == 0 {
 		return ""
 	}
 
 	var (
-		b    strings.Builder
-		line = words[0]
+		builder strings.Builder
+		line    = words[0]
 	)
 	for _, word := range words[1:] {
 		if len(line)+1+len(word) > width {
-			b.WriteString(line)
-			b.WriteByte('\n')
+			builder.WriteString(line)
+			builder.WriteByte('\n')
 			line = word
 			continue
 		}
 		line += " " + word
 	}
-	b.WriteString(line)
-	return b.String()
+	builder.WriteString(line)
+	return builder.String()
 }
 
 // indent prefixes every line, including the empty ones a sample body has none of
 // but a description might.
-func indent(s, prefix string) string {
-	lines := strings.Split(s, "\n")
+func indent(text, prefix string) string {
+	lines := strings.Split(text, "\n")
 	for i, line := range lines {
 		if line != "" {
 			lines[i] = prefix + line
@@ -274,15 +274,15 @@ func indent(s, prefix string) string {
 
 // truncateAt cuts a description that would otherwise wrap a help line three times.
 //
-// n is a byte count, so the cut is walked back to a rune boundary: the spec's prose
+// limit is a byte count, so the cut is walked back to a rune boundary: the spec's prose
 // is full of curly quotes and em-dashes, and slicing one in half emits a broken rune
 // into --help.
-func truncateAt(s string, n int) string {
-	if len(s) <= n {
-		return s
+func truncateAt(text string, limit int) string {
+	if len(text) <= limit {
+		return text
 	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
 	}
-	return strings.TrimSpace(s[:n]) + "…"
+	return strings.TrimSpace(text[:limit]) + "…"
 }

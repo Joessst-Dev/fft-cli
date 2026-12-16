@@ -36,8 +36,8 @@ type installPrompt struct {
 	problem string
 }
 
-func newInstallPrompt(st styles, initial string) *installPrompt {
-	in := formInput(st)
+func newInstallPrompt(theme styles, initial string) *installPrompt {
+	in := formInput(theme)
 	in.Placeholder = "emulator, owner/repo@v1.2.3, or ./my-component"
 	in.SetValue(initial)
 	in.Focus()
@@ -50,8 +50,8 @@ func newInstallPrompt(st styles, initial string) *installPrompt {
 
 func (p *installPrompt) value() string { return strings.TrimSpace(p.input.Value()) }
 
-func (p *installPrompt) update(msg tea.Msg) (formEvent, tea.Cmd) {
-	if keyMsg, ok := msg.(tea.KeyPressMsg); ok {
+func (p *installPrompt) update(message tea.Msg) (formEvent, tea.Cmd) {
+	if keyMsg, ok := message.(tea.KeyPressMsg); ok {
 		switch {
 		case key.Matches(keyMsg, p.keys.cancel):
 			return formCancelled, nil
@@ -59,7 +59,7 @@ func (p *installPrompt) update(msg tea.Msg) (formEvent, tea.Cmd) {
 			return formSubmitted, nil
 		}
 	}
-	in, cmd := p.input.Update(msg)
+	in, cmd := p.input.Update(message)
 	p.input = in
 	return formEditing, cmd
 }
@@ -68,18 +68,18 @@ func (p *installPrompt) bindings() []key.Binding {
 	return []key.Binding{p.enter, p.keys.cancel}
 }
 
-func (p *installPrompt) view(st styles, width int) string {
+func (p *installPrompt) view(theme styles, width int) string {
 	lines := []string{
-		st.title.Render("Install a component"),
+		theme.title.Render("Install a component"),
 		"",
-		st.dim.Render("Name one fft ships (emulator), an owner/repo[@version] on GitHub, or a"),
-		st.dim.Render("directory to install from — spelled as a path: ./x, ../x, /x or ~/x."),
+		theme.dim.Render("Name one fft ships (emulator), an owner/repo[@version] on GitHub, or a"),
+		theme.dim.Render("directory to install from — spelled as a path: ./x, ../x, /x or ~/x."),
 		"",
 		"Source  " + p.input.View(),
 		"",
 	}
 	if p.problem != "" {
-		lines = append(lines, wrap(st.warnText.Render(output.SanitizeCell(p.problem)), width))
+		lines = append(lines, wrap(theme.warnText.Render(output.SanitizeCell(p.problem)), width))
 	}
 	return strings.Join(lines, "\n")
 }

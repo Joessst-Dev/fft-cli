@@ -154,7 +154,7 @@ type Handler interface {
 	Send(ctx context.Context, target map[string]any, event string, data []byte) error
 }
 
-// Serve reads requests from in, answers them with h, and writes the responses to
+// Serve reads requests from in, answers them with handler, and writes the responses to
 // out, until in reaches EOF.
 //
 // It returns nil at EOF: the emulator closes the child's stdin to say it is
@@ -163,11 +163,11 @@ type Handler interface {
 // therefore drops the request in hand and stops the loop, returning nil as at EOF, but
 // does not unblock a read already waiting on a stream that has gone quiet. Closing in
 // unblocks that, which is what the emulator does on shutdown.
-func Serve(ctx context.Context, in io.Reader, out io.Writer, h Handler) error {
+func Serve(ctx context.Context, in io.Reader, out io.Writer, handler Handler) error {
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 0, 64<<10), MaxFrame)
 
-	enc := json.NewEncoder(out)
+	encoder := json.NewEncoder(out)
 
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
@@ -179,15 +179,15 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, h Handler) error {
 			continue
 		}
 
-		var req Request
-		if err := json.Unmarshal(line, &req); err != nil {
+		var request Request
+		if err := json.Unmarshal(line, &request); err != nil {
 			// A frame that will not parse has no id to answer under, so there is nobody to
 			// tell. Stopping is the honest response: the stream is out of step, and
 			// guessing where the next frame starts is how a protocol desynchronises quietly.
 			return fmt.Errorf("decode a request: %w", err)
 		}
 
-		if err := enc.Encode(answer(ctx, h, req)); err != nil {
+		if err := encoder.Encode(answer(ctx, handler, request)); err != nil {
 			return fmt.Errorf("write a response: %w", err)
 		}
 	}
@@ -201,36 +201,36 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, h Handler) error {
 // answer runs one request through the handler. A handler that fails is reported as
 // ok:false rather than as a dead process: one target it cannot resolve is one
 // subscription that does not fire, and the others still should.
-func answer(ctx context.Context, h Handler, req Request) Response {
-	res := Response{ID: req.ID}
+func answer(ctx context.Context, handler Handler, request Request) Response {
+	response := Response{ID: request.ID}
 
-	switch req.Op {
+	switch request.Op {
 	case OpHello:
-		targets, status, err := h.Hello()
+		targets, status, err := handler.Hello()
 		if err != nil {
-			res.Reason = err.Error()
-			return res
+			response.Reason = err.Error()
+			return response
 		}
-		res.OK, res.Targets, res.Status = true, targets, status
+		response.OK, response.Targets, response.Status = true, targets, status
 
 	case OpPlan:
-		label, err := h.Plan(req.Target)
+		label, err := handler.Plan(request.Target)
 		if err != nil {
-			res.Reason = err.Error()
-			return res
+			response.Reason = err.Error()
+			return response
 		}
-		res.OK, res.Label = true, label
+		response.OK, response.Label = true, label
 
 	case OpSend:
-		if err := h.Send(ctx, req.Target, req.Event, req.Data); err != nil {
-			res.Reason = err.Error()
-			return res
+		if err := handler.Send(ctx, request.Target, request.Event, request.Data); err != nil {
+			response.Reason = err.Error()
+			return response
 		}
-		res.OK = true
+		response.OK = true
 
 	default:
-		res.Reason = fmt.Sprintf("unknown operation %q", req.Op)
+		response.Reason = fmt.Sprintf("unknown operation %q", request.Op)
 	}
 
-	return res
+	return response
 }

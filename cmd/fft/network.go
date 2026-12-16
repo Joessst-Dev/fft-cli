@@ -71,21 +71,21 @@ var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 // second crawl would truncate the first's journal and overwrite its snapshot.
 // The hash covers exactly what Source holds, so a name differs whenever the
 // tenant does.
-func defaultSnapshotPath(deps *Deps, src network.Source) (string, error) {
-	slug := unsafeName.ReplaceAllString(src.Project, "_")
+func defaultSnapshotPath(deps *Deps, source network.Source) (string, error) {
+	slug := unsafeName.ReplaceAllString(source.Project, "_")
 	if slug == "" {
 		slug = "default"
 	}
-	sum := sha256.Sum256([]byte(src.Project + "\x00" + src.BaseURL))
+	sum := sha256.Sum256([]byte(source.Project + "\x00" + source.BaseURL))
 	return xdg.Cache().LookupPath(deps.env(), "network/"+slug+"-"+hex.EncodeToString(sum[:4])+".snapshot.json.gz")
 }
 
 // describeScope says on stderr that a snapshot left some facilities' connections
 // unread, once, for every command that reads one: what is not in it must not
 // read as "nothing there". A complete snapshot says nothing.
-func describeScope(deps *Deps, s *network.Snapshot) {
-	if unread := s.Unread(); unread != "" {
+func describeScope(deps *Deps, snapshot *network.Snapshot) {
+	if unread := snapshot.Unread(); unread != "" {
 		deps.Printer.Warnf("The snapshot has --scope %s and holds no connections of %s, "+
-			"so a route from one of them is not in it.", s.ScopeName(), unread)
+			"so a route from one of them is not in it.", snapshot.ScopeName(), unread)
 	}
 }

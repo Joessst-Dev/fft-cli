@@ -103,33 +103,22 @@ func newNetworkConfigValidateCmd(deps *Deps) *cobra.Command {
 		Args:  usageArgs(cobra.NoArgs),
 
 		RunE: func(_ *cobra.Command, _ []string) error {
-			lf, err := network.ReadConfig(configPath)
-			var cfgErr *network.ConfigError
+			loaded, err := network.ReadConfig(configPath)
+			var configErr *network.ConfigError
 			var problems []network.Problem
 			switch {
-			case errors.As(err, &cfgErr):
-				problems = cfgErr.Problems
+			case errors.As(err, &configErr):
+				problems = configErr.Problems
 			case network.IsNotExist(err):
 				problems = []network.Problem{{Message: "there is no config file there; write one with fft network infer"}}
 			case err != nil:
 				return err
 			default:
-				problems = lf.Expired(time.Now())
-				if n := validationNetwork(deps, snapshot); n != nil {
-					// Resolved first, so that what Unmatched checks is the id a
-					// run would use.
-					problems = append(problems, lf.ResolveCategories(n)...)
-					problems = append(problems, lf.Unmatched(n)...)
-				} else {
-					deps.Printer.Notef("No snapshot to check it against, so what it names in the network is not checked.")
-					if lf.UsesTenantCategories() {
-						deps.Printer.Notef("Nor are the categories it names by tenantCategoryId resolved.")
-					}
-				}
+				problems = configFileProblems(deps, loaded, snapshot)
 			}
 			// The file's own problems first, then its base's, each by line.
-			slices.SortStableFunc(problems, func(a, b network.Problem) int {
-				return cmp.Or(strings.Compare(a.File, b.File), a.Line-b.Line)
+			slices.SortStableFunc(problems, func(left, right network.Problem) int {
+				return cmp.Or(strings.Compare(left.File, right.File), left.Line-right.Line)
 			})
 
 			if len(problems) == 0 {
@@ -138,23 +127,9 @@ func newNetworkConfigValidateCmd(deps *Deps) *cobra.Command {
 			}
 			rows := make([][]string, len(problems))
 			data := make([]configProblem, len(problems))
-			for i, p := range problems {
-				line := "-"
-				if p.Line > 0 {
-					line = strconv.Itoa(p.Line)
-				}
-				if p.File != "" {
-					// A problem in the base is at a line of that file, which the
-					// LINE column must not pass off as one of this file's. One with
-					// no line (a scanner error, an oversized file) is of the file.
-					if p.Line > 0 {
-						line = p.File + ":" + line
-					} else {
-						line = p.File
-					}
-				}
-				rows[i] = []string{line, p.Path, p.Message}
-				data[i] = configProblem(p)
+			for i, problem := range problems {
+				rows[i] = []string{problemLine(problem), problem.Path, problem.Message}
+				data[i] = configProblem(problem)
 			}
 			if err := deps.Printer.Render(output.Rows{Headers: []string{"LINE", "PATH", "PROBLEM"}, Rows: rows}, data); err != nil {
 				return err
@@ -163,10 +138,46 @@ func newNetworkConfigValidateCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&configPath, "config", network.DefaultConfigFile, "The config file to check")
-	f.StringVar(&snapshot, "snapshot", "", "Check what the file names against this snapshot instead of the project's")
+	flags := cmd.Flags()
+	flags.StringVar(&configPath, "config", network.DefaultConfigFile, "The config file to check")
+	flags.StringVar(&snapshot, "snapshot", "", "Check what the file names against this snapshot instead of the project's")
 	return cmd
+}
+
+// configFileProblems is what is wrong with a config file that parsed: what has
+// expired, and what it names that the snapshot, when there is one, does not have.
+func configFileProblems(deps *Deps, loaded *network.LoadedFile, snapshot string) []network.Problem {
+	problems := loaded.Expired(time.Now())
+	if graph := validationNetwork(deps, snapshot); graph != nil {
+		// Resolved first, so that what Unmatched checks is the id a
+		// run would use.
+		problems = append(problems, loaded.ResolveCategories(graph)...)
+		problems = append(problems, loaded.Unmatched(graph)...)
+	} else {
+		deps.Printer.Notef("No snapshot to check it against, so what it names in the network is not checked.")
+		if loaded.UsesTenantCategories() {
+			deps.Printer.Notef("Nor are the categories it names by tenantCategoryId resolved.")
+		}
+	}
+	return problems
+}
+
+// problemLine is the LINE cell of a problem.
+func problemLine(problem network.Problem) string {
+	line := "-"
+	if problem.Line > 0 {
+		line = strconv.Itoa(problem.Line)
+	}
+	if problem.File == "" {
+		return line
+	}
+	// A problem in the base is at a line of that file, which the
+	// LINE column must not pass off as one of this file's. One with
+	// no line (a scanner error, an oversized file) is of the file.
+	if problem.Line > 0 {
+		return problem.File + ":" + line
+	}
+	return problem.File
 }
 
 // validationNetwork is the snapshot to check a config's names against: the one
@@ -177,14 +188,14 @@ func validationNetwork(deps *Deps, flag string) *network.Network {
 	if err != nil {
 		return nil
 	}
-	s, err := network.Load(path)
+	snapshot, err := network.Load(path)
 	if err != nil {
 		if flag != "" {
 			deps.Printer.Warnf("%v", err)
 		}
 		return nil
 	}
-	return network.New(s)
+	return network.New(snapshot)
 }
 
 const networkConfigShowLong = `Print the config a run actually uses.
@@ -208,9 +219,9 @@ not carried over. It sends no request.`
 
 func newNetworkConfigShowCmd(deps *Deps) *cobra.Command {
 	var (
-		configPath string
-		snapshot   string
-		resolved   bool
+		configPath   string
+		snapshotFlag string
+		resolved     bool
 	)
 
 	cmd := &cobra.Command{
@@ -220,7 +231,7 @@ func newNetworkConfigShowCmd(deps *Deps) *cobra.Command {
 		Args:  usageArgs(cobra.NoArgs),
 
 		RunE: func(_ *cobra.Command, _ []string) error {
-			lf, err := network.ReadConfig(configPath)
+			loaded, err := network.ReadConfig(configPath)
 			switch {
 			case network.IsNotExist(err):
 				return &network.ConfigError{Path: configPath, Problems: []network.Problem{{
@@ -228,38 +239,38 @@ func newNetworkConfigShowCmd(deps *Deps) *cobra.Command {
 			case err != nil:
 				return err
 			}
-			if lf.Base != "" {
-				deps.Printer.Notef("%s extends %s; this is the two merged.", lf.Path, lf.Base)
+			if loaded.Base != "" {
+				deps.Printer.Notef("%s extends %s; this is the two merged.", loaded.Path, loaded.Base)
 			}
 			if resolved {
-				path, err := snapshotPath(deps, snapshot)
+				path, err := snapshotPath(deps, snapshotFlag)
 				if err != nil {
 					return err
 				}
-				s, err := network.Load(path)
+				snapshot, err := network.Load(path)
 				if err != nil {
 					return err
 				}
-				if problems := lf.ResolveCategories(network.New(s)); len(problems) > 0 {
+				if problems := loaded.ResolveCategories(network.New(snapshot)); len(problems) > 0 {
 					return &network.ConfigError{Path: configPath, Problems: problems}
 				}
 				deps.Printer.Notef("Categories resolved against the snapshot %s.", path)
 			}
 
 			if deps.Printer.Format() == output.JSON {
-				raw, err := json.Marshal(lf.File)
+				raw, err := json.Marshal(loaded.File)
 				if err != nil {
 					return err
 				}
 				return deps.Printer.RenderDocument(raw)
 			}
-			return lf.WriteYAML(deps.Printer.Out())
+			return loaded.WriteYAML(deps.Printer.Out())
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringVar(&configPath, "config", network.DefaultConfigFile, "The config file to print")
-	f.BoolVar(&resolved, "resolved", false, "Resolve the categories named by tenantCategoryId against the snapshot")
-	f.StringVar(&snapshot, "snapshot", "", "With --resolved, resolve against this snapshot instead of the project's")
+	flags := cmd.Flags()
+	flags.StringVar(&configPath, "config", network.DefaultConfigFile, "The config file to print")
+	flags.BoolVar(&resolved, "resolved", false, "Resolve the categories named by tenantCategoryId against the snapshot")
+	flags.StringVar(&snapshotFlag, "snapshot", "", "With --resolved, resolve against this snapshot instead of the project's")
 	return cmd
 }

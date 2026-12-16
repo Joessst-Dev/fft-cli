@@ -18,45 +18,45 @@ type Usage struct {
 	LastUsed time.Time `json:"lastUsed"`
 }
 
-// Top returns the n most used operations in entries, most used first and the
+// Top returns the limit most used operations in entries, most used first and the
 // more recently used first among equals. project narrows it to one project, and
-// "" counts every project, each separately. n <= 0 returns them all.
-func Top(entries []Entry, project string, n int) []Usage {
+// "" counts every project, each separately. limit <= 0 returns them all.
+func Top(entries []Entry, project string, limit int) []Usage {
 	type key struct{ project, operation string }
 
 	byKey := make(map[key]*Usage)
-	for _, e := range entries {
-		if project != "" && e.Project != project {
+	for _, entry := range entries {
+		if project != "" && entry.Project != project {
 			continue
 		}
-		k := key{e.Project, e.OperationID}
-		u, ok := byKey[k]
+		usageKey := key{entry.Project, entry.OperationID}
+		usage, ok := byKey[usageKey]
 		if !ok {
-			u = &Usage{Project: e.Project, OperationID: e.OperationID}
-			byKey[k] = u
+			usage = &Usage{Project: entry.Project, OperationID: entry.OperationID}
+			byKey[usageKey] = usage
 		}
-		u.Count++
-		if !e.TS.Before(u.LastUsed) {
-			u.LastUsed = e.TS
-			u.Command = e.Command
+		usage.Count++
+		if !entry.TS.Before(usage.LastUsed) {
+			usage.LastUsed = entry.TS
+			usage.Command = entry.Command
 		}
 	}
 
 	out := make([]Usage, 0, len(byKey))
-	for _, u := range byKey {
-		out = append(out, *u)
+	for _, usage := range byKey {
+		out = append(out, *usage)
 	}
-	slices.SortFunc(out, func(a, b Usage) int {
+	slices.SortFunc(out, func(left, right Usage) int {
 		return cmp.Or(
-			cmp.Compare(b.Count, a.Count),
-			b.LastUsed.Compare(a.LastUsed),
-			cmp.Compare(a.Project, b.Project),
-			cmp.Compare(a.OperationID, b.OperationID),
+			cmp.Compare(right.Count, left.Count),
+			right.LastUsed.Compare(left.LastUsed),
+			cmp.Compare(left.Project, right.Project),
+			cmp.Compare(left.OperationID, right.OperationID),
 		)
 	})
 
-	if n > 0 && len(out) > n {
-		out = out[:n]
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
 	}
 	return out
 }

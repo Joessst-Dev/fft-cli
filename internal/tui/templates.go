@@ -74,18 +74,26 @@ type paramField struct {
 	asString bool
 }
 
-// takesString reports whether a value for p belongs in the body as a string: the
-// saved body holds one where p points, or p's default is one. body is the saved
+// takesString reports whether a value for param belongs in the body as a string: the
+// saved body holds one where param points, or param's default is one. body is the saved
 // body decoded, nil when it could not be.
-func takesString(p templateParam, body any) bool {
-	if path, err := template.ParsePath(p.Path); err == nil {
-		if v, found := template.Lookup(body, path); found {
-			if _, isString := v.(string); isString {
-				return true
-			}
+func takesString(param templateParam, body any) bool {
+	if path, err := template.ParsePath(param.Path); err == nil {
+		if holdsString(body, path) {
+			return true
 		}
 	}
-	return len(p.Default) > 0 && p.Default[0] == '"'
+	return len(param.Default) > 0 && param.Default[0] == '"'
+}
+
+// holdsString reports whether body holds a string at path.
+func holdsString(body any, path template.Path) bool {
+	value, found := template.Lookup(body, path)
+	if !found {
+		return false
+	}
+	_, isString := value.(string)
+	return isString
 }
 
 func (f *paramField) value() string { return strings.TrimSpace(f.input.Value()) }
@@ -166,8 +174,8 @@ func (o *openTemplate) moved() bool {
 }
 
 func (o *openTemplate) selected() *paramField {
-	f, _ := pick(o.params, &o.cursor)
-	return f
+	field, _ := pick(o.params, &o.cursor)
+	return field
 }
 
 type templateKeys struct {
@@ -255,9 +263,9 @@ type templatesScreen struct {
 	failure *failure
 }
 
-func newTemplatesScreen(s *session, st styles, nav navigator, cat Catalog) *templatesScreen {
+func newTemplatesScreen(shared *session, theme styles, nav navigator, cat Catalog) *templatesScreen {
 	return &templatesScreen{
-		s: s, st: st, nav: nav, keys: newTemplateKeys(),
+		s: shared, st: theme, nav: nav, keys: newTemplateKeys(),
 		ops:    operationsByID(cat),
 		values: make(map[templateKey]map[string]string),
 	}
@@ -290,9 +298,19 @@ func (t *templatesScreen) say(notice string) {
 	t.notice, t.failure = notice, nil
 }
 
-func (t *templatesScreen) fail(what string, r Result) {
+func (t *templatesScreen) fail(what string, result Result) {
 	t.notice = ""
-	t.failure = &failure{what: what, result: r}
+	t.failure = &failure{what: what, result: result}
+}
+
+// follow moves the cursor onto the last row of previous's name and scope, and
+// leaves it where it is when there is none.
+func (t *templatesScreen) follow(previous templateRow) {
+	for i, row := range t.rows {
+		if row.Name == previous.Name && row.Scope == previous.Scope {
+			t.cursor = i
+		}
+	}
 }
 
 func (t *templatesScreen) reload() tea.Cmd {
@@ -300,16 +318,16 @@ func (t *templatesScreen) reload() tea.Cmd {
 	t.listGen++
 	gen := t.listGen
 	args := []string{"template", "list"}
-	return t.s.start(action{inv: Invocation{Args: args}, display: commandLine(args)}, func(r Result) tea.Cmd {
+	return t.s.start(action{inv: Invocation{Args: args}, display: commandLine(args)}, func(result Result) tea.Cmd {
 		if gen != t.listGen {
 			return nil
 		}
-		if r.ExitCode != exitcode.OK {
-			t.fail("listing the templates", r)
+		if result.ExitCode != exitcode.OK {
+			t.fail("listing the templates", result)
 			return nil
 		}
 		var rows []templateRow
-		if err := json.Unmarshal(r.Stdout, &rows); err != nil {
+		if err := json.Unmarshal(result.Stdout, &rows); err != nil {
 			t.fail("reading the template list", errorResult(err))
 			return nil
 		}
@@ -319,165 +337,167 @@ func (t *templatesScreen) reload() tea.Cmd {
 		previous, had := t.selected()
 		t.rows, t.loaded = rows, true
 		if had {
-			for i, row := range rows {
-				if row.Name == previous.Name && row.Scope == previous.Scope {
-					t.cursor = i
-				}
-			}
+			t.follow(previous)
 		}
 		// What list said on stderr: files it could not read, templates a project one
 		// hides. Each is about the list on screen, and would otherwise go unseen.
-		t.notes = stderrTail(r.Stderr, 4)
+		t.notes = stderrTail(result.Stderr, 4)
 		t.selected()
 		return nil
 	})
 }
 
-func (t *templatesScreen) update(msg tea.Msg) tea.Cmd {
+func (t *templatesScreen) update(message tea.Msg) tea.Cmd {
 	if t.dialog != nil {
-		return updateDialog(&t.dialog, msg)
+		return updateDialog(&t.dialog, message)
 	}
-	if o := t.open; o != nil && o.editing {
-		return t.editKey(o, msg)
+	if opened := t.open; opened != nil && opened.editing {
+		return t.editKey(opened, message)
 	}
-	keyMsg, isKey := msg.(tea.KeyPressMsg)
+	keyMsg, isKey := message.(tea.KeyPressMsg)
 	if !isKey {
 		return nil
 	}
-	switch o := t.open; {
-	case o == nil:
+	switch opened := t.open; {
+	case opened == nil:
 		return t.listKey(keyMsg)
-	case o.form:
-		return t.formKey(o, keyMsg)
+	case opened.form:
+		return t.formKey(opened, keyMsg)
 	default:
-		return t.detailKey(o, keyMsg)
+		return t.detailKey(opened, keyMsg)
 	}
 }
 
-func (t *templatesScreen) listKey(msg tea.KeyPressMsg) tea.Cmd {
+func (t *templatesScreen) listKey(keyMessage tea.KeyPressMsg) tea.Cmd {
 	row, ok := t.selected()
 	switch {
-	case key.Matches(msg, t.keys.up):
+	case key.Matches(keyMessage, t.keys.up):
 		t.cursor--
 		t.selected()
-	case key.Matches(msg, t.keys.down):
+	case key.Matches(keyMessage, t.keys.down):
 		t.cursor++
 		t.selected()
-	case key.Matches(msg, t.keys.reload):
+	case key.Matches(keyMessage, t.keys.reload):
 		return t.reload()
 	case !ok:
-	case key.Matches(msg, t.keys.open):
+	case key.Matches(keyMessage, t.keys.open):
 		return t.openRow(row, nil)
-	case key.Matches(msg, t.keys.params):
+	case key.Matches(keyMessage, t.keys.params):
 		return t.openRow(row, t.startForm)
-	case key.Matches(msg, t.keys.render):
+	case key.Matches(keyMessage, t.keys.render):
 		return t.openRow(row, t.renderOnly)
-	case key.Matches(msg, t.keys.send):
+	case key.Matches(keyMessage, t.keys.send):
 		return t.openRow(row, t.renderAndSend)
-	case key.Matches(msg, t.keys.remove):
+	case key.Matches(keyMessage, t.keys.remove):
 		return t.remove(row)
 	}
 	return nil
 }
 
-func (t *templatesScreen) detailKey(o *openTemplate, msg tea.KeyPressMsg) tea.Cmd {
+func (t *templatesScreen) detailKey(opened *openTemplate, keyMessage tea.KeyPressMsg) tea.Cmd {
 	switch {
-	case key.Matches(msg, t.keys.back):
+	case key.Matches(keyMessage, t.keys.back):
 		t.close()
-	case key.Matches(msg, t.keys.up):
-		o.scroll = max(o.scroll-1, 0)
-	case key.Matches(msg, t.keys.down):
-		o.scroll = min(o.scroll+1, t.maxScroll(o))
-	case o.doc == nil:
+	case key.Matches(keyMessage, t.keys.up):
+		opened.scroll = max(opened.scroll-1, 0)
+	case key.Matches(keyMessage, t.keys.down):
+		opened.scroll = min(opened.scroll+1, t.maxScroll(opened))
+	case opened.doc == nil:
 		// Everything below needs what show says, and it has not said it yet.
-	case key.Matches(msg, t.keys.params):
-		return t.startForm(o)
-	case key.Matches(msg, t.keys.render):
-		return t.renderOnly(o)
-	case key.Matches(msg, t.keys.send):
-		return t.renderAndSend(o)
-	case key.Matches(msg, t.keys.remove):
-		return t.remove(o.source())
+	case key.Matches(keyMessage, t.keys.params):
+		return t.startForm(opened)
+	case key.Matches(keyMessage, t.keys.render):
+		return t.renderOnly(opened)
+	case key.Matches(keyMessage, t.keys.send):
+		return t.renderAndSend(opened)
+	case key.Matches(keyMessage, t.keys.remove):
+		return t.remove(opened.source())
 	}
 	return nil
 }
 
-func (t *templatesScreen) formKey(o *openTemplate, msg tea.KeyPressMsg) tea.Cmd {
+func (t *templatesScreen) formKey(opened *openTemplate, keyMessage tea.KeyPressMsg) tea.Cmd {
 	switch {
-	case key.Matches(msg, t.keys.leave):
-		o.form = false
-	case key.Matches(msg, t.keys.up):
-		o.cursor--
-		o.selected()
-	case key.Matches(msg, t.keys.down):
-		o.cursor++
-		o.selected()
-	case key.Matches(msg, t.keys.edit):
-		if f := o.selected(); f != nil {
-			o.editing, o.before = true, f.input.Value()
-			return f.input.Focus()
+	case key.Matches(keyMessage, t.keys.leave):
+		opened.form = false
+	case key.Matches(keyMessage, t.keys.up):
+		opened.cursor--
+		opened.selected()
+	case key.Matches(keyMessage, t.keys.down):
+		opened.cursor++
+		opened.selected()
+	case key.Matches(keyMessage, t.keys.edit):
+		if field := opened.selected(); field != nil {
+			opened.editing, opened.before = true, field.input.Value()
+			return field.input.Focus()
 		}
-	case key.Matches(msg, t.keys.clear):
-		if f := o.selected(); f != nil {
-			f.input.SetValue("")
-			t.keep(o)
+	case key.Matches(keyMessage, t.keys.clear):
+		if field := opened.selected(); field != nil {
+			field.input.SetValue("")
+			t.keep(opened)
 		}
-	case key.Matches(msg, t.keys.render):
-		return t.renderOnly(o)
-	case key.Matches(msg, t.keys.send):
-		return t.renderAndSend(o)
+	case key.Matches(keyMessage, t.keys.render):
+		return t.renderOnly(opened)
+	case key.Matches(keyMessage, t.keys.send):
+		return t.renderAndSend(opened)
 	}
 	return nil
 }
 
 // editKey handles a key or a paste while a parameter has the keyboard.
-func (t *templatesScreen) editKey(o *openTemplate, msg tea.Msg) tea.Cmd {
-	f := o.selected()
-	if keyMsg, isKey := msg.(tea.KeyPressMsg); isKey {
+func (t *templatesScreen) editKey(opened *openTemplate, message tea.Msg) tea.Cmd {
+	field := opened.selected()
+	if keyMsg, isKey := message.(tea.KeyPressMsg); isKey {
 		switch {
 		case key.Matches(keyMsg, t.keys.done):
-			t.stopEditing(o)
+			t.stopEditing(opened)
 			return nil
 		case key.Matches(keyMsg, t.keys.revert):
-			f.input.SetValue(o.before)
-			t.stopEditing(o)
+			field.input.SetValue(opened.before)
+			t.stopEditing(opened)
 			return nil
 		case key.Matches(keyMsg, t.keys.next), key.Matches(keyMsg, t.keys.prev):
-			t.stopEditing(o)
-			if key.Matches(keyMsg, t.keys.next) {
-				o.cursor++
-			} else {
-				o.cursor--
-			}
-			next := o.selected()
-			o.editing, o.before = true, next.input.Value()
-			return next.input.Focus()
+			return t.editAdjacent(opened, keyMsg)
 		}
 	}
 	// A copied value brings its line break along, which no parameter wants.
-	msg = trimPaste(msg)
+	message = trimPaste(message)
 	var cmd tea.Cmd
-	f.input, cmd = f.input.Update(msg)
+	field.input, cmd = field.input.Update(message)
 	return cmd
 }
 
-func (t *templatesScreen) stopEditing(o *openTemplate) {
-	o.editing = false
-	if f := o.selected(); f != nil {
-		f.input.Blur()
+// editAdjacent moves the keyboard from the parameter being edited to the next or
+// the previous one.
+func (t *templatesScreen) editAdjacent(opened *openTemplate, keyMsg tea.KeyPressMsg) tea.Cmd {
+	t.stopEditing(opened)
+	if key.Matches(keyMsg, t.keys.next) {
+		opened.cursor++
+	} else {
+		opened.cursor--
 	}
-	t.keep(o)
+	next := opened.selected()
+	opened.editing, opened.before = true, next.input.Value()
+	return next.input.Focus()
 }
 
-// keep remembers o's parameter values, so that the template opens with them again.
-func (t *templatesScreen) keep(o *openTemplate) {
-	kept := make(map[string]string, len(o.params))
-	for _, f := range o.params {
-		if v := f.value(); v != "" {
-			kept[f.name] = v
+func (t *templatesScreen) stopEditing(opened *openTemplate) {
+	opened.editing = false
+	if field := opened.selected(); field != nil {
+		field.input.Blur()
+	}
+	t.keep(opened)
+}
+
+// keep remembers opened's parameter values, so that the template opens with them again.
+func (t *templatesScreen) keep(opened *openTemplate) {
+	kept := make(map[string]string, len(opened.params))
+	for _, field := range opened.params {
+		if value := field.value(); value != "" {
+			kept[field.name] = value
 		}
 	}
-	t.values[o.source().key()] = kept
+	t.values[opened.source().key()] = kept
 }
 
 // close goes back to the list. What was being said about the template goes with
@@ -493,36 +513,36 @@ func (t *templatesScreen) close() {
 func (t *templatesScreen) openRow(row templateRow, next func(*openTemplate) tea.Cmd) tea.Cmd {
 	t.openGen++
 	gen := t.openGen
-	o := &openTemplate{row: row}
-	t.open = o
+	opened := &openTemplate{row: row}
+	t.open = opened
 	t.say("")
 	args := nounArgs("template", "show", row.Name)
-	return t.s.start(action{inv: Invocation{Args: args}, display: commandLine(args)}, func(r Result) tea.Cmd {
+	return t.s.start(action{inv: Invocation{Args: args}, display: commandLine(args)}, func(result Result) tea.Cmd {
 		if gen != t.openGen {
 			return nil
 		}
-		if r.ExitCode != exitcode.OK {
-			t.fail("reading "+row.Name, r)
+		if result.ExitCode != exitcode.OK {
+			t.fail("reading "+row.Name, result)
 			return nil
 		}
 		var doc templateDoc
-		digest, err := showDigest(r.Stdout)
+		digest, err := showDigest(result.Stdout)
 		if err == nil {
-			err = json.Unmarshal(r.Stdout, &doc)
+			err = json.Unmarshal(result.Stdout, &doc)
 		}
 		if err != nil {
 			t.fail("reading "+row.Name, errorResult(err))
 			return nil
 		}
-		o.digest = digest
-		o.notes = stderrTail(r.Stderr, 4)
-		t.setDoc(o, &doc)
+		opened.digest = digest
+		opened.notes = stderrTail(result.Stderr, 4)
+		t.setDoc(opened, &doc)
 		// Only onto the screen that asked, while nothing else has the keyboard: a
 		// form or a dialog that opened over another screen would take its keys.
 		if next == nil || !t.nav.showing(t) || t.focused() {
 			return nil
 		}
-		return next(o)
+		return next(opened)
 	})
 }
 
@@ -538,61 +558,61 @@ func showDigest(stdout []byte) (string, error) {
 	return template.Digest(shown)
 }
 
-func (t *templatesScreen) setDoc(o *openTemplate, doc *templateDoc) {
-	o.doc = doc
-	o.setRendered(nil)
+func (t *templatesScreen) setDoc(opened *openTemplate, doc *templateDoc) {
+	opened.doc = doc
+	opened.setRendered(nil)
 	names := make([]string, 0, len(doc.Params))
 	for name := range doc.Params {
 		names = append(names, name)
 	}
 	slices.Sort(names)
 
-	kept := t.values[o.source().key()]
+	kept := t.values[opened.source().key()]
 	var body any
 	dec := json.NewDecoder(bytes.NewReader(doc.Body))
 	dec.UseNumber()
 	if dec.Decode(&body) != nil {
 		body = nil
 	}
-	o.params = make([]*paramField, 0, len(names))
+	opened.params = make([]*paramField, 0, len(names))
 	for _, name := range names {
 		spec := doc.Params[name]
 		in := formInput(t.st)
 		in.Placeholder = paramPlaceholder(spec)
 		in.SetValue(kept[name])
-		o.params = append(o.params, &paramField{name: name, spec: spec, input: in, asString: takesString(spec, body)})
+		opened.params = append(opened.params, &paramField{name: name, spec: spec, input: in, asString: takesString(spec, body)})
 	}
 }
 
 // paramPlaceholder is what an empty parameter shows: whether the render needs it,
 // and what it sends without it.
-func paramPlaceholder(p templateParam) string {
+func paramPlaceholder(param templateParam) string {
 	switch {
-	case p.Required:
+	case param.Required:
 		return "required"
-	case len(p.Default) > 0:
-		return "default " + output.SanitizeCell(string(p.Default))
+	case len(param.Default) > 0:
+		return "default " + output.SanitizeCell(string(param.Default))
 	default:
 		return "unchanged"
 	}
 }
 
-func (t *templatesScreen) startForm(o *openTemplate) tea.Cmd {
-	if len(o.params) == 0 {
-		t.say(o.row.Name + " declares no parameters. Render it as it is with R.")
+func (t *templatesScreen) startForm(opened *openTemplate) tea.Cmd {
+	if len(opened.params) == 0 {
+		t.say(opened.row.Name + " declares no parameters. Render it as it is with R.")
 		return nil
 	}
-	o.form = true
-	o.cursor = 0
+	opened.form = true
+	opened.cursor = 0
 	return nil
 }
 
 // missing is the required parameters o has no value for.
 func (o *openTemplate) missing() []string {
 	var names []string
-	for _, f := range o.params {
-		if f.spec.Required && f.value() == "" {
-			names = append(names, f.name)
+	for _, field := range o.params {
+		if field.spec.Required && field.value() == "" {
+			names = append(names, field.name)
 		}
 	}
 	return names
@@ -602,8 +622,8 @@ func (o *openTemplate) missing() []string {
 // unless "", pins the render to the template as show described it.
 func (o *openTemplate) renderArgs(digest string) []string {
 	var flags []string
-	for _, f := range o.params {
-		flags = append(flags, f.setArgs()...)
+	for _, field := range o.params {
+		flags = append(flags, field.setArgs()...)
 	}
 	if digest != "" {
 		flags = append(flags, "--if-digest", digest)
@@ -611,109 +631,109 @@ func (o *openTemplate) renderArgs(digest string) []string {
 	return nounArgs("template", "render", o.row.Name, flags...)
 }
 
-// ready says whether o can be rendered, and opens its parameters when it cannot.
-func (t *templatesScreen) ready(o *openTemplate) bool {
-	missing := o.missing()
+// ready says whether opened can be rendered, and opens its parameters when it cannot.
+func (t *templatesScreen) ready(opened *openTemplate) bool {
+	missing := opened.missing()
 	if len(missing) == 0 {
 		return true
 	}
-	o.form = true
-	if i := slices.IndexFunc(o.params, func(f *paramField) bool { return f.name == missing[0] }); i >= 0 {
-		o.cursor = i
+	opened.form = true
+	if i := slices.IndexFunc(opened.params, func(field *paramField) bool { return field.name == missing[0] }); i >= 0 {
+		opened.cursor = i
 	}
 	t.say("Give a value for " + strings.Join(missing, ", ") + " first: the template requires it.")
 	return false
 }
 
-// render runs `template render` for o, for project, and hands done what it printed
+// render runs `template render` for opened, for project, and hands done what it printed
 // and what it warned about.
-func (t *templatesScreen) render(o *openTemplate, project string, done func(body []byte, warnings []string) tea.Cmd) tea.Cmd {
+func (t *templatesScreen) render(opened *openTemplate, project string, done func(body []byte, warnings []string) tea.Cmd) tea.Cmd {
 	// Pinned to what show said: render reads the file again, and what it renders
 	// must be the template the user has been looking at — the operation S sends
 	// it with was read from that, not from whatever the file says by now.
-	args := o.renderArgs(o.digest)
-	a := action{inv: Invocation{Args: args, Project: project}, display: t.s.displayFor(args, project)}
+	args := opened.renderArgs(opened.digest)
+	act := action{inv: Invocation{Args: args, Project: project}, display: t.s.displayFor(args, project)}
 	gen := t.openGen
-	t.say("Rendering " + o.row.Name + "…")
-	return t.s.start(a, func(r Result) tea.Cmd {
-		if gen != t.openGen || t.open != o {
+	t.say("Rendering " + opened.row.Name + "…")
+	return t.s.start(act, func(result Result) tea.Cmd {
+		if gen != t.openGen || t.open != opened {
 			return nil
 		}
-		if r.ExitCode == exitcode.Conflict {
-			return t.reopen(o)
+		if result.ExitCode == exitcode.Conflict {
+			return t.reopen(opened)
 		}
-		if r.ExitCode != exitcode.OK {
-			o.setRendered(nil)
-			o.warnings = nil
-			t.fail("rendering "+o.row.Name, r)
+		if result.ExitCode != exitcode.OK {
+			opened.setRendered(nil)
+			opened.warnings = nil
+			t.fail("rendering "+opened.row.Name, result)
 			return nil
 		}
-		o.setRendered(bytes.Clone(r.Stdout))
-		o.warnings = stderrTail(r.Stderr, 8)
-		o.scroll = 0
+		opened.setRendered(bytes.Clone(result.Stdout))
+		opened.warnings = stderrTail(result.Stderr, 8)
+		opened.scroll = 0
 		t.say("")
-		return done(o.rendered, o.warnings)
+		return done(opened.rendered, opened.warnings)
 	})
 }
 
-// reopen reads o again, because the file changed after it was shown: nothing
+// reopen reads opened again, because the file changed after it was shown: nothing
 // was rendered from it, and nothing is sent until the user has seen what it
 // says now.
-func (t *templatesScreen) reopen(o *openTemplate) tea.Cmd {
-	t.keep(o)
-	cmd := t.openRow(o.row, nil)
-	t.say(o.row.Name + " changed on disk after it was opened, so nothing was rendered or sent. " +
+func (t *templatesScreen) reopen(opened *openTemplate) tea.Cmd {
+	t.keep(opened)
+	cmd := t.openRow(opened.row, nil)
+	t.say(opened.row.Name + " changed on disk after it was opened, so nothing was rendered or sent. " +
 		"It has been read again: check it, then press R or S.")
 	return cmd
 }
 
-func (t *templatesScreen) renderOnly(o *openTemplate) tea.Cmd {
-	if !t.ready(o) {
+func (t *templatesScreen) renderOnly(opened *openTemplate) tea.Cmd {
+	if !t.ready(opened) {
 		return nil
 	}
-	return t.render(o, t.s.target(), func([]byte, []string) tea.Cmd {
+	return t.render(opened, t.s.target(), func([]byte, []string) tea.Cmd {
 		t.say("Rendered. S sends it; nothing has been sent yet.")
 		return nil
 	})
 }
 
-// sender is the operation o's rendered body is sent with, and why there is none.
-func (t *templatesScreen) sender(o *openTemplate) (Operation, string) {
-	id := o.doc.OperationID
+// sender is the operation opened's rendered body is sent with, and why there is none.
+func (t *templatesScreen) sender(opened *openTemplate) (Operation, string) {
+	id := opened.doc.OperationID
 	if id == "" {
-		return Operation{}, o.row.Name + " names no operation, so there is no command to send it with. " +
+		return Operation{}, opened.row.Name + " names no operation, so there is no command to send it with. " +
 			"Render it with R, and pipe it into the command you want in a shell."
 	}
-	op, ok := t.ops[id]
+	operation, ok := t.ops[id]
 	switch {
 	case !ok:
 		return Operation{}, "This fft has no operation " + id + ": the API may have changed since the template was saved."
-	case !op.Command.Body:
+	case !operation.Command.Body:
 		return Operation{}, fmt.Sprintf("fft %s takes no request body, so there is nothing to send %s with.",
-			strings.Join(op.Command.Path, " "), o.row.Name)
+			strings.Join(operation.Command.Path, " "), opened.row.Name)
 	}
-	return op, ""
+	return operation, ""
 }
 
-// renderAndSend renders o and sends the body it prints through its operation's
+// renderAndSend renders opened and sends the body it prints through its operation's
 // command, on stdin.
 //
 // The project is decided once, here: the render compares the template with it, and
 // the send goes to it. Anything the render warns about is put to the user before
 // the body goes anywhere, and the send itself is the Request screen's, so that a
 // write is asked about — or asks its own question — exactly as it is there.
-func (t *templatesScreen) renderAndSend(o *openTemplate) tea.Cmd {
-	op, why := t.sender(o)
+func (t *templatesScreen) renderAndSend(opened *openTemplate) tea.Cmd {
+	operation, why := t.sender(opened)
 	if why != "" {
 		t.say(why)
 		return nil
 	}
-	if !t.ready(o) {
+	if !t.ready(opened) {
 		return nil
 	}
 	project := t.s.target()
 	asked := t.s.switches
-	return t.render(o, project, func(body []byte, warnings []string) tea.Cmd {
+	return t.render(opened, project, func(body []byte, warnings []string) tea.Cmd {
 		if t.s.switches != asked {
 			t.say("The project changed while the template rendered, so nothing was sent. Press S to render it for " +
 				t.s.named() + ".")
@@ -723,17 +743,17 @@ func (t *templatesScreen) renderAndSend(o *openTemplate) tea.Cmd {
 		// send that took the user off another screen, or a question that took its
 		// keys, would act on a keystroke meant for something else.
 		if !t.nav.showing(t) || t.focused() {
-			t.say("Rendered " + o.row.Name + ", and nothing was sent: you had moved on. Press S again to send it.")
+			t.say("Rendered " + opened.row.Name + ", and nothing was sent: you had moved on. Press S again to send it.")
 			return nil
 		}
-		command := t.pipeline(o, op, project)
-		from := templateSource(o.source())
-		send := func() tea.Cmd { return t.handOver(op, body, from, project, asked, command, false) }
+		command := t.pipeline(opened, operation, project)
+		from := templateSource(opened.source())
+		send := func() tea.Cmd { return t.handOver(operation, body, from, project, asked, command, false) }
 		if len(warnings) == 0 {
 			return send()
 		}
 		t.dialog = armed(&confirmDialog{
-			question: fmt.Sprintf("Rendering %s warned. Send it anyway?", o.row.Name),
+			question: fmt.Sprintf("Rendering %s warned. Send it anyway?", opened.row.Name),
 			notes:    warnings,
 			detail:   "Nothing has been sent yet. A write is asked about again before it goes.",
 			command:  command,
@@ -748,7 +768,7 @@ func (t *templatesScreen) renderAndSend(o *openTemplate) tea.Cmd {
 // sends a body the user wrote. The form it replaces may hold work of the user's
 // that was never sent; unless replace says they have agreed to lose it, they are
 // asked first.
-func (t *templatesScreen) handOver(op Operation, body []byte, from, project string, asked uint64,
+func (t *templatesScreen) handOver(operation Operation, body []byte, from, project string, asked uint64,
 	command shellCommand, replace bool) tea.Cmd {
 	if t.s.switches != asked || t.s.target() != project {
 		t.say("The project changed before the template was sent, so nothing was sent. Press S to render it for " +
@@ -761,11 +781,11 @@ func (t *templatesScreen) handOver(op Operation, body []byte, from, project stri
 			notes:    []string{"It holds " + lost + " that you have not sent. Replacing the form loses them."},
 			detail:   "Nothing has been sent yet. Answer n to keep the form, and send or clear it first.",
 			command:  command,
-			onYes:    func() tea.Cmd { return t.handOver(op, body, from, project, asked, command, true) },
+			onYes:    func() tea.Cmd { return t.handOver(operation, body, from, project, asked, command, true) },
 		}, t.s.now, true)
 		return nil
 	}
-	return t.nav.sendBody(op, body, from)
+	return t.nav.sendBody(operation, body, from)
 }
 
 // templateSource names row for a question about sending what it rendered: its
@@ -789,14 +809,14 @@ func (t *templatesScreen) remove(row templateRow) tea.Cmd {
 	args := nounArgs("template", "remove", row.Name, flags...)
 	t.say("Removing " + row.Name + "…")
 	var id RunID
-	id, cmd := t.s.launch(action{inv: Invocation{Args: args}, display: commandLine(args)}, func(r Result) tea.Cmd {
+	id, cmd := t.s.launch(action{inv: Invocation{Args: args}, display: commandLine(args)}, func(result Result) tea.Cmd {
 		switch {
-		case r.ExitCode == exitcode.OK:
+		case result.ExitCode == exitcode.OK:
 		case id != 0 && t.s.wasDeclined(id):
 			t.say("Nothing was removed.")
 			return nil
 		default:
-			t.fail("removing "+row.Name, r)
+			t.fail("removing "+row.Name, result)
 			return t.reload()
 		}
 		if t.open != nil && (t.open.row.key() == row.key() || t.open.source().key() == row.key()) {
@@ -811,9 +831,9 @@ func (t *templatesScreen) remove(row templateRow) tea.Cmd {
 
 // pipeline is the shell pipe that does what S does: the render, into the
 // operation's command.
-func (t *templatesScreen) pipeline(o *openTemplate, op Operation, project string) shellCommand {
-	render := t.s.displayFor(o.renderArgs(""), project)
-	send := t.s.displayFor(append(slices.Clone(op.Command.Path), "--file", "-"), project)
+func (t *templatesScreen) pipeline(opened *openTemplate, operation Operation, project string) shellCommand {
+	render := t.s.displayFor(opened.renderArgs(""), project)
+	send := t.s.displayFor(append(slices.Clone(operation.Command.Path), "--file", "-"), project)
 	return shellCommand{
 		line:       render.line + " | " + send.line,
 		unportable: render.unportable || send.unportable,
@@ -821,60 +841,60 @@ func (t *templatesScreen) pipeline(o *openTemplate, op Operation, project string
 }
 
 func (t *templatesScreen) bindings() []key.Binding {
-	k := t.keys
-	o := t.open
+	keys := t.keys
+	opened := t.open
 	switch {
 	case t.dialog != nil:
 		return t.dialog.bindings()
-	case o != nil && o.editing:
-		return []key.Binding{k.done, k.next, k.revert}
-	case o != nil && o.form:
-		return []key.Binding{k.up, k.edit, k.clear, k.render, k.send, k.leave}
-	case o != nil:
-		keys := []key.Binding{k.scroll}
-		if o.doc != nil {
-			keys = append(keys, k.params, k.render, k.send, k.remove)
+	case opened != nil && opened.editing:
+		return []key.Binding{keys.done, keys.next, keys.revert}
+	case opened != nil && opened.form:
+		return []key.Binding{keys.up, keys.edit, keys.clear, keys.render, keys.send, keys.leave}
+	case opened != nil:
+		bindings := []key.Binding{keys.scroll}
+		if opened.doc != nil {
+			bindings = append(bindings, keys.params, keys.render, keys.send, keys.remove)
 		}
-		return append(keys, k.back)
+		return append(bindings, keys.back)
 	case len(t.rows) == 0:
-		return []key.Binding{k.reload}
+		return []key.Binding{keys.reload}
 	default:
-		return []key.Binding{k.up, k.open, k.params, k.render, k.send, k.remove, k.reload}
+		return []key.Binding{keys.up, keys.open, keys.params, keys.render, keys.send, keys.remove, keys.reload}
 	}
 }
 
 func (t *templatesScreen) legend() []legendSection {
-	k := t.keys
+	keys := t.keys
 	return []legendSection{
 		{entries: []legendEntry{
-			{of: k.up, desc: "select a template"},
-			{of: k.open, desc: "open it: parameters, body, file"},
-			{of: k.params, desc: "fill in its parameters"},
-			{of: k.render, desc: "render it (fft template render)"},
-			{of: k.send, desc: "render it and send the body"},
-			{of: k.remove, desc: "remove it (fft template remove)"},
-			{of: k.reload, desc: "read the list again"},
+			{of: keys.up, desc: "select a template"},
+			{of: keys.open, desc: "open it: parameters, body, file"},
+			{of: keys.params, desc: "fill in its parameters"},
+			{of: keys.render, desc: "render it (fft template render)"},
+			{of: keys.send, desc: "render it and send the body"},
+			{of: keys.remove, desc: "remove it (fft template remove)"},
+			{of: keys.reload, desc: "read the list again"},
 		}},
 		{title: "In an open template", compact: true, entries: []legendEntry{
-			{of: k.scroll, desc: "scroll"},
-			{of: k.params, desc: "parameters"},
-			{of: k.render, desc: "render"},
-			{of: k.send, desc: "render and send"},
-			{of: k.remove, desc: "remove"},
-			{of: k.back, desc: "back to the list"},
+			{of: keys.scroll, desc: "scroll"},
+			{of: keys.params, desc: "parameters"},
+			{of: keys.render, desc: "render"},
+			{of: keys.send, desc: "render and send"},
+			{of: keys.remove, desc: "remove"},
+			{of: keys.back, desc: "back to the list"},
 		}},
 		{title: "In the parameter form", compact: true, entries: []legendEntry{
-			{of: k.up, desc: "select"},
-			{of: k.edit, desc: "edit a value"},
-			{of: k.clear, desc: "clear it"},
-			{of: k.render, desc: "render"},
-			{of: k.send, desc: "render and send"},
-			{of: k.leave, desc: "close the form"},
+			{of: keys.up, desc: "select"},
+			{of: keys.edit, desc: "edit a value"},
+			{of: keys.clear, desc: "clear it"},
+			{of: keys.render, desc: "render"},
+			{of: keys.send, desc: "render and send"},
+			{of: keys.leave, desc: "close the form"},
 		}},
 		{title: "While typing a value", compact: true, entries: []legendEntry{
-			{of: k.done, desc: "done"},
-			{of: k.next, keys: "tab/shift+tab", desc: "next/previous"},
-			{of: k.revert, desc: "undo"},
+			{of: keys.done, desc: "done"},
+			{of: keys.next, keys: "tab/shift+tab", desc: "next/previous"},
+			{of: keys.revert, desc: "undo"},
 		}},
 	}
 }
@@ -883,35 +903,35 @@ func (t *templatesScreen) equivalent() shellCommand {
 	if t.dialog != nil {
 		return t.dialog.equivalent()
 	}
-	o := t.open
-	if o == nil {
+	opened := t.open
+	if opened == nil {
 		if row, ok := t.selected(); ok {
 			return commandLine(nounArgs("template", "show", row.Name))
 		}
 		return commandLine([]string{"template", "list"})
 	}
-	if o.doc != nil {
-		if op, why := t.sender(o); why == "" {
-			return t.pipeline(o, op, t.s.target())
+	if opened.doc != nil {
+		if operation, why := t.sender(opened); why == "" {
+			return t.pipeline(opened, operation, t.s.target())
 		}
 	}
-	return t.s.displayFor(o.renderArgs(""), t.s.target())
+	return t.s.displayFor(opened.renderArgs(""), t.s.target())
 }
 
 func (t *templatesScreen) view(width, height int) string {
-	st := t.st
+	theme := t.st
 	if t.dialog != nil {
 		// A dialog has the keyboard, so it is drawn first, where no height can cut it.
-		return strings.Join([]string{st.title.Render("Templates"), "", t.dialog.view(st, width, height-2)}, "\n")
+		return strings.Join([]string{theme.title.Render("Templates"), "", t.dialog.view(theme, width, height-2)}, "\n")
 	}
 	if t.open != nil {
 		return t.detail(t.open, width, height)
 	}
 
-	lines := []string{st.title.Render("Templates"), ""}
+	lines := []string{theme.title.Render("Templates"), ""}
 	switch {
 	case !t.loaded && t.failure == nil:
-		lines = append(lines, st.dim.Render("Loading templates…"))
+		lines = append(lines, theme.dim.Render("Loading templates…"))
 	case t.loaded && len(t.rows) == 0:
 		lines = append(lines, "No templates are saved yet. Save a request as one with t on the Request screen, "+
 			"or with 'fft template save' in a shell.")
@@ -919,7 +939,7 @@ func (t *templatesScreen) view(width, height int) string {
 		lines = append(lines, t.table(width)...)
 	}
 	for _, note := range t.notes {
-		lines = append(lines, st.warnText.Render(clip(note, width)))
+		lines = append(lines, theme.warnText.Render(clip(note, width)))
 	}
 	return strings.Join(append(lines, t.footer(width)...), "\n")
 }
@@ -941,43 +961,43 @@ var templateColumns = []string{"NAME", "SCOPE", "OPERATION", "PARAMETERS", "DESC
 func (t *templatesScreen) table(width int) []string {
 	cells := make([][]string, 0, len(t.rows)+1)
 	cells = append(cells, templateColumns)
-	for _, r := range t.rows {
+	for _, row := range t.rows {
 		// Everything but the name comes out of the file, and a project template
 		// arrives with a git clone.
 		cells = append(cells, []string{
-			output.SanitizeCell(r.Name),
-			output.SanitizeCell(r.Scope),
-			output.SanitizeCell(r.OperationID),
-			output.SanitizeCell(strings.Join(r.Params, ", ")),
-			output.SanitizeCell(r.Description),
+			output.SanitizeCell(row.Name),
+			output.SanitizeCell(row.Scope),
+			output.SanitizeCell(row.OperationID),
+			output.SanitizeCell(strings.Join(row.Params, ", ")),
+			output.SanitizeCell(row.Description),
 		})
 	}
 
 	return tableRows(t.st, cells, t.cursor, width)
 }
 
-// detail is o as the screen shows it: what the template is for, what it sends, its
+// detail is opened as the screen shows it: what the template is for, what it sends, its
 // parameters, and its body — rendered, once it has been.
-func (t *templatesScreen) detail(o *openTemplate, width, height int) string {
-	st := t.st
+func (t *templatesScreen) detail(opened *openTemplate, width, height int) string {
+	theme := t.st
 	clean := output.SanitizeCell
-	src := o.source()
+	source := opened.source()
 	head := []string{
-		clip(st.title.Render(clean(src.Name))+"  "+st.dim.Render(clean(src.Scope)+" scope"), width),
-		st.dim.Render(clip(clean(src.Path), width)),
+		clip(theme.title.Render(clean(source.Name))+"  "+theme.dim.Render(clean(source.Scope)+" scope"), width),
+		theme.dim.Render(clip(clean(source.Path), width)),
 	}
-	doc := o.doc
+	doc := opened.doc
 	if doc == nil {
-		head = append(head, "", st.dim.Render("Reading the template…"))
+		head = append(head, "", theme.dim.Render("Reading the template…"))
 		return strings.Join(append(head, t.footer(width)...), "\n")
 	}
-	if o.moved() {
-		head = append(head, wrap(st.warnText.Render(clean(fmt.Sprintf(
+	if opened.moved() {
+		head = append(head, wrap(theme.warnText.Render(clean(fmt.Sprintf(
 			"The list showed the %s template %s; the name now reads the %s one above.",
-			o.row.Scope, o.row.Name, src.Scope))), width))
+			opened.row.Scope, opened.row.Name, source.Scope))), width))
 	}
-	for _, note := range o.notes {
-		head = append(head, wrap(st.warnText.Render(note), width))
+	for _, note := range opened.notes {
+		head = append(head, wrap(theme.warnText.Render(note), width))
 	}
 
 	if doc.Description != "" {
@@ -987,41 +1007,41 @@ func (t *templatesScreen) detail(o *openTemplate, width, height int) string {
 	if doc.Project != "" {
 		saved := "saved under " + clean(doc.Project)
 		if cur := t.s.currentProject(); cur != "" && cur != doc.Project {
-			saved = st.warnText.Render(saved + ", not " + clean(cur) + ": ids in the body may not resolve here")
+			saved = theme.warnText.Render(saved + ", not " + clean(cur) + ": ids in the body may not resolve here")
 		}
 		head = append(head, wrap(saved, width))
 	}
 
-	head = append(head, "", st.title.Render("Parameters"))
-	if len(o.params) == 0 {
-		head = append(head, st.dim.Render("  none declared"))
+	head = append(head, "", theme.title.Render("Parameters"))
+	if len(opened.params) == 0 {
+		head = append(head, theme.dim.Render("  none declared"))
 	}
 	nameWidth := 0
-	for _, f := range o.params {
-		nameWidth = max(nameWidth, ansi.StringWidth(clean(f.name)))
+	for _, field := range opened.params {
+		nameWidth = max(nameWidth, ansi.StringWidth(clean(field.name)))
 	}
-	for i, f := range o.params {
-		head = append(head, t.paramRow(o, f, o.form && i == o.cursor, nameWidth, width))
+	for i, field := range opened.params {
+		head = append(head, t.paramRow(opened, field, opened.form && i == opened.cursor, nameWidth, width))
 	}
-	if f := o.selected(); o.form && f != nil && f.spec.Description != "" {
-		head = append(head, st.dim.Render(clip("  "+clean(f.spec.Description), width)))
+	if field := opened.selected(); opened.form && field != nil && field.spec.Description != "" {
+		head = append(head, theme.dim.Render(clip("  "+clean(field.spec.Description), width)))
 	}
 
-	for _, w := range o.warnings {
-		head = append(head, wrap(st.warnText.Render(clean(w)), width))
+	for _, warning := range opened.warnings {
+		head = append(head, wrap(theme.warnText.Render(clean(warning)), width))
 	}
 	head = append(head, t.footer(width)...)
 
 	title := "Saved body"
-	if o.rendered != nil {
+	if opened.rendered != nil {
 		title = "Rendered body"
 	}
-	head = append(head, "", st.title.Render(title))
+	head = append(head, "", theme.title.Render(title))
 
 	// Counted as drawn: a wrapped description or notice is several rows.
 	top := strings.Join(head, "\n")
 	room := max(height-lipgloss.Height(top), 1)
-	visible, _ := window(o.lines, o.scroll, room)
+	visible, _ := window(opened.lines, opened.scroll, room)
 	shown := make([]string, 0, room)
 	for _, line := range visible {
 		shown = append(shown, clip(line, width))
@@ -1029,9 +1049,9 @@ func (t *templatesScreen) detail(o *openTemplate, width, height int) string {
 	return strings.Join(append([]string{top}, shown...), "\n")
 }
 
-// maxScroll is the furthest o's body scrolls: far enough to show its last line.
-func (t *templatesScreen) maxScroll(o *openTemplate) int {
-	return max(len(o.lines)-1, 0)
+// maxScroll is the furthest opened's body scrolls: far enough to show its last line.
+func (t *templatesScreen) maxScroll(opened *openTemplate) int {
+	return max(len(opened.lines)-1, 0)
 }
 
 // maxBodyLines is as much of a body as the screen keeps to scroll through. A body
@@ -1067,38 +1087,38 @@ func (t *templatesScreen) operationLine(doc *templateDoc) string {
 	if id == "" {
 		return t.st.dim.Render("operation  none recorded: S cannot send it")
 	}
-	op, ok := t.ops[doc.OperationID]
+	operation, ok := t.ops[doc.OperationID]
 	if !ok {
 		return t.st.warnText.Render("operation  " + id + " (this fft does not know it)")
 	}
-	line := fmt.Sprintf("operation  %s  %s %s  →  fft %s", id, op.Method, output.SanitizeCell(op.Path),
-		output.SanitizeCell(strings.Join(op.Command.Path, " ")))
-	if op.Mutates {
+	line := fmt.Sprintf("operation  %s  %s %s  →  fft %s", id, operation.Method, output.SanitizeCell(operation.Path),
+		output.SanitizeCell(strings.Join(operation.Command.Path, " ")))
+	if operation.Mutates {
 		line += "  " + t.st.warnText.Render("(a write)")
 	}
 	return line
 }
 
-func (t *templatesScreen) paramRow(o *openTemplate, f *paramField, selected bool, nameWidth, width int) string {
-	st := t.st
+func (t *templatesScreen) paramRow(opened *openTemplate, field *paramField, selected bool, nameWidth, width int) string {
+	theme := t.st
 	marker := "  "
 	if selected {
 		marker = "> "
 	}
-	name := output.SanitizeCell(f.name)
+	name := output.SanitizeCell(field.name)
 	label := name + strings.Repeat(" ", max(nameWidth-ansi.StringWidth(name), 0))
 	if selected {
-		label = st.selected.Render(label)
+		label = theme.selected.Render(label)
 	}
-	var val string
+	var value string
 	switch {
-	case selected && o.editing:
-		val = f.input.View()
-	case f.value() == "":
-		val = st.dim.Render(f.input.Placeholder)
+	case selected && opened.editing:
+		value = field.input.View()
+	case field.value() == "":
+		value = theme.dim.Render(field.input.Placeholder)
 	default:
-		val = output.SanitizeCell(f.input.Value())
+		value = output.SanitizeCell(field.input.Value())
 	}
-	path := st.dim.Render(output.SanitizeCell(f.spec.Path))
-	return clip(marker+label+"  "+path+"  "+val, width)
+	path := theme.dim.Render(output.SanitizeCell(field.spec.Path))
+	return clip(marker+label+"  "+path+"  "+value, width)
 }

@@ -20,27 +20,36 @@ var _ = Describe("decoding a fulfillmenttools error", func() {
 	// decodes it happily and produces {} for every error, which is how a precise
 	// server message turns into silence on the user's terminal.
 	It("reads the array envelope the API actually sends", func() {
+		// given
 		body := []byte(`[{"summary":"No facility matching request X was found!"}]`)
 
+		// when
 		err := client.Check(http.StatusNotFound, body)
 
+		// then
 		Expect(err).To(MatchError(ContainSubstring("No facility matching request X was found!")))
 	})
 
 	It("reads every error in the array, not just the first", func() {
+		// given
 		body := []byte(`[{"summary":"first"},{"summary":"second"}]`)
 
+		// when
 		err := client.Check(http.StatusBadRequest, body)
 
+		// then
 		Expect(err).To(MatchError(ContainSubstring("first")))
 		Expect(err).To(MatchError(ContainSubstring("second")))
 	})
 
 	It("keeps the version numbers a 409 carries, for the message M4 will build from them", func() {
+		// given
 		body := []byte(`[{"summary":"stale","version":42,"requestVersion":41}]`)
 
+		// when
 		err := client.Check(http.StatusConflict, body)
 
+		// then
 		var apiErr *client.APIError
 		Expect(errors.As(err, &apiErr)).To(BeTrue())
 		Expect(apiErr.Errors).To(HaveLen(1))
@@ -50,8 +59,10 @@ var _ = Describe("decoding a fulfillmenttools error", func() {
 
 	When("the body is not the documented envelope at all", func() {
 		It("quotes what did arrive, rather than reporting a bare status code", func() {
+			// when
 			err := client.Check(http.StatusBadGateway, []byte("<html>502 Bad Gateway</html>"))
 
+			// then
 			Expect(err).To(MatchError(ContainSubstring("502")))
 			Expect(err).To(MatchError(ContainSubstring("Bad Gateway")))
 		})
@@ -60,7 +71,10 @@ var _ = Describe("decoding a fulfillmenttools error", func() {
 	Describe("an auth-class refusal from something between fft and the tenant", func() {
 		DescribeTable("is reported as the intermediary's, not the tenant's",
 			func(status int, body string) {
+				// when
 				err := client.Check(status, []byte(body))
+
+				// then
 				Expect(err).To(MatchError(ContainSubstring("a proxy or gateway between fft and the tenant refused the request")))
 				Expect(err).To(MatchError(ContainSubstring("Approval required")))
 
@@ -75,36 +89,57 @@ var _ = Describe("decoding a fulfillmenttools error", func() {
 		)
 
 		It("keeps the exit code, since scripts key on it", func() {
-			Expect(exitcode.FromError(client.Check(http.StatusForbidden, []byte("Approval required")))).To(Equal(exitcode.Forbidden))
-			Expect(exitcode.FromError(client.Check(http.StatusUnauthorized, []byte("Approval required")))).To(Equal(exitcode.Auth))
+			// when
+			forbidden := exitcode.FromError(client.Check(http.StatusForbidden, []byte("Approval required")))
+			unauthorized := exitcode.FromError(client.Check(http.StatusUnauthorized, []byte("Approval required")))
+
+			// then
+			Expect(forbidden).To(Equal(exitcode.Forbidden))
+			Expect(unauthorized).To(Equal(exitcode.Auth))
 		})
 
 		It("still blames the tenant when its own envelope is present", func() {
+			// when
 			err := client.Check(http.StatusForbidden, []byte(`[{"summary":"nope"}]`))
+
+			// then
 			Expect(err).To(MatchError("the API returned HTTP 403: nope"))
 			Expect(err.(interface{ Hint() string }).Hint()).To(ContainSubstring("fft auth whoami"))
 		})
 
 		It("still blames the tenant for an empty array, which is its envelope's shape too", func() {
+			// when
 			err := client.Check(http.StatusForbidden, []byte("[]"))
+
+			// then
 			Expect(err).To(MatchError("the API returned HTTP 403: []"))
 			Expect(err.(interface{ Hint() string }).Hint()).To(ContainSubstring("fft auth whoami"))
 		})
 
 		It("does not take a JSON null for the envelope", func() {
+			// when
 			err := client.Check(http.StatusForbidden, []byte("null"))
+
+			// then
 			Expect(err).To(MatchError(ContainSubstring("a proxy or gateway between fft and the tenant")))
 		})
 
 		It("does not blame a proxy for a bare 403", func() {
+			// when
 			err := client.Check(http.StatusForbidden, nil)
+
+			// then
 			Expect(err).To(MatchError("the API returned HTTP 403"))
 		})
 	})
 
 	DescribeTable("classifying the failure for a script",
 		func(status int, want int) {
-			Expect(exitcode.FromError(client.Check(status, []byte(`[{"summary":"x"}]`)))).To(Equal(want))
+			// when
+			code := exitcode.FromError(client.Check(status, []byte(`[{"summary":"x"}]`)))
+
+			// then
+			Expect(code).To(Equal(want))
 		},
 		Entry("401 is an authentication failure", http.StatusUnauthorized, exitcode.Auth),
 		Entry("403 is a permission failure", http.StatusForbidden, exitcode.Forbidden),
@@ -116,7 +151,11 @@ var _ = Describe("decoding a fulfillmenttools error", func() {
 
 	DescribeTable("a 2xx is not an error",
 		func(status int) {
-			Expect(client.Check(status, nil)).To(Succeed())
+			// when
+			err := client.Check(status, nil)
+
+			// then
+			Expect(err).To(Succeed())
 		},
 		Entry("200 OK", http.StatusOK),
 		Entry("201 Created", http.StatusCreated),
@@ -129,41 +168,52 @@ var _ = Describe("reporting a request that never got an answer", func() {
 	// fft's own — a token it could not mint — the `Get "https://…": ` prefix buries
 	// the one sentence the user needs behind a URL they never typed.
 	It("surfaces an authentication failure as itself, hint and all", func() {
+		// given
 		reauth := &auth.ReauthError{Project: "staging", Err: errors.New("the refresh token is dead")}
 		wrapped := &url.Error{Op: "Get", URL: "https://acme.api.fulfillmenttools.com/api/facilities", Err: reauth}
 
+		// when
 		err := client.RequestError("list the facilities", wrapped)
 
+		// then
 		Expect(err).To(BeIdenticalTo(error(reauth)))
 		Expect(err.Error()).NotTo(ContainSubstring("https://"))
 		Expect(exitcode.FromError(err)).To(Equal(exitcode.Auth))
 	})
 
 	It("keeps the URL on a genuine network failure, where the URL is the point", func() {
+		// given
 		wrapped := &url.Error{
 			Op:  "Get",
 			URL: "https://acme.api.fulfillmenttools.com/api/status",
 			Err: errors.New("dial tcp: no such host"),
 		}
 
+		// when
 		err := client.RequestError("reach the tenant", wrapped)
 
+		// then
 		Expect(err).To(MatchError(ContainSubstring("reach the tenant")))
 		Expect(err).To(MatchError(ContainSubstring("no such host")))
 		Expect(exitcode.FromError(err)).To(Equal(exitcode.Unavailable))
 	})
 
 	It("still reads as the interrupt it is when the cancellation sits inside a transport failure", func() {
+		// given
 		wrapped := &url.Error{Op: "Get", URL: "https://acme.api.fulfillmenttools.com/api/status", Err: context.Canceled}
 
+		// when
 		err := client.RequestError("reach the tenant", wrapped)
 
+		// then
 		Expect(exitcode.FromError(err)).To(Equal(exitcode.Interrupted))
 	})
 
 	It("lets an error that is not a transport failure keep the code it has", func() {
+		// when
 		err := client.RequestError("reach the tenant", errors.New("marshal the body"))
 
+		// then
 		Expect(exitcode.FromError(err)).To(Equal(exitcode.General))
 	})
 })
@@ -185,32 +235,40 @@ var _ = Describe("building the API client", func() {
 	})
 
 	It("authenticates every request with the token source it was given", func() {
-		c, err := client.New(tenant.URL, client.WithTokenSource(auth.StaticTokenSource("tok")))
+		// given
+		apiClient, err := client.New(tenant.URL, client.WithTokenSource(auth.StaticTokenSource("tok")))
 		Expect(err).NotTo(HaveOccurred())
 
-		res, err := c.API().StatusWithResponse(context.Background())
+		// when
+		result, err := apiClient.API().StatusWithResponse(context.Background())
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(res.StatusCode()).To(Equal(http.StatusOK))
+		Expect(result.StatusCode()).To(Equal(http.StatusOK))
 		Expect(got.Header.Get("Authorization")).To(Equal("Bearer tok"))
 	})
 
 	It("sends no Authorization header without one, which is what `fft ping` needs", func() {
+		// given
 		// GET /api/status is the only endpoint that answers without a token, so a
 		// ping must be able to prove connectivity even when the credentials are
 		// precisely what is broken.
-		c, err := client.New(tenant.URL)
+		apiClient, err := client.New(tenant.URL)
 		Expect(err).NotTo(HaveOccurred())
 
-		_, err = c.API().StatusWithResponse(context.Background())
+		// when
+		_, err = apiClient.API().StatusWithResponse(context.Background())
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got.Header).NotTo(HaveKey("Authorization"))
 	})
 
 	It("refuses a project with no base URL rather than requesting a relative path", func() {
+		// when
 		_, err := client.New("  ")
 
+		// then
 		Expect(err).To(MatchError(ContainSubstring("no base URL")))
 	})
 
@@ -219,6 +277,7 @@ var _ = Describe("building the API client", func() {
 	// engages. Without a redirect guard the live token would follow a 3xx from the
 	// base host to an attacker host — confirmed with a PoC. This asserts it does not.
 	It("refuses a cross-host redirect, so the token never reaches another host", func() {
+		// given
 		var attackerAuth string
 		attacker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			attackerAuth = r.Header.Get("Authorization")
@@ -231,11 +290,13 @@ var _ = Describe("building the API client", func() {
 		}))
 		DeferCleanup(tenant.Close)
 
-		c, err := client.New(tenant.URL, client.WithTokenSource(auth.StaticTokenSource("SECRET")))
+		apiClient, err := client.New(tenant.URL, client.WithTokenSource(auth.StaticTokenSource("SECRET")))
 		Expect(err).NotTo(HaveOccurred())
 
-		_, err = c.API().StatusWithResponse(context.Background())
+		// when
+		_, err = apiClient.API().StatusWithResponse(context.Background())
 
+		// then
 		Expect(err).To(MatchError(ContainSubstring("refusing cross-origin redirect")))
 		Expect(attackerAuth).To(BeEmpty(), "the token must never leave for another host")
 	})
@@ -246,18 +307,21 @@ var _ = Describe("building the API client", func() {
 	// server, so only the scheme differs — pinRedirect refuses it before the
 	// plaintext request is ever made.
 	It("refuses a same-host scheme downgrade, so the token is never sent in cleartext", func() {
+		// given
 		tenant := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "http://"+r.Host+"/elsewhere", http.StatusFound)
 		}))
 		DeferCleanup(tenant.Close)
 
-		c, err := client.New(tenant.URL,
+		apiClient, err := client.New(tenant.URL,
 			client.WithTokenSource(auth.StaticTokenSource("SECRET")),
 			client.WithHTTPClient(tenant.Client()))
 		Expect(err).NotTo(HaveOccurred())
 
-		_, err = c.API().StatusWithResponse(context.Background())
+		// when
+		_, err = apiClient.API().StatusWithResponse(context.Background())
 
+		// then
 		Expect(err).To(MatchError(ContainSubstring("refusing cross-origin redirect")))
 	})
 
@@ -265,20 +329,24 @@ var _ = Describe("building the API client", func() {
 	// 3xx as a success — a same-host redirect loop should fail loudly, not surface as
 	// a baffling "the API returned HTTP 302".
 	It("errors after the redirect limit rather than returning the 3xx as success", func() {
+		// given
 		tenant := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/loop", http.StatusFound)
 		}))
 		DeferCleanup(tenant.Close)
 
-		c, err := client.New(tenant.URL, client.WithTokenSource(auth.StaticTokenSource("tok")))
+		apiClient, err := client.New(tenant.URL, client.WithTokenSource(auth.StaticTokenSource("tok")))
 		Expect(err).NotTo(HaveOccurred())
 
-		_, err = c.API().StatusWithResponse(context.Background())
+		// when
+		_, err = apiClient.API().StatusWithResponse(context.Background())
 
+		// then
 		Expect(err).To(MatchError(ContainSubstring("stopped after 10 redirects")))
 	})
 
 	It("still follows a same-host redirect, carrying the token to the final hop", func() {
+		// given
 		var finalAuth string
 		mux := http.NewServeMux()
 		mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
@@ -293,13 +361,15 @@ var _ = Describe("building the API client", func() {
 		same := httptest.NewServer(mux)
 		DeferCleanup(same.Close)
 
-		c, err := client.New(same.URL, client.WithTokenSource(auth.StaticTokenSource("tok")))
+		apiClient, err := client.New(same.URL, client.WithTokenSource(auth.StaticTokenSource("tok")))
 		Expect(err).NotTo(HaveOccurred())
 
-		res, err := c.API().StatusWithResponse(context.Background())
+		// when
+		result, err := apiClient.API().StatusWithResponse(context.Background())
 
+		// then
 		Expect(err).NotTo(HaveOccurred())
-		Expect(res.StatusCode()).To(Equal(http.StatusOK))
+		Expect(result.StatusCode()).To(Equal(http.StatusOK))
 		Expect(finalAuth).To(Equal("Bearer tok"))
 	})
 
@@ -310,14 +380,17 @@ var _ = Describe("building the API client", func() {
 	// is exercised directly.
 	DescribeTable("pinning the origin without spurious refusals",
 		func(from, to string, wantRefused bool) {
-			mkReq := func(raw string) *http.Request {
-				u, err := url.Parse(raw)
+			// given
+			requestFor := func(raw string) *http.Request {
+				parsed, err := url.Parse(raw)
 				Expect(err).NotTo(HaveOccurred())
-				return &http.Request{URL: u}
+				return &http.Request{URL: parsed}
 			}
 
-			err := client.PinRedirect(mkReq(to), []*http.Request{mkReq(from)})
+			// when
+			err := client.PinRedirect(requestFor(to), []*http.Request{requestFor(from)})
 
+			// then
 			if wantRefused {
 				Expect(err).To(MatchError(ContainSubstring("refusing cross-origin redirect")))
 			} else {
@@ -345,6 +418,7 @@ var _ = Describe("a proxy that refuses to open the tunnel to the tenant", func()
 	// proxy and the real transport for that reason.
 	DescribeTable("is named as the proxy's refusal, with a hint that is not about permissions",
 		func(status int) {
+			// given
 			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				Expect(r.Method).To(Equal(http.MethodConnect))
 				w.WriteHeader(status)
@@ -354,12 +428,14 @@ var _ = Describe("a proxy that refuses to open the tunnel to the tenant", func()
 			Expect(err).NotTo(HaveOccurred())
 			proxyURL.User = url.UserPassword("svc", "s3cret")
 
-			hc := &http.Client{Transport: client.TunnelTransport(proxyURL)}
-			_, err = hc.Get("https://tenant.example.test/api/facilities") //nolint:noctx // a spec against a stub proxy
+			httpClient := &http.Client{Transport: client.TunnelTransport(proxyURL)}
+			_, err = httpClient.Get("https://tenant.example.test/api/facilities") //nolint:noctx // a spec against a stub proxy
 			Expect(err).To(HaveOccurred())
 
+			// when
 			err = client.RequestError("list facilities", err)
 
+			// then
 			var refused *client.ProxyRefusedError
 			Expect(errors.As(err, &refused)).To(BeTrue())
 			Expect(refused.Status).To(Equal(status))
@@ -377,7 +453,11 @@ var _ = Describe("a proxy that refuses to open the tunnel to the tenant", func()
 	// policy or its credentials, which retrying does not change. Only the first is 9.
 	DescribeTable("exits with the code that says whether to try again",
 		func(status int, want int) {
-			Expect(exitcode.FromError(&client.ProxyRefusedError{Status: status, Proxy: "proxy.example.test:3128"})).To(Equal(want))
+			// when
+			code := exitcode.FromError(&client.ProxyRefusedError{Status: status, Proxy: "proxy.example.test:3128"})
+
+			// then
+			Expect(code).To(Equal(want))
 		},
 		Entry("502 Bad Gateway", http.StatusBadGateway, exitcode.Unavailable),
 		Entry("503 Service Unavailable", http.StatusServiceUnavailable, exitcode.Unavailable),

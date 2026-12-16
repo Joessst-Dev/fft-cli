@@ -71,9 +71,9 @@ func (d *Deps) openComponents() {
 // command that runs — but cobra answers --help *before* PersistentPreRunE, and
 // `fft --help` is precisely where someone notices that a command they installed is
 // not there. Emptying the slice is what keeps the two from both printing it.
-func (d *Deps) flushComponentWarnings(w io.Writer) {
+func (d *Deps) flushComponentWarnings(out io.Writer) {
 	for _, warning := range d.componentWarnings {
-		fmt.Fprintf(w, "Warning: %s\n", warning)
+		fmt.Fprintf(out, "Warning: %s\n", warning)
 	}
 	d.componentWarnings = nil
 }
@@ -117,27 +117,32 @@ func addComponentCommands(deps *Deps, root *cobra.Command) {
 		reserved[format] = true
 	}
 
-	for _, c := range deps.Components.All() {
-		if c.Kind != component.KindCommand {
+	for _, installed := range deps.Components.All() {
+		if installed.Kind != component.KindCommand {
 			continue
 		}
+		addInstalledCommands(deps, root, installed, reserved)
+	}
+}
 
-		for _, spec := range c.Commands {
-			existing, _, findErr := root.Find([]string{spec.Name})
-			taken := (findErr == nil && existing != nil && existing != root) || reserved[spec.Name]
-			if taken {
-				// Kept rather than printed: this runs while the tree is being built, before
-				// the flags are parsed and before there is a printer to write it with.
-				// [Deps.complete] flushes it once there is. A collision that was silently
-				// dropped would leave the user with an installed component whose command
-				// simply never appears, and nothing anywhere saying why.
-				deps.componentWarnings = append(deps.componentWarnings, fmt.Sprintf(
-					"the %s component declares a command called %q, which fft already has; ignoring it",
-					c.Name, spec.Name))
-				continue
-			}
-			root.AddCommand(newComponentStub(deps, c, spec))
+// addInstalledCommands adds a stub for each command the installed component
+// declares whose name is free.
+func addInstalledCommands(deps *Deps, root *cobra.Command, installed component.Component, reserved map[string]bool) {
+	for _, spec := range installed.Commands {
+		existing, _, findErr := root.Find([]string{spec.Name})
+		taken := (findErr == nil && existing != nil && existing != root) || reserved[spec.Name]
+		if taken {
+			// Kept rather than printed: this runs while the tree is being built, before
+			// the flags are parsed and before there is a printer to write it with.
+			// [Deps.complete] flushes it once there is. A collision that was silently
+			// dropped would leave the user with an installed component whose command
+			// simply never appears, and nothing anywhere saying why.
+			deps.componentWarnings = append(deps.componentWarnings, fmt.Sprintf(
+				"the %s component declares a command called %q, which fft already has; ignoring it",
+				installed.Name, spec.Name))
+			continue
 		}
+		root.AddCommand(newComponentStub(deps, installed, spec))
 	}
 }
 
@@ -152,8 +157,8 @@ func addComponentCommands(deps *Deps, root *cobra.Command) {
 // safe, the way reservedFlags does.
 func generatedGroupNames() map[string]bool {
 	names := make(map[string]bool)
-	for _, op := range api.Operations() {
-		names[groupFor(op)] = true
+	for _, operation := range api.Operations() {
+		names[groupFor(operation)] = true
 	}
 	return names
 }
@@ -165,22 +170,22 @@ func generatedGroupNames() map[string]bool {
 // be taught it. The cost is that --help goes to the component too — which is right
 // when it is installed, since it knows its own flags, and handled below when it is
 // not.
-func newComponentStub(deps *Deps, c component.Component, spec component.Command) *cobra.Command {
+func newComponentStub(deps *Deps, installed component.Component, spec component.Command) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:                strings.TrimSpace(spec.Name + " [flags] [args]"),
 		Short:              spec.Short,
-		Long:               componentStubLong(c, spec),
+		Long:               componentStubLong(installed, spec),
 		GroupID:            groupComponent,
 		DisableFlagParsing: true,
 
 		Annotations: map[string]string{
-			annotationComponent:        c.Name,
+			annotationComponent:        installed.Name,
 			annotationComponentMutates: strconv.FormatBool(spec.Mutates),
 			annotationClaims:           strings.Join(spec.Claims, ","),
 		},
 
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runComponent(deps, cmd, c, spec, args)
+			return runComponent(deps, cmd, installed, spec, args)
 		},
 	}
 
@@ -195,39 +200,39 @@ func newComponentStub(deps *Deps, c component.Component, spec component.Command)
 // componentStubLong is the help a stub shows: the component's own description, plus
 // the two facts fft knows and the component does not say — who wrote it, and what
 // fft will hand it.
-func componentStubLong(c component.Component, spec component.Command) string {
-	var b strings.Builder
+func componentStubLong(installed component.Component, spec component.Command) string {
+	var builder strings.Builder
 
 	if spec.Long != "" {
-		b.WriteString(strings.TrimSpace(spec.Long))
+		builder.WriteString(strings.TrimSpace(spec.Long))
 	} else {
-		b.WriteString(spec.Short)
+		builder.WriteString(spec.Short)
 	}
-	b.WriteString("\n\n")
+	builder.WriteString("\n\n")
 
-	origin := fmt.Sprintf("Provided by the %s component", c.Name)
-	if c.Source != "" {
-		origin += " (" + c.Source + ")"
+	origin := fmt.Sprintf("Provided by the %s component", installed.Name)
+	if installed.Source != "" {
+		origin += " (" + installed.Source + ")"
 	}
-	b.WriteString(origin + ", which runs as you.\n")
-	b.WriteString("fft gives it " + grantOf(spec) + ".\n")
+	builder.WriteString(origin + ", which runs as you.\n")
+	builder.WriteString("fft gives it " + grantOf(spec) + ".\n")
 
-	if !c.Installed {
-		b.WriteString("\nIt is not installed. Run 'fft component install " + c.Name + "'.\n")
+	if !installed.Installed {
+		builder.WriteString("\nIt is not installed. Run 'fft component install " + installed.Name + "'.\n")
 	}
-	return b.String()
+	return builder.String()
 }
 
 // runComponent dispatches to the component's executable.
-func runComponent(deps *Deps, cmd *cobra.Command, c component.Component, spec component.Command, args []string) error {
-	if !c.Installed {
+func runComponent(deps *Deps, cmd *cobra.Command, installed component.Component, spec component.Command, args []string) error {
+	if !installed.Installed {
 		// --help on a component that is not installed is a question fft can answer
 		// itself, and a better answer than the error: it says what the thing is, and
 		// then how to get it.
 		if slices.ContainsFunc(args, isHelpFlag) {
 			return cmd.Help()
 		}
-		return &component.NotInstalledError{Name: c.Name, Command: cmd.CommandPath()}
+		return &component.NotInstalledError{Name: installed.Name, Command: cmd.CommandPath()}
 	}
 
 	// The command's own context, not deps.Context — a component must not inherit
@@ -241,12 +246,12 @@ func runComponent(deps *Deps, cmd *cobra.Command, c component.Component, spec co
 		ctx = context.Background()
 	}
 
-	env, err := deps.componentEnv(ctx, c, spec)
+	env, err := deps.componentEnv(ctx, installed, spec)
 	if err != nil {
 		return err
 	}
 
-	return component.Run(ctx, c, args, env, component.Streams{
+	return component.Run(ctx, installed, args, env, component.Streams{
 		In:  cmd.InOrStdin(),
 		Out: cmd.OutOrStdout(),
 		Err: cmd.ErrOrStderr(),
@@ -262,7 +267,7 @@ func isHelpFlag(arg string) bool { return arg == "-h" || arg == "--help" }
 // keychain to be opened or a token to be minted. The emulator is the case that
 // proves it — it serves a fake tenant, and running it should not make fft sign in to
 // a real one.
-func (d *Deps) componentEnv(ctx context.Context, c component.Component, spec component.Command) ([]string, error) {
+func (d *Deps) componentEnv(ctx context.Context, installed component.Component, spec component.Command) ([]string, error) {
 	opts := component.EnvOptions{
 		Root:    d.Components.Root(),
 		Version: buildinfo.Version,
@@ -281,7 +286,7 @@ func (d *Deps) componentEnv(ctx context.Context, c component.Component, spec com
 		opts.Session = session
 	}
 
-	return component.Environ(d.componentBaseEnv(), c, spec, opts)
+	return component.Environ(d.componentBaseEnv(), installed, spec, opts)
 }
 
 // componentBaseEnv is the environment a component's own child process inherits,
@@ -307,14 +312,14 @@ func (d *Deps) componentBaseEnv() []string {
 	base := make([]string, 0, len(environ)+len(d.ui.env))
 	for _, entry := range environ {
 		name, _, _ := strings.Cut(entry, "=")
-		if v, ok := lookup(name); ok {
-			base = append(base, name+"="+v)
+		if value, ok := lookup(name); ok {
+			base = append(base, name+"="+value)
 		}
 	}
 	// Last, and unconditionally: the supplied variables describe the tenant this run
 	// was pointed at, and need not be in the process's own environment at all.
-	for _, v := range d.ui.env {
-		base = append(base, v.Name+"="+v.Value)
+	for _, envVar := range d.ui.env {
+		base = append(base, envVar.Name+"="+envVar.Value)
 	}
 	return base
 }
@@ -326,23 +331,23 @@ func (d *Deps) componentBaseEnv() []string {
 // something only fft opens. A component receives a credential that expires; it never
 // receives the one that mints more.
 func (d *Deps) componentSession(ctx context.Context) (*component.SessionInfo, error) {
-	p, src, err := d.tokenSource()
+	project, source, err := d.tokenSource()
 	if err != nil {
 		return nil, err
 	}
 
-	token, err := src.Token(ctx)
+	token, err := source.Token(ctx)
 	if err != nil {
 		return nil, err
 	}
 
 	return &component.SessionInfo{
-		BaseURL:     p.BaseURL,
-		Email:       p.Email,
+		BaseURL:     project.BaseURL,
+		Email:       project.Email,
 		Token:       token,
-		Tenant:      p.Tenant,
-		ProjectID:   p.ProjectID,
-		Environment: p.Environment,
-		ReadOnly:    p.ReadOnly || d.ReadOnlyEnv || (d.ReadOnlyFlag != nil && *d.ReadOnlyFlag),
+		Tenant:      project.Tenant,
+		ProjectID:   project.ProjectID,
+		Environment: project.Environment,
+		ReadOnly:    project.ReadOnly || d.ReadOnlyEnv || (d.ReadOnlyFlag != nil && *d.ReadOnlyFlag),
 	}, nil
 }

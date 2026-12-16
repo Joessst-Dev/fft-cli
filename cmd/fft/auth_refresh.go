@@ -61,12 +61,12 @@ func runAuthRefresh(cmd *cobra.Command, deps *Deps) error {
 // rather than the one it replaced. It is shared by `fft auth refresh` and
 // `fft auth token --refresh`, which must not drift apart on what "refresh" means.
 func renewToken(cmd *cobra.Command, deps *Deps) (config.Project, auth.Token, error) {
-	project, src, err := deps.tokenSource()
+	project, source, err := deps.tokenSource()
 	if err != nil {
 		return config.Project{}, auth.Token{}, err
 	}
 
-	renewer, ok := src.(auth.Renewer)
+	renewer, ok := source.(auth.Renewer)
 	if !ok {
 		// The only source that cannot renew is the static one: FFT_ID_TOKEN is a
 		// fixed string with no password and no refresh token behind it.
@@ -96,14 +96,14 @@ func newTokenView(project string, token auth.Token, now time.Time) tokenView {
 
 var tokenHeaders = []string{"PROJECT", "EMAIL", "EXPIRES AT", "EXPIRES IN"}
 
-func tokenRows(v tokenView) output.Rows {
+func tokenRows(view tokenView) output.Rows {
 	return output.Rows{
 		Headers: tokenHeaders,
 		Rows: [][]string{{
-			v.Project,
-			v.Email,
-			v.ExpiresAt.Format(time.RFC3339),
-			v.ExpiresIn,
+			view.Project,
+			view.Email,
+			view.ExpiresAt.Format(time.RFC3339),
+			view.ExpiresIn,
 		}},
 	}
 }

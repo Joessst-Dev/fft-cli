@@ -12,8 +12,10 @@ import (
 var _ = Describe("quoting a value for a pasted command line", func() {
 	DescribeTable("spells it so that every shell reads back the value",
 		func(value, want string, portable bool) {
+			// when
 			got, ok := shellquote.Quote(value)
 
+			// then
 			Expect(got).To(Equal(want))
 			Expect(ok).To(Equal(portable))
 		},

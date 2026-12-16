@@ -53,16 +53,16 @@ func decodeDoc(raw []byte, what string) (entityDoc, error) {
 // entity in the failure, because "it has no version" is only actionable if the
 // user is told what "it" was.
 func docVersion(doc entityDoc, what string) (int, error) {
-	n, ok := doc["version"].(json.Number)
+	number, ok := doc["version"].(json.Number)
 	if !ok {
 		return 0, fmt.Errorf("the %s has no version, so it cannot be updated safely", what)
 	}
 
-	v, err := n.Int64()
+	version, err := number.Int64()
 	if err != nil {
-		return 0, fmt.Errorf("the %s's version %q is not a whole number: %w", what, n, err)
+		return 0, fmt.Errorf("the %s's version %q is not a whole number: %w", what, number, err)
 	}
-	return int(v), nil
+	return int(version), nil
 }
 
 // decodeVersioned is an entity read ahead of a write. It fails when the version
@@ -98,18 +98,18 @@ func readDoc(deps *Deps, path string) (entityDoc, error) {
 
 // docString reads a string field, or "" when it is absent or is not one.
 func docString(doc entityDoc, key string) string {
-	s, _ := doc[key].(string)
-	return s
+	text, _ := doc[key].(string)
+	return text
 }
 
 // tenantClient resolves the active project and builds an authenticated client
 // for it — the first three lines of every command that talks to the tenant.
 func tenantClient(deps *Deps) (*client.Client, error) {
-	project, src, err := deps.tokenSource()
+	project, source, err := deps.tokenSource()
 	if err != nil {
 		return nil, err
 	}
-	return deps.apiClient(project, src)
+	return deps.apiClient(project, source)
 }
 
 // sendDoc issues a request whose body is doc, and returns the API's answer
@@ -121,10 +121,10 @@ func tenantClient(deps *Deps) (*client.Client, error) {
 // failing to parse it would fail a command whose write had already landed, whose
 // natural remedy is to run the mutation a second time. On a create, that means a
 // duplicate. Nothing needs the decoded form anyway: the callers render the bytes.
-func sendDoc(ctx context.Context, c *client.Client, op string, body []byte,
+func sendDoc(ctx context.Context, apiClient *client.Client, operation string, body []byte,
 	send func(ctx context.Context, body io.Reader) (*http.Response, error),
 ) ([]byte, error) {
-	res, err := c.Do(ctx, op, func(ctx context.Context) (*http.Response, error) {
+	result, err := apiClient.Do(ctx, operation, func(ctx context.Context) (*http.Response, error) {
 		// A fresh Reader per attempt: Do may call this twice, and a Reader consumed
 		// by the first attempt would send an empty body on the second.
 		return send(ctx, bytes.NewReader(body))
@@ -132,19 +132,19 @@ func sendDoc(ctx context.Context, c *client.Client, op string, body []byte,
 	if err != nil {
 		return nil, err
 	}
-	return res.Body, nil
+	return result.Body, nil
 }
 
 // sendEntity marshals doc and sends it. It is sendDoc for the common case where
 // the body is a document fft assembled rather than bytes it read from a file.
-func sendEntity(ctx context.Context, c *client.Client, op string, doc entityDoc,
+func sendEntity(ctx context.Context, apiClient *client.Client, operation string, doc entityDoc,
 	send func(ctx context.Context, body io.Reader) (*http.Response, error),
 ) ([]byte, error) {
 	body, err := json.Marshal(doc)
 	if err != nil {
-		return nil, fmt.Errorf("%s: encode the request: %w", op, err)
+		return nil, fmt.Errorf("%s: encode the request: %w", operation, err)
 	}
-	return sendDoc(ctx, c, op, body, send)
+	return sendDoc(ctx, apiClient, operation, body, send)
 }
 
 // putVersioned writes doc back through [client.UpdateVersioned], stamping the
@@ -153,16 +153,16 @@ func sendEntity(ctx context.Context, c *client.Client, op string, doc entityDoc,
 // The answer is captured on the way past, because UpdateVersioned is generic over
 // the decoded entity and -o json must print the bytes the API sent, not fft's
 // re-encoding of them.
-func putVersioned(ctx context.Context, c *client.Client, op string,
+func putVersioned(ctx context.Context, apiClient *client.Client, operation string,
 	get client.GetFn[entityDoc], mutate func(*entityDoc) error, expected *int,
 	send func(ctx context.Context, body io.Reader) (*http.Response, error),
 ) ([]byte, error) {
 	var raw []byte
 
-	put := func(ctx context.Context, doc entityDoc, v int) (entityDoc, error) {
-		doc["version"] = v
+	put := func(ctx context.Context, doc entityDoc, version int) (entityDoc, error) {
+		doc["version"] = version
 
-		answer, err := sendEntity(ctx, c, op, doc, send)
+		answer, err := sendEntity(ctx, apiClient, operation, doc, send)
 		if err != nil {
 			return nil, err
 		}
@@ -177,10 +177,10 @@ func putVersioned(ctx context.Context, c *client.Client, op string,
 }
 
 // replaceWith is the mutation of a write whose body is decided up front: whatever
-// was read, d is what gets sent.
-func replaceWith(d entityDoc) func(*entityDoc) error {
+// was read, replacement is what gets sent.
+func replaceWith(replacement entityDoc) func(*entityDoc) error {
 	return func(doc *entityDoc) error {
-		*doc = d
+		*doc = replacement
 		return nil
 	}
 }
@@ -212,11 +212,11 @@ func viewRows[V any](items []json.RawMessage, noun string, headers []string, row
 	rows := make([][]string, 0, len(items))
 
 	for i, item := range items {
-		var v V
-		if err := json.Unmarshal(item, &v); err != nil {
+		var view V
+		if err := json.Unmarshal(item, &view); err != nil {
 			return output.Rows{}, fmt.Errorf("decode %s %d of %d: %w", noun, i+1, len(items), err)
 		}
-		rows = append(rows, row(v))
+		rows = append(rows, row(view))
 	}
 	return output.Rows{Headers: headers, Rows: rows}, nil
 }
@@ -243,29 +243,43 @@ func readBody(deps *Deps, path string) ([]byte, error) {
 	return raw, nil
 }
 
+// enumValues is [enumValue] for every value of a repeatable flag, typed as the
+// filter that sends them.
+func enumValues[T ~string](flag string, values, allowed []string) ([]T, error) {
+	out := make([]T, 0, len(values))
+	for _, value := range values {
+		valid, err := enumValue(flag, value, allowed)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, T(valid))
+	}
+	return out, nil
+}
+
 // enumValue normalises a user's flag value to the API's spelling, or says which
 // values it would have accepted. Case is forgiven: --status active is what a
 // human types, and refusing it teaches nothing.
-func enumValue(flag, v string, allowed []string) (string, error) {
-	up := strings.ToUpper(strings.TrimSpace(v))
-	for _, a := range allowed {
-		if up == a {
-			return a, nil
+func enumValue(flag, value string, allowed []string) (string, error) {
+	up := strings.ToUpper(strings.TrimSpace(value))
+	for _, candidate := range allowed {
+		if up == candidate {
+			return candidate, nil
 		}
 	}
 	return "", exitcode.UsageError{Err: fmt.Errorf("unknown --%s value %q: want one of %s",
-		flag, v, strings.Join(allowed, ", "))}
+		flag, value, strings.Join(allowed, ", "))}
 }
 
 // field renders an absent value as a dash. An empty cell reads as a rendering
 // bug; a dash reads as "the API did not send one", which is what it means.
-func field(style output.Style, v string) string {
-	if v == "" {
+func field(style output.Style, value string) string {
+	if value == "" {
 		return style.Faint("-")
 	}
-	return v
+	return value
 }
 
 // ptr is the one-liner the generated models need everywhere: their optional
 // fields are pointers, and Go has no address-of for a literal.
-func ptr[T any](v T) *T { return &v }
+func ptr[T any](value T) *T { return &value }

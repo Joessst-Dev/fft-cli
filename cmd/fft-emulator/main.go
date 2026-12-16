@@ -43,20 +43,20 @@ func main() {
 
 // writeError reports err the way a user should see it: the message, then the one
 // thing they could do about it. On stderr — stdout is data here as everywhere.
-func writeError(w io.Writer, err error) {
+func writeError(out io.Writer, err error) {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
 
-	fmt.Fprintln(w, "Error:", err)
+	fmt.Fprintln(out, "Error:", err)
 
 	var usageErr exitcode.UsageError
-	var h hinted
+	var hint hinted
 
 	switch {
 	case errors.As(err, &usageErr):
-		fmt.Fprintln(w, "\nRun 'fft emulator --help' for usage.")
-	case errors.As(err, &h) && h.Hint() != "":
-		fmt.Fprintln(w, "\n"+h.Hint())
+		fmt.Fprintln(out, "\nRun 'fft emulator --help' for usage.")
+	case errors.As(err, &hint) && hint.Hint() != "":
+		fmt.Fprintln(out, "\n"+hint.Hint())
 	}
 }

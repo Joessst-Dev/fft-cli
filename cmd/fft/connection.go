@@ -78,21 +78,21 @@ func registerFacilityFlag(cmd *cobra.Command, target *string) {
 }
 
 // getConnection reads one connection, as the API wrote it.
-func getConnection(ctx context.Context, c *client.Client, facility, id string) ([]byte, error) {
-	res, err := c.Do(ctx, fmt.Sprintf("get connection %s of facility %s", id, facility),
+func getConnection(ctx context.Context, apiClient *client.Client, facility, id string) ([]byte, error) {
+	result, err := apiClient.Do(ctx, fmt.Sprintf("get connection %s of facility %s", id, facility),
 		func(ctx context.Context) (*http.Response, error) {
-			return c.API().GetFacilityConnection(ctx, facility, id, &api.GetFacilityConnectionParams{})
+			return apiClient.API().GetFacilityConnection(ctx, facility, id, &api.GetFacilityConnectionParams{})
 		})
 	if err != nil {
 		return nil, err
 	}
-	return res.Body, nil
+	return result.Body, nil
 }
 
 // getConnectionDoc reads one connection and its version together, which is what the
 // read-then-write update starts with.
-func getConnectionDoc(ctx context.Context, c *client.Client, facility, id string) (entityDoc, int, error) {
-	raw, err := getConnection(ctx, c, facility, id)
+func getConnectionDoc(ctx context.Context, apiClient *client.Client, facility, id string) (entityDoc, int, error) {
+	raw, err := getConnection(ctx, apiClient, facility, id)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -185,12 +185,12 @@ func normaliseConnectionType(doc entityDoc) error {
 
 // checkConnectionType refuses a type the API does not have, naming the three that
 // work.
-func checkConnectionType(v string) error {
-	switch v {
+func checkConnectionType(value string) error {
+	switch value {
 	case typeSupplier, typeManagedFacility, typeCustomer:
 		return nil
 	default:
-		return fmt.Errorf("unknown connection type %q: want one of %s", v, strings.Join(connectionTypes(), ", "))
+		return fmt.Errorf("unknown connection type %q: want one of %s", value, strings.Join(connectionTypes(), ", "))
 	}
 }
 
@@ -208,42 +208,42 @@ type connectionIdentity struct {
 }
 
 func (c connectionIdentity) String() string {
-	var b strings.Builder
+	var builder strings.Builder
 
 	if c.Type != "" {
-		fmt.Fprintf(&b, "the %s connection ", c.Type)
+		fmt.Fprintf(&builder, "the %s connection ", c.Type)
 	} else {
-		b.WriteString("the connection ")
+		builder.WriteString("the connection ")
 	}
 
 	if c.Target != "" {
-		fmt.Fprintf(&b, "to %s ", c.Target)
+		fmt.Fprintf(&builder, "to %s ", c.Target)
 	}
 	if c.Carrier != "" {
-		fmt.Fprintf(&b, "via %s ", c.Carrier)
+		fmt.Fprintf(&builder, "via %s ", c.Carrier)
 	}
 
-	fmt.Fprintf(&b, "(%s)", c.ID)
-	return b.String()
+	fmt.Fprintf(&builder, "(%s)", c.ID)
+	return builder.String()
 }
 
 // lookupConnection reads a connection so the prompt can name it. It costs one GET
 // before a delete, and it buys a question the user can actually answer.
-func lookupConnection(ctx context.Context, c *client.Client, facility, id string) (connectionIdentity, error) {
-	raw, err := getConnection(ctx, c, facility, id)
+func lookupConnection(ctx context.Context, apiClient *client.Client, facility, id string) (connectionIdentity, error) {
+	raw, err := getConnection(ctx, apiClient, facility, id)
 	if err != nil {
 		return connectionIdentity{}, err
 	}
 
-	var v connectionView
-	if err := json.Unmarshal(raw, &v); err != nil {
+	var view connectionView
+	if err := json.Unmarshal(raw, &view); err != nil {
 		return connectionIdentity{}, fmt.Errorf("decode connection %s: %w", id, err)
 	}
 
 	return connectionIdentity{
-		Type:    v.Target.Type,
-		Target:  v.Target.FacilityRef,
-		Carrier: v.CarrierKey,
+		Type:    view.Target.Type,
+		Target:  view.Target.FacilityRef,
+		Carrier: view.CarrierKey,
 		ID:      id,
 	}, nil
 }
@@ -303,15 +303,15 @@ func renderConnection(deps *Deps, raw []byte) error {
 var connectionHeaders = []string{"ID", "TYPE", "TARGET", "CARRIER", "TRANSIT", "CONTEXT", "VERSION"}
 
 func connectionRows(style output.Style, items []json.RawMessage) (output.Rows, error) {
-	return viewRows(items, "connection", connectionHeaders, func(v connectionView) []string {
+	return viewRows(items, "connection", connectionHeaders, func(view connectionView) []string {
 		return []string{
-			field(style, v.ID),
-			field(style, v.Target.Type),
-			connectionTargetCell(style, v.Target.Type, v.Target.FacilityRef),
-			field(style, v.CarrierKey),
-			field(style, transitCell(v.FallbackTransitTime)),
-			field(style, contextCell(v.Context)),
-			fmt.Sprintf("%d", v.Version),
+			field(style, view.ID),
+			field(style, view.Target.Type),
+			connectionTargetCell(style, view.Target.Type, view.Target.FacilityRef),
+			field(style, view.CarrierKey),
+			field(style, transitCell(view.FallbackTransitTime)),
+			field(style, contextCell(view.Context)),
+			fmt.Sprintf("%d", view.Version),
 		}
 	})
 }
@@ -329,17 +329,17 @@ func connectionTargetCell(style output.Style, typ, ref string) string {
 }
 
 // transitCell renders the fallback transit time as a range of days.
-func transitCell(t *struct {
+func transitCell(transit *struct {
 	MinTransitDays float64 `json:"minTransitDays"`
 	MaxTransitDays float64 `json:"maxTransitDays"`
 }) string {
-	if t == nil {
+	if transit == nil {
 		return ""
 	}
-	if t.MinTransitDays == t.MaxTransitDays {
-		return fmt.Sprintf("%g d", t.MinTransitDays)
+	if transit.MinTransitDays == transit.MaxTransitDays {
+		return fmt.Sprintf("%g d", transit.MinTransitDays)
 	}
-	return fmt.Sprintf("%g–%g d", t.MinTransitDays, t.MaxTransitDays)
+	return fmt.Sprintf("%g–%g d", transit.MinTransitDays, transit.MaxTransitDays)
 }
 
 // contextCell counts the rules that scope this connection. An unconditional edge has

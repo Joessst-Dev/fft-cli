@@ -81,11 +81,11 @@ func (t *pubSubTransport) client(ctx context.Context, projectID string) (*pubsub
 	if t.closed {
 		return nil, errors.New("the Pub/Sub transport is closed")
 	}
-	if c, ok := t.clients[projectID]; ok {
-		return c, nil
+	if cached, ok := t.clients[projectID]; ok {
+		return cached, nil
 	}
 
-	c, err := pubsub.NewClient(ctx, projectID,
+	client, err := pubsub.NewClient(ctx, projectID,
 		option.WithEndpoint(t.host),
 		option.WithoutAuthentication(),
 		option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())),
@@ -93,36 +93,36 @@ func (t *pubSubTransport) client(ctx context.Context, projectID string) (*pubsub
 	if err != nil {
 		return nil, err
 	}
-	t.clients[projectID] = c
-	return c, nil
+	t.clients[projectID] = client
+	return client, nil
 }
 
 // publish creates the topic if the emulator does not have it yet, then publishes the
 // message and waits for the emulator to acknowledge it. It stops the publisher
 // afterwards so a per-call publisher does not leak a goroutine.
-func (t *pubSubTransport) publish(ctx context.Context, projectID, topicID string, data []byte, attrs map[string]string) error {
-	c, err := t.client(ctx, projectID)
+func (t *pubSubTransport) publish(ctx context.Context, projectID, topicID string, data []byte, attributes map[string]string) error {
+	client, err := t.client(ctx, projectID)
 	if err != nil {
 		return err
 	}
 
 	name := fmt.Sprintf("projects/%s/topics/%s", projectID, topicID)
-	if _, err := c.TopicAdminClient.GetTopic(ctx, &pubsubpb.GetTopicRequest{Topic: name}); err != nil {
+	if _, err := client.TopicAdminClient.GetTopic(ctx, &pubsubpb.GetTopicRequest{Topic: name}); err != nil {
 		if status.Code(err) != codes.NotFound {
 			return fmt.Errorf("check topic %s: %w", name, err)
 		}
 		// AlreadyExists is success, not failure: two events racing to a brand-new topic
 		// both see NotFound and both create it, and the loser must not drop its event.
-		if _, err := c.TopicAdminClient.CreateTopic(ctx, &pubsubpb.Topic{Name: name}); err != nil && status.Code(err) != codes.AlreadyExists {
+		if _, err := client.TopicAdminClient.CreateTopic(ctx, &pubsubpb.Topic{Name: name}); err != nil && status.Code(err) != codes.AlreadyExists {
 			return fmt.Errorf("create topic %s: %w", name, err)
 		}
 	}
 
-	publisher := c.Publisher(name)
+	publisher := client.Publisher(name)
 	defer publisher.Stop()
 
-	res := publisher.Publish(ctx, &pubsub.Message{Data: data, Attributes: attrs})
-	if _, err := res.Get(ctx); err != nil {
+	result := publisher.Publish(ctx, &pubsub.Message{Data: data, Attributes: attributes})
+	if _, err := result.Get(ctx); err != nil {
 		return fmt.Errorf("publish to %s: %w", name, err)
 	}
 	return nil
@@ -137,8 +137,8 @@ func (t *pubSubTransport) Close() error {
 	t.closed = true
 
 	var errs []error
-	for _, c := range t.clients {
-		if err := c.Close(); err != nil {
+	for _, client := range t.clients {
+		if err := client.Close(); err != nil {
 			errs = append(errs, err)
 		}
 	}

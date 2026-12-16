@@ -34,7 +34,7 @@ func newRoutingCategoryDeleteCmd(deps *Deps) *cobra.Command {
 		},
 
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := tenantClient(deps)
+			apiClient, err := tenantClient(deps)
 			if err != nil {
 				return err
 			}
@@ -49,7 +49,7 @@ func newRoutingCategoryDeleteCmd(deps *Deps) *cobra.Command {
 			// under --yes, which has already said no question is coming.
 			what := fmt.Sprintf("category %s", id)
 			if !deps.AssumeYes {
-				who, err := lookupCategory(ctx, c, id)
+				who, err := lookupCategory(ctx, apiClient, id)
 				if err != nil {
 					return err
 				}
@@ -67,8 +67,8 @@ func newRoutingCategoryDeleteCmd(deps *Deps) *cobra.Command {
 			}
 
 			// A DELETE is idempotent, so Do may safely retry it on a dropped connection.
-			if _, err := c.Do(ctx, "delete routing category "+id, func(ctx context.Context) (*http.Response, error) {
-				return c.API().DeleteRoutingStrategyNodeConfigCategory(ctx, id)
+			if _, err := apiClient.Do(ctx, "delete routing category "+id, func(ctx context.Context) (*http.Response, error) {
+				return apiClient.API().DeleteRoutingStrategyNodeConfigCategory(ctx, id)
 			}); err != nil {
 				return err
 			}
@@ -84,21 +84,21 @@ func newRoutingCategoryDeleteCmd(deps *Deps) *cobra.Command {
 
 // lookupCategory reads a category so the delete prompt can name it. One GET buys a
 // question the user can actually answer.
-func lookupCategory(ctx context.Context, c *client.Client, id string) (string, error) {
-	raw, err := getCategory(ctx, c, id)
+func lookupCategory(ctx context.Context, apiClient *client.Client, id string) (string, error) {
+	raw, err := getCategory(ctx, apiClient, id)
 	if err != nil {
 		return "", err
 	}
 
-	var v routingCategoryView
-	if err := json.Unmarshal(raw, &v); err != nil {
+	var view routingCategoryView
+	if err := json.Unmarshal(raw, &view); err != nil {
 		return "", fmt.Errorf("decode category %s: %w", id, err)
 	}
 
-	name := v.displayName()
+	name := view.displayName()
 	switch {
-	case name != "" && v.Color != "":
-		return fmt.Sprintf("the category %q (%s)", name, v.Color), nil
+	case name != "" && view.Color != "":
+		return fmt.Sprintf("the category %q (%s)", name, view.Color), nil
 	case name != "":
 		return fmt.Sprintf("the category %q", name), nil
 	default:

@@ -53,21 +53,21 @@ func newRoutingStrategyCmd(deps *Deps) *cobra.Command {
 }
 
 // getStrategy reads one strategy, as the API wrote it.
-func getStrategy(ctx context.Context, c *client.Client, id string) ([]byte, error) {
-	res, err := c.Do(ctx, fmt.Sprintf("get routing strategy %s", id),
+func getStrategy(ctx context.Context, apiClient *client.Client, id string) ([]byte, error) {
+	result, err := apiClient.Do(ctx, fmt.Sprintf("get routing strategy %s", id),
 		func(ctx context.Context) (*http.Response, error) {
-			return c.API().GetRoutingStrategy(ctx, id)
+			return apiClient.API().GetRoutingStrategy(ctx, id)
 		})
 	if err != nil {
 		return nil, err
 	}
-	return res.Body, nil
+	return result.Body, nil
 }
 
 // getStrategyDoc reads one strategy and its version together — the read half of the
 // read-then-write update and activate.
-func getStrategyDoc(ctx context.Context, c *client.Client, id string) (entityDoc, int, error) {
-	raw, err := getStrategy(ctx, c, id)
+func getStrategyDoc(ctx context.Context, apiClient *client.Client, id string) (entityDoc, int, error) {
+	raw, err := getStrategy(ctx, apiClient, id)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -112,13 +112,13 @@ func renderStrategy(deps *Deps, raw []byte) error {
 var routingStrategyHeaders = []string{"ID", "NAME", "REVISION", "IN USE", "VERSION"}
 
 func routingStrategyRows(style output.Style, items []json.RawMessage) (output.Rows, error) {
-	return viewRows(items, "routing strategy", routingStrategyHeaders, func(v routingStrategyView) []string {
+	return viewRows(items, "routing strategy", routingStrategyHeaders, func(view routingStrategyView) []string {
 		return []string{
-			field(style, v.ID),
-			field(style, v.displayName()),
-			fmt.Sprintf("%d", v.Revision),
-			inUseCell(style, v.InUse),
-			fmt.Sprintf("%d", v.Version),
+			field(style, view.ID),
+			field(style, view.displayName()),
+			fmt.Sprintf("%d", view.Revision),
+			inUseCell(style, view.InUse),
+			fmt.Sprintf("%d", view.Version),
 		}
 	})
 }

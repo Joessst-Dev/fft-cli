@@ -51,48 +51,54 @@ func configSaveCallers() []string {
 	entries, err := os.ReadDir(".")
 	Expect(err).NotTo(HaveOccurred())
 
-	fset := token.NewFileSet()
+	fileSet := token.NewFileSet()
 	found := make(map[string]bool)
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || filepath.Ext(name) != ".go" || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		file, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+		file, err := parser.ParseFile(fileSet, name, nil, parser.SkipObjectResolution)
 		Expect(err).NotTo(HaveOccurred())
 
-		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
-			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if savesConfig(n) {
-					found[fn.Name.Name] = true
-				}
-				return true
-			})
-		}
+		exclusiveSpecMarkConfigSavers(file, found)
 	}
 	return slices.Sorted(maps.Keys(found))
 }
 
-// savesConfig reports whether n is a call to SaveConfig, or to the store's own
+// exclusiveSpecMarkConfigSavers adds to found every function of file that saves
+// the config file.
+func exclusiveSpecMarkConfigSavers(file *ast.File, found map[string]bool) {
+	for _, decl := range file.Decls {
+		funcDecl, ok := decl.(*ast.FuncDecl)
+		if !ok || funcDecl.Body == nil {
+			continue
+		}
+		ast.Inspect(funcDecl.Body, func(node ast.Node) bool {
+			if savesConfig(node) {
+				found[funcDecl.Name.Name] = true
+			}
+			return true
+		})
+	}
+}
+
+// savesConfig reports whether node is a call to SaveConfig, or to the store's own
 // Save through a Config field.
-func savesConfig(n ast.Node) bool {
-	call, ok := n.(*ast.CallExpr)
+func savesConfig(node ast.Node) bool {
+	call, ok := node.(*ast.CallExpr)
 	if !ok {
 		return false
 	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
+	selector, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
 		return false
 	}
-	if sel.Sel.Name == "SaveConfig" {
+	if selector.Sel.Name == "SaveConfig" {
 		return true
 	}
-	inner, ok := sel.X.(*ast.SelectorExpr)
-	return ok && sel.Sel.Name == "Save" && inner.Sel.Name == "Config"
+	inner, ok := selector.X.(*ast.SelectorExpr)
+	return ok && selector.Sel.Name == "Save" && inner.Sel.Name == "Config"
 }
 
 var _ = Describe("commands that rewrite a shared file", func() {
@@ -103,9 +109,13 @@ var _ = Describe("commands that rewrite a shared file", func() {
 	})
 
 	It("names the command behind every function that saves the config file", func() {
-		for _, fn := range configSaveCallers() {
-			Expect(configSavers).To(HaveKey(fn),
-				"%s saves the config file: add it to configSavers with its command, and annotate that command with annotationExclusive", fn)
+		// when
+		functions := configSaveCallers()
+
+		// then
+		for _, function := range functions {
+			Expect(configSavers).To(HaveKey(function),
+				"%s saves the config file: add it to configSavers with its command, and annotate that command with annotationExclusive", function)
 		}
 	})
 
@@ -122,16 +132,18 @@ var _ = Describe("commands that rewrite a shared file", func() {
 	// another file's value would run alone and still sign the next run in as
 	// whoever the project used to be.
 	It("marks every config saver to run alone, as rewriting the config file", func() {
-		for fn, path := range configSavers {
+		// when / then
+		for function, path := range configSavers {
 			if path == "" {
 				continue
 			}
 			Expect(find(path).Annotations).To(HaveKeyWithValue(annotationExclusive, exclusiveConfig),
-				"%s saves the config file", fn)
+				"%s saves the config file", function)
 		}
 	})
 
 	It("marks every other writer to run alone", func() {
+		// when / then
 		for _, path := range otherWriters {
 			Expect(find(path).Annotations).To(HaveKey(annotationExclusive), "%s rewrites a shared file", path)
 		}

@@ -79,15 +79,15 @@ func newOrderSearchCmd(deps *Deps) *cobra.Command {
 		},
 	}
 
-	f := cmd.Flags()
-	f.StringSliceVar(&status, "status", nil,
+	flags := cmd.Flags()
+	flags.StringSliceVar(&status, "status", nil,
 		"Only orders in these states: "+strings.Join(orderStatuses(), ", "))
-	f.StringVar(&tenantID, "tenant-order-id", "", "Only the order with this tenantOrderId")
-	f.StringVar(&since, "since", "", "Only orders whose orderDate is on or after this date")
-	f.StringVar(&until, "until", "", "Only orders whose orderDate is on or before this date")
-	f.StringVar(&sortBy, "sort", "",
+	flags.StringVar(&tenantID, "tenant-order-id", "", "Only the order with this tenantOrderId")
+	flags.StringVar(&since, "since", "", "Only orders whose orderDate is on or after this date")
+	flags.StringVar(&until, "until", "", "Only orders whose orderDate is on or before this date")
+	flags.StringVar(&sortBy, "sort", "",
 		"Sort by one field, as field:asc or field:desc ("+strings.Join(orderSortFields, ", ")+")")
-	page.register(f, "orders", client.DefaultSize)
+	page.register(flags, "orders", client.DefaultSize)
 
 	registerEnumCompletion(cmd, "status", orderStatuses())
 
@@ -108,13 +108,9 @@ func orderQuery(status []string, tenantID, since, until string) (api.OrderSearch
 	var query api.OrderSearchQuery
 
 	if len(status) > 0 {
-		in := make([]api.OrderStatusEnumFilterIn, 0, len(status))
-		for _, s := range status {
-			v, err := enumValue("status", s, orderStatuses())
-			if err != nil {
-				return query, err
-			}
-			in = append(in, api.OrderStatusEnumFilterIn(v))
+		in, err := enumValues[api.OrderStatusEnumFilterIn]("status", status, orderStatuses())
+		if err != nil {
+			return query, err
 		}
 		query.Status = &api.OrderStatusEnumFilter{In: &in}
 	}
@@ -142,18 +138,18 @@ func orderDateFilter(since, until string) (*api.DateFilter, error) {
 
 	var filter api.DateFilter
 	if since != "" {
-		t, err := parseOrderDate("since", since)
+		sinceTime, err := parseOrderDate("since", since)
 		if err != nil {
 			return nil, err
 		}
-		filter.Gte = &t
+		filter.Gte = &sinceTime
 	}
 	if until != "" {
-		t, err := parseOrderDate("until", until)
+		untilTime, err := parseOrderDate("until", until)
 		if err != nil {
 			return nil, err
 		}
-		filter.Lte = &t
+		filter.Lte = &untilTime
 	}
 	return &filter, nil
 }
@@ -161,27 +157,27 @@ func orderDateFilter(since, until string) (*api.DateFilter, error) {
 // parseOrderDate accepts either a plain date or a full RFC 3339 timestamp, so a
 // user can write --since 2026-07-01 without spelling out a midnight nobody cares
 // about.
-func parseOrderDate(flag, v string) (time.Time, error) {
-	v = strings.TrimSpace(v)
-	if t, err := time.Parse(time.RFC3339, v); err == nil {
-		return t, nil
+func parseOrderDate(flag, value string) (time.Time, error) {
+	value = strings.TrimSpace(value)
+	if parsed, err := time.Parse(time.RFC3339, value); err == nil {
+		return parsed, nil
 	}
-	if t, err := time.Parse("2006-01-02", v); err == nil {
-		return t, nil
+	if parsed, err := time.Parse("2006-01-02", value); err == nil {
+		return parsed, nil
 	}
 	return time.Time{}, exitcode.UsageError{Err: fmt.Errorf(
-		"--%s %q is not a date (2026-07-01) or a timestamp (2026-07-01T00:00:00Z)", flag, v)}
+		"--%s %q is not a date (2026-07-01) or a timestamp (2026-07-01T00:00:00Z)", flag, value)}
 }
 
 // orderSort parses --sort into the API's sort object, which is a struct with
 // exactly one field set rather than a string.
-func orderSort(v string) ([]api.OrderSort, error) {
-	return parseSort(v, orderSortFields, func(s *api.OrderSort, field, dir string) bool {
+func orderSort(value string) ([]api.OrderSort, error) {
+	return parseSort(value, orderSortFields, func(entry *api.OrderSort, field, dir string) bool {
 		switch field {
 		case "orderdate":
-			s.OrderDate = ptr(api.OrderSortOrderDate(dir))
+			entry.OrderDate = ptr(api.OrderSortOrderDate(dir))
 		case "status":
-			s.Status = ptr(api.OrderSortStatus(dir))
+			entry.Status = ptr(api.OrderSortStatus(dir))
 		default:
 			return false
 		}

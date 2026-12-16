@@ -64,22 +64,22 @@ func (t *webhookTransport) allowDial(address string) error {
 	if err != nil {
 		host = address
 	}
-	addr, err := netip.ParseAddr(host)
+	ip, err := netip.ParseAddr(host)
 	if err != nil {
 		// Control is handed a resolved ip:port, so a non-IP here is unexpected — fail
 		// closed rather than guess.
 		return fmt.Errorf("refusing to dial %q: not an IP address", address)
 	}
-	if slices.Contains(metadataAddrs, addr.Unmap()) {
-		return fmt.Errorf("refusing to dial the cloud metadata endpoint %s", addr)
+	if slices.Contains(metadataAddrs, ip.Unmap()) {
+		return fmt.Errorf("refusing to dial the cloud metadata endpoint %s", ip)
 	}
 	if t.allowRemote {
 		return nil
 	}
-	if isLocalAddr(addr) {
+	if isLocalAddr(ip) {
 		return nil
 	}
-	return fmt.Errorf("refusing to dial non-local address %s (--webhook-allow-remote to allow)", addr)
+	return fmt.Errorf("refusing to dial non-local address %s (--webhook-allow-remote to allow)", ip)
 }
 
 // describe says where this transport will call, for the startup notice. The bound is
@@ -100,17 +100,17 @@ func (t *webhookTransport) plan(target map[string]any) (delivery, error) {
 		return delivery{}, errors.New("target names no callbackUrl")
 	}
 
-	u, err := url.Parse(raw)
+	parsed, err := url.Parse(raw)
 	if err != nil {
 		return delivery{}, fmt.Errorf("callbackUrl %q is not a URL: %w", raw, err)
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return delivery{}, fmt.Errorf("callbackUrl %q is not http or https", raw)
 	}
-	if u.Host == "" {
+	if parsed.Host == "" {
 		return delivery{}, fmt.Errorf("callbackUrl %q names no host", raw)
 	}
-	if !t.allowRemote && !isLocalHost(u.Hostname()) {
+	if !t.allowRemote && !isLocalHost(parsed.Hostname()) {
 		return delivery{}, fmt.Errorf("callbackUrl %q is not a local host (--webhook-allow-remote to call it anyway)", raw)
 	}
 
@@ -128,27 +128,27 @@ func (t *webhookTransport) plan(target map[string]any) (delivery, error) {
 // emulator's own invention, since the event name is already in the body and production's
 // headers are undocumented.
 func (t *webhookTransport) post(ctx context.Context, endpoint string, headers map[string]string, data []byte) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Content-Type", "application/json")
 	for key, value := range headers {
-		req.Header.Set(key, value)
+		request.Header.Set(key, value)
 	}
 
-	resp, err := t.client.Do(req)
+	response, err := t.client.Do(request)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() { _ = response.Body.Close() }()
 
 	// Drain a bounded amount of the response so the connection can be reused; the body
 	// itself is of no interest, and a subscriber that streams one must not stall us.
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, discardLimit))
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, discardLimit))
 
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("callback answered %s", resp.Status)
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return fmt.Errorf("callback answered %s", response.Status)
 	}
 	return nil
 }
@@ -168,12 +168,12 @@ func callbackHeaders(target map[string]any) map[string]string {
 
 	out := map[string]string{}
 	for _, item := range raw {
-		m, ok := item.(map[string]any)
+		header, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
-		if key := mapString(m, "key"); key != "" {
-			out[key] = mapString(m, "value")
+		if key := mapString(header, "key"); key != "" {
+			out[key] = mapString(header, "value")
 		}
 	}
 	return out
@@ -227,15 +227,15 @@ func isLocalHost(host string) bool {
 		return false
 	}
 
-	if addr, err := netip.ParseAddr(host); err == nil {
+	if ip, err := netip.ParseAddr(host); err == nil {
 		// The cloud instance-metadata endpoints are link-local (or ULA), so the
 		// acceptance below would wave them through. A POST to 169.254.169.254 with
 		// attacker-chosen headers is precisely the SSRF this guard denies, so it is
 		// refused even in local mode, before anything else is considered.
-		if slices.Contains(metadataAddrs, addr.Unmap()) {
+		if slices.Contains(metadataAddrs, ip.Unmap()) {
 			return false
 		}
-		return isLocalAddr(addr)
+		return isLocalAddr(ip)
 	}
 	if localOnlyHosts[host] {
 		return true
@@ -248,8 +248,8 @@ func isLocalHost(host string) bool {
 	})
 }
 
-// isLocalAddr reports whether addr is one local mode may call: loopback, a
+// isLocalAddr reports whether ip is one local mode may call: loopback, a
 // private range, link-local, or unspecified.
-func isLocalAddr(addr netip.Addr) bool {
-	return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsUnspecified()
+func isLocalAddr(ip netip.Addr) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
 }

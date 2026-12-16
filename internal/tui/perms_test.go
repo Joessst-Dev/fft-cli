@@ -13,8 +13,12 @@ var _ = Describe("permission hints", func() {
 	needing := func(perms ...string) Operation { return Operation{ID: "op", Permissions: perms} }
 
 	DescribeTable("what the roles say about an operation",
-		func(g *grants, op Operation, want access) {
-			Expect(g.check(op)).To(Equal(want))
+		func(held *grants, operation Operation, want access) {
+			// when
+			verdict := held.check(operation)
+
+			// then
+			Expect(verdict).To(Equal(want))
 		},
 		Entry("one of its permissions is held", picker, needing("FACILITY_READ"), accessGranted),
 		Entry("any one of several is enough, not the first",
@@ -26,6 +30,7 @@ var _ = Describe("permission hints", func() {
 	)
 
 	It("lists what is lacking only when it is lacking", func() {
+		// when / then
 		Expect(picker.lacking(needing("FACILITY_WRITE", "FACILITY_ADMIN"))).
 			To(Equal([]string{"FACILITY_WRITE", "FACILITY_ADMIN"}))
 		Expect(picker.lacking(needing("FACILITY_READ"))).To(BeEmpty())
@@ -35,7 +40,11 @@ var _ = Describe("permission hints", func() {
 
 	DescribeTable("the note a question adds",
 		func(missing []string, want string) {
-			Expect(lackingNote(missing)).To(Equal(want))
+			// when
+			note := lackingNote(missing)
+
+			// then
+			Expect(note).To(Equal(want))
 		},
 		Entry("nothing lacking", nil, ""),
 		Entry("one permission", []string{"FACILITY_WRITE"},
@@ -47,30 +56,35 @@ var _ = Describe("permission hints", func() {
 	)
 
 	Describe("on the session", func() {
-		var s *session
+		var shared *session
 
 		BeforeEach(func() {
-			s = newSession(Options{Runner: newFakeRunner()}, newStyles(false))
-			s.resolved = "staging"
-			s.grants = picker
+			shared = newSession(Options{Runner: newFakeRunner()}, newStyles(false))
+			shared.resolved = "staging"
+			shared.grants = picker
 		})
 
 		It("applies the roles to the project they were read for", func() {
-			Expect(s.lacking(needing("FACILITY_WRITE"))).To(Equal([]string{"FACILITY_WRITE"}))
-			Expect(s.lackingNotes(needing("FACILITY_WRITE"), "")).To(HaveLen(1))
-			Expect(s.lackingNotes(needing("FACILITY_WRITE"), "staging")).To(HaveLen(1))
+			// when / then
+			Expect(shared.lacking(needing("FACILITY_WRITE"))).To(Equal([]string{"FACILITY_WRITE"}))
+			Expect(shared.lackingNotes(needing("FACILITY_WRITE"), "")).To(HaveLen(1))
+			Expect(shared.lackingNotes(needing("FACILITY_WRITE"), "staging")).To(HaveLen(1))
 		})
 
 		It("says nothing about another project, whose roles it has not read", func() {
-			Expect(s.lackingNotes(needing("FACILITY_WRITE"), "prod")).To(BeEmpty())
+			// when / then
+			Expect(shared.lackingNotes(needing("FACILITY_WRITE"), "prod")).To(BeEmpty())
 
-			s.resolved = "prod"
-			Expect(s.lacking(needing("FACILITY_WRITE"))).To(BeEmpty())
+			shared.resolved = "prod"
+			Expect(shared.lacking(needing("FACILITY_WRITE"))).To(BeEmpty())
 		})
 
 		It("forgets the roles when the UI switches project", func() {
-			s.selectProject("prod")
-			Expect(s.grants).To(BeNil())
+			// when
+			shared.selectProject("prod")
+
+			// then
+			Expect(shared.grants).To(BeNil())
 		})
 	})
 })

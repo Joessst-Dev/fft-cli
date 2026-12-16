@@ -62,8 +62,8 @@ func DefaultConfig() Config {
 // pinnedHubs reports whether the hub selector names the hubs rather than
 // asking for them to be found by reach.
 func (c Config) pinnedHubs() bool {
-	h := c.Hub
-	return h != nil && h.OutDegree == "" && (len(h.Facilities) > 0 || len(h.Where) > 0 || h.Type != "")
+	hub := c.Hub
+	return hub != nil && hub.OutDegree == "" && (len(hub.Facilities) > 0 || len(hub.Where) > 0 || hub.Type != "")
 }
 
 // Kind is the role a facility plays as a source.
@@ -117,128 +117,143 @@ func (r Roles) kind(i int) (Kind, bool) {
 // Unless the config pins them, a hub is a managed facility whose connections
 // reach far more facilities than anybody else's. "Far more" is relative: the
 // facilities are sorted by reach, and the cut goes at the largest jump between
-// neighbours that both reach somebody, provided it is at least cfg.HubRatio. The
+// neighbours that both reach somebody, provided it is at least config.HubRatio. The
 // drop to the facilities that reach nobody counts only when no such jump does.
 // Reach counts facilities, not connections, because a wildcard target is one
 // connection that reaches thousands. How the reach comes matters too: a
 // facility above the cut that has a single connection, much slower than the
 // hubs', is a fallback catch-all and not a supply hub, and is set aside
 // before the cut is taken again (see [Network.inferHubs]).
-func (n *Network) InferRoles(cfg Config) Roles {
-	r := Roles{Stores: n.empty(), Suppliers: n.empty()}
+func (n *Network) InferRoles(config Config) Roles {
+	roles := Roles{Stores: n.empty(), Suppliers: n.empty()}
 
-	if cfg.pinnedHubs() {
-		r.Hubs = n.Select(cfg.Hub)
-		r.Hubs.And(n.online)
+	if config.pinnedHubs() {
+		roles.Hubs = n.Select(config.Hub)
+		roles.Hubs.And(n.online)
 		// Validate refuses the overlap as written; this is the one it cannot see,
 		// a pin and a notHubs entry spelled as different ids of one facility.
-		n.withoutNotHubs(r.Hubs, cfg.Hub)
+		n.withoutNotHubs(roles.Hubs, config.Hub)
 	} else {
 		candidates := n.Select(&Selector{Type: TypeManaged})
-		if h := cfg.Hub; h != nil {
-			candidates.And(n.Select(&Selector{Type: h.Type, Where: h.Where}))
+		if hub := config.Hub; hub != nil {
+			candidates.And(n.Select(&Selector{Type: hub.Type, Where: hub.Where}))
 		}
 		candidates.And(n.online)
 		// Out of the ranking, not out of the result: a reviewed non-hub left in it
 		// would still set where the cut falls, and the real hubs would be judged
 		// against a jump that only exists because of it.
-		n.withoutNotHubs(candidates, cfg.Hub)
-		r.Hubs, r.HubCut, r.HubJump, r.HubsSetAside = n.inferHubs(candidates, cfg.HubRatio)
+		n.withoutNotHubs(candidates, config.Hub)
+		roles.Hubs, roles.HubCut, roles.HubJump, roles.HubsSetAside = n.inferHubs(candidates, config.HubRatio)
 	}
 
-	stores := n.Select(cmp.Or(cfg.Store, &Selector{Type: TypeManaged}))
-	suppliers := n.Select(cmp.Or(cfg.Supplier, &Selector{Type: TypeSupplier}))
+	stores := n.Select(cmp.Or(config.Store, &Selector{Type: TypeManaged}))
+	suppliers := n.Select(cmp.Or(config.Supplier, &Selector{Type: TypeSupplier}))
 	for i := range n.snap.Facilities {
 		switch {
-		case !n.online.Has(i) || r.Hubs.Has(i):
+		case !n.online.Has(i) || roles.Hubs.Has(i):
 		case stores.Has(i):
-			r.Stores.Set(i)
+			roles.Stores.Set(i)
 		case suppliers.Has(i):
-			r.Suppliers.Set(i)
+			roles.Suppliers.Set(i)
 		}
 	}
-	for name, sel := range cfg.Custom {
-		if r.Custom == nil {
-			r.Custom = map[string]Bitset{}
+	for name, sel := range config.Custom {
+		if roles.Custom == nil {
+			roles.Custom = map[string]Bitset{}
 		}
 		members := n.Select(sel)
 		members.And(n.online)
-		r.Custom[name] = members
+		roles.Custom[name] = members
 	}
-	return r
+	return roles
 }
 
 // relativeHubs picks, among candidates, the facilities whose reach stands
 // ratio times above the next one's.
 func (n *Network) relativeHubs(candidates Bitset, ratio float64) (Bitset, int, float64) {
 	hubs := n.empty()
+	ranks := n.reachRanks(candidates)
+	best, at := largestJump(ranks, ratio)
+	if at < 0 || best < ratio {
+		return hubs, 0, 0
+	}
+	for _, rank := range ranks[:at+1] {
+		hubs.Set(rank.index)
+	}
+	return hubs, ranks[at].reach, best
+}
 
+// rankedFacility is a candidate and how many online facilities it reaches.
+type rankedFacility struct{ index, reach int }
+
+// reachRanks is the candidates by reach, highest first.
+func (n *Network) reachRanks(candidates Bitset) []rankedFacility {
 	// One source at a time, through one buffer: a set per source would cost
 	// hundreds of megabytes on a network of tens of thousands of stores.
 	order := make([]int, 0, len(n.snap.Edges))
-	for i, e := range n.snap.Edges {
-		if src, ok := n.refs[e.Source]; ok && e.Target.Type == TypeManaged && candidates.Has(src) {
+	for i, edge := range n.snap.Edges {
+		if source, ok := n.refs[edge.Source]; ok && edge.Target.Type == TypeManaged && candidates.Has(source) {
 			order = append(order, i)
 		}
 	}
-	slices.SortStableFunc(order, func(a, b int) int {
-		return strings.Compare(n.snap.Edges[a].Source, n.snap.Edges[b].Source)
+	slices.SortStableFunc(order, func(left, right int) int {
+		return strings.Compare(n.snap.Edges[left].Source, n.snap.Edges[right].Source)
 	})
 
-	type ranked struct{ index, reach int }
-	var ranks []ranked
-	buf := n.empty()
-	for k, i := range order {
-		e := &n.snap.Edges[i]
-		buf.Or(n.StaticTargets(e))
-		if k+1 == len(order) || n.snap.Edges[order[k+1]].Source != e.Source {
+	var ranks []rankedFacility
+	reached := n.empty()
+	for position, i := range order {
+		edge := &n.snap.Edges[i]
+		reached.Or(n.StaticTargets(edge))
+		if position+1 == len(order) || n.snap.Edges[order[position+1]].Source != edge.Source {
 			// Only online facilities count: an edge to a closed store reaches nobody.
-			buf.And(n.online)
-			ranks = append(ranks, ranked{n.refs[e.Source], buf.Count()})
-			clear(buf)
+			reached.And(n.online)
+			ranks = append(ranks, rankedFacility{n.refs[edge.Source], reached.Count()})
+			clear(reached)
 		}
 	}
 	// The candidates that reach nobody rank too, at the bottom: a network where
 	// one facility supplies every store and the stores supply nothing has a hub,
 	// and there would be no neighbour to measure it against without them.
 	seen := map[int]bool{}
-	for _, rk := range ranks {
-		seen[rk.index] = true
+	for _, rank := range ranks {
+		seen[rank.index] = true
 	}
 	candidates.Each(func(i int) {
 		if !seen[i] {
-			ranks = append(ranks, ranked{i, 0})
+			ranks = append(ranks, rankedFacility{i, 0})
 		}
 	})
-	slices.SortFunc(ranks, func(a, b ranked) int {
-		return cmp.Or(cmp.Compare(b.reach, a.reach), cmp.Compare(a.index, b.index))
+	slices.SortFunc(ranks, func(left, right rankedFacility) int {
+		return cmp.Or(cmp.Compare(right.reach, left.reach), cmp.Compare(left.index, right.index))
 	})
+	return ranks
+}
 
-	// The cut goes at the largest jump between neighbours that reach somebody. The
-	// drop to the facilities that reach nobody is a candidate only when no other
-	// jump stands out: measured against a denominator of 1 it equals the last
-	// tier's own reach, which would beat a real hub tier above a small
-	// ship-from-store tier whenever that reach exceeds the hubs' jump over it.
-	best, at := 0.0, -1
+// largestJump is the jump the cut among ranks goes at, and the position of
+// the last facility above it; at is -1 when there is none.
+//
+// The cut goes at the largest jump between neighbours that reach somebody. The
+// drop to the facilities that reach nobody is a candidate only when no other
+// jump stands out: measured against a denominator of 1 it equals the last
+// tier's own reach, which would beat a real hub tier above a small
+// ship-from-store tier whenever that reach exceeds the hubs' jump over it.
+func largestJump(ranks []rankedFacility, ratio float64) (best float64, at int) {
+	best, at = 0.0, -1
 	last := -1
-	for k := 0; k < len(ranks) && ranks[k].reach > 0; k++ {
-		last = k
-		if k+1 < len(ranks) && ranks[k+1].reach > 0 {
-			if jump := float64(ranks[k].reach) / float64(ranks[k+1].reach); jump > best {
-				best, at = jump, k
-			}
+	for position := 0; position < len(ranks) && ranks[position].reach > 0; position++ {
+		last = position
+		if position+1 >= len(ranks) || ranks[position+1].reach <= 0 {
+			continue
+		}
+		if jump := float64(ranks[position].reach) / float64(ranks[position+1].reach); jump > best {
+			best, at = jump, position
 		}
 	}
 	if best < ratio && last >= 0 && last+1 < len(ranks) {
 		best, at = float64(ranks[last].reach), last
 	}
-	if at < 0 || best < ratio {
-		return hubs, 0, 0
-	}
-	for _, rk := range ranks[:at+1] {
-		hubs.Set(rk.index)
-	}
-	return hubs, ranks[at].reach, best
+	return best, at
 }
 
 // slowFactor is how many times the hubs' median transit a facility's one
@@ -275,8 +290,8 @@ func (n *Network) inferHubs(candidates Bitset, ratio float64) (Bitset, int, floa
 		if len(slow) == 0 {
 			return hubs, cut, jump, aside
 		}
-		for _, a := range slow {
-			candidates.AndNot(single(n.Len(), a.Index))
+		for _, setAside := range slow {
+			candidates.AndNot(single(n.Len(), setAside.Index))
 		}
 		aside = append(aside, slow...)
 	}
@@ -310,16 +325,16 @@ func (s *connShape) single() bool {
 // quotes, depend on the order the API listed the edges in. ok is false when one
 // of them has no transit, which is never judged slow.
 func (s *connShape) fastestWidest() (best connReach, ok bool) {
-	for _, c := range s.conns {
-		if c.reach != s.widest {
+	for _, connection := range s.conns {
+		if connection.reach != s.widest {
 			continue
 		}
-		if c.edge.Transit == nil {
+		if connection.edge.Transit == nil {
 			return connReach{}, false
 		}
-		if !ok || c.edge.Transit.Max < best.edge.Transit.Max ||
-			(c.edge.Transit.Max == best.edge.Transit.Max && c.edge.ID < best.edge.ID) {
-			best, ok = c, true
+		if !ok || connection.edge.Transit.Max < best.edge.Transit.Max ||
+			(connection.edge.Transit.Max == best.edge.Transit.Max && connection.edge.ID < best.edge.ID) {
+			best, ok = connection, true
 		}
 	}
 	return best, ok
@@ -329,30 +344,36 @@ func (s *connShape) fastestWidest() (best connReach, ok bool) {
 // reaches nobody online adds no reach, so it is left out.
 func (n *Network) connectionShapes(candidates Bitset) map[int]*connShape {
 	bySource := map[int][]*Edge{}
-	for k := range n.snap.Edges {
-		e := &n.snap.Edges[k]
-		if i, ok := n.refs[e.Source]; ok && candidates.Has(i) && e.Target.Type == TypeManaged {
-			bySource[i] = append(bySource[i], e)
+	for edgeIndex := range n.snap.Edges {
+		edge := &n.snap.Edges[edgeIndex]
+		if i, ok := n.refs[edge.Source]; ok && candidates.Has(i) && edge.Target.Type == TypeManaged {
+			bySource[i] = append(bySource[i], edge)
 		}
 	}
 	out := make(map[int]*connShape, len(bySource))
-	buf := n.empty()
+	whole := n.empty()
 	for i, edges := range bySource {
-		clear(buf)
-		s := &connShape{}
-		for _, e := range edges {
-			reached := n.StaticTargets(e)
-			reached.And(n.online)
-			buf.Or(reached)
-			if c := reached.Count(); c > 0 {
-				s.conns = append(s.conns, connReach{e, c})
-				s.widest = max(s.widest, c)
-			}
-		}
-		s.total = buf.Count()
-		out[i] = s
+		clear(whole)
+		out[i] = n.shapeOf(edges, whole)
 	}
 	return out
+}
+
+// shapeOf is the shape of one facility's connections, edges, adding up their
+// reach in whole, which it expects empty.
+func (n *Network) shapeOf(edges []*Edge, whole Bitset) *connShape {
+	shape := &connShape{}
+	for _, edge := range edges {
+		reached := n.StaticTargets(edge)
+		reached.And(n.online)
+		whole.Or(reached)
+		if count := reached.Count(); count > 0 {
+			shape.conns = append(shape.conns, connReach{edge, count})
+			shape.widest = max(shape.widest, count)
+		}
+	}
+	shape.total = whole.Count()
+	return shape
 }
 
 // slowCatchAlls are the facilities among hubs whose reach all comes through one
@@ -380,13 +401,13 @@ func (n *Network) slowCatchAlls(hubs, candidates Bitset) []HubSetAside {
 
 	var proven []float64
 	hubs.Each(func(i int) {
-		s := shapes[i]
-		if s == nil || s.single() {
+		shape := shapes[i]
+		if shape == nil || shape.single() {
 			return
 		}
-		for _, c := range s.conns {
-			if c.edge.Transit != nil {
-				proven = append(proven, c.edge.Transit.Max)
+		for _, connection := range shape.conns {
+			if connection.edge.Transit != nil {
+				proven = append(proven, connection.edge.Transit.Max)
 			}
 		}
 	})
@@ -398,21 +419,21 @@ func (n *Network) slowCatchAlls(hubs, candidates Bitset) []HubSetAside {
 
 	var out []HubSetAside
 	hubs.Each(func(i int) {
-		s := shapes[i]
-		if s == nil || !s.single() {
+		shape := shapes[i]
+		if shape == nil || !shape.single() {
 			return
 		}
-		wide, ok := s.fastestWidest()
+		wide, ok := shape.fastestWidest()
 		if !ok || wide.edge.Transit.Max <= slowFactor*ref {
 			return
 		}
-		e := wide.edge
+		edge := wide.edge
 		out = append(out, HubSetAside{
 			Index:      i,
 			Reach:      wide.reach,
-			Connection: e.ID,
+			Connection: edge.ID,
 			Reason: fmt.Sprintf("one connection %s, %s, over %d× the hubs' median of %g days",
-				n.connectionTarget(e), transitDays(e.Transit), slowFactor, ref),
+				n.connectionTarget(edge), transitDays(edge.Transit), slowFactor, ref),
 		})
 	})
 	return out
@@ -421,26 +442,35 @@ func (n *Network) slowCatchAlls(hubs, candidates Bitset) []HubSetAside {
 // connectionTarget is where a connection leads, for a sentence: to the group a
 // wildcard is narrowed to, when it is narrowed to one, as a fallback
 // connection usually is.
-func (n *Network) connectionTarget(e *Edge) string {
-	if e.Target.FacilityRef == "" {
-		for _, c := range e.Context {
-			if c.Type != ContextFacilityGroup || c.Operator != "" {
-				continue
-			}
-			if values := n.Values(c); len(values) == 1 {
-				return "to group " + n.groupLabel(values[0])
-			}
+func (n *Network) connectionTarget(edge *Edge) string {
+	if edge.Target.FacilityRef == "" {
+		if group, ok := n.narrowedGroup(edge.Context); ok {
+			return "to group " + group
 		}
 	}
-	return toTarget(n.targetLabel(e), e)
+	return toTarget(n.targetLabel(edge), edge)
+}
+
+// narrowedGroup names the one group the first of entries that narrows a
+// wildcard to a single group names.
+func (n *Network) narrowedGroup(entries []ContextEntry) (string, bool) {
+	for _, entry := range entries {
+		if entry.Type != ContextFacilityGroup || entry.Operator != "" {
+			continue
+		}
+		if values := n.Values(entry); len(values) == 1 {
+			return n.groupLabel(values[0]), true
+		}
+	}
+	return "", false
 }
 
 // groupLabel names a facility group by its name, its tenant id, or the id it
 // was written as, whichever is there first.
 func (n *Network) groupLabel(ref string) string {
-	for _, g := range n.snap.Groups {
-		if g.ID == ref || g.TenantID == ref {
-			return cmp.Or(g.Name, g.TenantID, g.ID)
+	for _, group := range n.snap.Groups {
+		if group.ID == ref || group.TenantID == ref {
+			return cmp.Or(group.Name, group.TenantID, group.ID)
 		}
 	}
 	return ref
@@ -449,15 +479,15 @@ func (n *Network) groupLabel(ref string) string {
 // reachOf counts the online facilities the connections of the facility at i
 // reach, for config-drift to say why a pinned hub no longer looks like one.
 func (n *Network) reachOf(i int) int {
-	buf := n.empty()
-	for k := range n.snap.Edges {
-		e := &n.snap.Edges[k]
-		if j, ok := n.refs[e.Source]; ok && j == i && e.Target.Type == TypeManaged {
-			buf.Or(n.StaticTargets(e))
+	reached := n.empty()
+	for edgeIndex := range n.snap.Edges {
+		edge := &n.snap.Edges[edgeIndex]
+		if j, ok := n.refs[edge.Source]; ok && j == i && edge.Target.Type == TypeManaged {
+			reached.Or(n.StaticTargets(edge))
 		}
 	}
-	buf.And(n.online)
-	return buf.Count()
+	reached.And(n.online)
+	return reached.Count()
 }
 
 // PeerGroup is stores compared with one another: those with one value of the
@@ -471,9 +501,9 @@ type PeerGroup struct {
 // noValue keys the stores that have no value for the peer field.
 const noValue = "(none)"
 
-// InferPeers groups the stores by cfg.PeerBy, largest group first.
-func (n *Network) InferPeers(cfg Config, roles Roles) []PeerGroup {
-	by := cmp.Or(cfg.PeerBy, DefaultConfig().PeerBy)
+// InferPeers groups the stores by config.PeerBy, largest group first.
+func (n *Network) InferPeers(config Config, roles Roles) []PeerGroup {
+	by := cmp.Or(config.PeerBy, DefaultConfig().PeerBy)
 	byKey := map[string]Bitset{}
 	roles.Stores.Each(func(i int) {
 		key := cmp.Or(n.field(i, by), noValue)
@@ -488,8 +518,8 @@ func (n *Network) InferPeers(cfg Config, roles Roles) []PeerGroup {
 	for key, set := range byKey {
 		groups = append(groups, PeerGroup{Key: key, Size: set.Count(), members: set})
 	}
-	slices.SortFunc(groups, func(a, b PeerGroup) int {
-		return cmp.Or(cmp.Compare(b.Size, a.Size), strings.Compare(a.Key, b.Key))
+	slices.SortFunc(groups, func(left, right PeerGroup) int {
+		return cmp.Or(cmp.Compare(right.Size, left.Size), strings.Compare(left.Key, right.Key))
 	})
 	return groups
 }
@@ -507,73 +537,85 @@ type ProfileCount struct {
 // cannot change where an order may go, and keeping it would split one kind of
 // order into many. A snapshot without routed orders falls back to one profile
 // per tag value a positive context entry asks for.
-func (n *Network) InferProfiles(cfg Config) []ProfileCount {
-	if len(cfg.Declared) > 0 {
-		out := make([]ProfileCount, len(cfg.Declared))
-		for i, p := range cfg.Declared {
-			out[i] = ProfileCount{Profile: p}
+func (n *Network) InferProfiles(config Config) []ProfileCount {
+	if len(config.Declared) > 0 {
+		out := make([]ProfileCount, len(config.Declared))
+		for i, profile := range config.Declared {
+			out[i] = ProfileCount{Profile: profile}
 		}
 		return out
 	}
 
 	used := map[string]bool{}
 	var positive []string
-	for _, e := range n.snap.Edges {
-		for _, c := range e.Context {
-			if c.Type != ContextTag {
-				continue
-			}
-			for _, v := range n.Values(c) {
-				// Independent of used: a NOT entry met first must not hide a
-				// positive entry for the same value, or the profiles would follow
-				// the crawl order. The sort and Compact below deduplicate.
-				used[v] = true
-				if c.Operator == "" {
-					positive = append(positive, v)
-				}
-			}
+	for _, edge := range n.snap.Edges {
+		for _, entry := range edge.Context {
+			positive = n.addTagValues(entry, used, positive)
 		}
 	}
 
 	counts := map[string]*ProfileCount{}
 	var order []string
-	for _, op := range n.snap.OrderProfiles {
-		var tags []TagValue
-		for _, t := range op.Tags {
-			if used[t.Value] {
-				tags = append(tags, t)
-			}
-		}
-		p := NewProfile(tags)
-		key := p.String()
-		if c, ok := counts[key]; ok {
-			c.Orders += op.Orders
+	for _, orderProfile := range n.snap.OrderProfiles {
+		profile := NewProfile(usedTags(orderProfile.Tags, used))
+		key := profile.String()
+		if existing, ok := counts[key]; ok {
+			existing.Orders += orderProfile.Orders
 			continue
 		}
-		counts[key] = &ProfileCount{Profile: p, Orders: op.Orders}
+		counts[key] = &ProfileCount{Profile: profile, Orders: orderProfile.Orders}
 		order = append(order, key)
 	}
 
 	if len(order) == 0 {
 		slices.Sort(positive)
-		for _, v := range slices.Compact(positive) {
-			p := NewProfile([]TagValue{{ID: n.tagOf(v), Value: v}})
-			counts[p.String()] = &ProfileCount{Profile: p}
-			order = append(order, p.String())
+		for _, value := range slices.Compact(positive) {
+			profile := NewProfile([]TagValue{{ID: n.tagOf(value), Value: value}})
+			counts[profile.String()] = &ProfileCount{Profile: profile}
+			order = append(order, profile.String())
 		}
 	}
 	if len(order) == 0 {
-		p := NewProfile(nil)
-		counts[p.String()] = &ProfileCount{Profile: p}
-		order = append(order, p.String())
+		profile := NewProfile(nil)
+		counts[profile.String()] = &ProfileCount{Profile: profile}
+		order = append(order, profile.String())
 	}
 
 	out := make([]ProfileCount, 0, len(order))
 	for _, key := range order {
 		out = append(out, *counts[key])
 	}
-	slices.SortStableFunc(out, func(a, b ProfileCount) int { return cmp.Compare(b.Orders, a.Orders) })
+	slices.SortStableFunc(out, func(left, right ProfileCount) int { return cmp.Compare(right.Orders, left.Orders) })
 	return out
+}
+
+// addTagValues marks in used each tag value entry reads, and appends to
+// positive the ones a positive entry asks for.
+func (n *Network) addTagValues(entry ContextEntry, used map[string]bool, positive []string) []string {
+	if entry.Type != ContextTag {
+		return positive
+	}
+	for _, value := range n.Values(entry) {
+		// Independent of used: a NOT entry met first must not hide a
+		// positive entry for the same value, or the profiles would follow
+		// the crawl order. The sort and Compact in InferProfiles deduplicate.
+		used[value] = true
+		if entry.Operator == "" {
+			positive = append(positive, value)
+		}
+	}
+	return positive
+}
+
+// usedTags is the tags whose value some connection reads.
+func usedTags(tags []TagValue, used map[string]bool) []TagValue {
+	var kept []TagValue
+	for _, tag := range tags {
+		if used[tag.Value] {
+			kept = append(kept, tag)
+		}
+	}
+	return kept
 }
 
 // ProfileOrigin is where a check's kinds of order came from, which decides how
@@ -592,18 +634,18 @@ const (
 	ProfileOriginConnections ProfileOrigin = "connections"
 )
 
-// ProfileOriginOf says where the profiles [Network.InferProfiles] gave for cfg
+// ProfileOriginOf says where the profiles [Network.InferProfiles] gave for config
 // came from, and how many routed orders they carry between them. It is the one
 // place that decides it, so that check, coverage and the report, which each say
 // it, cannot disagree: a declared profile's zero orders is not "the snapshot has
 // no routed orders".
-func ProfileOriginOf(cfg Config, profiles []ProfileCount) (ProfileOrigin, int) {
+func ProfileOriginOf(config Config, profiles []ProfileCount) (ProfileOrigin, int) {
 	orders := 0
-	for _, p := range profiles {
-		orders += p.Orders
+	for _, profileCount := range profiles {
+		orders += profileCount.Orders
 	}
 	switch {
-	case len(cfg.Declared) > 0:
+	case len(config.Declared) > 0:
 		return ProfileOriginDeclared, orders
 	case orders > 0:
 		return ProfileOriginOrders, orders
