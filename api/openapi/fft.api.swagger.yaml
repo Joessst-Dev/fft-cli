@@ -10790,11 +10790,7 @@ paths:
   /api/facilities/search:
     post:
       deprecated: false
-      description: >-
-        This part of the API is in Beta status. For details, see the <a
-        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
-        target="_blank">API release lifecycle documentation</a>.<br /><br
-        />Search for Facility
+      description: Search for Facility
       operationId: searchFacility
       parameters: []
       requestBody:
@@ -10829,9 +10825,6 @@ paths:
         - FACILITY_READ
       tags:
         - Facilities
-      x-badges:
-        - color: orange
-          label: BETA
   /api/facilitygroups:
     get:
       deprecated: false
@@ -15529,6 +15522,14 @@ paths:
         - description: key of the measurementUnit
           in: query
           name: key
+          required: false
+          schema:
+            type: string
+        - description: >-
+            Only measurement units of the group with this base unit key,
+            including the base unit itself.
+          in: query
+          name: baseUnitKey
           required: false
           schema:
             type: string
@@ -39303,6 +39304,15 @@ components:
       properties:
         facilityRef:
           type: string
+        productRelations:
+          description: >-
+            Shares of the quantity that belong to product relations, e.g. bills
+            of material. The rest of the quantity is standalone demand. Read
+            only.
+          items:
+            $ref: '#/components/schemas/LineItemProductRelation'
+          readOnly: true
+          type: array
         transferId:
           type: string
       required:
@@ -56642,6 +56652,41 @@ components:
             de_DE: kg
             en_US: kg
             ru_RU: кг
+        baseUnitKey:
+          description: >-
+            Key of the base unit of this unit's group. A base unit references
+            its own key.
+          example: GRAM
+          type: string
+        decimalPlaces:
+          description: >-
+            Number of decimal places clients should use for quantities in this
+            unit. The smallest amount (1 / 10^decimalPlaces of this unit) has to
+            be at least 1 base unit: factorNumerator >= factorDenominator *
+            10^decimalPlaces. For example KILOGRAM (1000/1 GRAM) allows up to 3
+            decimal places, a base unit allows 0.
+          example: 3
+          maximum: 9
+          minimum: 0
+          type: integer
+        factorDenominator:
+          description: >-
+            1 unit = factorNumerator / factorDenominator base units. A base unit
+            has the factor 1/1. No unit can be smaller than its base unit, so
+            factorNumerator >= factorDenominator.
+          example: 1
+          maximum: 10000
+          minimum: 1
+          type: integer
+        factorNumerator:
+          description: >-
+            1 unit = factorNumerator / factorDenominator base units. A base unit
+            has the factor 1/1. No unit can be smaller than its base unit, so
+            factorNumerator >= factorDenominator.
+          example: 1000
+          maximum: 10000
+          minimum: 1
+          type: integer
         key:
           description: Descriptor for the measurement unit
           example: kilogramm
@@ -56654,6 +56699,10 @@ components:
         - nameLocalized
         - abbreviationLocalized
         - key
+        - baseUnitKey
+        - factorNumerator
+        - factorDenominator
+        - decimalPlaces
       type: object
       title: MeasurementUnitForCreation
       description: MeasurementUnitForCreation
@@ -70321,6 +70370,8 @@ components:
           example: 2020-02-03T08:45:50.525Z
           format: date-time
           type: string
+      required:
+        - channel
       type: object
       title: PickjobDeliveryInformationForCreation
       description: PickjobDeliveryInformationForCreation
@@ -70427,6 +70478,7 @@ components:
         - orderDate
         - facilityRef
         - pickLineItems
+        - deliveryinformation
       type: object
       xml:
         name: Pickjob
@@ -75976,7 +76028,7 @@ components:
               - ROUTABLE
               - PICKABLE
               - RETURNABLE
-              - CUSTOMER_VISIBLE
+              - CHARGEABLE
             type: string
           maxItems: 10
           type: array
@@ -75987,7 +76039,7 @@ components:
         tags:
           description: Tags of this product
           items:
-            type: string
+            $ref: '#/components/schemas/TagReference'
           maxItems: 500
           type: array
       required:
@@ -76069,14 +76121,14 @@ components:
               - ROUTABLE
               - PICKABLE
               - RETURNABLE
-              - CUSTOMER_VISIBLE
+              - CHARGEABLE
             type: string
           maxItems: 10
           type: array
         tags:
           description: Tags of this product
           items:
-            type: string
+            $ref: '#/components/schemas/TagReference'
           maxItems: 500
           type: array
       required:
@@ -76147,7 +76199,7 @@ components:
               - ROUTABLE
               - PICKABLE
               - RETURNABLE
-              - CUSTOMER_VISIBLE
+              - CHARGEABLE
             type: string
           maxItems: 10
           type: array
@@ -76158,7 +76210,7 @@ components:
         tags:
           description: Tags of this product
           items:
-            type: string
+            $ref: '#/components/schemas/TagReference'
           maxItems: 500
           type: array
       required:
@@ -82994,8 +83046,12 @@ components:
       allOf:
         - $ref: '#/components/schemas/VersionedResource'
         - properties:
+            descriptionLocalized:
+              $ref: '#/components/schemas/LocaleString'
             nameLocalized:
               $ref: '#/components/schemas/LocaleString'
+            description:
+              type: string
             globalConfiguration:
               $ref: '#/components/schemas/RoutingStrategyGlobalConfiguration'
             id:
@@ -83289,6 +83345,8 @@ components:
     RoutingStrategyForCreation:
       additionalProperties: false
       properties:
+        descriptionLocalized:
+          $ref: '#/components/schemas/LocaleString'
         nameLocalized:
           $ref: '#/components/schemas/LocaleString'
       required:
@@ -83301,6 +83359,8 @@ components:
     RoutingStrategyForModification:
       additionalProperties: false
       properties:
+        descriptionLocalized:
+          $ref: '#/components/schemas/LocaleString'
         nameLocalized:
           $ref: '#/components/schemas/LocaleString'
         globalConfiguration:
