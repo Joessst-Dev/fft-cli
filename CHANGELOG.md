@@ -1,5 +1,19 @@
 # fft
 
+## 0.17.2
+
+### Patch Changes
+
+- 37ccc80: Sync the fulfillmenttools API spec. `postDeliveryPromise` now declares the `ORDER_WRITE` permission, which its help, `fft api describe`, `fft api list` and the TUI show. The API also documents the new inter-facility connection pricing values `ORDER_LINE` (unit) and `ORDER_LINE_COUNT` (quantity), which `fft connection create`/`update` pass through as they do any body. No commands were added or removed.
+- d3cc874: Sync the fulfillmenttools API spec. `fft measurement-unit get-all-measurement-units` gains a `--base-unit-key` filter, `fft facility search` and `fft api searchFacility` no longer carry the beta notice because the API now treats the endpoint as generally available, and routing strategies document the new `description` and `descriptionLocalized` fields. No commands were added or removed.
+  
+  The API also tightens four request shapes, so a saved request body that worked before can now be rejected. Edit saved bodies that use any of these:
+  
+  - Creating a pick job now requires `deliveryinformation`, and that object requires a `channel`.
+  - The product trait value `CUSTOMER_VISIBLE` is now `CHARGEABLE` (the `traits` list on product create, update and read).
+  - Product `tags` are now objects with an `id` and a `value` instead of plain strings, so `"tags": ["outdoor"]` no longer matches.
+  - `fft measurement-unit create-measurement-unit` and `update-measurement-unit` now require `baseUnitKey`, `factorNumerator`, `factorDenominator` and `decimalPlaces`; the update is a full replace, so its body needs them too.
+
 ## 0.17.1
 
 ### Patch Changes
