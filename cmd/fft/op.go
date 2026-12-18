@@ -462,7 +462,7 @@ func printExample(cmd *cobra.Command, operation api.Operation) error {
 	if operation.SampleBody == "" {
 		// Asking a GET for its request body is a usage mistake (exit 2), not a
 		// failure — `fft api getPickJob --example` reaches this, and every one of the
-		// 285 operations that does take a body has one to show.
+		// 290 operations that does take a body has one to show.
 		return exitcode.UsageError{Err: fmt.Errorf(
 			"%s %s takes no request body, so there is no example of one", operation.Method, operation.Path)}
 	}
