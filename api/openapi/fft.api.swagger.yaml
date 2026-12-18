@@ -19973,6 +19973,7 @@ paths:
               - HANDOVERJOB_RELEASE
               - HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE
               - HANDOVERJOB_LOCK
+              - HANDOVERJOB_PRICING_UPDATE
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -22275,6 +22276,625 @@ paths:
         - PROCESS_READ
       tags:
         - Processes
+      x-badges:
+        - color: orange
+          label: BETA
+  /api/productrelations:
+    post:
+      deprecated: false
+      description: >-
+        This part of the API is in Beta status. For details, see the <a
+        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
+        target="_blank">API release lifecycle documentation</a>.<br /><br
+        />Creates a new product relation.
+      operationId: createProductRelation
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductRelationForCreation'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductRelation'
+          description: Successfully created the product relation.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Invalid input. See response for details.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Your user is not allowed to operate against this API instance
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: >-
+            Your user, although recognized, is not authorized to use this
+            endpoint
+      summary: Create a product relation
+      x-fft-permissions:
+        - PRODUCT_RELATION_WRITE
+      tags:
+        - Product relations
+      x-badges:
+        - color: orange
+          label: BETA
+  /api/productrelations/{id}:
+    delete:
+      deprecated: false
+      description: >-
+        This part of the API is in Beta status. For details, see the <a
+        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
+        target="_blank">API release lifecycle documentation</a>.<br /><br
+        />Deletes a single product relation using its unique identifier.
+      operationId: deleteProductRelation
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Successfully deleted the product relation.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Your user is not allowed to operate against this API instance
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: >-
+            Your user, although recognized, is not authorized to use this
+            endpoint
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: The requested entity was not found
+      summary: Delete a product relation by its ID
+      x-fft-permissions:
+        - PRODUCT_RELATION_WRITE
+      tags:
+        - Product relations
+      x-badges:
+        - color: orange
+          label: BETA
+    get:
+      deprecated: false
+      description: >-
+        This part of the API is in Beta status. For details, see the <a
+        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
+        target="_blank">API release lifecycle documentation</a>.<br /><br
+        />Retrieves a single product relation using its unique identifier.
+      operationId: getProductRelationById
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductRelation'
+          description: Successfully retrieved the product relation.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Your user is not allowed to operate against this API instance
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: >-
+            Your user, although recognized, is not authorized to use this
+            endpoint
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: The requested entity was not found
+      summary: Get a product relation by its ID
+      x-fft-permissions:
+        - PRODUCT_RELATION_READ
+      tags:
+        - Product relations
+      x-badges:
+        - color: orange
+          label: BETA
+    put:
+      deprecated: false
+      description: >-
+        This part of the API is in Beta status. For details, see the <a
+        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
+        target="_blank">API release lifecycle documentation</a>.<br /><br
+        />Updates a single product relation using its unique identifier.
+      operationId: updateProductRelation
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductRelationForUpdate'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductRelation'
+          description: Successfully updated the product relation.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Invalid input. See response for details.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Your user is not allowed to operate against this API instance
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: >-
+            Your user, although recognized, is not authorized to use this
+            endpoint
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: The requested entity was not found
+      summary: Update a product relation by its ID
+      x-fft-permissions:
+        - PRODUCT_RELATION_WRITE
+      tags:
+        - Product relations
+      x-badges:
+        - color: orange
+          label: BETA
+  /api/products:
+    get:
+      deprecated: false
+      description: >-
+        This part of the API is in Beta status. For details, see the <a
+        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
+        target="_blank">API release lifecycle documentation</a>.<br /><br
+        />Retrieves a paginated list of products, optionally filtered by
+        tenantArticleId or trait.
+      operationId: getProducts
+      parameters:
+        - description: The number of items to return.
+          in: query
+          name: size
+          required: false
+          schema:
+            default: 25
+            example: 25
+            maximum: 100
+            minimum: 1
+            type: number
+        - description: >-
+            The ID of the last item from the previous page. The next page will
+            start after this ID.
+          in: query
+          name: startAfterId
+          required: false
+          schema:
+            type: string
+        - description: Only return the product with this tenant product id
+          in: query
+          name: tenantArticleId
+          required: false
+          schema:
+            example: MY_ARTICLE_ID
+            type: string
+        - description: Only return products having this trait
+          in: query
+          name: trait
+          required: false
+          schema:
+            enum:
+              - ROUTABLE
+              - PICKABLE
+              - RETURNABLE
+              - CHARGEABLE
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Products'
+          description: Successfully retrieved the products.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Your user is not allowed to operate against this API instance
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: >-
+            Your user, although recognized, is not authorized to use this
+            endpoint
+      summary: Get all products
+      x-fft-permissions:
+        - PRODUCT_READ
+      tags:
+        - Products
+      x-badges:
+        - color: orange
+          label: BETA
+    post:
+      deprecated: false
+      description: >-
+        This part of the API is in Beta status. For details, see the <a
+        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
+        target="_blank">API release lifecycle documentation</a>.<br /><br
+        />Creates a new product. The tenantArticleId must be unique and cannot
+        be changed afterwards. No two recordable attributes may be the same. Two
+        recordable attributes are the same if they have the same validation key,
+        or the same trimmed, non-empty keyLocalized text in a common locale.
+      operationId: createProduct
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductForCreation'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+          description: Successfully created the product.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Your user is not allowed to operate against this API instance
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: >-
+            Your user, although recognized, is not authorized to use this
+            endpoint
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: A version conflict occurred.
+      summary: Create a product
+      x-fft-permissions:
+        - PRODUCT_WRITE
+      tags:
+        - Products
+      x-badges:
+        - color: orange
+          label: BETA
+  /api/products/{productId}:
+    delete:
+      deprecated: false
+      description: >-
+        This part of the API is in Beta status. For details, see the <a
+        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
+        target="_blank">API release lifecycle documentation</a>.<br /><br
+        />Deletes a single product. A plain path value is interpreted as the id
+        of the product; to address it by its tenantArticleId use the URN
+        urn:fft:product:tenantArticleId:<tenantArticleId>. A product that is the
+        source product of a product relation cannot be deleted.
+      operationId: deleteProduct
+      parameters:
+        - description: >-
+            The id of the product. Alternatively a URN:
+            urn:fft:product:tenantArticleId:<tenantArticleId> addresses the
+            product by its tenantArticleId, urn:fft:product:id:<id> by its id. A
+            plain string is interpreted as the id.
+          in: path
+          name: productId
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Successfully deleted the product.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Your user is not allowed to operate against this API instance
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: >-
+            Your user, although recognized, is not authorized to use this
+            endpoint
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: The requested entity was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: The product is the source product of a product relation.
+      summary: Delete a product by its id or tenantArticleId
+      x-fft-permissions:
+        - PRODUCT_WRITE
+      tags:
+        - Products
+      x-badges:
+        - color: orange
+          label: BETA
+    get:
+      deprecated: false
+      description: >-
+        This part of the API is in Beta status. For details, see the <a
+        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
+        target="_blank">API release lifecycle documentation</a>.<br /><br
+        />Retrieves a single product. A plain path value is interpreted as the
+        id of the product; to address it by its tenantArticleId use the URN
+        urn:fft:product:tenantArticleId:<tenantArticleId>.
+      operationId: getProductById
+      parameters:
+        - description: >-
+            The id of the product. Alternatively a URN:
+            urn:fft:product:tenantArticleId:<tenantArticleId> addresses the
+            product by its tenantArticleId, urn:fft:product:id:<id> by its id. A
+            plain string is interpreted as the id.
+          in: path
+          name: productId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+          description: Successfully retrieved the product.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Your user is not allowed to operate against this API instance
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: >-
+            Your user, although recognized, is not authorized to use this
+            endpoint
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: The requested entity was not found
+      summary: Get a product by its id or tenantArticleId
+      x-fft-permissions:
+        - PRODUCT_READ
+      tags:
+        - Products
+      x-badges:
+        - color: orange
+          label: BETA
+    patch:
+      deprecated: false
+      description: >-
+        This part of the API is in Beta status. For details, see the <a
+        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
+        target="_blank">API release lifecycle documentation</a>.<br /><br
+        />Updates a single product. A plain path value is interpreted as the id
+        of the product; to address it by its tenantArticleId use the URN
+        urn:fft:product:tenantArticleId:<tenantArticleId>. The tenantArticleId
+        itself cannot be changed. Omitted fields retain their current value. The
+        update is rejected if two recordable attributes of the product are the
+        same afterwards, even if the update does not touch them; remove one of
+        them first. Two recordable attributes are the same if they have the same
+        validation key, or the same trimmed, non-empty keyLocalized text in a
+        common locale.
+      operationId: updateProduct
+      parameters:
+        - description: >-
+            The id of the product. Alternatively a URN:
+            urn:fft:product:tenantArticleId:<tenantArticleId> addresses the
+            product by its tenantArticleId, urn:fft:product:id:<id> by its id. A
+            plain string is interpreted as the id.
+          in: path
+          name: productId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductForUpdate'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+          description: Successfully updated the product.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Your user is not allowed to operate against this API instance
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: >-
+            Your user, although recognized, is not authorized to use this
+            endpoint
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: The requested entity was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: A version conflict occurred.
+      summary: Update a product by its id or tenantArticleId
+      x-fft-permissions:
+        - PRODUCT_WRITE
+      tags:
+        - Products
+      x-badges:
+        - color: orange
+          label: BETA
+  /api/products/{productId}/actions:
+    post:
+      deprecated: false
+      description: >-
+        This part of the API is in Beta status. For details, see the <a
+        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
+        target="_blank">API release lifecycle documentation</a>.<br /><br
+        />Applies an action to a single product. A plain path value is
+        interpreted as the id of the product; to address it by its
+        tenantArticleId use the URN
+        urn:fft:product:tenantArticleId:<tenantArticleId>.
+        ADD_RECORDABLE_ATTRIBUTES appends recordable attributes with
+        server-generated ids. An attribute is rejected if it is the same as an
+        existing one or another one in the request. Two recordable attributes
+        are the same if they have the same validation key, or the same trimmed,
+        non-empty keyLocalized text in a common locale. The product can have at
+        most 40 recordable attributes afterwards. REMOVE_RECORDABLE_ATTRIBUTES
+        removes recordable attributes by their ids; every id must exist on the
+        product. Existing jobs are not changed.
+      operationId: productAction
+      parameters:
+        - description: >-
+            The id of the product. Alternatively a URN:
+            urn:fft:product:tenantArticleId:<tenantArticleId> addresses the
+            product by its tenantArticleId, urn:fft:product:id:<id> by its id. A
+            plain string is interpreted as the id.
+          in: path
+          name: productId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              discriminator:
+                mapping:
+                  ADD_RECORDABLE_ATTRIBUTES: '#/components/schemas/AddRecordableAttributesToProductAction'
+                  REMOVE_RECORDABLE_ATTRIBUTES: >-
+                    #/components/schemas/RemoveRecordableAttributesFromProductAction
+                propertyName: name
+              oneOf:
+                - $ref: '#/components/schemas/AddRecordableAttributesToProductAction'
+                - $ref: >-
+                    #/components/schemas/RemoveRecordableAttributesFromProductAction
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+          description: Successfully applied the action. The updated product is in the body.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Invalid input. See response for details.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Your user is not allowed to operate against this API instance
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: >-
+            Your user, although recognized, is not authorized to use this
+            endpoint
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: The requested entity was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: A version conflict occurred.
+      summary: Apply an action to a product by its id or tenantArticleId
+      x-fft-permissions:
+        - PRODUCT_WRITE
+      tags:
+        - Products
       x-badges:
         - color: orange
           label: BETA
@@ -25119,6 +25739,52 @@ paths:
       tags:
         - Routing strategies
   /api/routing/strategies/{strategyId}:
+    delete:
+      description: >-
+        Deletes an inactive routing strategy. The active routing strategy cannot
+        be deleted.
+      operationId: deleteRoutingStrategy
+      parameters:
+        - description: ID of the routing strategy you wish to delete
+          in: path
+          name: strategyId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The routing strategy was deleted.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Your user is not allowed to operate against this API instance
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: >-
+            Your user, although recognized, is not authorized to use this
+            endpoint
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: The routing strategy does not exist
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: The routing strategy is active and cannot be deleted
+      summary: Delete routing strategy
+      x-fft-permissions:
+        - ROUTING_CONFIG_WRITE
+      tags:
+        - Routing strategies
     get:
       description: Returns the routing strategy.
       operationId: getRoutingStrategy
@@ -31259,7 +31925,7 @@ components:
           description: Recordable attributes to append to the product
           items:
             $ref: '#/components/schemas/RecordableAttributeForCreation'
-          maxItems: 50
+          maxItems: 40
           minItems: 1
           type: array
         version:
@@ -34250,25 +34916,25 @@ components:
           description: Default height in cm
           example: 10
           minimum: 1
-          type: number
+          type: integer
         defaultParcelLengthInCm:
           default: 25
           description: Default length in cm
           example: 25
           minimum: 1
-          type: number
+          type: integer
         defaultParcelWeightInGram:
           default: 1000
           description: Default weight for a parcel in gram
           example: 1000
           minimum: 1
-          type: number
+          type: integer
         defaultParcelWidthInCm:
           default: 35
           description: Default width in cm
           example: 35
           minimum: 1
-          type: number
+          type: integer
         deliveryType:
           description: 'Provided delivery of this CEP. Default: DELIVERY'
           enum:
@@ -34981,25 +35647,25 @@ components:
           description: Default height in cm
           example: 10
           minimum: 1
-          type: number
+          type: integer
         defaultParcelLengthInCm:
           default: 25
           description: Default length in cm
           example: 25
           minimum: 1
-          type: number
+          type: integer
         defaultParcelWeightInGram:
           default: 1000
           description: Default weight for a parcel in gram
           example: 1000
           minimum: 1
-          type: number
+          type: integer
         defaultParcelWidthInCm:
           default: 35
           description: Default width in cm
           example: 35
           minimum: 1
-          type: number
+          type: integer
         key:
           description: >-
             References the KEP. Currently allowed values are DHL_V2, DPD_CH,
@@ -38286,6 +38952,26 @@ components:
         - SHIP_TO_CUSTOMER
       type: string
       title: DeliveryTarget
+    DesignatedRoutingDecision:
+      additionalProperties: false
+      anyOf:
+        - required:
+            - facilityRef
+        - required:
+            - tenantFacilityId
+      description: >-
+        The routing decision a connected system has already made. The order is
+        assigned to this facility without routing; only the carrier is chosen by
+        the routing strategy. Only available for advanced order routing.
+      properties:
+        facilityRef:
+          description: Reference to the facility that fulfills the order.
+          type: string
+        tenantFacilityId:
+          description: Tenant reference to the facility that fulfills the order.
+          type: string
+      type: object
+      title: DesignatedRoutingDecision
     DhlTrackingLocation:
       additionalProperties: false
       description: Location information provided by DHL
@@ -45260,6 +45946,7 @@ components:
         - $ref: '#/components/schemas/ReleaseHandoverJobActionParameter'
         - $ref: '#/components/schemas/LockHandoverJobActionParameter'
         - $ref: '#/components/schemas/UnlockHandoverJobActionParameter'
+        - $ref: '#/components/schemas/UpdateHandoverJobPricingActionParameter'
         - $ref: '#/components/schemas/SetHandoverJobToWaitingForInputActionParameter'
         - $ref: '#/components/schemas/HandoverJobReplaceAssignedUsersActionParameter'
         - $ref: '#/components/schemas/HandoverJobSplitLineItemsActionParameter'
@@ -45824,6 +46511,128 @@ components:
       title: HandoverJobInvoiceAddressFilter
       type: object
       description: HandoverJobInvoiceAddressFilter
+    HandoverJobLineItemBasePriceUpdate:
+      additionalProperties: false
+      properties:
+        currency:
+          description: ISO 4217 currency code
+          type: string
+        decimalPlaces:
+          description: Number of decimal places of all monetary values of the line item
+          maximum: 4
+          minimum: 1
+          type: integer
+        unitKeyOfMeasure:
+          description: Key of the measurement unit the base price refers to
+          type: string
+        value:
+          description: Base price per unit in minor units, depending on decimalPlaces
+          minimum: 0
+          type: integer
+        valueOfMeasure:
+          description: Measure the base price refers to
+          exclusiveMinimum: true
+          minimum: 0
+          type: number
+      title: HandoverJobLineItemBasePriceUpdate
+      type: object
+      description: HandoverJobLineItemBasePriceUpdate
+    HandoverJobLineItemDiscountUpdate:
+      additionalProperties: false
+      description: >-
+        Either value or percentage can be provided, not both. Providing one of
+        them replaces the other one if it is already set on the line item.
+      properties:
+        currency:
+          description: >-
+            ISO 4217 currency code. Must be the same for all pricing values of
+            the line item
+          type: string
+        decimalPlaces:
+          description: >-
+            Number of decimal places of the value. Must be the same as
+            decimalPlaces of the base price
+          maximum: 4
+          minimum: 1
+          type: integer
+        percentage:
+          description: Percentage discount on the subtotal
+          maximum: 100
+          minimum: 0
+          type: number
+        value:
+          description: >-
+            Absolute discount per unit in minor units, depending on
+            decimalPlaces
+          minimum: 0
+          type: integer
+      title: HandoverJobLineItemDiscountUpdate
+      type: object
+    HandoverJobLineItemPriceUpdate:
+      additionalProperties: false
+      properties:
+        basePrice:
+          $ref: '#/components/schemas/HandoverJobLineItemBasePriceUpdate'
+        discount:
+          $ref: '#/components/schemas/HandoverJobLineItemDiscountUpdate'
+        lineItemId:
+          description: >-
+            ID of the line item in handoverJobLineItems or
+            additionalHandoverJobLineItems
+          type: string
+        surcharge:
+          $ref: '#/components/schemas/HandoverJobLineItemSurchargeUpdate'
+        tax:
+          $ref: '#/components/schemas/HandoverJobLineItemTaxUpdate'
+      required:
+        - lineItemId
+      title: HandoverJobLineItemPriceUpdate
+      type: object
+      description: HandoverJobLineItemPriceUpdate
+    HandoverJobLineItemSurchargeUpdate:
+      additionalProperties: false
+      properties:
+        currency:
+          description: >-
+            ISO 4217 currency code. Must be the same for all pricing values of
+            the line item
+          type: string
+        decimalPlaces:
+          description: >-
+            Number of decimal places of the value. Must be the same as
+            decimalPlaces of the base price
+          maximum: 4
+          minimum: 1
+          type: integer
+        value:
+          description: Surcharge amount in minor units, depending on decimalPlaces
+          minimum: 0
+          type: integer
+      title: HandoverJobLineItemSurchargeUpdate
+      type: object
+      description: HandoverJobLineItemSurchargeUpdate
+    HandoverJobLineItemTaxUpdate:
+      additionalProperties: false
+      properties:
+        currency:
+          description: >-
+            ISO 4217 currency code. Must be the same for all pricing values of
+            the line item
+          type: string
+        decimalPlaces:
+          description: >-
+            Number of decimal places of the value. Must be the same as
+            decimalPlaces of the base price
+          maximum: 4
+          minimum: 1
+          type: integer
+        value:
+          description: Tax amount in minor units, depending on decimalPlaces
+          minimum: 0
+          type: integer
+      title: HandoverJobLineItemTaxUpdate
+      type: object
+      description: HandoverJobLineItemTaxUpdate
     HandoverJobLineItemUpdateActionEnum:
       enum:
         - UPDATE_LINEITEM
@@ -51520,6 +52329,11 @@ components:
             type: string
           maxItems: 50
           type: array
+        shortId:
+          description: >-
+            A short identifier that helps to find the item return. Generated as
+            `<itemReturnJob.shortId>-<counter>` if not provided on creation.
+          type: string
         status:
           enum:
             - ANNOUNCED
@@ -51567,6 +52381,11 @@ components:
             type: string
           maxItems: 50
           type: array
+        shortId:
+          description: >-
+            A short identifier that helps to find the item return. If not
+            provided, it is generated as `<itemReturnJob.shortId>-<counter>`.
+          type: string
         status:
           enum:
             - ANNOUNCED
@@ -51665,7 +52484,7 @@ components:
         shortId:
           description: >-
             A short identifier that helps assigning a item return job to a
-            customer. This is automatically created during creation.
+            customer. If not provided, it is generated during creation.
           example: AS12
           type: string
         status:
@@ -51744,7 +52563,7 @@ components:
         shortId:
           description: >-
             A short identifier that helps assigning a item return job to a
-            customer. This is automatically created during creation.
+            customer. If not provided, it is generated during creation.
           example: AS12
           type: string
         status:
@@ -52089,7 +52908,7 @@ components:
         shortId:
           description: >-
             A short identifier that helps assigning a item return job to a
-            customer. This is automatically created during creation.
+            customer. If not provided, it is generated during creation.
           example: AS12
           type: string
         status:
@@ -52526,6 +53345,11 @@ components:
             type: string
           maxItems: 500
           type: array
+        shortId:
+          description: >-
+            A short identifier that helps to find the item return. Generated as
+            `<itemReturnJob.shortId>-<counter>` if not provided on creation.
+          type: string
         status:
           enum:
             - ANNOUNCED
@@ -56905,25 +57729,25 @@ components:
           description: Default height in cm
           example: 10
           minimum: 1
-          type: number
+          type: integer
         defaultParcelLengthInCm:
           default: 25
           description: Default length in cm
           example: 25
           minimum: 1
-          type: number
+          type: integer
         defaultParcelWeightInGram:
           default: 1000
           description: Default weight for a parcel in gram
           example: 1000
           minimum: 1
-          type: number
+          type: integer
         defaultParcelWidthInCm:
           default: 35
           description: Default width in cm
           example: 35
           minimum: 1
-          type: number
+          type: integer
         deliveryType:
           description: Provided delivery of this CEP
           enum:
@@ -61166,6 +61990,8 @@ components:
           type: array
         deliveryPreferences:
           $ref: '#/components/schemas/DeliveryPreferences'
+        designatedRoutingDecision:
+          $ref: '#/components/schemas/DesignatedRoutingDecision'
         orderDate:
           description: The date this order was created at the supplying system.
           example: 2020-02-03T08:45:50.525Z
@@ -69355,6 +70181,7 @@ components:
             - HANDOVERJOB_RELEASE
             - HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE
             - HANDOVERJOB_LOCK
+            - HANDOVERJOB_PRICING_UPDATE
             - PICKJOB_READ
             - PICKJOB_WRITE
             - PICKJOB_REROUTE
@@ -69494,6 +70321,7 @@ components:
             - QUANTITY_DECREASE
             - ADD
             - RELEASE
+            - PRICING_UPDATE
           type: string
         subGroup:
           description: The subgroup of the permission
@@ -71022,6 +71850,11 @@ components:
       description: PickJobSplitLineItemsActionEnum
     PickJobSplitLineItemsActionParameter:
       additionalProperties: false
+      description: >-
+        Splits pick line items. What is not listed stays on the original line:
+        the rest of its quantity and as many of its picks as fit into that
+        quantity. If the original and newly split lines together have fewer
+        picks than the line had prior to the split, the split is rejected.
       properties:
         name:
           $ref: '#/components/schemas/PickJobSplitLineItemsActionEnum'
@@ -71041,7 +71874,6 @@ components:
         - splitLineItemsInfo
       title: PickJobSplitLineItemsActionParameter
       type: object
-      description: PickJobSplitLineItemsActionParameter
     PickJobSplitLineItemsInfo:
       additionalProperties: false
       properties:
@@ -71049,7 +71881,10 @@ components:
           description: references the id of the pickLineItem of a pickJob
           type: string
         picked:
-          description: The amount of articles that were picked for this line item.
+          description: >-
+            The amount of articles of the new line item that were picked. The
+            original line keeps the remaining picks, but at most as many as its
+            remaining quantity. The split is rejected if picks would be lost.
           example: 20
           format: int64
           minimum: 0
@@ -76054,6 +76889,103 @@ components:
       title: Product
       type: object
       description: Product
+    ProductBulkOperationError:
+      properties:
+        message:
+          description: Description of the error
+          type: string
+        type:
+          description: Type of the error
+          enum:
+            - VALIDATION
+            - ALREADY_EXISTS
+            - NOT_FOUND
+            - VERSION_CONFLICT
+          type: string
+      required:
+        - type
+        - message
+      title: ProductBulkOperationError
+      type: object
+      description: ProductBulkOperationError
+    ProductBulkOperationResult:
+      properties:
+        error:
+          allOf:
+            - $ref: '#/components/schemas/ProductBulkOperationError'
+          description: Why the operation failed
+        product:
+          allOf:
+            - $ref: '#/components/schemas/Product'
+          description: The stored product. Not present if the request was not written.
+        status:
+          description: Outcome of the operation
+          enum:
+            - FAILED
+            - UPDATED
+            - CREATED
+            - UNCHANGED
+          type: string
+      required:
+        - status
+      title: ProductBulkOperationResult
+      type: object
+      description: ProductBulkOperationResult
+    ProductBulkOperations:
+      properties:
+        operations:
+          description: >-
+            Products to create or replace, matched by tenantArticleId. If any
+            operation fails, no product is written.
+          items:
+            $ref: '#/components/schemas/ProductForReplacement'
+          maxItems: 25
+          minItems: 1
+          type: array
+      required:
+        - operations
+      title: ProductBulkOperations
+      type: object
+      description: ProductBulkOperations
+    ProductBulkOperationsResponse:
+      properties:
+        details:
+          description: Result per operation, in request order
+          items:
+            $ref: '#/components/schemas/ProductBulkOperationResult'
+          maxItems: 25
+          type: array
+        summary:
+          allOf:
+            - $ref: '#/components/schemas/ProductBulkOperationsSummary'
+          description: Summary of the bulk operation
+      required:
+        - summary
+        - details
+      title: ProductBulkOperationsResponse
+      type: object
+      description: ProductBulkOperationsResponse
+    ProductBulkOperationsSummary:
+      properties:
+        created:
+          description: Number of products created
+          example: 42
+          type: integer
+        unchanged:
+          description: Number of products not written
+          example: 42
+          type: integer
+        updated:
+          description: Number of products updated
+          example: 2026-06-17T12:00:00.000Z
+          type: integer
+      required:
+        - created
+        - updated
+        - unchanged
+      title: ProductBulkOperationsSummary
+      type: object
+      description: ProductBulkOperationsSummary
     ProductForCreation:
       properties:
         titleLocalized:
@@ -76066,7 +76998,7 @@ components:
           description: Attributes of this product
           items:
             $ref: '#/components/schemas/ArticleAttributeItem'
-          maxItems: 500
+          maxItems: 40
           type: array
         categoryRefs:
           description: References to the categories this product belongs to
@@ -76075,7 +77007,7 @@ components:
             - 0190d6e8-9a1b-7c2d-8e3f-5a7b9c1d3e5f
           items:
             type: string
-          maxItems: 500
+          maxItems: 10
           type: array
         customAttributes:
           description: >-
@@ -76099,13 +77031,13 @@ components:
             fulfillment processes
           items:
             $ref: '#/components/schemas/RecordableAttributeForCreation'
-          maxItems: 50
+          maxItems: 40
           type: array
         scannableCodes:
           description: Codes (e.g. EAN, GTIN) under which this product can be scanned
           items:
             type: string
-          maxItems: 500
+          maxItems: 50
           type: array
         tenantArticleId:
           description: >-
@@ -76129,7 +77061,7 @@ components:
           description: Tags of this product
           items:
             $ref: '#/components/schemas/TagReference'
-          maxItems: 500
+          maxItems: 50
           type: array
       required:
         - tenantArticleId
@@ -76138,6 +77070,98 @@ components:
       title: ProductForCreation
       type: object
       description: ProductForCreation
+    ProductForReplacement:
+      properties:
+        titleLocalized:
+          allOf:
+            - $ref: '#/components/schemas/LocaleString'
+          description: >-
+            The translations for the title of the product. At least one
+            translation is required.
+        attributes:
+          description: Attributes of this product
+          items:
+            $ref: '#/components/schemas/ArticleAttributeItem'
+          maxItems: 40
+          type: array
+        categoryRefs:
+          description: References to the categories this product belongs to
+          example:
+            - 0190d6e8-8c3a-7f1b-9d2e-4a6b8c0d1e2f
+            - 0190d6e8-9a1b-7c2d-8e3f-5a7b9c1d3e5f
+          items:
+            type: string
+          maxItems: 10
+          type: array
+        customAttributes:
+          description: >-
+            Custom attributes of this product. Not used within fulfillment
+            processes.
+          nullable: true
+          type: object
+        imageUrl:
+          description: >-
+            A web link to a picture of this product. Ensure that no
+            authentication is needed to fetch the image.
+          example: https://example.com/resource
+          type: string
+        measurementUnitKey:
+          description: Key of the measurement unit in which this product is measured
+          minLength: 1
+          type: string
+        recordableAttributes:
+          description: >-
+            All recordable attributes of this product. An attribute with an id
+            replaces the stored attribute with that id, an attribute without id
+            is added, stored attributes not listed are removed.
+          items:
+            $ref: '#/components/schemas/RecordableAttributeForReplacement'
+          maxItems: 40
+          type: array
+        scannableCodes:
+          description: Codes (e.g. EAN, GTIN) under which this product can be scanned
+          items:
+            type: string
+          maxItems: 50
+          type: array
+        tenantArticleId:
+          description: >-
+            Tenant-specific product identifier. Unique across all products.
+            Cannot be changed after creation.
+          example: zelt_a
+          minLength: 1
+          type: string
+        traits:
+          description: Traits describing which processes the product takes part in
+          items:
+            enum:
+              - ROUTABLE
+              - PICKABLE
+              - RETURNABLE
+              - CHARGEABLE
+            type: string
+          maxItems: 10
+          type: array
+        version:
+          description: >-
+            Version of the stored product to replace. Leave empty to create a
+            new product, provide it to fully replace the existing product with
+            the same tenantArticleId.
+          example: 1
+          type: number
+        tags:
+          description: Tags of this product
+          items:
+            $ref: '#/components/schemas/TagReference'
+          maxItems: 50
+          type: array
+      required:
+        - tenantArticleId
+        - titleLocalized
+        - traits
+      title: ProductForReplacement
+      type: object
+      description: ProductForReplacement
     ProductForUpdate:
       properties:
         titleLocalized:
@@ -76150,7 +77174,7 @@ components:
           description: Attributes of this product
           items:
             $ref: '#/components/schemas/ArticleAttributeItem'
-          maxItems: 500
+          maxItems: 40
           type: array
         categoryRefs:
           description: References to the categories this product belongs to
@@ -76159,7 +77183,7 @@ components:
             - 0190d6e8-9a1b-7c2d-8e3f-5a7b9c1d3e5f
           items:
             type: string
-          maxItems: 500
+          maxItems: 10
           type: array
         customAttributes:
           description: >-
@@ -76184,13 +77208,13 @@ components:
             unchanged.
           items:
             $ref: '#/components/schemas/RecordableAttributeForUpdate'
-          maxItems: 100
+          maxItems: 40
           type: array
         scannableCodes:
           description: Codes (e.g. EAN, GTIN) under which this product can be scanned
           items:
             type: string
-          maxItems: 500
+          maxItems: 50
           type: array
         traits:
           description: Traits describing which processes the product takes part in
@@ -76211,7 +77235,7 @@ components:
           description: Tags of this product
           items:
             $ref: '#/components/schemas/TagReference'
-          maxItems: 500
+          maxItems: 50
           type: array
       required:
         - version
@@ -76749,6 +77773,8 @@ components:
           type: array
         deliveryPreferences:
           $ref: '#/components/schemas/DeliveryPreferences'
+        designatedRoutingDecision:
+          $ref: '#/components/schemas/DesignatedRoutingDecision'
         orderDate:
           description: The date this order was created at the supplying system.
           example: 2020-02-03T08:45:50.525Z
@@ -77597,6 +78623,50 @@ components:
       title: RecordableAttributeForCreation
       type: object
       description: RecordableAttributeForCreation
+    RecordableAttributeForReplacement:
+      properties:
+        keyLocalized:
+          $ref: '#/components/schemas/LocaleString'
+        group:
+          description: The group of the attribute
+          example: general
+          minLength: 1
+          nullable: true
+          type: string
+        id:
+          description: >-
+            Id of the stored recordable attribute to replace. Only allowed when
+            replacing an existing product. Without it, the stored recordable
+            attribute with the same name in at least one locale or the same
+            validation key is replaced and keeps its id. If there is none, a new
+            one is added.
+          example: 0190d6e8-8c3a-7f1b-9d2e-4a6b8c0d1e2f
+          minLength: 1
+          type: string
+        recordingRule:
+          description: Indicates whether the value has to be recorded or not
+          enum:
+            - OPTIONAL
+            - MANDATORY
+          example: MANDATORY
+          type: string
+        validations:
+          items:
+            $ref: '#/components/schemas/RecordableAttributeValidation'
+          maxItems: 1
+          minItems: 0
+          type: array
+        value:
+          description: The value of the attribute
+          example: Germany
+          nullable: true
+          type: string
+      required:
+        - keyLocalized
+        - recordingRule
+      title: RecordableAttributeForReplacement
+      type: object
+      description: RecordableAttributeForReplacement
     RecordableAttributeForUpdate:
       additionalProperties: false
       properties:
@@ -78418,7 +79488,7 @@ components:
             - 17ebfdfb-e1b4-4913-9962-3aef2b49f16f
           items:
             type: string
-          maxItems: 50
+          maxItems: 40
           minItems: 1
           type: array
           uniqueItems: true
@@ -80325,6 +81395,7 @@ components:
               - HANDOVERJOB_RELEASE
               - HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE
               - HANDOVERJOB_LOCK
+              - HANDOVERJOB_PRICING_UPDATE
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -80570,6 +81641,7 @@ components:
               - HANDOVERJOB_RELEASE
               - HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE
               - HANDOVERJOB_LOCK
+              - HANDOVERJOB_PRICING_UPDATE
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -80806,6 +81878,7 @@ components:
               - HANDOVERJOB_RELEASE
               - HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE
               - HANDOVERJOB_LOCK
+              - HANDOVERJOB_PRICING_UPDATE
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -81048,6 +82121,7 @@ components:
               - HANDOVERJOB_RELEASE
               - HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE
               - HANDOVERJOB_LOCK
+              - HANDOVERJOB_PRICING_UPDATE
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE
@@ -81557,6 +82631,7 @@ components:
             - TIME_TRIGGERED_INACTIVITY_REROUTE
             - FALLBACK_REROUTE
             - ROUTING_PLAN_CANCELED
+            - DESIGNATED_ROUTING
           type: string
         created:
           description: Creation date of this routing journal entry
@@ -81789,6 +82864,7 @@ components:
             - MANUAL_ASSIGNMENT
             - PROCESS_MANUALASSIGNMENT
             - REACTIVATION
+            - DESIGNATED_ROUTING
           type: string
         sourcingOptionTransferRef:
           description: The id of the sourcing option transfer this plan sends on.
@@ -82847,6 +83923,8 @@ components:
         - MANUALLY_ASSIGNED
         - ORDER_MODIFIED
         - FALLBACK_REROUTED
+        - REROUTED
+        - FAILED_REROUTE
       type: string
       title: RoutingPlanStatusReasonReason
       description: RoutingPlanStatusReasonReason
@@ -82889,6 +83967,8 @@ components:
             - MANUALLY_ASSIGNED
             - ORDER_MODIFIED
             - FALLBACK_REROUTED
+            - REROUTED
+            - FAILED_REROUTE
           type: string
         in:
           description: Search by reason
@@ -82899,6 +83979,8 @@ components:
               - MANUALLY_ASSIGNED
               - ORDER_MODIFIED
               - FALLBACK_REROUTED
+              - REROUTED
+              - FAILED_REROUTE
             type: string
           maxItems: 500
           type: array
@@ -82910,6 +83992,8 @@ components:
             - MANUALLY_ASSIGNED
             - ORDER_MODIFIED
             - FALLBACK_REROUTED
+            - REROUTED
+            - FAILED_REROUTE
           type: string
       title: RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilter
       type: object
@@ -98189,6 +99273,43 @@ components:
         - version
         - gdprCleanupDate
       title: UpdateGdprCleanupDateActionParameter
+    UpdateHandoverJobPricingActionEnum:
+      enum:
+        - UPDATE_HANDOVER_JOB_PRICING
+      type: string
+      title: UpdateHandoverJobPricingActionEnum
+      description: UpdateHandoverJobPricingActionEnum
+    UpdateHandoverJobPricingActionParameter:
+      additionalProperties: false
+      description: >-
+        Action to update the pricing inputs of multiple line items in
+        handoverJobLineItems or additionalHandoverJobLineItems at once. All
+        pricing values of a line item (after the update) must use the same
+        currency, otherwise the action is rejected. The handover job is updated
+        only once (one version bump, one update event). Per line item all
+        pricing fields are optional: only fields that are provided with a value
+        are updated (partial upsert), everything else stays untouched. Derived
+        prices are recalculated. Only possible in status WAITING_FOR_INPUT and
+        LOCKED.
+      properties:
+        lineItemPricingUpdates:
+          items:
+            $ref: '#/components/schemas/HandoverJobLineItemPriceUpdate'
+          maxItems: 100
+          minItems: 1
+          type: array
+        name:
+          $ref: '#/components/schemas/UpdateHandoverJobPricingActionEnum'
+        version:
+          description: Version of the entity to be changed
+          minimum: 0
+          type: integer
+      required:
+        - name
+        - version
+        - lineItemPricingUpdates
+      title: UpdateHandoverJobPricingActionParameter
+      type: object
     UpdateHandoverLineItemRecordableAttributesActionEnum:
       enum:
         - UPDATE_HANDOVER_LINE_ITEM_RECORDABLE_ATTRIBUTES
@@ -99267,6 +100388,7 @@ components:
               - HANDOVERJOB_RELEASE
               - HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE
               - HANDOVERJOB_LOCK
+              - HANDOVERJOB_PRICING_UPDATE
               - PICKJOB_READ
               - PICKJOB_WRITE
               - PICKJOB_REROUTE

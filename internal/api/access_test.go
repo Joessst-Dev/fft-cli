@@ -9,7 +9,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// knownMutatingPOSTs is the other half of the POST census: the 116 POST operations
+// knownMutatingPOSTs is the other half of the POST census: the 119 POST operations
 // that write. It is a fixture, not production code, and it exists so that the two
 // lists together must account for every POST in the spec.
 //
@@ -80,6 +80,8 @@ var knownMutatingPOSTs = []string{
 	"createPackagingUnitDetail",
 	"createParcelInformation",
 	"createPickupService",
+	"createProduct",
+	"createProductRelation",
 	"createPurchaseOrder",
 	"createReceipt",
 	"createRemoteConfiguration",
@@ -127,6 +129,7 @@ var knownMutatingPOSTs = []string{
 	"postRoutingStrategyNodeConfigCategory",
 	"postStockAvailabilityThresholdConfig",
 	"processAction",
+	"productAction",
 	"reRoute",
 	"rerouteProcess",
 	"restowItemAction",
@@ -261,7 +264,7 @@ var _ = Describe("Mutates", func() {
 			}
 		})
 
-		It("accounts for all 164 of the spec's POSTs", func() {
+		It("accounts for all 167 of the spec's POSTs", func() {
 			// when
 			var posts int
 			for _, operation := range Operations() {
@@ -274,7 +277,7 @@ var _ = Describe("Mutates", func() {
 			Expect(posts).To(Equal(len(readPOSTs) + len(knownMutatingPOSTs)))
 			// Pin the literal in the spec's own name too: the check above is purely
 			// relational and would stay green even if this description's number drifted.
-			Expect(posts).To(Equal(164))
+			Expect(posts).To(Equal(167))
 		})
 	})
 

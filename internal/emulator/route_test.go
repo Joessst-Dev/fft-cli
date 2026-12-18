@@ -64,6 +64,8 @@ var knownCollections = []string{
 	"pickruns",
 	"pickupservices",
 	"processes",
+	"productrelations",
+	"products",
 	"purchaseorders",
 	"receipts",
 	"remoteconfigs",

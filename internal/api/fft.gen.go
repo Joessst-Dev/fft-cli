@@ -5129,6 +5129,7 @@ const (
 	PermissionKeyHANDOVERCONTAINERWRITE                PermissionKey = "HANDOVER_CONTAINER_WRITE"
 	PermissionKeyHANDOVERJOBADDITIONALLINEITEMWRITE    PermissionKey = "HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE"
 	PermissionKeyHANDOVERJOBLOCK                       PermissionKey = "HANDOVERJOB_LOCK"
+	PermissionKeyHANDOVERJOBPRICINGUPDATE              PermissionKey = "HANDOVERJOB_PRICING_UPDATE"
 	PermissionKeyHANDOVERJOBREAD                       PermissionKey = "HANDOVERJOB_READ"
 	PermissionKeyHANDOVERJOBRELEASE                    PermissionKey = "HANDOVERJOB_RELEASE"
 	PermissionKeyHANDOVERJOBWRITE                      PermissionKey = "HANDOVERJOB_WRITE"
@@ -5355,6 +5356,8 @@ func (e PermissionKey) Valid() bool {
 	case PermissionKeyHANDOVERJOBADDITIONALLINEITEMWRITE:
 		return true
 	case PermissionKeyHANDOVERJOBLOCK:
+		return true
+	case PermissionKeyHANDOVERJOBPRICINGUPDATE:
 		return true
 	case PermissionKeyHANDOVERJOBREAD:
 		return true
@@ -5624,6 +5627,7 @@ const (
 	PermissionOperationLOCK                  PermissionOperation = "LOCK"
 	PermissionOperationMODIFY                PermissionOperation = "MODIFY"
 	PermissionOperationPRICINGREAD           PermissionOperation = "PRICING_READ"
+	PermissionOperationPRICINGUPDATE         PermissionOperation = "PRICING_UPDATE"
 	PermissionOperationQUANTITYDECREASE      PermissionOperation = "QUANTITY_DECREASE"
 	PermissionOperationQUANTITYINCREASE      PermissionOperation = "QUANTITY_INCREASE"
 	PermissionOperationREAD                  PermissionOperation = "READ"
@@ -5663,6 +5667,8 @@ func (e PermissionOperation) Valid() bool {
 	case PermissionOperationMODIFY:
 		return true
 	case PermissionOperationPRICINGREAD:
+		return true
+	case PermissionOperationPRICINGUPDATE:
 		return true
 	case PermissionOperationQUANTITYDECREASE:
 		return true
@@ -8021,6 +8027,7 @@ const (
 	RolePermissionsHANDOVERCONTAINERWRITE                RolePermissions = "HANDOVER_CONTAINER_WRITE"
 	RolePermissionsHANDOVERJOBADDITIONALLINEITEMWRITE    RolePermissions = "HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE"
 	RolePermissionsHANDOVERJOBLOCK                       RolePermissions = "HANDOVERJOB_LOCK"
+	RolePermissionsHANDOVERJOBPRICINGUPDATE              RolePermissions = "HANDOVERJOB_PRICING_UPDATE"
 	RolePermissionsHANDOVERJOBREAD                       RolePermissions = "HANDOVERJOB_READ"
 	RolePermissionsHANDOVERJOBRELEASE                    RolePermissions = "HANDOVERJOB_RELEASE"
 	RolePermissionsHANDOVERJOBWRITE                      RolePermissions = "HANDOVERJOB_WRITE"
@@ -8247,6 +8254,8 @@ func (e RolePermissions) Valid() bool {
 	case RolePermissionsHANDOVERJOBADDITIONALLINEITEMWRITE:
 		return true
 	case RolePermissionsHANDOVERJOBLOCK:
+		return true
+	case RolePermissionsHANDOVERJOBPRICINGUPDATE:
 		return true
 	case RolePermissionsHANDOVERJOBREAD:
 		return true
@@ -8552,6 +8561,7 @@ const (
 	RoleForCreationPermissionsHANDOVERCONTAINERWRITE                RoleForCreationPermissions = "HANDOVER_CONTAINER_WRITE"
 	RoleForCreationPermissionsHANDOVERJOBADDITIONALLINEITEMWRITE    RoleForCreationPermissions = "HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE"
 	RoleForCreationPermissionsHANDOVERJOBLOCK                       RoleForCreationPermissions = "HANDOVERJOB_LOCK"
+	RoleForCreationPermissionsHANDOVERJOBPRICINGUPDATE              RoleForCreationPermissions = "HANDOVERJOB_PRICING_UPDATE"
 	RoleForCreationPermissionsHANDOVERJOBREAD                       RoleForCreationPermissions = "HANDOVERJOB_READ"
 	RoleForCreationPermissionsHANDOVERJOBRELEASE                    RoleForCreationPermissions = "HANDOVERJOB_RELEASE"
 	RoleForCreationPermissionsHANDOVERJOBWRITE                      RoleForCreationPermissions = "HANDOVERJOB_WRITE"
@@ -8778,6 +8788,8 @@ func (e RoleForCreationPermissions) Valid() bool {
 	case RoleForCreationPermissionsHANDOVERJOBADDITIONALLINEITEMWRITE:
 		return true
 	case RoleForCreationPermissionsHANDOVERJOBLOCK:
+		return true
+	case RoleForCreationPermissionsHANDOVERJOBPRICINGUPDATE:
 		return true
 	case RoleForCreationPermissionsHANDOVERJOBREAD:
 		return true
@@ -9083,6 +9095,7 @@ const (
 	RoleForPatchPermissionsHANDOVERCONTAINERWRITE                RoleForPatchPermissions = "HANDOVER_CONTAINER_WRITE"
 	RoleForPatchPermissionsHANDOVERJOBADDITIONALLINEITEMWRITE    RoleForPatchPermissions = "HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE"
 	RoleForPatchPermissionsHANDOVERJOBLOCK                       RoleForPatchPermissions = "HANDOVERJOB_LOCK"
+	RoleForPatchPermissionsHANDOVERJOBPRICINGUPDATE              RoleForPatchPermissions = "HANDOVERJOB_PRICING_UPDATE"
 	RoleForPatchPermissionsHANDOVERJOBREAD                       RoleForPatchPermissions = "HANDOVERJOB_READ"
 	RoleForPatchPermissionsHANDOVERJOBRELEASE                    RoleForPatchPermissions = "HANDOVERJOB_RELEASE"
 	RoleForPatchPermissionsHANDOVERJOBWRITE                      RoleForPatchPermissions = "HANDOVERJOB_WRITE"
@@ -9309,6 +9322,8 @@ func (e RoleForPatchPermissions) Valid() bool {
 	case RoleForPatchPermissionsHANDOVERJOBADDITIONALLINEITEMWRITE:
 		return true
 	case RoleForPatchPermissionsHANDOVERJOBLOCK:
+		return true
+	case RoleForPatchPermissionsHANDOVERJOBPRICINGUPDATE:
 		return true
 	case RoleForPatchPermissionsHANDOVERJOBREAD:
 		return true
@@ -9614,6 +9629,7 @@ const (
 	RoleForUpdatePermissionsHANDOVERCONTAINERWRITE                RoleForUpdatePermissions = "HANDOVER_CONTAINER_WRITE"
 	RoleForUpdatePermissionsHANDOVERJOBADDITIONALLINEITEMWRITE    RoleForUpdatePermissions = "HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE"
 	RoleForUpdatePermissionsHANDOVERJOBLOCK                       RoleForUpdatePermissions = "HANDOVERJOB_LOCK"
+	RoleForUpdatePermissionsHANDOVERJOBPRICINGUPDATE              RoleForUpdatePermissions = "HANDOVERJOB_PRICING_UPDATE"
 	RoleForUpdatePermissionsHANDOVERJOBREAD                       RoleForUpdatePermissions = "HANDOVERJOB_READ"
 	RoleForUpdatePermissionsHANDOVERJOBRELEASE                    RoleForUpdatePermissions = "HANDOVERJOB_RELEASE"
 	RoleForUpdatePermissionsHANDOVERJOBWRITE                      RoleForUpdatePermissions = "HANDOVERJOB_WRITE"
@@ -9840,6 +9856,8 @@ func (e RoleForUpdatePermissions) Valid() bool {
 	case RoleForUpdatePermissionsHANDOVERJOBADDITIONALLINEITEMWRITE:
 		return true
 	case RoleForUpdatePermissionsHANDOVERJOBLOCK:
+		return true
+	case RoleForUpdatePermissionsHANDOVERJOBPRICINGUPDATE:
 		return true
 	case RoleForUpdatePermissionsHANDOVERJOBREAD:
 		return true
@@ -10546,16 +10564,20 @@ func (e RoutingPlanStatusEnumFilterNotEq) Valid() bool {
 
 // Defines values for RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq.
 const (
+	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqFAILEDREROUTE         RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq = "FAILED_REROUTE"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqFALLBACKREROUTED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq = "FALLBACK_REROUTED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqMANUALLYASSIGNED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq = "MANUALLY_ASSIGNED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqMANUALLYREROUTED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq = "MANUALLY_REROUTED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqORDERMODIFIED         RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq = "ORDER_MODIFIED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqREROUTEAFTERSHORTPICK RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq = "REROUTE_AFTER_SHORTPICK"
+	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqREROUTED              RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq = "REROUTED"
 )
 
 // Valid indicates whether the value is a known member of the RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq enum.
 func (e RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq) Valid() bool {
 	switch e {
+	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqFAILEDREROUTE:
+		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqFALLBACKREROUTED:
 		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqMANUALLYASSIGNED:
@@ -10566,6 +10588,8 @@ func (e RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq) Valid
 		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqREROUTEAFTERSHORTPICK:
 		return true
+	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEqREROUTED:
+		return true
 	default:
 		return false
 	}
@@ -10573,16 +10597,20 @@ func (e RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterEq) Valid
 
 // Defines values for RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn.
 const (
+	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInFAILEDREROUTE         RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn = "FAILED_REROUTE"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInFALLBACKREROUTED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn = "FALLBACK_REROUTED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInMANUALLYASSIGNED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn = "MANUALLY_ASSIGNED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInMANUALLYREROUTED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn = "MANUALLY_REROUTED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInORDERMODIFIED         RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn = "ORDER_MODIFIED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInREROUTEAFTERSHORTPICK RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn = "REROUTE_AFTER_SHORTPICK"
+	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInREROUTED              RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn = "REROUTED"
 )
 
 // Valid indicates whether the value is a known member of the RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn enum.
 func (e RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn) Valid() bool {
 	switch e {
+	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInFAILEDREROUTE:
+		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInFALLBACKREROUTED:
 		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInMANUALLYASSIGNED:
@@ -10593,6 +10621,8 @@ func (e RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn) Valid
 		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInREROUTEAFTERSHORTPICK:
 		return true
+	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterInREROUTED:
+		return true
 	default:
 		return false
 	}
@@ -10600,16 +10630,20 @@ func (e RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterIn) Valid
 
 // Defines values for RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq.
 const (
+	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqFAILEDREROUTE         RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq = "FAILED_REROUTE"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqFALLBACKREROUTED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq = "FALLBACK_REROUTED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqMANUALLYASSIGNED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq = "MANUALLY_ASSIGNED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqMANUALLYREROUTED      RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq = "MANUALLY_REROUTED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqORDERMODIFIED         RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq = "ORDER_MODIFIED"
 	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqREROUTEAFTERSHORTPICK RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq = "REROUTE_AFTER_SHORTPICK"
+	RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqREROUTED              RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq = "REROUTED"
 )
 
 // Valid indicates whether the value is a known member of the RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq enum.
 func (e RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq) Valid() bool {
 	switch e {
+	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqFAILEDREROUTE:
+		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqFALLBACKREROUTED:
 		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqMANUALLYASSIGNED:
@@ -10619,6 +10653,8 @@ func (e RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEq) Va
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqORDERMODIFIED:
 		return true
 	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqREROUTEAFTERSHORTPICK:
+		return true
+	case RoutingPlanStatusReasonsRoutingPlanStatusReasonReasonEnumFilterNotEqREROUTED:
 		return true
 	default:
 		return false
@@ -12971,6 +13007,7 @@ const (
 	UserRoleWithPermissionsPermissionsHANDOVERCONTAINERWRITE                UserRoleWithPermissionsPermissions = "HANDOVER_CONTAINER_WRITE"
 	UserRoleWithPermissionsPermissionsHANDOVERJOBADDITIONALLINEITEMWRITE    UserRoleWithPermissionsPermissions = "HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE"
 	UserRoleWithPermissionsPermissionsHANDOVERJOBLOCK                       UserRoleWithPermissionsPermissions = "HANDOVERJOB_LOCK"
+	UserRoleWithPermissionsPermissionsHANDOVERJOBPRICINGUPDATE              UserRoleWithPermissionsPermissions = "HANDOVERJOB_PRICING_UPDATE"
 	UserRoleWithPermissionsPermissionsHANDOVERJOBREAD                       UserRoleWithPermissionsPermissions = "HANDOVERJOB_READ"
 	UserRoleWithPermissionsPermissionsHANDOVERJOBRELEASE                    UserRoleWithPermissionsPermissions = "HANDOVERJOB_RELEASE"
 	UserRoleWithPermissionsPermissionsHANDOVERJOBWRITE                      UserRoleWithPermissionsPermissions = "HANDOVERJOB_WRITE"
@@ -13197,6 +13234,8 @@ func (e UserRoleWithPermissionsPermissions) Valid() bool {
 	case UserRoleWithPermissionsPermissionsHANDOVERJOBADDITIONALLINEITEMWRITE:
 		return true
 	case UserRoleWithPermissionsPermissionsHANDOVERJOBLOCK:
+		return true
+	case UserRoleWithPermissionsPermissionsHANDOVERJOBPRICINGUPDATE:
 		return true
 	case UserRoleWithPermissionsPermissionsHANDOVERJOBREAD:
 		return true
@@ -13706,6 +13745,7 @@ const (
 	GetPermissionsParamsKeyHANDOVERCONTAINERWRITE                GetPermissionsParamsKey = "HANDOVER_CONTAINER_WRITE"
 	GetPermissionsParamsKeyHANDOVERJOBADDITIONALLINEITEMWRITE    GetPermissionsParamsKey = "HANDOVERJOB_ADDITIONAL_LINEITEM_WRITE"
 	GetPermissionsParamsKeyHANDOVERJOBLOCK                       GetPermissionsParamsKey = "HANDOVERJOB_LOCK"
+	GetPermissionsParamsKeyHANDOVERJOBPRICINGUPDATE              GetPermissionsParamsKey = "HANDOVERJOB_PRICING_UPDATE"
 	GetPermissionsParamsKeyHANDOVERJOBREAD                       GetPermissionsParamsKey = "HANDOVERJOB_READ"
 	GetPermissionsParamsKeyHANDOVERJOBRELEASE                    GetPermissionsParamsKey = "HANDOVERJOB_RELEASE"
 	GetPermissionsParamsKeyHANDOVERJOBWRITE                      GetPermissionsParamsKey = "HANDOVERJOB_WRITE"
@@ -13932,6 +13972,8 @@ func (e GetPermissionsParamsKey) Valid() bool {
 	case GetPermissionsParamsKeyHANDOVERJOBADDITIONALLINEITEMWRITE:
 		return true
 	case GetPermissionsParamsKeyHANDOVERJOBLOCK:
+		return true
+	case GetPermissionsParamsKeyHANDOVERJOBPRICINGUPDATE:
 		return true
 	case GetPermissionsParamsKeyHANDOVERJOBREAD:
 		return true
@@ -14962,22 +15004,22 @@ type Carrier struct {
 	// DefaultParcelHeightInCm Default height in cm
 	//
 	// Example: 10
-	DefaultParcelHeightInCm float32 `json:"defaultParcelHeightInCm"`
+	DefaultParcelHeightInCm int `json:"defaultParcelHeightInCm"`
 
 	// DefaultParcelLengthInCm Default length in cm
 	//
 	// Example: 25
-	DefaultParcelLengthInCm float32 `json:"defaultParcelLengthInCm"`
+	DefaultParcelLengthInCm int `json:"defaultParcelLengthInCm"`
 
 	// DefaultParcelWeightInGram Default weight for a parcel in gram
 	//
 	// Example: 1000
-	DefaultParcelWeightInGram *float32 `json:"defaultParcelWeightInGram,omitempty"`
+	DefaultParcelWeightInGram *int `json:"defaultParcelWeightInGram,omitempty"`
 
 	// DefaultParcelWidthInCm Default width in cm
 	//
 	// Example: 35
-	DefaultParcelWidthInCm float32 `json:"defaultParcelWidthInCm"`
+	DefaultParcelWidthInCm int `json:"defaultParcelWidthInCm"`
 
 	// DeliveryType Provided delivery of this CEP. Default: DELIVERY
 	DeliveryType *CarrierDeliveryType `json:"deliveryType,omitempty"`
@@ -15693,6 +15735,22 @@ type DeliveryReservationPreferences struct {
 
 // DeliveryTarget The destination for a delivery
 type DeliveryTarget string
+
+// DesignatedRoutingDecision The routing decision a connected system has already made. The order is assigned to this facility without routing; only the carrier is chosen by the routing strategy. Only available for advanced order routing.
+type DesignatedRoutingDecision struct {
+	// FacilityRef Reference to the facility that fulfills the order.
+	FacilityRef *string `json:"facilityRef,omitempty"`
+
+	// TenantFacilityId Tenant reference to the facility that fulfills the order.
+	TenantFacilityId *string `json:"tenantFacilityId,omitempty"`
+	union            json.RawMessage
+}
+
+// DesignatedRoutingDecision0 defines model for DesignatedRoutingDecision.0.
+type DesignatedRoutingDecision0 = interface{}
+
+// DesignatedRoutingDecision1 defines model for DesignatedRoutingDecision.1.
+type DesignatedRoutingDecision1 = interface{}
 
 // EffectivePermissionsResponse EffectivePermissionsResponse
 type EffectivePermissionsResponse struct {
@@ -20153,6 +20211,9 @@ type Order struct {
 	// DeliveryPreferences DeliveryPreferences
 	DeliveryPreferences *DeliveryPreferences `json:"deliveryPreferences,omitempty"`
 
+	// DesignatedRoutingDecision The routing decision a connected system has already made. The order is assigned to this facility without routing; only the carrier is chosen by the routing strategy. Only available for advanced order routing.
+	DesignatedRoutingDecision *DesignatedRoutingDecision `json:"designatedRoutingDecision,omitempty"`
+
 	// Id The id of this order. It is generated during creation automatically and suits as the primary identifier of the described entity.
 	//
 	// Example: LGMl2DuvPnfPoSHhYFOm
@@ -20427,6 +20488,9 @@ type OrderForCreation struct {
 
 	// DeliveryPreferences DeliveryPreferences
 	DeliveryPreferences *DeliveryPreferences `json:"deliveryPreferences,omitempty"`
+
+	// DesignatedRoutingDecision The routing decision a connected system has already made. The order is assigned to this facility without routing; only the carrier is chosen by the routing strategy. Only available for advanced order routing.
+	DesignatedRoutingDecision *DesignatedRoutingDecision `json:"designatedRoutingDecision,omitempty"`
 
 	// OrderDate The date this order was created at the supplying system.
 	//
@@ -23301,6 +23365,9 @@ type PromiseRequest struct {
 
 	// DeliveryPreferences DeliveryPreferences
 	DeliveryPreferences *DeliveryPreferences `json:"deliveryPreferences,omitempty"`
+
+	// DesignatedRoutingDecision The routing decision a connected system has already made. The order is assigned to this facility without routing; only the carrier is chosen by the routing strategy. Only available for advanced order routing.
+	DesignatedRoutingDecision *DesignatedRoutingDecision `json:"designatedRoutingDecision,omitempty"`
 
 	// OrderDate The date this order was created at the supplying system.
 	//
@@ -30642,6 +30709,116 @@ func (t CustomServiceDefinition_AdditionalInformation_Value) MarshalJSON() ([]by
 
 func (t *CustomServiceDefinition_AdditionalInformation_Value) UnmarshalJSON(b []byte) error {
 	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
+// AsDesignatedRoutingDecision0 returns the union data inside the DesignatedRoutingDecision as a DesignatedRoutingDecision0
+func (t DesignatedRoutingDecision) AsDesignatedRoutingDecision0() (DesignatedRoutingDecision0, error) {
+	var body DesignatedRoutingDecision0
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromDesignatedRoutingDecision0 overwrites any union data inside the DesignatedRoutingDecision as the provided DesignatedRoutingDecision0
+func (t *DesignatedRoutingDecision) FromDesignatedRoutingDecision0(v DesignatedRoutingDecision0) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeDesignatedRoutingDecision0 performs a merge with any union data inside the DesignatedRoutingDecision, using the provided DesignatedRoutingDecision0
+func (t *DesignatedRoutingDecision) MergeDesignatedRoutingDecision0(v DesignatedRoutingDecision0) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsDesignatedRoutingDecision1 returns the union data inside the DesignatedRoutingDecision as a DesignatedRoutingDecision1
+func (t DesignatedRoutingDecision) AsDesignatedRoutingDecision1() (DesignatedRoutingDecision1, error) {
+	var body DesignatedRoutingDecision1
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromDesignatedRoutingDecision1 overwrites any union data inside the DesignatedRoutingDecision as the provided DesignatedRoutingDecision1
+func (t *DesignatedRoutingDecision) FromDesignatedRoutingDecision1(v DesignatedRoutingDecision1) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeDesignatedRoutingDecision1 performs a merge with any union data inside the DesignatedRoutingDecision, using the provided DesignatedRoutingDecision1
+func (t *DesignatedRoutingDecision) MergeDesignatedRoutingDecision1(v DesignatedRoutingDecision1) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t DesignatedRoutingDecision) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	if err != nil {
+		return nil, err
+	}
+	object := make(map[string]json.RawMessage)
+	if t.union != nil {
+		err = json.Unmarshal(b, &object)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if t.FacilityRef != nil {
+		object["facilityRef"], err = json.Marshal(t.FacilityRef)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'facilityRef': %w", err)
+		}
+	}
+
+	if t.TenantFacilityId != nil {
+		object["tenantFacilityId"], err = json.Marshal(t.TenantFacilityId)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'tenantFacilityId': %w", err)
+		}
+	}
+	b, err = json.Marshal(object)
+	return b, err
+}
+
+func (t *DesignatedRoutingDecision) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	if err != nil {
+		return err
+	}
+	object := make(map[string]json.RawMessage)
+	err = json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["facilityRef"]; found {
+		err = json.Unmarshal(raw, &t.FacilityRef)
+		if err != nil {
+			return fmt.Errorf("error reading 'facilityRef': %w", err)
+		}
+	}
+
+	if raw, found := object["tenantFacilityId"]; found {
+		err = json.Unmarshal(raw, &t.TenantFacilityId)
+		if err != nil {
+			return fmt.Errorf("error reading 'tenantFacilityId': %w", err)
+		}
+	}
+
 	return err
 }
 
@@ -39399,6 +39576,13 @@ type ClientInterface interface {
 	// Corresponds with POST /api/routing/strategies (the `PostRoutingStrategy` operationId).
 	PostRoutingStrategy(ctx context.Context, body PostRoutingStrategyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// DeleteRoutingStrategy Delete routing strategy
+	//
+	// Deletes an inactive routing strategy. The active routing strategy cannot be deleted.
+	//
+	// Corresponds with DELETE /api/routing/strategies/{strategyId} (the `DeleteRoutingStrategy` operationId).
+	DeleteRoutingStrategy(ctx context.Context, strategyId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetRoutingStrategy Get routing strategy
 	//
 	// Returns the routing strategy.
@@ -41505,6 +41689,23 @@ func (c *Client) PostRoutingStrategyWithBody(ctx context.Context, contentType st
 // Corresponds with POST /api/routing/strategies (the `PostRoutingStrategy` operationId).
 func (c *Client) PostRoutingStrategy(ctx context.Context, body PostRoutingStrategyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPostRoutingStrategyRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteRoutingStrategy Delete routing strategy
+//
+// Deletes an inactive routing strategy. The active routing strategy cannot be deleted.
+//
+// Corresponds with DELETE /api/routing/strategies/{strategyId} (the `DeleteRoutingStrategy` operationId).
+func (c *Client) DeleteRoutingStrategy(ctx context.Context, strategyId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteRoutingStrategyRequest(c.Server, strategyId)
 	if err != nil {
 		return nil, err
 	}
@@ -45901,6 +46102,40 @@ func NewPostRoutingStrategyRequestWithBody(server string, contentType string, bo
 	return req, nil
 }
 
+// NewDeleteRoutingStrategyRequest constructs an http.Request for the DeleteRoutingStrategy method
+func NewDeleteRoutingStrategyRequest(server string, strategyId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "strategyId", strategyId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/routing/strategies/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetRoutingStrategyRequest constructs an http.Request for the GetRoutingStrategy method
 func NewGetRoutingStrategyRequest(server string, strategyId string) (*http.Request, error) {
 	var err error
@@ -48249,6 +48484,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /api/routing/strategies (the `PostRoutingStrategy` operationId).
 	PostRoutingStrategyWithResponse(ctx context.Context, body PostRoutingStrategyJSONRequestBody, reqEditors ...RequestEditorFn) (*PostRoutingStrategyResponse, error)
+
+	// DeleteRoutingStrategyWithResponse Delete routing strategy
+	//
+	// Deletes an inactive routing strategy. The active routing strategy cannot be deleted.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /api/routing/strategies/{strategyId} (the `DeleteRoutingStrategy` operationId).
+	DeleteRoutingStrategyWithResponse(ctx context.Context, strategyId string, reqEditors ...RequestEditorFn) (*DeleteRoutingStrategyResponse, error)
 
 	// GetRoutingStrategyWithResponse Get routing strategy
 	//
@@ -52656,6 +52900,68 @@ func (r PostRoutingStrategyResponse) ContentType() string {
 	return ""
 }
 
+type DeleteRoutingStrategyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *ApiError
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *ApiError
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *ApiError
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *ApiError
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteRoutingStrategyResponse) GetJSON401() *ApiError {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeleteRoutingStrategyResponse) GetJSON403() *ApiError {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteRoutingStrategyResponse) GetJSON404() *ApiError {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DeleteRoutingStrategyResponse) GetJSON409() *ApiError {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteRoutingStrategyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteRoutingStrategyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteRoutingStrategyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteRoutingStrategyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetRoutingStrategyResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -55765,6 +56071,21 @@ func (c *ClientWithResponses) PostRoutingStrategyWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParsePostRoutingStrategyResponse(rsp)
+}
+
+// DeleteRoutingStrategyWithResponse Delete routing strategy
+//
+// Deletes an inactive routing strategy. The active routing strategy cannot be deleted.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /api/routing/strategies/{strategyId} (the `DeleteRoutingStrategy` operationId).
+func (c *ClientWithResponses) DeleteRoutingStrategyWithResponse(ctx context.Context, strategyId string, reqEditors ...RequestEditorFn) (*DeleteRoutingStrategyResponse, error) {
+	rsp, err := c.DeleteRoutingStrategy(ctx, strategyId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteRoutingStrategyResponse(rsp)
 }
 
 // GetRoutingStrategyWithResponse Get routing strategy
@@ -59454,6 +59775,56 @@ func ParsePostRoutingStrategyResponse(rsp *http.Response) (*PostRoutingStrategyR
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteRoutingStrategyResponse parses an HTTP response from a DeleteRoutingStrategyWithResponse call
+func ParseDeleteRoutingStrategyResponse(rsp *http.Response) (*DeleteRoutingStrategyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteRoutingStrategyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest ApiError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ApiError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ApiError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest ApiError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 
