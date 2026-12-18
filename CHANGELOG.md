@@ -1,5 +1,11 @@
 # fft
 
+## 0.17.3
+
+### Patch Changes
+
+- caee63f: Sync the fulfillmenttools API spec: new generated commands for the Beta Products API (`fft product create-product`, `get-products`, `get-product-by-id`, `update-product`, `delete-product`, `product-action`) and Product relations API (`fft product-relation` with create, get, update and delete), plus `fft routing-strategy delete-routing-strategy`. The `getPermissions` permission list gains `HANDOVERJOB_PRICING_UPDATE`. fft now reaches 587 operations.
+
 ## 0.17.2
 
 ### Patch Changes
