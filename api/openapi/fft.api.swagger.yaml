@@ -48508,6 +48508,7 @@ components:
         items:
           items:
             $ref: '#/components/schemas/InboundDeliverySingleReceiptPayload'
+          maxItems: 500
           type: array
       required:
         - items
@@ -51426,6 +51427,7 @@ components:
         payload:
           items:
             $ref: '#/components/schemas/InventoryFacilityStockShape'
+          maxItems: 500
           type: array
       required:
         - payload
@@ -52123,6 +52125,7 @@ components:
         items:
           items:
             $ref: '#/components/schemas/InventoryStockWebHookEventPayloadItem'
+          maxItems: 500
           type: array
       required:
         - items
@@ -55653,6 +55656,7 @@ components:
         items:
           items:
             $ref: '#/components/schemas/InventoryListingEventPayload'
+          maxItems: 500
           type: array
       required:
         - items
@@ -70442,6 +70446,21 @@ components:
       title: PermissionsResponse
       type: object
       description: PermissionsResponse
+    PickingBelowToleranceShortPickConfiguration:
+      additionalProperties: false
+      properties:
+        active:
+          default: true
+          description: >-
+            If active, a pick of a line with a measurement unit below its
+            short-pick hard tolerance (below the quantity if no tolerance is
+            set) is a short pick instead of a validation error.
+          type: boolean
+      required:
+        - active
+      type: object
+      title: PickingBelowToleranceShortPickConfiguration
+      description: PickingBelowToleranceShortPickConfiguration
     PickingConfigurations:
       allOf:
         - $ref: '#/components/schemas/VersionedResource'
@@ -70816,6 +70835,8 @@ components:
       title: PickingScanningConfigurationEnum
     PickingShortPickConfiguration:
       properties:
+        belowToleranceShortPick:
+          $ref: '#/components/schemas/PickingBelowToleranceShortPickConfiguration'
         confirmationOnShortPick:
           default: false
           description: >-
@@ -80331,6 +80352,7 @@ components:
         items:
           items:
             $ref: '#/components/schemas/Reservation'
+          maxItems: 500
           type: array
       required:
         - items
@@ -93269,6 +93291,7 @@ components:
         items:
           items:
             $ref: '#/components/schemas/StorageLocationEventPayload'
+          maxItems: 500
           type: array
       required:
         - items
