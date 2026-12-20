@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,9 +27,9 @@ import (
 //
 // So the fake component is this test binary, re-executed. A shell script would not
 // run on Windows, which CI treats as first-class; building a helper binary per spec
-// would cost a compile each time. Copying the test binary into the component
-// directory and having it recognise itself costs one file copy for the whole suite,
-// and produces a component that is a real executable on all three platforms.
+// would cost a compile each time. Copying the test binary once for the whole suite,
+// linking that copy into each spec's component directory and having it recognise
+// itself produces a component that is a real executable on all three platforms.
 // None of these are FFT_ names, and that is not cosmetic: [component.Environ]
 // strips the whole FFT_ namespace out of a component's environment, so a fake
 // component keyed on an FFT_ variable would never learn that it was one. Which is
@@ -177,6 +179,26 @@ func copyExecutable(source, destination string) error {
 	return out.Close()
 }
 
+// linkExecutable puts the suite's fake component binary at destination: a hard link
+// where the filesystem allows one, a copy where it does not.
+//
+// A link, because Windows makes a freshly written executable pay at its first start.
+// On a CI runner a new copy took 470-700ms to start, against 70ms for its second
+// start or for a new link to a copy that had already run, and a TUI spec waits for
+// that start inside its bound. Every link names the one file, which nothing writes
+// to: no spec does, and an install stages a new file and renames it into place.
+func linkExecutable(source, destination string) error {
+	// Never through a name that is already there: if it is a link, the copy below
+	// would rewrite the binary under every other spec.
+	if err := os.Remove(destination); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if os.Link(source, destination) == nil {
+		return nil
+	}
+	return copyExecutable(source, destination)
+}
+
 // installFake writes a component into the spec's component root: the manifest as
 // given, and an executable copy of this test binary at the path it names.
 //
@@ -191,7 +213,7 @@ func (c *cli) installFake(manifest component.Manifest) string {
 	dir := filepath.Join(root, manifest.Name)
 	Expect(os.MkdirAll(filepath.Dir(filepath.Join(dir, filepath.FromSlash(manifest.Exec))), 0o755)).To(Succeed())
 
-	Expect(copyExecutable(fakeComponentBinary(), componentExecPath(dir, manifest.Exec))).To(Succeed())
+	Expect(linkExecutable(fakeComponentBinary(), componentExecPath(dir, manifest.Exec))).To(Succeed())
 	writeManifestFile(dir, manifest)
 	c.runsFakeComponents()
 
@@ -295,5 +317,20 @@ var _ = Describe("the fake component", func() {
 		// Last, because the race detector takes the last of a repeated option: a
 		// developer's own atexit_sleep_ms must not bring the second back.
 		Expect(harness.report().Race).To(Equal("halt_on_error=1 atexit_sleep_ms=0"))
+	})
+
+	It("is a link to the suite's one binary, not a new executable for Windows to check before it starts", func() {
+		// given
+		manifest := fakeManifest("weather")
+
+		// when
+		dir := harness.installFake(manifest)
+
+		// then
+		installed, err := os.Stat(componentExecPath(dir, manifest.Exec))
+		Expect(err).NotTo(HaveOccurred())
+		shared, err := os.Stat(fakeComponentBinary())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.SameFile(installed, shared)).To(BeTrue(), "installFake wrote a copy of the binary")
 	})
 })
