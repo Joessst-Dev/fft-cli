@@ -200,7 +200,7 @@ func linkExecutable(source, destination string) error {
 }
 
 // installFake writes a component into the spec's component root: the manifest as
-// given, and an executable copy of this test binary at the path it names.
+// given, and this test binary at the path it names (see [linkExecutable]).
 //
 // It writes the directory directly rather than going through `fft component
 // install`, because most specs are about what happens *after* a component is
@@ -319,7 +319,7 @@ var _ = Describe("the fake component", func() {
 		Expect(harness.report().Race).To(Equal("halt_on_error=1 atexit_sleep_ms=0"))
 	})
 
-	It("is a link to the suite's one binary, not a new executable for Windows to check before it starts", func() {
+	It("is a link to the suite's one binary, not a new executable that Windows is slow to start the first time", func() {
 		// given
 		manifest := fakeManifest("weather")
 
