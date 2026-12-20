@@ -16,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/Joessst-Dev/fft-cli/internal/component"
+	"github.com/Joessst-Dev/fft-cli/internal/exitcode"
 )
 
 // A component is another process, and the specs have to prove things about the one
@@ -47,6 +48,14 @@ const (
 	// milliseconds. It is how the timeout spec proves a component is not killed by the
 	// global --timeout: sleep past a tiny deadline and still exit cleanly.
 	envFakeSleep = "SPEC_COMPONENT_SLEEP_MS"
+
+	// envRace is the race detector's options. Under -race the fake component is a race
+	// build like the suite it was copied from, and ThreadSanitizer sleeps for
+	// atexit_sleep_ms at every clean exit — a second, by default — in case a goroutine
+	// still has a race to report. The fake component has no such goroutine, and that
+	// second was nearly all a spawn cost (1.02s against 0.02s without it, on Linux),
+	// spent inside the wait of every TUI spec that runs a component.
+	envRace = "GORACE"
 )
 
 // init makes this binary a component when it is run as one.
@@ -67,6 +76,9 @@ type fakeReport struct {
 	Args []string          `json:"args"`
 	Env  map[string]string `json:"env"`
 	Dir  string            `json:"dir"`
+
+	// Race is the GORACE the fake component was started with; see [envRace].
+	Race string `json:"race"`
 }
 
 // runFakeComponent is the whole of the fake component's behaviour: report how it was
@@ -87,6 +99,7 @@ func runFakeComponent(stdout, stderr io.Writer, args []string) {
 		}
 	}
 	report.Dir, _ = os.Getwd()
+	report.Race = os.Getenv(envRace)
 
 	if custom := os.Getenv(envFakeStdout); custom != "" {
 		fmt.Fprint(stdout, custom)
@@ -180,14 +193,26 @@ func (c *cli) installFake(manifest component.Manifest) string {
 
 	Expect(copyExecutable(fakeComponentBinary(), componentExecPath(dir, manifest.Exec))).To(Succeed())
 	writeManifestFile(dir, manifest)
-
-	// The child is this test binary, so it has to be told to be a component rather
-	// than to run the suite again. It inherits the variable from fft's own
-	// environment, which is exactly what a component does with anything outside the
-	// FFT_ namespace.
-	c.setenv(envFakeComponent, "1")
+	c.runsFakeComponents()
 
 	return dir
+}
+
+// runsFakeComponents makes this test binary a component, rather than another run of
+// the suite, in every process fft starts for the spec, and tells it not to linger at
+// exit (see [envRace]).
+//
+// The child inherits both variables from fft's own environment, which is exactly
+// what a component does with anything outside the FFT_ namespace. The developer's
+// own GORACE is kept, with the option appended, since the race detector takes the
+// last of a repeated option.
+func (c *cli) runsFakeComponents() {
+	const noExitWait = "atexit_sleep_ms=0"
+
+	c.setenv(envFakeComponent, "1")
+	if race := os.Getenv(envRace); !strings.HasSuffix(race, noExitWait) {
+		c.setenv(envRace, strings.TrimSpace(race+" "+noExitWait))
+	}
 }
 
 // componentExecPath is where the executable of a component with this manifest goes,
@@ -251,3 +276,24 @@ func (c *cli) report() fakeReport {
 	Expect(json.Unmarshal([]byte(c.out()), &printed)).To(Succeed(), "stdout was not the fake component's report: %s", c.out())
 	return printed
 }
+
+var _ = Describe("the fake component", func() {
+	var harness *cli
+
+	BeforeEach(func() { harness = newCLI() })
+
+	It("is started with the race detector's exit wait off, and the rest of the developer's GORACE kept", func() {
+		// given
+		harness.setenv(envRace, "halt_on_error=1")
+		harness.installFake(fakeManifest("weather"))
+
+		// when
+		exit := harness.run("weather")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK), "stderr: %s", harness.errOut())
+		// Last, because the race detector takes the last of a repeated option: a
+		// developer's own atexit_sleep_ms must not bring the second back.
+		Expect(harness.report().Race).To(Equal("halt_on_error=1 atexit_sleep_ms=0"))
+	})
+})

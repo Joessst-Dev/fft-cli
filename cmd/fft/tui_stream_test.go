@@ -186,7 +186,7 @@ var _ = Describe("the component registry inside the TUI", func() {
 		writeManifestFile(sourceDir, manifest)
 		Expect(os.MkdirAll(filepath.Join(sourceDir, "bin"), 0o755)).To(Succeed())
 		Expect(copyExecutable(fakeComponentBinary(), componentExecPath(sourceDir, manifest.Exec))).To(Succeed())
-		harness.setenv(envFakeComponent, "1")
+		harness.runsFakeComponents()
 		return sourceDir
 	}
 
