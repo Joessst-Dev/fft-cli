@@ -65,8 +65,10 @@ jobs:
                  | [(.RunTime / 1e9 * 1000 | floor | tostring) + "ms",
                     (.LeafNodeLocation.FileName | split("/") | last),
                     ((.ContainerHierarchyTexts | join(" ")) + " " + .LeafNodeText)] | @tsv' "$report" \
-            | sort -t$'\t' -k1 -rn | head -40
-          echo "--- tui_* specs: count, total and slowest"
-          jq -r '[.[0].SpecReports[] | select(.LeafNodeType == "It")
-                  | select(.LeafNodeLocation.FileName | test("/tui_[a-z_]+_test.go$"))
-                  | .RunTime / 1e9] | "\(length) specs, \(add | floor)s total, slowest \(max * 1000 | floor)ms"' "$report"
+            | sort -t$'\t' -k1 -rn | awk 'NR <= 40'
+          for files in 'tui_[a-z_]+_test[.]go' 'component(_fake)?_test[.]go'; do
+            jq -r --arg files "$files" '[.[0].SpecReports[] | select(.LeafNodeType == "It")
+                    | select(.LeafNodeLocation.FileName | test("/" + $files + "$"))
+                    | .RunTime / 1e9]
+                    | "\($files): \(length) specs, \(add * 10 | floor / 10)s total, slowest \(max * 1000 | floor)ms"' "$report"
+          done
