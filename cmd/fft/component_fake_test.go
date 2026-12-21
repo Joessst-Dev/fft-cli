@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +18,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/Joessst-Dev/fft-cli/internal/component"
+	"github.com/Joessst-Dev/fft-cli/internal/exitcode"
 )
 
 // A component is another process, and the specs have to prove things about the one
@@ -24,9 +27,9 @@ import (
 //
 // So the fake component is this test binary, re-executed. A shell script would not
 // run on Windows, which CI treats as first-class; building a helper binary per spec
-// would cost a compile each time. Copying the test binary into the component
-// directory and having it recognise itself costs one file copy for the whole suite,
-// and produces a component that is a real executable on all three platforms.
+// would cost a compile each time. Copying the test binary once for the whole suite,
+// linking that copy into each spec's component directory and having it recognise
+// itself produces a component that is a real executable on all three platforms.
 // None of these are FFT_ names, and that is not cosmetic: [component.Environ]
 // strips the whole FFT_ namespace out of a component's environment, so a fake
 // component keyed on an FFT_ variable would never learn that it was one. Which is
@@ -47,6 +50,14 @@ const (
 	// milliseconds. It is how the timeout spec proves a component is not killed by the
 	// global --timeout: sleep past a tiny deadline and still exit cleanly.
 	envFakeSleep = "SPEC_COMPONENT_SLEEP_MS"
+
+	// envRace is the race detector's options. Under -race the fake component is a race
+	// build like the suite it was copied from, and ThreadSanitizer sleeps for
+	// atexit_sleep_ms at every clean exit — a second, by default — in case a goroutine
+	// still has a race to report. The fake component has no such goroutine, and that
+	// second was nearly all a spawn cost (1.02s against 0.02s without it, on Linux),
+	// spent inside the wait of every TUI spec that runs a component.
+	envRace = "GORACE"
 )
 
 // init makes this binary a component when it is run as one.
@@ -67,6 +78,9 @@ type fakeReport struct {
 	Args []string          `json:"args"`
 	Env  map[string]string `json:"env"`
 	Dir  string            `json:"dir"`
+
+	// Race is the GORACE the fake component was started with; see [envRace].
+	Race string `json:"race"`
 }
 
 // runFakeComponent is the whole of the fake component's behaviour: report how it was
@@ -87,6 +101,7 @@ func runFakeComponent(stdout, stderr io.Writer, args []string) {
 		}
 	}
 	report.Dir, _ = os.Getwd()
+	report.Race = os.Getenv(envRace)
 
 	if custom := os.Getenv(envFakeStdout); custom != "" {
 		fmt.Fprint(stdout, custom)
@@ -164,8 +179,28 @@ func copyExecutable(source, destination string) error {
 	return out.Close()
 }
 
+// linkExecutable puts the suite's fake component binary at destination: a hard link
+// where the filesystem allows one, a copy where it does not.
+//
+// A link, because Windows makes a freshly written executable pay at its first start.
+// On a CI runner a new copy took 470-700ms to start, against 70ms for its second
+// start or for a new link to a copy that had already run, and a TUI spec waits for
+// that start inside its bound. Every link names the one file, which nothing writes
+// to: no spec does, and an install stages a new file and renames it into place.
+func linkExecutable(source, destination string) error {
+	// Never through a name that is already there: if it is a link, the copy below
+	// would rewrite the binary under every other spec.
+	if err := os.Remove(destination); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if os.Link(source, destination) == nil {
+		return nil
+	}
+	return copyExecutable(source, destination)
+}
+
 // installFake writes a component into the spec's component root: the manifest as
-// given, and an executable copy of this test binary at the path it names.
+// given, and this test binary at the path it names (see [linkExecutable]).
 //
 // It writes the directory directly rather than going through `fft component
 // install`, because most specs are about what happens *after* a component is
@@ -178,16 +213,28 @@ func (c *cli) installFake(manifest component.Manifest) string {
 	dir := filepath.Join(root, manifest.Name)
 	Expect(os.MkdirAll(filepath.Dir(filepath.Join(dir, filepath.FromSlash(manifest.Exec))), 0o755)).To(Succeed())
 
-	Expect(copyExecutable(fakeComponentBinary(), componentExecPath(dir, manifest.Exec))).To(Succeed())
+	Expect(linkExecutable(fakeComponentBinary(), componentExecPath(dir, manifest.Exec))).To(Succeed())
 	writeManifestFile(dir, manifest)
-
-	// The child is this test binary, so it has to be told to be a component rather
-	// than to run the suite again. It inherits the variable from fft's own
-	// environment, which is exactly what a component does with anything outside the
-	// FFT_ namespace.
-	c.setenv(envFakeComponent, "1")
+	c.runsFakeComponents()
 
 	return dir
+}
+
+// runsFakeComponents makes this test binary a component, rather than another run of
+// the suite, in every process fft starts for the spec, and tells it not to linger at
+// exit (see [envRace]).
+//
+// The child inherits both variables from fft's own environment, which is exactly
+// what a component does with anything outside the FFT_ namespace. The developer's
+// own GORACE is kept, with the option appended, since the race detector takes the
+// last of a repeated option.
+func (c *cli) runsFakeComponents() {
+	const noExitWait = "atexit_sleep_ms=0"
+
+	c.setenv(envFakeComponent, "1")
+	if race := os.Getenv(envRace); !strings.HasSuffix(race, noExitWait) {
+		c.setenv(envRace, strings.TrimSpace(race+" "+noExitWait))
+	}
 }
 
 // componentExecPath is where the executable of a component with this manifest goes,
@@ -251,3 +298,39 @@ func (c *cli) report() fakeReport {
 	Expect(json.Unmarshal([]byte(c.out()), &printed)).To(Succeed(), "stdout was not the fake component's report: %s", c.out())
 	return printed
 }
+
+var _ = Describe("the fake component", func() {
+	var harness *cli
+
+	BeforeEach(func() { harness = newCLI() })
+
+	It("is started with the race detector's exit wait off, and the rest of the developer's GORACE kept", func() {
+		// given
+		harness.setenv(envRace, "halt_on_error=1")
+		harness.installFake(fakeManifest("weather"))
+
+		// when
+		exit := harness.run("weather")
+
+		// then
+		Expect(exit).To(Equal(exitcode.OK), "stderr: %s", harness.errOut())
+		// Last, because the race detector takes the last of a repeated option: a
+		// developer's own atexit_sleep_ms must not bring the second back.
+		Expect(harness.report().Race).To(Equal("halt_on_error=1 atexit_sleep_ms=0"))
+	})
+
+	It("is a link to the suite's one binary, not a new executable that Windows is slow to start the first time", func() {
+		// given
+		manifest := fakeManifest("weather")
+
+		// when
+		dir := harness.installFake(manifest)
+
+		// then
+		installed, err := os.Stat(componentExecPath(dir, manifest.Exec))
+		Expect(err).NotTo(HaveOccurred())
+		shared, err := os.Stat(fakeComponentBinary())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.SameFile(installed, shared)).To(BeTrue(), "installFake wrote a copy of the binary")
+	})
+})
