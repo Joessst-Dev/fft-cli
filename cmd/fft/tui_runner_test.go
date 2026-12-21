@@ -24,9 +24,13 @@ import (
 	"github.com/Joessst-Dev/fft-cli/internal/tui"
 )
 
-// runTimeout bounds how long a spec waits for a run to report. It is generous
-// because -race slows every request down, and it is only ever reached on a failure.
-const runTimeout = 10 * time.Second
+// runTimeout bounds how long a spec waits for a run to report. It is only ever
+// reached on a failure, so it is sized for the slowest runner CI has rather than the
+// typical one: a bound a green run can reach is a flake, not a check. That runner is
+// Windows under -race, where 10s was not enough for a run that sends nothing and
+// spawns nothing — a `project add` timed out a few seconds into the suite, in a job
+// where another package's three trivial specs took 15.5s against their usual 1.1s.
+const runTimeout = 30 * time.Second
 
 // newRunner is a runner over the spec's Deps, shut down when the spec ends.
 func (c *cli) newRunner() *cliRunner {
