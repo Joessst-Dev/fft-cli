@@ -130,7 +130,7 @@ func newSourcingSimulateCmd(deps *Deps) *cobra.Command {
 
 			raw, err := sendEntity(ctx, apiClient, "simulate the sourcing", doc,
 				func(ctx context.Context, body io.Reader) (*http.Response, error) {
-					return apiClient.API().CreateSourcingOptionsRequestWithBody(ctx, contentTypeJSON, body)
+					return apiClient.API().CreateSourcingOptionsRequestWithBody(ctx, nil, contentTypeJSON, body)
 				})
 			if err != nil {
 				return err

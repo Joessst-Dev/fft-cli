@@ -21695,9 +21695,6 @@ type PackagingUnit struct {
 	// Example: Parcel XXL
 	TenantPackagingUnitId *string `json:"tenantPackagingUnitId,omitempty"`
 
-	// TransitTime CarrierTransitTime
-	TransitTime *CarrierTransitTime `json:"transitTime,omitempty"`
-
 	// VolumeBufferInPercent The volume buffer of PackagingUnit in percent
 	//
 	// Example: 10
@@ -26346,9 +26343,6 @@ type SourcingOptionsTransferPackagingUnit struct {
 	Priority              int     `json:"priority"`
 	TenantPackagingUnitId *string `json:"tenantPackagingUnitId,omitempty"`
 
-	// TransitTime SourcingOptionsTransferTransitTime
-	TransitTime *SourcingOptionsTransferTransitTime `json:"transitTime,omitempty"`
-
 	// VolumeBufferInPercent The volume buffer in percent for this packaging unit
 	//
 	// Example: 10
@@ -26361,12 +26355,6 @@ type SourcingOptionsTransferPackagingUnitDimensions struct {
 	Length          *float32 `json:"length,omitempty"`
 	MaxWeightInGram *float32 `json:"maxWeightInGram,omitempty"`
 	Width           *float32 `json:"width,omitempty"`
-}
-
-// SourcingOptionsTransferTransitTime SourcingOptionsTransferTransitTime
-type SourcingOptionsTransferTransitTime struct {
-	MaxTransitDays float32 `json:"maxTransitDays"`
-	MinTransitDays float32 `json:"minTransitDays"`
 }
 
 // Status Status
@@ -29392,6 +29380,12 @@ type GetRoutingStrategyNodeConfigCategoriesParams struct {
 
 	// Size Number of entities to show
 	Size *int `form:"size,omitempty" json:"size,omitempty"`
+}
+
+// CreateSourcingOptionsRequestParams defines parameters for CreateSourcingOptionsRequest.
+type CreateSourcingOptionsRequestParams struct {
+	// StrategyRef Id of the routing strategy to run this request against instead of the one in use
+	StrategyRef *string `form:"strategyRef,omitempty" json:"strategyRef,omitempty"`
 }
 
 // GetRoutingStrategiesParams defines parameters for GetRoutingStrategies.
@@ -39847,14 +39841,14 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /api/routing/sourcingoptions (the `CreateSourcingOptionsRequest` operationId).
-	CreateSourcingOptionsRequestWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CreateSourcingOptionsRequestWithBody(ctx context.Context, params *CreateSourcingOptionsRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CreateSourcingOptionsRequest Create sourcing option
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /api/routing/sourcingoptions (the `CreateSourcingOptionsRequest` operationId).
-	CreateSourcingOptionsRequest(ctx context.Context, body CreateSourcingOptionsRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CreateSourcingOptionsRequest(ctx context.Context, params *CreateSourcingOptionsRequestParams, body CreateSourcingOptionsRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSourcingOption Get sourcing option
 	//
@@ -41910,8 +41904,8 @@ func (c *Client) PutRoutingStrategyNodeConfigCategory(ctx context.Context, categ
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /api/routing/sourcingoptions (the `CreateSourcingOptionsRequest` operationId).
-func (c *Client) CreateSourcingOptionsRequestWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreateSourcingOptionsRequestRequestWithBody(c.Server, contentType, body)
+func (c *Client) CreateSourcingOptionsRequestWithBody(ctx context.Context, params *CreateSourcingOptionsRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateSourcingOptionsRequestRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -41927,8 +41921,8 @@ func (c *Client) CreateSourcingOptionsRequestWithBody(ctx context.Context, conte
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /api/routing/sourcingoptions (the `CreateSourcingOptionsRequest` operationId).
-func (c *Client) CreateSourcingOptionsRequest(ctx context.Context, body CreateSourcingOptionsRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreateSourcingOptionsRequestRequest(c.Server, body)
+func (c *Client) CreateSourcingOptionsRequest(ctx context.Context, params *CreateSourcingOptionsRequestParams, body CreateSourcingOptionsRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateSourcingOptionsRequestRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -46233,18 +46227,18 @@ func NewPutRoutingStrategyNodeConfigCategoryRequestWithBody(server string, categ
 }
 
 // NewCreateSourcingOptionsRequestRequest calls the generic CreateSourcingOptionsRequest builder with application/json body
-func NewCreateSourcingOptionsRequestRequest(server string, body CreateSourcingOptionsRequestJSONRequestBody) (*http.Request, error) {
+func NewCreateSourcingOptionsRequestRequest(server string, params *CreateSourcingOptionsRequestParams, body CreateSourcingOptionsRequestJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewCreateSourcingOptionsRequestRequestWithBody(server, "application/json", bodyReader)
+	return NewCreateSourcingOptionsRequestRequestWithBody(server, params, "application/json", bodyReader)
 }
 
 // NewCreateSourcingOptionsRequestRequestWithBody constructs an http.Request for the CreateSourcingOptionsRequest method, with any body, and a specified content type
-func NewCreateSourcingOptionsRequestRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+func NewCreateSourcingOptionsRequestRequestWithBody(server string, params *CreateSourcingOptionsRequestParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -46260,6 +46254,33 @@ func NewCreateSourcingOptionsRequestRequestWithBody(server string, contentType s
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.StrategyRef != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "strategyRef", *params.StrategyRef, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
@@ -48752,14 +48773,14 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /api/routing/sourcingoptions (the `CreateSourcingOptionsRequest` operationId).
-	CreateSourcingOptionsRequestWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSourcingOptionsRequestResponse, error)
+	CreateSourcingOptionsRequestWithBodyWithResponse(ctx context.Context, params *CreateSourcingOptionsRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSourcingOptionsRequestResponse, error)
 
 	// CreateSourcingOptionsRequestWithResponse Create sourcing option
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /api/routing/sourcingoptions (the `CreateSourcingOptionsRequest` operationId).
-	CreateSourcingOptionsRequestWithResponse(ctx context.Context, body CreateSourcingOptionsRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSourcingOptionsRequestResponse, error)
+	CreateSourcingOptionsRequestWithResponse(ctx context.Context, params *CreateSourcingOptionsRequestParams, body CreateSourcingOptionsRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSourcingOptionsRequestResponse, error)
 
 	// GetSourcingOptionWithResponse Get sourcing option
 	//
@@ -56304,8 +56325,8 @@ func (c *ClientWithResponses) PutRoutingStrategyNodeConfigCategoryWithResponse(c
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /api/routing/sourcingoptions (the `CreateSourcingOptionsRequest` operationId).
-func (c *ClientWithResponses) CreateSourcingOptionsRequestWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSourcingOptionsRequestResponse, error) {
-	rsp, err := c.CreateSourcingOptionsRequestWithBody(ctx, contentType, body, reqEditors...)
+func (c *ClientWithResponses) CreateSourcingOptionsRequestWithBodyWithResponse(ctx context.Context, params *CreateSourcingOptionsRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSourcingOptionsRequestResponse, error) {
+	rsp, err := c.CreateSourcingOptionsRequestWithBody(ctx, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -56317,8 +56338,8 @@ func (c *ClientWithResponses) CreateSourcingOptionsRequestWithBodyWithResponse(c
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /api/routing/sourcingoptions (the `CreateSourcingOptionsRequest` operationId).
-func (c *ClientWithResponses) CreateSourcingOptionsRequestWithResponse(ctx context.Context, body CreateSourcingOptionsRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSourcingOptionsRequestResponse, error) {
-	rsp, err := c.CreateSourcingOptionsRequest(ctx, body, reqEditors...)
+func (c *ClientWithResponses) CreateSourcingOptionsRequestWithResponse(ctx context.Context, params *CreateSourcingOptionsRequestParams, body CreateSourcingOptionsRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSourcingOptionsRequestResponse, error) {
+	rsp, err := c.CreateSourcingOptionsRequest(ctx, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
