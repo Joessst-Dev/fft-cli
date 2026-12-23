@@ -25578,6 +25578,15 @@ paths:
   /api/routing/sourcingoptions:
     post:
       operationId: createSourcingOptionsRequest
+      parameters:
+        - description: >-
+            Id of the routing strategy to run this request against instead of
+            the one in use
+          in: query
+          name: strategyRef
+          required: false
+          schema:
+            type: string
       requestBody:
         content:
           application/json:
@@ -65188,8 +65197,6 @@ components:
           description: The tenant-specific ID of the packaging unit
           example: Parcel XXL
           type: string
-        transitTime:
-          $ref: '#/components/schemas/CarrierTransitTime'
         volumeBufferInPercent:
           description: The volume buffer of PackagingUnit in percent
           example: 10
@@ -90948,8 +90955,6 @@ components:
           type: integer
         tenantPackagingUnitId:
           type: string
-        transitTime:
-          $ref: '#/components/schemas/SourcingOptionsTransferTransitTime'
         volumeBufferInPercent:
           description: The volume buffer in percent for this packaging unit
           example: 10
@@ -90973,18 +90978,6 @@ components:
       type: object
       title: SourcingOptionsTransferPackagingUnitDimensions
       description: SourcingOptionsTransferPackagingUnitDimensions
-    SourcingOptionsTransferTransitTime:
-      properties:
-        maxTransitDays:
-          type: number
-        minTransitDays:
-          type: number
-      required:
-        - minTransitDays
-        - maxTransitDays
-      type: object
-      title: SourcingOptionsTransferTransitTime
-      description: SourcingOptionsTransferTransitTime
     SourcingOptionTotalRatingResult:
       properties:
         avgPenalty:
