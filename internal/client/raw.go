@@ -12,11 +12,11 @@ import (
 	"strings"
 )
 
-// The raw request path: how fft reaches the 490 operations the typed client does
+// The raw request path: how fft reaches the 491 operations the typed client does
 // not have.
 //
 // oapi-codegen is filtered to eight tags, so it has a Go method for 97 of the
-// API's 587 operations. Tier-2 and Tier-3 commands reach the rest by building the
+// API's 588 operations. Tier-2 and Tier-3 commands reach the rest by building the
 // request from the spec metadata in internal/api — method, path template,
 // parameters, body.
 //

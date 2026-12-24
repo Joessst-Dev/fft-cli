@@ -22280,6 +22280,85 @@ paths:
         - color: orange
           label: BETA
   /api/productrelations:
+    get:
+      deprecated: false
+      description: >-
+        This part of the API is in Beta status. For details, see the <a
+        href="https://docs.fulfillmenttools.com/documentation/apis/api-versioning-and-lifecycle#lifecycle-overview"
+        target="_blank">API release lifecycle documentation</a>.<br /><br
+        />Retrieves a paginated list of product relations, optionally filtered
+        by tenantArticleId or type.
+      operationId: getProductRelations
+      parameters:
+        - description: The number of items to return.
+          in: query
+          name: size
+          required: false
+          schema:
+            default: 25
+            example: 25
+            maximum: 100
+            minimum: 1
+            type: number
+        - description: >-
+            The ID of the last item from the previous page. The next page will
+            start after this ID.
+          in: query
+          name: startAfterId
+          required: false
+          schema:
+            type: string
+        - description: Only return product relations belonging to this tenant article ID
+          in: query
+          name: tenantArticleId
+          required: false
+          schema:
+            example: MY_ARTICLE_ID
+            minLength: 1
+            type: string
+        - description: Only return product relations of this type
+          in: query
+          name: type
+          required: false
+          schema:
+            enum:
+              - BILL_OF_MATERIAL
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductRelations'
+          description: Successfully retrieved the product relations.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Invalid input. See response for details.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Your user is not allowed to operate against this API instance
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: >-
+            Your user, although recognized, is not authorized to use this
+            endpoint
+      summary: Get all product relations
+      x-fft-permissions:
+        - PRODUCT_RELATION_READ
+      tags:
+        - Product relations
+      x-badges:
+        - color: orange
+          label: BETA
     post:
       deprecated: false
       description: >-
@@ -45956,6 +46035,8 @@ components:
         - $ref: '#/components/schemas/LockHandoverJobActionParameter'
         - $ref: '#/components/schemas/UnlockHandoverJobActionParameter'
         - $ref: '#/components/schemas/UpdateHandoverJobPricingActionParameter'
+        - $ref: >-
+            #/components/schemas/UpdateHandoverJobLineItemCustomAttributesActionParameter
         - $ref: '#/components/schemas/SetHandoverJobToWaitingForInputActionParameter'
         - $ref: '#/components/schemas/HandoverJobReplaceAssignedUsersActionParameter'
         - $ref: '#/components/schemas/HandoverJobSplitLineItemsActionParameter'
@@ -46546,6 +46627,25 @@ components:
       title: HandoverJobLineItemBasePriceUpdate
       type: object
       description: HandoverJobLineItemBasePriceUpdate
+    HandoverJobLineItemCustomAttributesUpdate:
+      additionalProperties: false
+      properties:
+        customAttributes:
+          description: >-
+            The new customAttributes of the line item. Replaces the existing
+            customAttributes completely.
+          type: object
+        lineItemId:
+          description: >-
+            ID of the line item in handoverJobLineItems or
+            additionalHandoverJobLineItems
+          type: string
+      required:
+        - lineItemId
+        - customAttributes
+      title: HandoverJobLineItemCustomAttributesUpdate
+      type: object
+      description: HandoverJobLineItemCustomAttributesUpdate
     HandoverJobLineItemDiscountUpdate:
       additionalProperties: false
       description: >-
@@ -77510,6 +77610,23 @@ components:
       title: ProductRelationProductForCreation
       type: object
       description: ProductRelationProductForCreation
+    ProductRelations:
+      properties:
+        productRelations:
+          description: Product relations matching the query
+          items:
+            $ref: '#/components/schemas/ProductRelation'
+          type: array
+        total:
+          description: Total number of product relations matching the query
+          example: 42
+          type: integer
+      required:
+        - productRelations
+        - total
+      title: ProductRelations
+      type: object
+      description: ProductRelations
     ProductRelationType:
       description: The type of the product relation
       enum:
@@ -99289,6 +99406,40 @@ components:
         - version
         - gdprCleanupDate
       title: UpdateGdprCleanupDateActionParameter
+    UpdateHandoverJobLineItemCustomAttributesActionEnum:
+      enum:
+        - UPDATE_HANDOVER_JOB_LINE_ITEM_CUSTOM_ATTRIBUTES
+      type: string
+      title: UpdateHandoverJobLineItemCustomAttributesActionEnum
+      description: UpdateHandoverJobLineItemCustomAttributesActionEnum
+    UpdateHandoverJobLineItemCustomAttributesActionParameter:
+      additionalProperties: false
+      description: >-
+        Action to update the customAttributes of line items in
+        handoverJobLineItems or additionalHandoverJobLineItems. The
+        customAttributes of a line item are replaced as a whole, they are not
+        merged: to remove a key, send the object without it. The handover job is
+        updated only once (one version bump, one update event).
+      properties:
+        lineItemCustomAttributesUpdates:
+          items:
+            $ref: '#/components/schemas/HandoverJobLineItemCustomAttributesUpdate'
+          maxItems: 100
+          minItems: 1
+          type: array
+        name:
+          $ref: >-
+            #/components/schemas/UpdateHandoverJobLineItemCustomAttributesActionEnum
+        version:
+          description: Version of the entity to be changed
+          minimum: 0
+          type: integer
+      required:
+        - name
+        - version
+        - lineItemCustomAttributesUpdates
+      title: UpdateHandoverJobLineItemCustomAttributesActionParameter
+      type: object
     UpdateHandoverJobPricingActionEnum:
       enum:
         - UPDATE_HANDOVER_JOB_PRICING

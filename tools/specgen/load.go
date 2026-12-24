@@ -12,7 +12,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 )
 
-// The extension the API declares its required permissions in. 382 of the 587
+// The extension the API declares its required permissions in. 383 of the 588
 // operations carry one; it is a plain array of strings at operation level.
 const permissionsExtension = "x-fft-permissions"
 
