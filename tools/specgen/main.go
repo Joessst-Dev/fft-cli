@@ -2,7 +2,7 @@
 // metadata table that lets fft reach every operation the typed client does not have.
 //
 // oapi-codegen generates a typed client for eight tags — 97 methods of the API's
-// 587 operations. The other 490 have no Go method to call, so a command that wants
+// 588 operations. The other 491 have no Go method to call, so a command that wants
 // to reach them has to build the request itself: method, path template, parameters
 // and body. That is what this table carries.
 //

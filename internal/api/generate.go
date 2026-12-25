@@ -5,9 +5,9 @@
 // hand. Two generators write here, and they cover different things:
 //
 //   - fft.gen.go is oapi-codegen's typed client. It is filtered to eight tags (see
-//     api/openapi/oapi-codegen.yaml), which is 97 methods of the API's 587
+//     api/openapi/oapi-codegen.yaml), which is 97 methods of the API's 588
 //     operations.
-//   - opmeta.gen.go is tools/specgen's metadata table, and it covers all 587 —
+//   - opmeta.gen.go is tools/specgen's metadata table, and it covers all 588 —
 //     method, path, parameters (with the per-parameter explode that decides what a
 //     filter means), permissions, and a synthesized sample request body. It is what
 //     `fft api` and the generated commands build their requests from.
