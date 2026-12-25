@@ -1,5 +1,14 @@
 # fft
 
+## 0.17.3
+
+### Patch Changes
+
+- caee63f: Sync the fulfillmenttools API spec: new generated commands for the Beta Products API (`fft product create-product`, `get-products`, `get-product-by-id`, `update-product`, `delete-product`, `product-action`) and Product relations API (`fft product-relation` with create, get, update and delete), plus `fft routing-strategy delete-routing-strategy`. The `getPermissions` permission list gains `HANDOVERJOB_PRICING_UPDATE`. fft now reaches 588 operations.
+- 58b470f: Sync the fulfillmenttools API spec: no user-visible command changes. The picking short-pick configuration gains an optional `belowToleranceShortPick` setting, reachable through `--file`, and the webhook payload schemas now document a 500-item limit.
+- 72b243d: Sync the fulfillmenttools API spec: no user-visible command changes. The sourcing-options request gains an optional `strategyRef` query parameter (not yet exposed as a flag on `fft sourcing simulate`), and the `transitTime` property is gone from the packaging-unit schemas, which only matters to `--file` bodies that set it.
+- 3be6fca: Sync the fulfillmenttools API spec: adds the generated command `fft product-relation get-product-relations` (Beta, supports `--all`) to list product relations, and `fft handover handover-job-action` now accepts the `UPDATE_HANDOVER_JOB_LINE_ITEM_CUSTOM_ATTRIBUTES` action through `--file`.
+
 ## 0.17.2
 
 ### Patch Changes
